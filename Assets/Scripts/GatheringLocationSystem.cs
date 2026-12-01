@@ -31,8 +31,6 @@ public sealed class GatheringLocationDefinition
     public int rank;
     public int reserveMin;
     public int reserveMax;
-    public int gatherMin;
-    public int gatherMax;
     public TerrainType[] allowedTerrain;
 
     public string ResourceLabel => GatheringLocationSystem.ResourceLabel(resourceType);
@@ -46,6 +44,8 @@ public sealed class GatheringLocationState
     public int maxReserve;
     public int remainingReserve;
     public bool occupied;
+    public float miningProgress;
+    public float cycleElapsedSeconds;
 
     public GatheringLocationDefinition Definition => GatheringLocationSystem.Find(definitionId);
     public bool IsDepleted => remainingReserve <= 0;
@@ -96,6 +96,8 @@ public sealed class CityResourceStack
 
 public static class GatheringLocationSystem
 {
+    public const float GatheringCycleSeconds = 40f;
+
     private static readonly List<GatheringLocationDefinition> definitions = new();
     private static readonly Dictionary<string, GatheringLocationDefinition> byId = new();
 
@@ -113,9 +115,9 @@ public static class GatheringLocationSystem
 
     private static readonly int[][] companionWeights =
     {
-        new[] { 8, 6, 6 }, new[] { 6, 6, 4, 4 }, new[] { 8, 7, 5 },
-        new[] { 7, 7, 6 }, new[] { 7, 7, 6 }, new[] { 8, 7, 5 },
-        new[] { 7, 7, 6 }, new[] { 8, 6, 6 }, new[] { 8, 7, 5 }
+        new[] { 18, 14, 13 }, new[] { 14, 14, 9, 8 }, new[] { 18, 16, 11 },
+        new[] { 16, 16, 13 }, new[] { 16, 16, 13 }, new[] { 18, 16, 11 },
+        new[] { 16, 16, 13 }, new[] { 18, 14, 13 }
     };
 
     static GatheringLocationSystem()
@@ -151,8 +153,6 @@ public static class GatheringLocationSystem
 
         int[] reserveMin = { 50, 45, 40, 35, 30, 25, 20 };
         int[] reserveMax = { 70, 65, 60, 55, 48, 40, 32 };
-        int[] gatherMin = { 5, 5, 4, 4, 3, 3, 2 };
-        int[] gatherMax = { 8, 8, 7, 7, 6, 5, 5 };
         int caseNumber = 1;
         for (int type = 0; type < names.Length; type++)
         {
@@ -166,8 +166,6 @@ public static class GatheringLocationSystem
                     rank = rank,
                     reserveMin = reserveMin[rank - 1],
                     reserveMax = reserveMax[rank - 1],
-                    gatherMin = gatherMin[rank - 1],
-                    gatherMax = gatherMax[rank - 1],
                     allowedTerrain = terrain[type][rank - 1]
                 };
                 definitions.Add(definition);
@@ -199,18 +197,28 @@ public static class GatheringLocationSystem
         };
     }
 
-    public static GatheringResult Gather(GatheringLocationState state, System.Random random)
+    public static float MiningProgressPerCycle(GatheringRichness richness, float modifier = 1f)
+    {
+        float baseProgress = richness switch
+        {
+            GatheringRichness.Barren => 0.10f,
+            GatheringRichness.Normal => 0.075f,
+            GatheringRichness.Rich => 0.05f,
+            GatheringRichness.Treasure => 0.03f,
+            _ => 0.10f
+        };
+        return Mathf.Clamp(baseProgress * Mathf.Max(0f, modifier), 0f, 1f);
+    }
+
+    /// <summary>结算一个已完成的采集周期；进度按整座资源点最大储量等比例消耗。</summary>
+    public static GatheringResult CompleteGatheringCycle(GatheringLocationState state,
+        System.Random random, float modifier = 1f)
     {
         var result = new GatheringResult();
         GatheringLocationDefinition definition = state?.Definition;
         if (definition == null)
         {
             result.message = "采集点数据无效。";
-            return result;
-        }
-        if (state.occupied)
-        {
-            result.message = "已有队伍正在采集。";
             return result;
         }
         if (state.IsDepleted)
@@ -220,11 +228,32 @@ public static class GatheringLocationSystem
         }
 
         random ??= new System.Random();
-        state.occupied = true;
-        try
+        float progressGain = Mathf.Min(MiningProgressPerCycle(state.richness, modifier),
+            1f - state.miningProgress);
+        if (progressGain <= 0f)
         {
-            int units = Mathf.Min(state.remainingReserve,
-                random.Next(definition.gatherMin, definition.gatherMax + 1));
+            result.message = "当前开采效率不足，无法推进采集进度。";
+            return result;
+        }
+
+        state.miningProgress = Mathf.Clamp01(state.miningProgress + progressGain);
+        bool finalCycle = state.miningProgress >= 1f - 0.00001f;
+        int consumedBefore = Mathf.Max(0, state.maxReserve - state.remainingReserve);
+        int targetConsumed = finalCycle
+            ? state.maxReserve
+            : Mathf.Clamp(Mathf.RoundToInt(state.maxReserve * state.miningProgress),
+                0, Mathf.Max(0, state.maxReserve - 1));
+        int units = Mathf.Clamp(targetConsumed - consumedBefore, 0, state.remainingReserve);
+        state.remainingReserve = Mathf.Max(0, state.remainingReserve - units);
+        if (state.remainingReserve <= 0 || finalCycle)
+        {
+            state.remainingReserve = 0;
+            state.miningProgress = 1f;
+        }
+        result.reserveConsumed = units;
+
+        if (units > 0)
+        {
             int multiplier = state.QuantityMultiplier;
             var rolled = new List<(GatheringResourceType type, int rank, ItemQuality quality)>();
             bool hasPrimary = false;
@@ -266,31 +295,26 @@ public static class GatheringLocationSystem
                 result.totalQuantity += multiplier;
                 result.totalValue += value * multiplier;
             }
+        }
 
-            state.remainingReserve -= units;
-            result.reserveConsumed = units;
-            result.success = result.drops.Count > 0;
-            result.message = result.success
-                ? $"采集完成：获得 {result.totalQuantity} 件材料，总价值约 {result.totalValue}。"
-                : "本次采集没有获得材料。";
-            return result;
-        }
-        finally
-        {
-            state.occupied = false;
-        }
+        result.success = result.drops.Count > 0;
+        result.message = result.success
+            ? $"采集周期完成：开采进度 {state.miningProgress:P0}，获得 {result.totalQuantity} 件材料。"
+            : $"采集周期完成：开采进度 {state.miningProgress:P0}，本周期未满1个基础采集单位。";
+        return result;
     }
 
     public static void AddToInventory(GatheringResult result, InventorySystem inventory)
     {
         if (result == null || !result.success || inventory == null) return;
-        inventory.EnsureFreeSlots(result.drops.Count);
         foreach (GatheringDropStack stack in result.drops)
         {
             GameItem item = ItemRegistry.CreateInstance(stack.definitionId);
             if (item == null) continue;
             item.SetQuality(stack.quality);
-            inventory.AddItem(item.ToInventoryItem(stack.quantity));
+            InventoryItem inventoryItem = item.ToInventoryItem(stack.quantity);
+            inventory.EnsureCapacityFor(inventoryItem);
+            inventory.AddItem(inventoryItem);
         }
     }
 
@@ -385,8 +409,8 @@ public static class GatheringLocationSystem
         System.Random random)
     {
         int roll = random.Next(100);
-        if (roll < 80) return primary;
-        int companionRoll = roll - 80;
+        if (roll < 55) return primary;
+        int companionRoll = roll - 55;
         int typeIndex = (int)primary;
         GatheringResourceType[] types = companionTypes[typeIndex];
         int[] weights = companionWeights[typeIndex];

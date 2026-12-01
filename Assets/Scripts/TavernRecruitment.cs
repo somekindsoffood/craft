@@ -110,17 +110,34 @@ public sealed class TavernRecruitmentSystem
             branches.RemoveAt(branchIndex);
             if (branch == null || branch.nodes.Count == 0) continue;
 
-            int maxStart = Mathf.Max(0, branch.nodes.Count - 3);
+            int maxStart = branch.id == "equipment_specialization"
+                ? 0
+                : Mathf.Max(0, branch.nodes.Count - 3);
             int nodeIndex = maxStart + rng.Next(branch.nodes.Count - maxStart);
             ProductionSkillTreeNode node = branch.nodes[Mathf.Min(nodeIndex, branch.nodes.Count - 1)];
-            GameSkill skill = SkillRegistry.CreateInstance(node.id, 1 + rng.Next(2));
-            if (skill == null) continue;
-            character.AddSkill(skill);
-            cost += (node.tier + skill.level) * 50;
+            int targetLevel = 1 + rng.Next(2);
+            if (!AddProductionSkillWithPrerequisites(character, branch, node, targetLevel)) continue;
+            cost += (node.tier + targetLevel) * 50;
             added++;
         }
 
         recruits.Add(new TavernRecruit { kind = RecruitKind.Craftsman, character = character, cost = cost });
+    }
+
+    private static bool AddProductionSkillWithPrerequisites(GameCharacter character,
+        ProductionSkillTreeBranch branch, ProductionSkillTreeNode target, int targetLevel)
+    {
+        if (character == null || branch == null || target == null) return false;
+        foreach (ProductionSkillTreeNode node in branch.nodes)
+        {
+            if (node.tier > target.tier) break;
+            if (node.id != target.id && string.IsNullOrEmpty(target.prerequisiteId)) continue;
+            if (character.GetSkillLevel(node.id, SkillType.Production) > 0) continue;
+            GameSkill skill = SkillRegistry.CreateInstance(node.id,
+                node.id == target.id ? targetLevel : 1);
+            if (skill == null || !character.AddSkill(skill)) return false;
+        }
+        return character.GetSkillLevel(target.id, SkillType.Production) > 0;
     }
 
     private ProfessionDefinition PickHeroProfession()

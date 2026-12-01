@@ -10,7 +10,14 @@ public enum TerrainType : byte
     Forest,
     Hills,
     Mountains,
-    Marsh
+    Marsh,
+    Desert,
+    DesertHills,
+    Oasis,
+    Garden,
+    Snow,
+    SnowHills,
+    SnowMountains
 }
 
 public enum WorldLocationType
@@ -100,15 +107,35 @@ public sealed class GeneratedWorld
     public int width;
     public int height;
     public TerrainType[] terrain;
+    public byte[] grassVariants;
+    public byte[] hillVariants;
+    public byte[] forestVariants;
+    public byte[] mountainVariants;
+    public byte[] marshVariants;
+    public byte[] climateTerrainVariants;
+    public byte[] roadConnections;
     public List<WorldLocation> locations;
     public List<WorldRoad> roads;
     public Texture2D texture;
-    public Texture2D grassTileTexture;
-    public Texture2D roadTexture;
+    public Texture2D[] grassTileTextures;
+    public Texture2D[] hillTileTextures;
+    public Texture2D[] forestTileTextures;
+    public Texture2D[] mountainTileTextures;
+    public Texture2D[] marshTileTextures;
+    public Texture2D[] desertTileTextures;
+    public Texture2D[] desertHillTileTextures;
+    public Texture2D[] oasisTileTextures;
+    public Texture2D[] gardenTileTextures;
+    public Texture2D[] snowTileTextures;
+    public Texture2D[] snowHillTileTextures;
+    public Texture2D[] snowMountainTileTextures;
+    public Texture2D[] seaTileTextures;
+    public Texture2D[] roadTileTextures;
     public int[] regionOwner;                 // 每格所属区域索引（对应 regionCities），-1=无归属
     public List<WorldLocation> regionCities;  // 区域中心城市，索引即区域编号
     public Texture2D regionTexture;           // 区域底色 + 边界线覆盖层
     public Texture2D[] regionMaskTextures;    // 每个区域的白色遮罩（用于高亮显示）
+    public Vector2Int? playerSpawnTile;       // 测试地图等固定出生点；普通地图保持为空
 }
 
 public sealed class WorldRoad
@@ -125,11 +152,18 @@ public static class ProceduralWorldGenerator
     // separate preserves the high-quality source and avoids a 69K-wide texture
     // on medium maps, which exceeds Unity's single-texture limit.
     public const float HexRadius = 32f;
-    public const float HexVerticalRadius = 14f;
+    public const float HexVerticalRadius = 17f;
     private const int BaseTileFootprint = 64;
     private const int TerrainTextureResolution = 512;
+    private const int TerrainVariantCount = 4;
+    private const int MountainVariantCount = 3;
+    private const int GardenVariantCount = 2;
+    private const int OasisVariantCount = 3;
+    private const int SnowHillVariantCount = 3;
+    private const int SnowMountainVariantCount = 3;
+    private const int RoadTileCount = 1 << 6;
     public const float HexHorizontalStep = 44f;
-    public const float HexVerticalStep = 28f;
+    public const float HexVerticalStep = HexVerticalRadius * 2f;
     public const float TerrainArtworkSize = BaseTileFootprint;
     private const float OverlayHexRadius = 6f;
     // Overlay textures are stretched over the base map texture.  Derive their
@@ -147,6 +181,61 @@ public static class ProceduralWorldGenerator
         public int width;
         public int height;
     }
+
+    private static readonly string[] DesertResources =
+        { "desert_0", "desert_1", "desert_2", "desert_3" };
+    private static readonly string[] DesertHillResources =
+        { "desert_hill_0", "desert_hill_1", "desert_hill_2", "desert_hill_3" };
+    private static readonly string[] OasisResources =
+        { "oasis_0", "oasis_1", "oasis_2" };
+    private static readonly string[] GardenResources =
+        { "garden_0", "garden_1" };
+    private static readonly string[] SnowResources =
+        { "snow_0", "snow_1", "snow_2", "snow_3" };
+    private static readonly string[] SnowHillResources =
+        { "snow_hill_0", "snow_hill_2", "snow_hill_3" };
+    private static readonly string[] SnowMountainResources =
+        { "snow_mountain_0", "snow_mountain_1", "snow_mountain_2" };
+    private static readonly string[] SeaResources = { "sea_0" };
+
+    [Flags]
+    private enum RoadEdge : byte
+    {
+        Top = 1,
+        TopRight = 2,
+        BottomRight = 4,
+        Bottom = 8,
+        BottomLeft = 16,
+        TopLeft = 32
+    }
+
+    // Clockwise edge names describe the image as seen on screen. Mirror only
+    // horizontally: rotating the artwork would rotate its raised front wall.
+    private static readonly (RoadEdge edges, string resource, bool mirror)[] RoadTileSources =
+    {
+        (RoadEdge.Top | RoadEdge.TopRight, "road_t_rt", false),
+        (RoadEdge.Top | RoadEdge.BottomRight, "road_t_rb", false),
+        (RoadEdge.Top | RoadEdge.BottomLeft, "road_t_lb", false),
+        (RoadEdge.Top | RoadEdge.TopLeft, "road_t_lt", false),
+        (RoadEdge.TopRight | RoadEdge.BottomRight, "road_rt_rb", false),
+        (RoadEdge.TopRight | RoadEdge.Bottom, "road_rt_b", false),
+        (RoadEdge.TopRight | RoadEdge.TopLeft, "road_rt_lt", false),
+        (RoadEdge.BottomRight | RoadEdge.Bottom, "road_rb_b", false),
+        (RoadEdge.BottomRight | RoadEdge.BottomLeft, "road_rb_lb", false),
+        (RoadEdge.Bottom | RoadEdge.BottomLeft, "road_rb_b", true),
+        (RoadEdge.Bottom | RoadEdge.TopLeft, "road_rt_b", true),
+        (RoadEdge.BottomLeft | RoadEdge.TopLeft, "road_rt_rb", true),
+        (RoadEdge.Top | RoadEdge.Bottom, "road_t_b", false),
+        (RoadEdge.TopRight | RoadEdge.BottomLeft, "road_rt_lb", false),
+        (RoadEdge.BottomRight | RoadEdge.TopLeft, "road_rb_lt", false)
+    };
+
+    // GetRegionNeighbors uses a different order, starting at the upper right.
+    private static readonly RoadEdge[] NeighborRoadEdges =
+    {
+        RoadEdge.TopRight, RoadEdge.Top, RoadEdge.TopLeft,
+        RoadEdge.BottomLeft, RoadEdge.Bottom, RoadEdge.BottomRight
+    };
 
     // 区域调色板：与地图上区域着色保持一致
     private static readonly Color[] RegionColors =
@@ -173,7 +262,14 @@ public static class ProceduralWorldGenerator
         new Color32(48, 98, 59, 255),
         new Color32(130, 116, 79, 255),
         new Color32(103, 103, 98, 255),
-        new Color32(72, 112, 88, 255)
+        new Color32(72, 112, 88, 255),
+        new Color32(190, 148, 78, 255),
+        new Color32(157, 113, 62, 255),
+        new Color32(60, 132, 117, 255),
+        new Color32(79, 139, 67, 255),
+        new Color32(194, 211, 220, 255),
+        new Color32(163, 185, 199, 255),
+        new Color32(119, 143, 162, 255)
     };
 
     private static readonly string[] Prefixes =
@@ -195,6 +291,21 @@ public static class ProceduralWorldGenerator
 
     public static GeneratedWorld Generate(WorldGenerationSettings settings)
     {
+        if (settings.testScenario == WorldGenerationSettings.ResourceGatheringTest)
+        {
+            return GenerateResourceGatheringTest(settings);
+        }
+        if (settings.testScenario == WorldGenerationSettings.ForgingTest ||
+            settings.testScenario == WorldGenerationSettings.ForgingProcessingTest ||
+            settings.testScenario == WorldGenerationSettings.BlueprintTest)
+        {
+            return GenerateForgingTest(settings);
+        }
+        if (settings.testScenario == WorldGenerationSettings.GemTest)
+        {
+            return GenerateGemTest(settings);
+        }
+
         int width = settings.Width;
         int height = settings.Height;
         var terrain = new TerrainType[width * height];
@@ -203,6 +314,15 @@ public static class ProceduralWorldGenerator
         float heightOffsetY = random.Next(-100000, 100000);
         float moistureOffsetX = random.Next(-100000, 100000);
         float moistureOffsetY = random.Next(-100000, 100000);
+        var climateRandom = new System.Random(unchecked(settings.seed * 397) ^ 0x5f3759df);
+        float temperatureOffsetX = climateRandom.Next(-100000, 100000);
+        float temperatureOffsetY = climateRandom.Next(-100000, 100000);
+        float biomeOffsetX = climateRandom.Next(-100000, 100000);
+        float biomeOffsetY = climateRandom.Next(-100000, 100000);
+        float reliefOffsetX = climateRandom.Next(-100000, 100000);
+        float reliefOffsetY = climateRandom.Next(-100000, 100000);
+        float localMoistureOffsetX = climateRandom.Next(-100000, 100000);
+        float localMoistureOffsetY = climateRandom.Next(-100000, 100000);
         float[] heightField = new float[width * height];
 
         for (int y = 0; y < height; y++)
@@ -258,15 +378,40 @@ public static class ProceduralWorldGenerator
                 float ny = y / (float)(height - 1);
                 float moisture = FractalNoise(nx * 4.5f + moistureOffsetX,
                     ny * 4.5f + moistureOffsetY);
-                terrain[y * width + x] = Classify(heightField[y * width + x], moisture, settings);
+                float localMoisture = FractalNoise(nx * 11.5f + localMoistureOffsetX,
+                    ny * 11.5f + localMoistureOffsetY);
+                float terrainMoisture = Mathf.Clamp01(moisture * 0.55f + localMoisture * 0.45f);
+                float equatorialWarmth = 1f - Mathf.Abs(ny - 0.5f) * 2f;
+                float temperatureNoise = FractalNoise(nx * 2.8f + temperatureOffsetX,
+                    ny * 2.8f + temperatureOffsetY);
+                float temperature = Mathf.Clamp01(0.18f + equatorialWarmth * 0.70f +
+                    (temperatureNoise - 0.5f) * 0.28f - heightField[y * width + x] * 0.12f);
+                float biomeNoise = FractalNoise(nx * 7f + biomeOffsetX,
+                    ny * 7f + biomeOffsetY);
+                float localRelief = FractalNoise(nx * 13f + reliefOffsetX,
+                    ny * 13f + reliefOffsetY);
+                float terrainElevation = Mathf.Clamp01(heightField[y * width + x] +
+                    (localRelief - 0.5f) * 0.24f);
+                terrain[y * width + x] = Classify(heightField[y * width + x], terrainElevation,
+                    terrainMoisture, temperature, biomeNoise, settings);
             }
         }
+        EnsureSpecialTerrainPatches(terrain, width, height, settings.seed);
+        EnsureLocalTerrainVariety(terrain, width, height, settings.seed);
 
         var world = new GeneratedWorld
         {
             width = width,
             height = height,
             terrain = terrain,
+            grassVariants = CreateTerrainVariants(width, height, settings.seed),
+            hillVariants = CreateTerrainVariants(width, height, unchecked(settings.seed + 7919)),
+            forestVariants = CreateTerrainVariants(width, height, unchecked(settings.seed + 15401)),
+            mountainVariants = CreateTerrainVariants(width, height,
+                unchecked(settings.seed + 23003), MountainVariantCount),
+            marshVariants = CreateTerrainVariants(width, height, unchecked(settings.seed + 30803)),
+            climateTerrainVariants = CreateTerrainVariants(width, height,
+                unchecked(settings.seed + 38609), 252),
             locations = new List<WorldLocation>(),
             roads = new List<WorldRoad>()
         };
@@ -274,13 +419,229 @@ public static class ProceduralWorldGenerator
         PlaceSettlements(world, settings.settlementCount, random);
         PlaceLandmarks(world, settings.landmarkCount, random);
         GenerateRoadNetwork(world);
+        world.roadConnections = CreateRoadConnections(world);
         AssignRegions(world);
         PlaceGatheringLocations(world, random);
         world.texture = Render(world);
-        world.roadTexture = RenderRoads(world);
         world.regionTexture = RenderRegions(world);
         world.regionMaskTextures = RenderRegionMasks(world);
         return world;
+    }
+
+    private static GeneratedWorld GenerateResourceGatheringTest(WorldGenerationSettings settings)
+    {
+        var spawn = new Vector2Int(12, 12);
+        GeneratedWorld world = CreateTestWorld(settings, spawn);
+
+        var city = new WorldLocation
+        {
+            name = "采集测试站",
+            type = WorldLocationType.City,
+            tile = new Vector2Int(12, 17),
+            race = SettlementRace.Human,
+            prosperity = 1000,
+            militaryTradition = 50,
+            craftsmanship = 50,
+            mineralDiscovery = 50,
+            ecologyRichness = 50,
+            magicDensity = 50,
+            stability = 100
+        };
+        world.locations.Add(city);
+
+        Vector2Int[] resourceTiles =
+        {
+            new(13, 12), new(12, 13), new(11, 12), new(11, 11),
+            new(12, 11), new(13, 11), new(14, 12), new(10, 12)
+        };
+        var random = new System.Random(unchecked(settings.seed ^ 0x2f6e2b1));
+        for (int typeIndex = 0; typeIndex < resourceTiles.Length; typeIndex++)
+        {
+            GatheringResourceType resourceType = (GatheringResourceType)typeIndex;
+            GatheringLocationDefinition definition = null;
+            foreach (GatheringLocationDefinition candidate in GatheringLocationSystem.Definitions)
+            {
+                if (candidate.resourceType != resourceType || candidate.rank != 1) continue;
+                definition = candidate;
+                break;
+            }
+            if (definition == null) continue;
+
+            world.locations.Add(new WorldLocation
+            {
+                name = definition.displayName,
+                type = WorldLocationType.Gathering,
+                tile = resourceTiles[typeIndex],
+                gathering = GatheringLocationSystem.CreateState(
+                    definition, GatheringRichness.Barren, random)
+            });
+        }
+
+        AssignRegions(world);
+        world.texture = Render(world);
+        world.regionTexture = RenderRegions(world);
+        world.regionMaskTextures = RenderRegionMasks(world);
+        return world;
+    }
+
+    private static GeneratedWorld GenerateForgingTest(WorldGenerationSettings settings)
+    {
+        var spawn = new Vector2Int(12, 12);
+        GeneratedWorld world = CreateTestWorld(settings, spawn);
+        world.locations.Add(new WorldLocation
+        {
+            name = settings.testScenario == WorldGenerationSettings.ForgingProcessingTest
+                ? "加工测试镇"
+                : settings.testScenario == WorldGenerationSettings.BlueprintTest
+                    ? "图纸测试镇"
+                : "锻造测试镇",
+            type = WorldLocationType.City,
+            tile = new Vector2Int(13, 12),
+            race = SettlementRace.Human,
+            prosperity = 1000,
+            militaryTradition = 50,
+            craftsmanship = 100,
+            mineralDiscovery = 100,
+            ecologyRichness = 50,
+            magicDensity = 50,
+            stability = 100
+        });
+
+        AssignRegions(world);
+        world.texture = Render(world);
+        world.regionTexture = RenderRegions(world);
+        world.regionMaskTextures = RenderRegionMasks(world);
+        return world;
+    }
+
+    private static GeneratedWorld GenerateGemTest(WorldGenerationSettings settings)
+    {
+        var spawn = new Vector2Int(12, 12);
+        GeneratedWorld world = CreateTestWorld(settings, spawn);
+        world.locations.Add(new WorldLocation
+        {
+            name = "宝石测试站",
+            type = WorldLocationType.City,
+            tile = new Vector2Int(13, 12),
+            race = SettlementRace.Human,
+            prosperity = 1000,
+            militaryTradition = 50,
+            craftsmanship = 100,
+            mineralDiscovery = 100,
+            ecologyRichness = 50,
+            magicDensity = 100,
+            stability = 100
+        });
+
+        AssignRegions(world);
+        world.texture = Render(world);
+        world.regionTexture = RenderRegions(world);
+        world.regionMaskTextures = RenderRegionMasks(world);
+        return world;
+    }
+
+    private static GeneratedWorld CreateTestWorld(WorldGenerationSettings settings,
+        Vector2Int spawn)
+    {
+        const int width = 24;
+        const int height = 24;
+        int tileCount = width * height;
+        var terrain = new TerrainType[tileCount];
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int edgeDistance = Mathf.Min(x, y, width - 1 - x, height - 1 - y);
+                terrain[y * width + x] = edgeDistance == 0
+                    ? TerrainType.DeepWater
+                    : edgeDistance == 1 ? TerrainType.ShallowWater : TerrainType.Plains;
+            }
+        }
+
+        return new GeneratedWorld
+        {
+            width = width,
+            height = height,
+            terrain = terrain,
+            grassVariants = CreateTerrainVariants(width, height, settings.seed),
+            hillVariants = CreateTerrainVariants(width, height, unchecked(settings.seed + 7919)),
+            forestVariants = CreateTerrainVariants(width, height, unchecked(settings.seed + 15401)),
+            mountainVariants = CreateTerrainVariants(width, height,
+                unchecked(settings.seed + 23003), MountainVariantCount),
+            marshVariants = CreateTerrainVariants(width, height, unchecked(settings.seed + 30803)),
+            climateTerrainVariants = CreateTerrainVariants(width, height,
+                unchecked(settings.seed + 38609), 252),
+            roadConnections = new byte[tileCount],
+            locations = new List<WorldLocation>(),
+            roads = new List<WorldRoad>(),
+            playerSpawnTile = spawn
+        };
+    }
+
+    private static byte[] CreateTerrainVariants(int width, int height, int worldSeed,
+        int variantCount = TerrainVariantCount)
+    {
+        var variants = new byte[width * height];
+        // Use a separate deterministic stream so artwork variation never changes
+        // terrain classification, cities, camps, or any other generated content.
+        var random = new System.Random(unchecked(worldSeed * 486187739 + 104729));
+        for (int i = 0; i < variants.Length; i++)
+        {
+            variants[i] = (byte)random.Next(variantCount);
+        }
+        return variants;
+    }
+
+    private static byte[] CreateRoadConnections(GeneratedWorld world)
+    {
+        var connections = new byte[world.width * world.height];
+
+        foreach (WorldRoad road in world.roads)
+        {
+            if (road?.tiles == null) continue;
+            for (int i = 1; i < road.tiles.Count; i++)
+            {
+                Vector2Int from = road.tiles[i - 1];
+                Vector2Int to = road.tiles[i];
+                int edge = GetRoadEdge(from, to);
+                if (edge == 0) continue;
+                int fromIndex = from.y * world.width + from.x;
+                int toIndex = to.y * world.width + to.x;
+                int opposite = ((edge << 3) | (edge >> 3)) & (RoadTileCount - 1);
+                bool fromCanConnect = (connections[fromIndex] & edge) != 0 ||
+                                      CountRoadEdges(connections[fromIndex]) < 2;
+                bool toCanConnect = (connections[toIndex] & opposite) != 0 ||
+                                    CountRoadEdges(connections[toIndex]) < 2;
+                // Junction artwork is outside the current scope. Stop this
+                // route here so its remaining tiles cannot become an island.
+                if (!fromCanConnect || !toCanConnect) break;
+                connections[fromIndex] |= (byte)edge;
+                connections[toIndex] |= (byte)opposite;
+            }
+        }
+
+        return connections;
+    }
+
+    private static int CountRoadEdges(int connections)
+    {
+        int count = 0;
+        while (connections != 0)
+        {
+            connections &= connections - 1;
+            count++;
+        }
+        return count;
+    }
+
+    private static int GetRoadEdge(Vector2Int from, Vector2Int to)
+    {
+        Vector2Int[] neighbors = GetRegionNeighbors(from.x);
+        for (int i = 0; i < neighbors.Length; i++)
+        {
+            if (from + neighbors[i] == to) return (int)NeighborRoadEdges[i];
+        }
+        return 0;
     }
 
     private static void GenerateRoadNetwork(GeneratedWorld world)
@@ -391,6 +752,7 @@ public static class ProceduralWorldGenerator
         return terrain switch
         {
             TerrainType.Plains => 1f,
+            TerrainType.Garden => 1.1f,
             TerrainType.Forest => 2.2f,
             TerrainType.Hills => 3.2f,
             TerrainType.Marsh => 4.5f,
@@ -416,15 +778,504 @@ public static class ProceduralWorldGenerator
         return result;
     }
 
-    private static TerrainType Classify(float elevation, float moisture, WorldGenerationSettings settings)
+    private static TerrainType Classify(float baseElevation, float terrainElevation,
+        float moisture, float temperature, float biomeNoise, WorldGenerationSettings settings)
     {
-        if (elevation < settings.waterLevel - 0.07f) return TerrainType.DeepWater;
-        if (elevation < settings.waterLevel) return TerrainType.ShallowWater;
-        if (elevation > settings.mountainLevel) return TerrainType.Mountains;
-        if (elevation > settings.mountainLevel - 0.11f) return TerrainType.Hills;
-        if (moisture > 0.56f) return TerrainType.Forest;
-        if (moisture > 0.51f && elevation < settings.waterLevel + 0.12f) return TerrainType.Marsh;
+        if (baseElevation < settings.waterLevel - 0.07f) return TerrainType.DeepWater;
+        if (baseElevation < settings.waterLevel) return TerrainType.ShallowWater;
+        if (temperature < 0.34f)
+        {
+            float snowMountainLine = Mathf.Max(settings.waterLevel + 0.17f,
+                settings.mountainLevel - 0.19f);
+            float snowHillLine = Mathf.Max(settings.waterLevel + 0.12f,
+                settings.mountainLevel - 0.25f);
+            if (terrainElevation > snowMountainLine) return TerrainType.SnowMountains;
+            if (terrainElevation > snowHillLine) return TerrainType.SnowHills;
+        }
+        if (terrainElevation > settings.mountainLevel)
+            return temperature < 0.42f ? TerrainType.SnowMountains : TerrainType.Mountains;
+        if (terrainElevation > settings.mountainLevel - 0.10f)
+        {
+            if (temperature < 0.34f) return TerrainType.SnowHills;
+            if (temperature > 0.57f && moisture < 0.42f) return TerrainType.DesertHills;
+            return TerrainType.Hills;
+        }
+        if (temperature < 0.30f) return TerrainType.Snow;
+        if (temperature > 0.55f && moisture < 0.39f)
+            return biomeNoise > 0.68f ? TerrainType.Oasis : TerrainType.Desert;
+        if (temperature > 0.34f && temperature < 0.78f && moisture > 0.47f &&
+            moisture < 0.67f && biomeNoise > 0.63f) return TerrainType.Garden;
+        if (moisture > 0.595f) return TerrainType.Forest;
+        if (moisture > 0.53f && baseElevation < settings.waterLevel + 0.12f)
+            return TerrainType.Marsh;
         return TerrainType.Plains;
+    }
+
+    private static void EnsureSpecialTerrainPatches(TerrainType[] terrain, int width, int height,
+        int worldSeed)
+    {
+        int landCount = 0;
+        int desertCount = 0;
+        foreach (TerrainType tile in terrain)
+        {
+            if (!IsWater(tile)) landCount++;
+            if (tile == TerrainType.Desert) desertCount++;
+        }
+
+        EnsureTerrainMinimum(terrain, width, height, TerrainType.Plains, TerrainType.Garden,
+            Mathf.Max(24, landCount / 140), unchecked(worldSeed + 46021));
+        EnsureTerrainMinimum(terrain, width, height, TerrainType.Desert, TerrainType.Oasis,
+            Mathf.Max(12, desertCount / 18), unchecked(worldSeed + 53189));
+        EnsureTerrainMinimum(terrain, width, height, TerrainType.Desert, TerrainType.DesertHills,
+            Mathf.Max(24, desertCount / 5), unchecked(worldSeed + 57613));
+
+        int snowCount = 0;
+        foreach (TerrainType tile in terrain)
+        {
+            if (tile == TerrainType.Snow) snowCount++;
+        }
+        EnsureTerrainMinimum(terrain, width, height, TerrainType.Snow, TerrainType.SnowHills,
+            Mathf.Max(24, snowCount / 12), unchecked(worldSeed + 60817));
+        EnsureTerrainMinimum(terrain, width, height, TerrainType.Snow, TerrainType.SnowMountains,
+            Mathf.Max(18, snowCount / 60), unchecked(worldSeed + 67409));
+    }
+
+    private static void EnsureTerrainMinimum(TerrainType[] terrain, int width, int height,
+        TerrainType source, TerrainType target, int minimumCount, int seed)
+    {
+        int currentCount = 0;
+        var candidates = new List<int>();
+        for (int index = 0; index < terrain.Length; index++)
+        {
+            if (terrain[index] == target) currentCount++;
+            else if (terrain[index] == source) candidates.Add(index);
+        }
+        if (currentCount >= minimumCount || candidates.Count == 0) return;
+
+        var random = new System.Random(seed);
+        for (int index = candidates.Count - 1; index > 0; index--)
+        {
+            int swapIndex = random.Next(index + 1);
+            (candidates[index], candidates[swapIndex]) = (candidates[swapIndex], candidates[index]);
+        }
+
+        foreach (int centerIndex in candidates)
+        {
+            if (currentCount >= minimumCount) break;
+            if (terrain[centerIndex] != source) continue;
+            terrain[centerIndex] = target;
+            currentCount++;
+
+            int centerX = centerIndex % width;
+            int centerY = centerIndex / width;
+            Vector2Int[] neighbors = GetRegionNeighbors(centerX);
+            int start = random.Next(neighbors.Length);
+            int neighborLimit = random.Next(2, 6);
+            for (int offset = 0; offset < neighborLimit && currentCount < minimumCount; offset++)
+            {
+                Vector2Int neighbor = new Vector2Int(centerX, centerY) +
+                                      neighbors[(start + offset) % neighbors.Length];
+                if (neighbor.x < 0 || neighbor.x >= width || neighbor.y < 0 || neighbor.y >= height)
+                    continue;
+                int neighborIndex = neighbor.y * width + neighbor.x;
+                if (terrain[neighborIndex] != source) continue;
+                terrain[neighborIndex] = target;
+                currentCount++;
+            }
+        }
+    }
+
+    private static void EnsureLocalTerrainVariety(TerrainType[] terrain, int width, int height,
+        int worldSeed)
+    {
+        int patchSize = Mathf.Clamp(Mathf.Min(width, height) / 18, 8, 12);
+        int blockColumns = Mathf.CeilToInt(width / (float)patchSize);
+        int blockRows = Mathf.CeilToInt(height / (float)patchSize);
+        int offsetX = Mathf.Abs(worldSeed % patchSize);
+        int offsetY = Mathf.Abs((worldSeed / patchSize) % patchSize);
+
+        for (int blockY = -1; blockY < blockRows; blockY++)
+        {
+            for (int blockX = -1; blockX < blockColumns; blockX++)
+            {
+                int minX = blockX * patchSize - offsetX;
+                int minY = blockY * patchSize - offsetY;
+                int maxX = Mathf.Min(width, minX + patchSize + 2);
+                int maxY = Mathf.Min(height, minY + patchSize + 2);
+                if (maxX <= 0 || maxY <= 0 || minX >= width || minY >= height) continue;
+                minX = Mathf.Max(0, minX);
+                minY = Mathf.Max(0, minY);
+
+                var coreTiles = new List<int>();
+                int plains = 0;
+                int hills = 0;
+                int mountains = 0;
+                for (int y = minY; y < maxY; y++)
+                {
+                    for (int x = minX; x < maxX; x++)
+                    {
+                        int index = y * width + x;
+                        switch (terrain[index])
+                        {
+                            case TerrainType.Plains:
+                                coreTiles.Add(index);
+                                plains++;
+                                break;
+                            case TerrainType.Hills:
+                                coreTiles.Add(index);
+                                hills++;
+                                break;
+                            case TerrainType.Mountains:
+                                coreTiles.Add(index);
+                                mountains++;
+                                break;
+                        }
+                    }
+                }
+
+                if (coreTiles.Count < patchSize * patchSize / 3) continue;
+                int desiredHills = Mathf.Max(1, Mathf.RoundToInt(coreTiles.Count * 0.18f));
+                int desiredPlains = Mathf.Max(1, Mathf.RoundToInt(coreTiles.Count * 0.28f));
+                int terrainHash = unchecked(worldSeed + blockX * 92821 + blockY * 68917);
+                bool addMountainPocket = ((terrainHash & 3) == 0) && coreTiles.Count >= 36;
+                int desiredMountains = addMountainPocket
+                    ? Mathf.Max(1, Mathf.RoundToInt(coreTiles.Count * 0.025f))
+                    : 0;
+
+                if (hills < desiredHills)
+                {
+                    ConvertBestScatteredTerrain(coreTiles, terrain, width, TerrainType.Plains,
+                        TerrainType.Hills, desiredHills - hills, worldSeed, blockX, blockY);
+                    hills = desiredHills;
+                }
+                if (plains < desiredPlains)
+                {
+                    ConvertBestScatteredTerrain(coreTiles, terrain, width, TerrainType.Hills,
+                        TerrainType.Plains, desiredPlains - plains, worldSeed, blockX, blockY);
+                }
+                if (mountains < desiredMountains)
+                {
+                    int converted = ConvertBestLocalTerrain(coreTiles, terrain, width,
+                        TerrainType.Hills, TerrainType.Mountains,
+                        desiredMountains - mountains, worldSeed, blockX, blockY, true);
+                    if (converted < desiredMountains - mountains)
+                    {
+                        ConvertBestLocalTerrain(coreTiles, terrain, width, TerrainType.Plains,
+                            TerrainType.Mountains, desiredMountains - mountains - converted,
+                            worldSeed, blockX, blockY, true);
+                    }
+                }
+            }
+        }
+
+        ScatterSparseCoreTerrainPockets(terrain, width, height, worldSeed, patchSize);
+        BreakUpDenseForestPatches(terrain, width, height, worldSeed, patchSize);
+        ScatterClimateTerrainPockets(terrain, width, height, worldSeed, patchSize);
+    }
+
+    private static void ScatterSparseCoreTerrainPockets(TerrainType[] terrain, int width, int height,
+        int worldSeed, int patchSize)
+    {
+        // The local ratio pass creates readable terrain patches. This second pass
+        // adds a few isolated counterexamples inside unusually uniform regions.
+        // It deliberately works on a coarse lattice so it cannot turn into noise.
+        int spacing = Mathf.Clamp(patchSize + 1, 9, 14);
+        int radius = Mathf.Clamp(patchSize / 2, 4, 6);
+        for (int y = radius; y < height - radius; y += spacing)
+        {
+            for (int x = radius; x < width - radius; x += spacing)
+            {
+                int index = y * width + x;
+                TerrainType source = terrain[index];
+                if (!IsCoreTerrain(source)) continue;
+
+                int plains = 0;
+                int hills = 0;
+                int mountains = 0;
+                int core = 0;
+                for (int sampleY = y - radius; sampleY <= y + radius; sampleY++)
+                {
+                    for (int sampleX = x - radius; sampleX <= x + radius; sampleX++)
+                    {
+                        TerrainType sample = terrain[sampleY * width + sampleX];
+                        switch (sample)
+                        {
+                            case TerrainType.Plains:
+                                plains++;
+                                core++;
+                                break;
+                            case TerrainType.Hills:
+                                hills++;
+                                core++;
+                                break;
+                            case TerrainType.Mountains:
+                                mountains++;
+                                core++;
+                                break;
+                        }
+                    }
+                }
+
+                int sampleArea = (radius * 2 + 1) * (radius * 2 + 1);
+                if (core < sampleArea * 0.55f) continue;
+                int sourceCount = source == TerrainType.Plains ? plains :
+                    source == TerrainType.Hills ? hills : mountains;
+                if (sourceCount < core * 0.68f) continue;
+
+                int hash = unchecked(worldSeed * 73856093 ^ x * 19349663 ^ y * 83492791);
+                int roll = hash & 0x7fffffff;
+                TerrainType target;
+                int chance;
+                switch (source)
+                {
+                    case TerrainType.Plains:
+                        chance = 66;
+                        target = roll % 10 == 0 ? TerrainType.Mountains :
+                            roll % 6 == 0 ? TerrainType.Forest : TerrainType.Hills;
+                        break;
+                    case TerrainType.Hills:
+                        chance = 60;
+                        target = roll % 7 == 0 ? TerrainType.Mountains : TerrainType.Plains;
+                        break;
+                    case TerrainType.Mountains:
+                        chance = 42;
+                        target = roll % 3 == 0 ? TerrainType.Plains : TerrainType.Hills;
+                        break;
+                    default:
+                        continue;
+                }
+                if (roll % 100 >= chance) continue;
+
+                // Keep the point isolated. Existing target neighbors are left to
+                // the ratio pass, while this pass only creates sparse outliers.
+                if (CountNeighborTerrain(terrain, width, x, y, target) > 1) continue;
+                terrain[index] = target;
+            }
+        }
+    }
+
+    private static void ScatterClimateTerrainPockets(TerrainType[] terrain, int width, int height,
+        int worldSeed, int patchSize)
+    {
+        int spacing = Mathf.Clamp(patchSize + 1, 9, 14);
+        int radius = Mathf.Clamp(patchSize / 2, 4, 6);
+        int sampleArea = (radius * 2 + 1) * (radius * 2 + 1);
+        for (int y = radius; y < height - radius; y += spacing)
+        {
+            for (int x = radius; x < width - radius; x += spacing)
+            {
+                int index = y * width + x;
+                TerrainType source = terrain[index];
+                if (!IsClimateTerrain(source)) continue;
+
+                int familyCount = 0;
+                int sourceCount = 0;
+                for (int sampleY = y - radius; sampleY <= y + radius; sampleY++)
+                {
+                    for (int sampleX = x - radius; sampleX <= x + radius; sampleX++)
+                    {
+                        TerrainType sample = terrain[sampleY * width + sampleX];
+                        if (!IsSameClimateFamily(source, sample)) continue;
+                        familyCount++;
+                        if (sample == source) sourceCount++;
+                    }
+                }
+
+                if (familyCount < sampleArea * 0.50f || sourceCount < familyCount * 0.68f)
+                    continue;
+
+                int hash = unchecked(worldSeed * 83492791 ^ x * 19349663 ^ y * 73856093);
+                int roll = hash & 0x7fffffff;
+                TerrainType target;
+                int chance;
+                switch (source)
+                {
+                    case TerrainType.Desert:
+                        chance = 54;
+                        target = TerrainType.DesertHills;
+                        break;
+                    case TerrainType.DesertHills:
+                        chance = 42;
+                        target = TerrainType.Desert;
+                        break;
+                    case TerrainType.Snow:
+                        chance = 62;
+                        target = roll % 9 == 0 ? TerrainType.SnowMountains : TerrainType.SnowHills;
+                        break;
+                    case TerrainType.SnowHills:
+                        chance = 48;
+                        target = roll % 8 == 0 ? TerrainType.SnowMountains : TerrainType.Snow;
+                        break;
+                    case TerrainType.SnowMountains:
+                        chance = 48;
+                        target = roll % 4 == 0 ? TerrainType.Snow : TerrainType.SnowHills;
+                        break;
+                    default:
+                        continue;
+                }
+
+                if (roll % 100 >= chance || CountNeighborTerrain(terrain, width, x, y, target) > 1)
+                    continue;
+                terrain[index] = target;
+            }
+        }
+    }
+
+    private static bool IsClimateTerrain(TerrainType terrain)
+    {
+        return terrain == TerrainType.Desert || terrain == TerrainType.DesertHills ||
+               terrain == TerrainType.Snow || terrain == TerrainType.SnowHills ||
+               terrain == TerrainType.SnowMountains;
+    }
+
+    private static bool IsSameClimateFamily(TerrainType source, TerrainType sample)
+    {
+        bool sourceIsDesert = source == TerrainType.Desert || source == TerrainType.DesertHills;
+        if (sourceIsDesert)
+        {
+            return sample == TerrainType.Desert || sample == TerrainType.DesertHills ||
+                   sample == TerrainType.Oasis;
+        }
+
+        return sample == TerrainType.Snow || sample == TerrainType.SnowHills ||
+               sample == TerrainType.SnowMountains;
+    }
+
+    private static bool IsCoreTerrain(TerrainType terrain)
+    {
+        return terrain == TerrainType.Plains || terrain == TerrainType.Hills ||
+               terrain == TerrainType.Mountains;
+    }
+
+    private static void BreakUpDenseForestPatches(TerrainType[] terrain, int width, int height,
+        int worldSeed, int patchSize)
+    {
+        int spacing = Mathf.Clamp(patchSize + 4, 12, 18);
+        int radius = Mathf.Clamp(patchSize / 2, 4, 6);
+        int sampleArea = (radius * 2 + 1) * (radius * 2 + 1);
+        for (int y = radius; y < height - radius; y += spacing)
+        {
+            for (int x = radius; x < width - radius; x += spacing)
+            {
+                int index = y * width + x;
+                if (terrain[index] != TerrainType.Forest) continue;
+
+                int forest = 0;
+                for (int sampleY = y - radius; sampleY <= y + radius; sampleY++)
+                {
+                    for (int sampleX = x - radius; sampleX <= x + radius; sampleX++)
+                    {
+                        if (terrain[sampleY * width + sampleX] == TerrainType.Forest) forest++;
+                    }
+                }
+
+                if (forest < sampleArea * 0.54f) continue;
+                int hash = unchecked(worldSeed * 83492791 ^ x * 19349663 ^ y * 73856093);
+                if ((hash & 0x7fffffff) % 100 >= 24) continue;
+                terrain[index] = ((hash & 0x7fffffff) % 9 == 0)
+                    ? TerrainType.Hills
+                    : TerrainType.Plains;
+            }
+        }
+    }
+
+    private static int ConvertBestLocalTerrain(List<int> tiles, TerrainType[] terrain, int width,
+        TerrainType source, TerrainType target, int amount, int worldSeed, int blockX, int blockY,
+        bool preferHighNoise)
+    {
+        if (amount <= 0) return 0;
+        var candidates = new List<(int index, float score)>();
+        foreach (int index in tiles)
+        {
+            if (terrain[index] != source) continue;
+            int x = index % width;
+            int y = index / width;
+            float noise = Mathf.PerlinNoise(
+                x * 0.16f + worldSeed * 0.00017f + blockX * 0.31f,
+                y * 0.16f + worldSeed * 0.00011f + blockY * 0.29f);
+            int nearbyTarget = CountNeighborTerrain(terrain, width, x, y, target);
+            int nearbySource = CountNeighborTerrain(terrain, width, x, y, source);
+            float score = nearbyTarget * 2.5f - nearbySource * 0.15f +
+                          (preferHighNoise ? noise : 1f - noise);
+            candidates.Add((index, score));
+        }
+
+        candidates.Sort((left, right) => right.score.CompareTo(left.score));
+        int converted = 0;
+        for (int index = 0; index < candidates.Count && converted < amount; index++)
+        {
+            terrain[candidates[index].index] = target;
+            converted++;
+        }
+        return converted;
+    }
+
+    private static int ConvertBestScatteredTerrain(List<int> tiles, TerrainType[] terrain, int width,
+        TerrainType source, TerrainType target, int amount, int worldSeed, int blockX, int blockY)
+    {
+        if (amount <= 0) return 0;
+        var candidates = new List<(int index, float score)>();
+        foreach (int index in tiles)
+        {
+            if (terrain[index] != source) continue;
+            int x = index % width;
+            int y = index / width;
+            int nearbyTarget = CountNeighborTerrain(terrain, width, x, y, target);
+            float noise = Mathf.PerlinNoise(
+                x * 0.19f + worldSeed * 0.00013f + blockX * 0.37f,
+                y * 0.19f + worldSeed * 0.00009f + blockY * 0.41f);
+            // Prefer isolated pockets over extending an existing patch.
+            candidates.Add((index, -nearbyTarget * 3f + noise));
+        }
+
+        candidates.Sort((left, right) => right.score.CompareTo(left.score));
+        int converted = 0;
+        for (int index = 0; index < candidates.Count && converted < amount; index++)
+        {
+            terrain[candidates[index].index] = target;
+            converted++;
+        }
+        return converted;
+    }
+
+    private static int CountNeighborTerrain(TerrainType[] terrain, int width, int x, int y,
+        TerrainType target)
+    {
+        int count = 0;
+        foreach (Vector2Int direction in GetRegionNeighbors(x))
+        {
+            int nextX = x + direction.x;
+            int nextY = y + direction.y;
+            if (nextX < 0 || nextX >= width || nextY < 0 || nextY * width + nextX >= terrain.Length)
+                continue;
+            if (terrain[nextY * width + nextX] == target) count++;
+        }
+        return count;
+    }
+
+    public static bool IsWater(TerrainType terrain)
+    {
+        return terrain == TerrainType.DeepWater || terrain == TerrainType.ShallowWater;
+    }
+
+    public static bool IsMountain(TerrainType terrain)
+    {
+        return terrain == TerrainType.Mountains || terrain == TerrainType.SnowMountains;
+    }
+
+    public static TerrainType GetGameplayTerrain(TerrainType terrain)
+    {
+        return terrain switch
+        {
+            TerrainType.Desert => TerrainType.Plains,
+            TerrainType.Oasis => TerrainType.Marsh,
+            TerrainType.Garden => TerrainType.Forest,
+            TerrainType.Snow => TerrainType.Plains,
+            TerrainType.DesertHills => TerrainType.Hills,
+            TerrainType.SnowHills => TerrainType.Hills,
+            TerrainType.SnowMountains => TerrainType.Mountains,
+            _ => terrain
+        };
     }
 
     private static float FractalNoise(float x, float y)
@@ -481,7 +1332,8 @@ public static class ProceduralWorldGenerator
         {
             var tile = new Vector2Int(random.Next(5, world.width - 5), random.Next(5, world.height - 5));
             TerrainType terrain = GetTerrain(world, tile);
-            if (terrain != TerrainType.Plains && terrain != TerrainType.Forest && terrain != TerrainType.Hills)
+            if (terrain != TerrainType.Plains && terrain != TerrainType.Forest &&
+                terrain != TerrainType.Hills && terrain != TerrainType.Garden)
             {
                 continue;
             }
@@ -578,8 +1430,7 @@ public static class ProceduralWorldGenerator
         {
             var tile = new Vector2Int(random.Next(4, world.width - 4), random.Next(4, world.height - 4));
             TerrainType terrain = GetTerrain(world, tile);
-            if (terrain == TerrainType.DeepWater || terrain == TerrainType.ShallowWater ||
-                !IsFarEnough(world.locations, tile, 6))
+            if (IsWater(terrain) || !IsFarEnough(world.locations, tile, 6))
             {
                 continue;
             }
@@ -622,9 +1473,9 @@ public static class ProceduralWorldGenerator
                 if (world.regionOwner[tileIndex] != region) continue;
                 var tile = new Vector2Int(tileIndex % world.width, tileIndex / world.width);
                 TerrainType terrain = GetTerrain(world, tile);
-                if (terrain == TerrainType.DeepWater || terrain == TerrainType.ShallowWater ||
-                    roadTiles.Contains(tile) || !IsFarEnough(world.locations, tile, 3)) continue;
-                if (terrain == TerrainType.Mountains && !HasPassableNeighbor(world, tile)) continue;
+                if (IsWater(terrain) || roadTiles.Contains(tile) ||
+                    !IsFarEnough(world.locations, tile, 3)) continue;
+                if (IsMountain(terrain) && !HasPassableNeighbor(world, tile)) continue;
 
                 float cityDistance = Vector2Int.Distance(tile, city.tile);
                 GatheringLocationDefinition definition = PickDefinitionForTerrain(
@@ -646,6 +1497,7 @@ public static class ProceduralWorldGenerator
     private static GatheringLocationDefinition PickDefinitionForTerrain(TerrainType terrain,
         WorldLocation city, float cityDistance, System.Random random)
     {
+        TerrainType gameplayTerrain = GetGameplayTerrain(terrain);
         var candidates = new List<GatheringLocationDefinition>();
         int[] rankWeights = { 30, 25, 18, 12, 8, 5, 2 };
         int mineralDiscovery = city == null ? 50 : city.mineralDiscovery;
@@ -653,7 +1505,7 @@ public static class ProceduralWorldGenerator
         int magicDensity = city == null ? 50 : city.magicDensity;
         foreach (GatheringLocationDefinition definition in GatheringLocationSystem.Definitions)
         {
-            if (!Array.Exists(definition.allowedTerrain, allowed => allowed == terrain)) continue;
+            if (!Array.Exists(definition.allowedTerrain, allowed => allowed == gameplayTerrain)) continue;
             // 高阶资源只在更远的荒野中生成，阶位权重遵循 location.txt。
             if (definition.rank >= 4 && cityDistance < definition.rank * 2f) continue;
             int resourceAffinity;
@@ -679,8 +1531,7 @@ public static class ProceduralWorldGenerator
             if (neighbor.x < 0 || neighbor.x >= world.width ||
                 neighbor.y < 0 || neighbor.y >= world.height) continue;
             TerrainType terrain = GetTerrain(world, neighbor);
-            if (terrain != TerrainType.DeepWater && terrain != TerrainType.ShallowWater &&
-                terrain != TerrainType.Mountains) return true;
+            if (!IsWater(terrain) && !IsMountain(terrain)) return true;
         }
         return false;
     }
@@ -746,12 +1597,79 @@ public static class ProceduralWorldGenerator
         var pixels = new Color32[textureWidth * textureHeight];
         Color32 background = TerrainColors[(int)TerrainType.DeepWater];
         Array.Fill(pixels, background);
-        TerrainTextureData grass = LoadTerrainTexture("Images/plot/grass_3",
-            TerrainTextureResolution, TerrainTextureResolution,
-            TerrainTextureResolution, TerrainTextureResolution);
-        world.grassTileTexture = CreateTerrainTexture(grass, "Grass Tile 512");
-        TerrainTextureData atlasGrass = CreateDownsampledTerrainTexture(grass,
-            BaseTileFootprint, BaseTileFootprint);
+        var grassTiles = new TerrainTextureData[TerrainVariantCount];
+        var atlasGrassTiles = new TerrainTextureData[TerrainVariantCount];
+        var hillTiles = new TerrainTextureData[TerrainVariantCount];
+        var atlasHillTiles = new TerrainTextureData[TerrainVariantCount];
+        var forestTiles = new TerrainTextureData[TerrainVariantCount];
+        var atlasForestTiles = new TerrainTextureData[TerrainVariantCount];
+        var mountainTiles = new TerrainTextureData[MountainVariantCount];
+        var atlasMountainTiles = new TerrainTextureData[MountainVariantCount];
+        var marshTiles = new TerrainTextureData[TerrainVariantCount];
+        var atlasMarshTiles = new TerrainTextureData[TerrainVariantCount];
+        world.grassTileTextures = new Texture2D[TerrainVariantCount];
+        world.hillTileTextures = new Texture2D[TerrainVariantCount];
+        world.forestTileTextures = new Texture2D[TerrainVariantCount];
+        world.mountainTileTextures = new Texture2D[MountainVariantCount];
+        world.marshTileTextures = new Texture2D[TerrainVariantCount];
+        for (int variant = 0; variant < TerrainVariantCount; variant++)
+        {
+            grassTiles[variant] = LoadTerrainTexture($"Images/plot/grass_{variant}",
+                TerrainTextureResolution, TerrainTextureResolution,
+                TerrainTextureResolution, TerrainTextureResolution);
+            world.grassTileTextures[variant] = CreateTerrainTexture(grassTiles[variant],
+                $"Grass Tile {variant} 512");
+            atlasGrassTiles[variant] = CreateDownsampledTerrainTexture(grassTiles[variant],
+                BaseTileFootprint, BaseTileFootprint);
+            hillTiles[variant] = LoadTerrainTexture($"Images/plot/hill_{variant}",
+                TerrainTextureResolution, TerrainTextureResolution,
+                TerrainTextureResolution, TerrainTextureResolution);
+            world.hillTileTextures[variant] = CreateTerrainTexture(hillTiles[variant],
+                $"Hill Tile {variant} 512");
+            atlasHillTiles[variant] = CreateDownsampledTerrainTexture(hillTiles[variant],
+                BaseTileFootprint, BaseTileFootprint);
+            forestTiles[variant] = LoadTerrainTexture($"Images/plot/forest_{variant}",
+                TerrainTextureResolution, TerrainTextureResolution,
+                TerrainTextureResolution, TerrainTextureResolution);
+            world.forestTileTextures[variant] = CreateTerrainTexture(forestTiles[variant],
+                $"Forest Tile {variant} 512");
+            atlasForestTiles[variant] = CreateDownsampledTerrainTexture(forestTiles[variant],
+                BaseTileFootprint, BaseTileFootprint);
+            marshTiles[variant] = LoadTerrainTexture($"Images/plot/swamp_{variant}",
+                TerrainTextureResolution, TerrainTextureResolution,
+                TerrainTextureResolution, TerrainTextureResolution);
+            world.marshTileTextures[variant] = CreateTerrainTexture(marshTiles[variant],
+                $"Marsh Tile {variant} 512");
+            atlasMarshTiles[variant] = CreateDownsampledTerrainTexture(marshTiles[variant],
+                BaseTileFootprint, BaseTileFootprint);
+        }
+        for (int variant = 0; variant < MountainVariantCount; variant++)
+        {
+            mountainTiles[variant] = LoadTerrainTexture($"Images/plot/mountain_{variant}",
+                TerrainTextureResolution, TerrainTextureResolution,
+                TerrainTextureResolution, TerrainTextureResolution, false);
+            world.mountainTileTextures[variant] = CreateTerrainTexture(mountainTiles[variant],
+                $"Mountain Tile {variant} 512");
+            atlasMountainTiles[variant] = CreateDownsampledTerrainTexture(mountainTiles[variant],
+                BaseTileFootprint, BaseTileFootprint);
+        }
+        var desertSet = LoadTerrainSet(DesertResources, "Desert");
+        var desertHillSet = LoadTerrainSet(DesertHillResources, "Desert Hill");
+        var oasisSet = LoadTerrainSet(OasisResources, "Oasis");
+        var gardenSet = LoadTerrainSet(GardenResources, "Garden");
+        var snowSet = LoadTerrainSet(SnowResources, "Snow");
+        var snowHillSet = LoadTerrainSet(SnowHillResources, "Snow Hill");
+        var snowMountainSet = LoadTerrainSet(SnowMountainResources, "Snow Mountain", false);
+        var seaSet = LoadTerrainSet(SeaResources, "Sea");
+        world.desertTileTextures = desertSet.textures;
+        world.desertHillTileTextures = desertHillSet.textures;
+        world.oasisTileTextures = oasisSet.textures;
+        world.gardenTileTextures = gardenSet.textures;
+        world.snowTileTextures = snowSet.textures;
+        world.snowHillTileTextures = snowHillSet.textures;
+        world.snowMountainTileTextures = snowMountainSet.textures;
+        world.seaTileTextures = seaSet.textures;
+        TerrainTextureData[] atlasRoadTiles = CreateRoadTileTextures(world);
 
         // Paint a continuous projected-hex base first. It closes sub-pixel gaps
         // around transparent illustrated silhouettes and keeps adjacent terrain
@@ -781,10 +1699,36 @@ public static class ProceduralWorldGenerator
                 if (rowValue < 0 || (rowValue & 1) != 0) continue;
                 int y = rowValue / 2;
                 if (y >= world.height) continue;
-                if (world.terrain[y * world.width + x] == TerrainType.Plains &&
-                    atlasGrass != null)
+                int index = y * world.width + x;
+                TerrainType tileTerrain = world.terrain[index];
+                int variant = GetTerrainVariant(world, tileTerrain, index);
+                TerrainTextureData atlasTile = tileTerrain switch
                 {
-                    DrawTileTexture(pixels, textureWidth, textureHeight, x, y, atlasGrass);
+                    TerrainType.DeepWater or TerrainType.ShallowWater => seaSet.atlas[variant],
+                    TerrainType.Hills => atlasHillTiles[variant],
+                    TerrainType.Forest => atlasForestTiles[variant],
+                    TerrainType.Mountains => atlasMountainTiles[variant],
+                    TerrainType.Marsh => atlasMarshTiles[variant],
+                    TerrainType.Desert => desertSet.atlas[variant],
+                    TerrainType.DesertHills => desertHillSet.atlas[variant],
+                    TerrainType.Oasis => oasisSet.atlas[variant],
+                    TerrainType.Garden => gardenSet.atlas[variant],
+                    TerrainType.Snow => snowSet.atlas[variant],
+                    TerrainType.SnowHills => snowHillSet.atlas[variant],
+                    TerrainType.SnowMountains => snowMountainSet.atlas[variant],
+                    _ => atlasGrassTiles[variant]
+                };
+                if (SupportsGrassRoadArtwork(tileTerrain))
+                {
+                    int roadVariant = world.roadConnections[index];
+                    if (roadVariant < atlasRoadTiles.Length && atlasRoadTiles[roadVariant] != null)
+                    {
+                        atlasTile = atlasRoadTiles[roadVariant];
+                    }
+                }
+                if (atlasTile != null)
+                {
+                    DrawTileTexture(pixels, textureWidth, textureHeight, x, y, atlasTile);
                 }
             }
         }
@@ -795,6 +1739,261 @@ public static class ProceduralWorldGenerator
         // an individual terrain source.
         texture.Apply(false, true);
         return texture;
+    }
+
+    public static int GetGrassVariant(GeneratedWorld world, int tileIndex)
+    {
+        if (world?.grassVariants == null || tileIndex < 0 ||
+            tileIndex >= world.grassVariants.Length)
+        {
+            return 0;
+        }
+        return world.grassVariants[tileIndex] % TerrainVariantCount;
+    }
+
+    public static int GetHillVariant(GeneratedWorld world, int tileIndex)
+    {
+        if (world?.hillVariants == null || tileIndex < 0 ||
+            tileIndex >= world.hillVariants.Length)
+        {
+            return 0;
+        }
+        return world.hillVariants[tileIndex] % TerrainVariantCount;
+    }
+
+    public static int GetForestVariant(GeneratedWorld world, int tileIndex)
+    {
+        if (world?.forestVariants == null || tileIndex < 0 ||
+            tileIndex >= world.forestVariants.Length)
+        {
+            return 0;
+        }
+        return world.forestVariants[tileIndex] % TerrainVariantCount;
+    }
+
+    public static int GetTerrainVariant(GeneratedWorld world, TerrainType terrain, int tileIndex)
+    {
+        return terrain switch
+        {
+            TerrainType.Hills => GetHillVariant(world, tileIndex),
+            TerrainType.Forest => GetForestVariant(world, tileIndex),
+            TerrainType.Mountains => world?.mountainVariants != null &&
+                                     tileIndex >= 0 && tileIndex < world.mountainVariants.Length
+                ? world.mountainVariants[tileIndex] % MountainVariantCount
+                : 0,
+            TerrainType.Marsh => world?.marshVariants != null &&
+                                 tileIndex >= 0 && tileIndex < world.marshVariants.Length
+                ? world.marshVariants[tileIndex] % TerrainVariantCount
+                : 0,
+            TerrainType.Desert => GetClimateTerrainVariant(world, tileIndex, TerrainVariantCount),
+            TerrainType.DesertHills => GetClimateTerrainVariant(world, tileIndex, TerrainVariantCount),
+            TerrainType.Oasis => GetClimateTerrainVariant(world, tileIndex, OasisVariantCount),
+            TerrainType.Garden => GetClimateTerrainVariant(world, tileIndex, GardenVariantCount),
+            TerrainType.Snow => GetClimateTerrainVariant(world, tileIndex, TerrainVariantCount),
+            TerrainType.SnowHills => GetClimateTerrainVariant(world, tileIndex, SnowHillVariantCount),
+            TerrainType.SnowMountains => GetClimateTerrainVariant(
+                world, tileIndex, SnowMountainVariantCount),
+            TerrainType.DeepWater or TerrainType.ShallowWater => 0,
+            _ => GetGrassVariant(world, tileIndex)
+        };
+    }
+
+    public static Texture2D[] GetTerrainTileTextures(GeneratedWorld world, TerrainType terrain)
+    {
+        if (world == null) return null;
+        return terrain switch
+        {
+            TerrainType.DeepWater or TerrainType.ShallowWater => world.seaTileTextures,
+            TerrainType.Hills => world.hillTileTextures,
+            TerrainType.Forest => world.forestTileTextures,
+            TerrainType.Mountains => world.mountainTileTextures,
+            TerrainType.Marsh => world.marshTileTextures,
+            TerrainType.Desert => world.desertTileTextures,
+            TerrainType.DesertHills => world.desertHillTileTextures,
+            TerrainType.Oasis => world.oasisTileTextures,
+            TerrainType.Garden => world.gardenTileTextures,
+            TerrainType.Snow => world.snowTileTextures,
+            TerrainType.SnowHills => world.snowHillTileTextures,
+            TerrainType.SnowMountains => world.snowMountainTileTextures,
+            _ => world.grassTileTextures
+        };
+    }
+
+    private static int GetClimateTerrainVariant(GeneratedWorld world, int tileIndex, int count)
+    {
+        if (world?.climateTerrainVariants == null || tileIndex < 0 ||
+            tileIndex >= world.climateTerrainVariants.Length || count <= 0)
+        {
+            return 0;
+        }
+        return world.climateTerrainVariants[tileIndex] % count;
+    }
+
+    private static bool SupportsGrassRoadArtwork(TerrainType terrain)
+    {
+        return terrain == TerrainType.Plains || terrain == TerrainType.Hills ||
+               terrain == TerrainType.Forest || terrain == TerrainType.Marsh ||
+               terrain == TerrainType.Garden;
+    }
+
+    private static TerrainTextureData[] CreateRoadTileTextures(GeneratedWorld world)
+    {
+        var roadTiles = new TerrainTextureData[RoadTileCount];
+        var sources = new Dictionary<string, TerrainTextureData>();
+        foreach ((RoadEdge edges, string resource, bool mirror) in RoadTileSources)
+        {
+            if (!sources.TryGetValue(resource, out TerrainTextureData source))
+            {
+                source = LoadTerrainTexture($"Images/plot/{resource}",
+                    TerrainTextureResolution, TerrainTextureResolution,
+                    TerrainTextureResolution, TerrainTextureResolution);
+                sources.Add(resource, source);
+            }
+            roadTiles[(int)edges] = mirror ? MirrorTerrainTexture(source) : source;
+        }
+
+        var roadBaseSources = new List<TerrainTextureData>();
+        for (int i = 0; i < 9; i++)
+        {
+            if (sources.TryGetValue(RoadTileSources[i].resource, out TerrainTextureData source))
+                roadBaseSources.Add(source);
+        }
+        TerrainTextureData roadBase = CreateRoadBase(roadBaseSources);
+        var roadSurfaces = new bool[RoadTileCount][];
+        for (int mask = 1; mask < roadTiles.Length; mask++)
+        {
+            if (roadTiles[mask] != null) roadSurfaces[mask] = ExtractRoadSurface(roadTiles[mask]);
+        }
+
+        world.roadTileTextures = new Texture2D[RoadTileCount];
+        var atlasTiles = new TerrainTextureData[RoadTileCount];
+        // Only upload combinations actually present in this world. Zero means
+        // no road. Current generation admits one or two edges per tile.
+        foreach (byte connections in world.roadConnections)
+        {
+            if (connections == 0 || world.roadTileTextures[connections] != null) continue;
+            TerrainTextureData tile = roadTiles[connections] ??
+                                      ComposeRoadTile(connections, roadTiles, roadSurfaces, roadBase);
+            world.roadTileTextures[connections] = CreateTerrainTexture(tile,
+                $"Road Tile {connections} 512");
+            atlasTiles[connections] = CreateDownsampledTerrainTexture(tile,
+                BaseTileFootprint, BaseTileFootprint);
+        }
+        return atlasTiles;
+    }
+
+    private static TerrainTextureData MirrorTerrainTexture(TerrainTextureData source)
+    {
+        if (source == null) return null;
+        var pixels = new Color32[source.pixels.Length];
+        for (int y = 0; y < source.height; y++)
+        {
+            for (int x = 0; x < source.width; x++)
+            {
+                pixels[y * source.width + x] = source.pixels[
+                    y * source.width + source.width - 1 - x];
+            }
+        }
+        return new TerrainTextureData { pixels = pixels, width = source.width, height = source.height };
+    }
+
+    private static TerrainTextureData CreateRoadBase(List<TerrainTextureData> sources)
+    {
+        if (sources == null || sources.Count == 0) return null;
+        TerrainTextureData first = sources[0];
+        var pixels = new Color32[first.pixels.Length];
+        for (int index = 0; index < pixels.Length; index++)
+        {
+            int bestScore = int.MinValue;
+            foreach (TerrainTextureData source in sources)
+            {
+                Color32 color = source.pixels[index];
+                if (color.a == 0) continue;
+                // Road paving is magenta/brown; selecting the strongest green
+                // pixel reconstructs the common grass beneath the nine curves.
+                int score = color.g * 2 - color.r - color.b;
+                if (score <= bestScore) continue;
+                bestScore = score;
+                pixels[index] = color;
+            }
+        }
+        return new TerrainTextureData { pixels = pixels, width = first.width, height = first.height };
+    }
+
+    private static TerrainTextureData ComposeRoadTile(int connections,
+        TerrainTextureData[] roadTiles, bool[][] roadSurfaces, TerrainTextureData roadBase)
+    {
+        if (roadBase == null) return null;
+        var pixels = (Color32[])roadBase.pixels.Clone();
+        // One-edge masks occur at settlement endpoints. Two-edge masks use a
+        // complete source tile and do not enter this composition path.
+        for (int edge = 1; edge < RoadTileCount; edge <<= 1)
+        {
+            if ((connections & edge) == 0) continue;
+            int opposite = ((edge << 3) | (edge >> 3)) & (RoadTileCount - 1);
+            int straightMask = edge | opposite;
+            TerrainTextureData source = roadTiles[straightMask];
+            bool[] surface = roadSurfaces[straightMask];
+            if (source == null || surface == null) continue;
+            for (int y = 0; y < source.height; y++)
+            {
+                for (int x = 0; x < source.width; x++)
+                {
+                    int index = y * source.width + x;
+                    if (!surface[index]) continue;
+                    int pixelEdge = (int)NeighborRoadEdges[HexEdgeAt(
+                        x + 0.5f - source.width * 0.5f,
+                        y + 0.5f - source.height * 0.51f,
+                        source.width * 0.44f, source.height * 0.28f)];
+                    if (pixelEdge != edge) continue;
+                    pixels[index] = source.pixels[index];
+                }
+            }
+        }
+        return new TerrainTextureData { pixels = pixels, width = roadBase.width, height = roadBase.height };
+    }
+
+    private static bool[] ExtractRoadSurface(TerrainTextureData source)
+    {
+        var surface = new bool[source.pixels.Length];
+        // The paving is pink/brown against green grass. Keep the paving and
+        // its narrow dark rim while leaving each source's grass out of unions.
+        for (int y = 1; y < source.height - 1; y++)
+        {
+            for (int x = 1; x < source.width - 1; x++)
+            {
+                int index = y * source.width + x;
+                Color32 color = source.pixels[index];
+                if (color.a == 0 || color.r < 60 || color.r < color.g * 1.08f ||
+                    color.b < color.g * 0.6f) continue;
+                surface[index] = true;
+                surface[index - 1] = true;
+                surface[index + 1] = true;
+                surface[index - source.width] = true;
+                surface[index + source.width] = true;
+            }
+        }
+        return surface;
+    }
+
+    private static (TerrainTextureData[] atlas, Texture2D[] textures) LoadTerrainSet(
+        string[] resourceNames, string textureName, bool allowNavyBackdrop = true)
+    {
+        int count = resourceNames?.Length ?? 0;
+        var atlas = new TerrainTextureData[count];
+        var textures = new Texture2D[count];
+        for (int variant = 0; variant < count; variant++)
+        {
+            TerrainTextureData source = LoadTerrainTexture(
+                $"Images/plot/{resourceNames[variant]}",
+                TerrainTextureResolution, TerrainTextureResolution,
+                TerrainTextureResolution, TerrainTextureResolution, allowNavyBackdrop);
+            textures[variant] = CreateTerrainTexture(source,
+                $"{textureName} Tile {variant} 512");
+            atlas[variant] = CreateDownsampledTerrainTexture(source,
+                BaseTileFootprint, BaseTileFootprint);
+        }
+        return (atlas, textures);
     }
 
     private static Texture2D CreateTerrainTexture(TerrainTextureData data, string textureName)
@@ -822,48 +2021,6 @@ public static class ProceduralWorldGenerator
             width = width,
             height = height
         };
-    }
-
-    private static Texture2D RenderRoads(GeneratedWorld world)
-    {
-        int textureWidth = Mathf.CeilToInt((world.width - 1) * OverlayHexHorizontalStep +
-                                            OverlayHexRadius * 2f);
-        int textureHeight = Mathf.CeilToInt((world.height - 0.5f) * OverlayHexVerticalStep +
-                                             OverlayHexRadius * 2f);
-        var texture = new Texture2D(textureWidth, textureHeight, TextureFormat.RGBA32, false)
-        {
-            filterMode = FilterMode.Point,
-            wrapMode = TextureWrapMode.Clamp,
-            name = "Generated Road Layer"
-        };
-        var pixels = new Color[textureWidth * textureHeight];
-        var roadTiles = new HashSet<Vector2Int>();
-
-        foreach (WorldRoad road in world.roads)
-        {
-            foreach (Vector2Int tile in road.tiles)
-            {
-                roadTiles.Add(tile);
-            }
-        }
-
-        for (int py = 0; py < world.height; py++)
-        {
-            for (int px = 0; px < world.width; px++)
-            {
-                var tile = new Vector2Int(px, py);
-                if (roadTiles.Contains(tile))
-                {
-                    Color roadSurface = new Color(0.76f, 0.62f, 0.38f, 1f);
-                    FillHex(pixels, textureWidth, textureHeight, px, py, roadSurface, 0f,
-                        OverlayHexRadius);
-                }
-            }
-        }
-
-        texture.SetPixels(pixels);
-        texture.Apply(false, false);
-        return texture;
     }
 
     // 以城市为锚点，多源 BFS 将每个地块划分给最近的城市区域
@@ -1131,7 +2288,8 @@ public static class ProceduralWorldGenerator
     }
 
     private static TerrainTextureData LoadTerrainTexture(string resourcePath,
-        int processingWidth, int processingHeight, int outputWidth, int outputHeight)
+        int processingWidth, int processingHeight, int outputWidth, int outputHeight,
+        bool allowNavyBackdrop = true)
     {
         Texture2D source = Resources.Load<Texture2D>(resourcePath);
         if (source == null) return null;
@@ -1145,7 +2303,7 @@ public static class ProceduralWorldGenerator
         readable.ReadPixels(new Rect(0f, 0f, processingWidth, processingHeight), 0, 0);
         readable.Apply(false, false);
         Color32[] sourcePixels = readable.GetPixels32();
-        RemoveConnectedBackdrop(sourcePixels, processingWidth, processingHeight);
+        RemoveConnectedBackdrop(sourcePixels, processingWidth, processingHeight, allowNavyBackdrop);
         UnityEngine.Object.Destroy(readable);
         RenderTexture.active = previous;
         RenderTexture.ReleaseTemporary(target);
@@ -1249,11 +2407,12 @@ public static class ProceduralWorldGenerator
         }
     }
 
-    // grass_3.png is an RGB illustration with a white backdrop. Keep the
-    // original file untouched and remove only backdrop pixels connected to the
-    // image border. This preserves dark rocks and the shaded island wall inside
-    // the silhouette while eliminating the opaque rectangles between tiles.
-    private static void RemoveConnectedBackdrop(Color32[] pixels, int width, int height)
+    // Terrain variants are RGB illustrations with white backdrops. Keep the
+    // originals untouched and remove only backdrop pixels connected to the image
+    // border. Mountain art uses deep blue shading, so its navy fallback must stay
+    // opaque instead of being treated as a backdrop.
+    private static void RemoveConnectedBackdrop(Color32[] pixels, int width, int height,
+        bool allowNavyBackdrop)
     {
         if (pixels == null || pixels.Length != width * height) return;
 
@@ -1261,13 +2420,15 @@ public static class ProceduralWorldGenerator
         var queue = new Queue<int>();
         for (int x = 0; x < width; x++)
         {
-            TryQueueBackdrop(x, 0, pixels, width, height, visited, queue);
-            TryQueueBackdrop(x, height - 1, pixels, width, height, visited, queue);
+            TryQueueBackdrop(x, 0, pixels, width, height, visited, queue, allowNavyBackdrop);
+            TryQueueBackdrop(x, height - 1, pixels, width, height, visited, queue,
+                allowNavyBackdrop);
         }
         for (int y = 1; y < height - 1; y++)
         {
-            TryQueueBackdrop(0, y, pixels, width, height, visited, queue);
-            TryQueueBackdrop(width - 1, y, pixels, width, height, visited, queue);
+            TryQueueBackdrop(0, y, pixels, width, height, visited, queue, allowNavyBackdrop);
+            TryQueueBackdrop(width - 1, y, pixels, width, height, visited, queue,
+                allowNavyBackdrop);
         }
 
         while (queue.Count > 0)
@@ -1276,49 +2437,63 @@ public static class ProceduralWorldGenerator
             pixels[index].a = 0;
             int x = index % width;
             int y = index / width;
-            TryQueueBackdrop(x - 1, y, pixels, width, height, visited, queue);
-            TryQueueBackdrop(x + 1, y, pixels, width, height, visited, queue);
-            TryQueueBackdrop(x, y - 1, pixels, width, height, visited, queue);
-            TryQueueBackdrop(x, y + 1, pixels, width, height, visited, queue);
+            TryQueueBackdrop(x - 1, y, pixels, width, height, visited, queue,
+                allowNavyBackdrop);
+            TryQueueBackdrop(x + 1, y, pixels, width, height, visited, queue,
+                allowNavyBackdrop);
+            TryQueueBackdrop(x, y - 1, pixels, width, height, visited, queue,
+                allowNavyBackdrop);
+            TryQueueBackdrop(x, y + 1, pixels, width, height, visited, queue,
+                allowNavyBackdrop);
         }
 
-        // Remove the dark anti-aliased fringe immediately outside the extracted
-        // silhouette. Do not touch colored interior pixels.
+        // Erode one processing pixel from the extracted silhouette. The source
+        // antialiased edge is blended against white, so merely clearing the
+        // white pixels leaves a pale seam when adjacent hexes meet. The eroded
+        // transparent pixels retain terrain-colored RGB and therefore provide
+        // a clean bilinear/mipmap transition without changing the visible tile
+        // geometry at the 512px working resolution.
+        var edgePixels = new List<int>();
         for (int y = 1; y < height - 1; y++)
         {
             for (int x = 1; x < width - 1; x++)
             {
                 int index = y * width + x;
-                if (pixels[index].a == 0 || !IsBackdropLike(pixels[index])) continue;
+                if (pixels[index].a == 0) continue;
                 if (pixels[index - 1].a == 0 || pixels[index + 1].a == 0 ||
                     pixels[index - width].a == 0 || pixels[index + width].a == 0)
                 {
-                    pixels[index].a = 0;
+                    edgePixels.Add(index);
                 }
             }
+        }
+        foreach (int index in edgePixels)
+        {
+            pixels[index].a = 0;
         }
     }
 
     private static void TryQueueBackdrop(int x, int y, Color32[] pixels, int width, int height,
-        bool[] visited, Queue<int> queue)
+        bool[] visited, Queue<int> queue, bool allowNavyBackdrop)
     {
         if (x < 0 || x >= width || y < 0 || y >= height) return;
         int index = y * width + x;
-        if (visited[index] || !IsBackdropLike(pixels[index])) return;
+        if (visited[index] || !IsBackdropLike(pixels[index], allowNavyBackdrop)) return;
         visited[index] = true;
         queue.Enqueue(index);
     }
 
-    private static bool IsBackdropLike(Color32 color)
+    private static bool IsBackdropLike(Color32 color, bool allowNavyBackdrop)
     {
         int maximum = Mathf.Max(color.r, Mathf.Max(color.g, color.b));
         int minimum = Mathf.Min(color.r, Mathf.Min(color.g, color.b));
-        // grass_3 has a near-white border; the older grass_1 source used dark
-        // navy.  Both checks are deliberately conservative so connected dark
+        // Current grass variants have near-white borders. The navy check keeps
+        // compatibility with older sources. Both checks are conservative so dark
         // green/brown terrain walls remain part of the tile silhouette.
         bool whiteBackdrop = minimum >= 235 && maximum - minimum <= 18;
-        bool navyBackdrop = maximum <= 86 && color.b >= color.g - 4 &&
-                             color.b >= color.r && color.r <= color.g + 8;
+        bool navyBackdrop = allowNavyBackdrop && maximum <= 86 &&
+                             color.b >= color.g - 4 && color.b >= color.r &&
+                             color.r <= color.g + 8;
         return whiteBackdrop || navyBackdrop;
     }
 

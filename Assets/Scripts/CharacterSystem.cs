@@ -58,10 +58,29 @@ public sealed class GameCharacter
 
     public bool IsAlive => health > 0;
     public bool IsInjured => isInjured;
-    public int CombatPower => Mathf.Max(0,
-        maxHealth + maxMorale +
-        attackPower + magicPower + physicalDefense + magicDefense + shield);
+    public int CombatPower
+    {
+        get
+        {
+            EquipmentCombatStats equipment = GetEquipmentCombatStats();
+            return Mathf.Max(0,
+                maxHealth + equipment.health + maxMorale + equipment.morale +
+                attackPower + equipment.attackPower + magicPower + equipment.magicPower +
+                physicalDefense + equipment.physicalDefense +
+                magicDefense + equipment.magicDefense + shield + equipment.shield);
+        }
+    }
     public int EquipmentSlotCount => equipmentSlots.Count;
+    public EquipmentCombatStats GetEquipmentCombatStats()
+    {
+        var result = new EquipmentCombatStats();
+        if (equipmentSlots == null) return result;
+        foreach (UnitEquipmentSlot slot in equipmentSlots)
+        {
+            if (slot != null) result.Add(slot.GetWeightedCombatStats(1));
+        }
+        return result;
+    }
     public float TotalArmamentPercent
     {
         get
@@ -175,7 +194,9 @@ public sealed class GameCharacter
                 continue;
             }
 
-            skill.level = Mathf.Max(1, skill.level);
+            skill.level = EquipmentSpecializationRules.IsSpecializationSkill(skill.id)
+                ? EquipmentSpecializationRules.ClampLevel(skill.level)
+                : Mathf.Max(1, skill.level);
         }
 
         foreach (UnitEquipmentSlot slot in equipmentSlots)
@@ -222,11 +243,7 @@ public sealed class GameCharacter
     {
         if (slotIndex < 0 || slotIndex >= equipmentSlots.Count || item == null) return false;
         UnitEquipmentSlot slot = equipmentSlots[slotIndex];
-        if (slot == null || !slot.Accepts(item)) return false;
-        slot.equippedArmamentTotal = 0f;
-        slot.equippedQuantity = Mathf.Clamp(quantity, 0, 1);
-        slot.CalculateArmamentPercent(item, 1);
-        return true;
+        return slot != null && slot.SetEquipmentStack(item, quantity, 1);
     }
 
     public bool IsSkillUnlocked(GameSkill skill)
@@ -310,8 +327,23 @@ public sealed class GameCharacter
             return false;
         }
 
+        if (skill.type == SkillType.Production)
+        {
+            ProductionSkillTreeNode node = ProductionSkillTreeRegistry.FindNode(skill.id);
+            if (node != null && !string.IsNullOrWhiteSpace(node.prerequisiteId) &&
+                GetSkillLevel(node.prerequisiteId, SkillType.Production) <= 0)
+            {
+                return false;
+            }
+        }
+
         skills ??= new List<GameSkill>();
-        skills.Add(skill.Copy());
+        GameSkill copy = skill.Copy();
+        if (EquipmentSpecializationRules.IsSpecializationSkill(copy.id))
+        {
+            copy.level = EquipmentSpecializationRules.ClampLevel(copy.level);
+        }
+        skills.Add(copy);
         return true;
     }
 
@@ -328,7 +360,9 @@ public sealed class GameCharacter
             }
         }
 
-        return highestLevel;
+        return EquipmentSpecializationRules.IsSpecializationSkill(skillId)
+            ? Mathf.Min(highestLevel, EquipmentSpecializationRules.MaxLevel)
+            : highestLevel;
     }
 
     public bool AssignProductionProfession(string productionProfessionDefinitionId)
@@ -1266,18 +1300,18 @@ public static class CharacterRegistry
         if (character == null) return null;
         character.AssignProductionProfession("production_apprentice");
 
-        AddProductionSkill(character, ProductionSkillTreeType.Forging, "crafting", 3, 3);
-        AddProductionSkill(character, ProductionSkillTreeType.Forging, "forging", 2, 2);
-        AddProductionSkill(character, ProductionSkillTreeType.Processing, "craftsmanship", 3, 3);
-        AddProductionSkill(character, ProductionSkillTreeType.Gathering, "mining", 2, 2);
-        AddProductionSkill(character, ProductionSkillTreeType.Gathering, "biological", 2, 2);
-        AddProductionSkill(character, ProductionSkillTreeType.Construction, "construction", 2, 2);
+        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Forging, "crafting", 3, 3);
+        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Forging, "forging", 2, 2);
+        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Processing, "craftsmanship", 3, 3);
+        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Gathering, "mining", 2, 2);
+        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Gathering, "biological", 2, 2);
+        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Construction, "construction", 2, 2);
         character.Normalize();
         return character;
     }
 
-    private static void AddProductionSkill(GameCharacter character, ProductionSkillTreeType tree,
-        string branchId, int tier, int level)
+    private static void AddProductionSkillsThroughTier(GameCharacter character,
+        ProductionSkillTreeType tree, string branchId, int tier, int level)
     {
         ProductionSkillTreePage page = ProductionSkillTreeRegistry.Find(tree);
         if (page == null) return;
@@ -1286,11 +1320,12 @@ public static class CharacterRegistry
             if (branch.id != branchId) continue;
             foreach (ProductionSkillTreeNode node in branch.nodes)
             {
-                if (node.tier != tier) continue;
-                GameSkill skill = SkillRegistry.CreateInstance(node.id, level);
+                if (node.tier > tier) break;
+                int skillLevel = node.tier == tier ? level : 1;
+                GameSkill skill = SkillRegistry.CreateInstance(node.id, skillLevel);
                 if (skill != null) character.AddSkill(skill);
-                return;
             }
+            return;
         }
     }
 
@@ -1357,8 +1392,14 @@ public sealed class CharacterPartySystem
     }
 
     public CharacterPartySystem()
+        : this(StartingCharacterIds)
     {
-        foreach (string characterId in StartingCharacterIds)
+    }
+
+    public CharacterPartySystem(IEnumerable<string> startingCharacterIds)
+    {
+        if (startingCharacterIds == null) return;
+        foreach (string characterId in startingCharacterIds)
         {
             GameCharacter character = CharacterRegistry.CreateInstance(characterId);
             if (character != null)

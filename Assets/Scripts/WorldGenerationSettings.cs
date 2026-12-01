@@ -4,28 +4,38 @@ using UnityEngine;
 [Serializable]
 public sealed class WorldGenerationSettings
 {
+    public const int NoTestScenario = 0;
+    public const int ResourceGatheringTest = 1;
+    public const int ForgingTest = 2;
+    public const int ForgingProcessingTest = 3;
+    public const int GemTest = 4;
+    public const int BlueprintTest = 5;
+
     public int seed = 12345;
     public int mapSize = 1;
     public float waterLevel = 0.38f;
     public float mountainLevel = 0.72f;
     public int settlementCount = 12;
     public int landmarkCount = 8;
+    public int testScenario;
 
-    public int Width => mapSize switch
+    public bool IsTestScenario => testScenario != NoTestScenario;
+
+    public int Width => IsTestScenario ? 24 : mapSize switch
     {
         0 => 128,
         2 => 256,
         _ => 196
     };
 
-    public int Height => mapSize switch
+    public int Height => IsTestScenario ? 24 : mapSize switch
     {
         0 => 128,
         2 => 256,
         _ => 196
     };
 
-    public string SizeLabel => mapSize switch
+    public string SizeLabel => IsTestScenario ? "TEST 24x24" : mapSize switch
     {
         0 => "SMALL",
         2 => "LARGE",
@@ -53,7 +63,8 @@ public sealed class WorldGenerationSettings
             waterLevel = PlayerPrefs.GetFloat("Craft.World.Water", 0.38f),
             mountainLevel = PlayerPrefs.GetFloat("Craft.World.Mountains", 0.72f),
             settlementCount = PlayerPrefs.GetInt("Craft.World.Settlements", 12),
-            landmarkCount = PlayerPrefs.GetInt("Craft.World.Landmarks", 8)
+            landmarkCount = PlayerPrefs.GetInt("Craft.World.Landmarks", 8),
+            testScenario = PlayerPrefs.GetInt("Craft.TestScenario", NoTestScenario)
         };
     }
 }

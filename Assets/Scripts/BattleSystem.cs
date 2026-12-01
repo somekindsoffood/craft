@@ -380,6 +380,9 @@ public sealed class BattleActor
     public static BattleActor FromCharacter(GameCharacter source, BattleTeam team, int id)
     {
         if (source == null) return null;
+        EquipmentCombatStats equipment = source.GetEquipmentCombatStats();
+        int effectiveMaxHealth = source.maxHealth + equipment.health;
+        int effectiveMaxMorale = source.maxMorale + equipment.morale;
 
         var actor = new BattleActor
         {
@@ -388,35 +391,36 @@ public sealed class BattleActor
             sourceId = source.id,
             displayName = source.displayName,
             isCharacter = true,
-            health = source.health,
-            maxHealth = source.maxHealth,
-            morale = source.morale,
-            maxMorale = source.maxMorale,
-            attackPower = source.attackPower,
-            magicPower = source.magicPower,
-            physicalDefense = source.physicalDefense,
-            magicDefense = source.magicDefense,
-            shield = source.shield,
-            physicalDamageReduction = source.physicalDamageReduction,
-            magicDamageReduction = source.magicDamageReduction,
-            meleeDamageReduction = source.meleeDamageReduction,
-            rangedDamageReduction = source.rangedDamageReduction,
+            health = EffectiveCurrentHealth(source.health, source.maxHealth, equipment.health),
+            maxHealth = effectiveMaxHealth,
+            morale = Mathf.Clamp(source.morale + equipment.morale, 0, effectiveMaxMorale),
+            maxMorale = effectiveMaxMorale,
+            attackPower = source.attackPower + equipment.attackPower,
+            magicPower = source.magicPower + equipment.magicPower,
+            physicalDefense = source.physicalDefense + equipment.physicalDefense,
+            magicDefense = source.magicDefense + equipment.magicDefense,
+            shield = source.shield + equipment.shield,
+            physicalDamageReduction = source.physicalDamageReduction + equipment.physicalDamageReduction,
+            magicDamageReduction = source.magicDamageReduction + equipment.magicDamageReduction,
+            meleeDamageReduction = source.meleeDamageReduction + equipment.meleeDamageReduction,
+            rangedDamageReduction = source.rangedDamageReduction + equipment.rangedDamageReduction,
             attackMethod = source.attackMethod,
             attackType = source.attackType,
             attackCount = source.attackCount,
             attackTargetCount = source.attackTargetCount,
-            attackEfficiency = source.attackEfficiency,
+            attackEfficiency = source.attackEfficiency + equipment.attackEfficiency,
             meleeCounterCount = source.meleeCounterCount,
             meleeCounterTargetCount = source.meleeCounterTargetCount,
-            meleeCounterEfficiency = source.meleeCounterEfficiency,
+            meleeCounterEfficiency = source.meleeCounterEfficiency + equipment.meleeCounterEfficiency,
             rangedCounterCount = source.rangedCounterCount,
             rangedCounterTargetCount = source.rangedCounterTargetCount,
-            rangedCounterEfficiency = source.rangedCounterEfficiency,
-            breakthroughEfficiency = source.breakthroughEfficiency,
-            guardEfficiency = source.guardEfficiency,
+            rangedCounterEfficiency = source.rangedCounterEfficiency + equipment.rangedCounterEfficiency,
+            breakthroughEfficiency = source.breakthroughEfficiency + equipment.breakthroughEfficiency,
+            guardEfficiency = source.guardEfficiency + equipment.guardEfficiency,
             position = source.position,
             attackRange = source.attackRange,
-            speed = source.speed,
+            speed = source.speed + equipment.speed,
+            injuryRate = Mathf.Clamp(source.injuryRate + equipment.injuryRate, 0, 100),
             isInjured = source.isInjured,
             isRouted = false,
             collapseEffectTriggered = false
@@ -441,6 +445,10 @@ public sealed class BattleActor
         if (source == null) return null;
 
         int count = Mathf.Max(1, stackCount);
+        EquipmentCombatStats equipment = source.GetEquipmentCombatStats(
+            Mathf.Max(1, source.formationCount));
+        int effectiveUnitMaxHealth = source.maxHealth + equipment.health;
+        int effectiveUnitHealth = EffectiveCurrentHealth(source.health, source.maxHealth, equipment.health);
         var actor = new BattleActor
         {
             runtimeId = id,
@@ -448,38 +456,39 @@ public sealed class BattleActor
             sourceId = source.id,
             displayName = source.displayName,
             isCharacter = false,
-            health = source.health * count,
-            maxHealth = source.maxHealth * count,
-            unitMaxHealth = source.maxHealth,
+            health = effectiveUnitHealth * count,
+            maxHealth = effectiveUnitMaxHealth * count,
+            unitMaxHealth = effectiveUnitMaxHealth,
             stackCount = count,
-            morale = source.morale,
-            maxMorale = source.maxMorale,
-            attackPower = source.attackPower * count,
-            magicPower = source.magicPower * count,
-            physicalDefense = source.physicalDefense,
-            magicDefense = source.magicDefense,
-            shield = source.shield,
-            physicalDamageReduction = source.physicalDamageReduction,
-            magicDamageReduction = source.magicDamageReduction,
-            meleeDamageReduction = source.meleeDamageReduction,
-            rangedDamageReduction = source.rangedDamageReduction,
+            morale = Mathf.Clamp(source.morale + equipment.morale, 0,
+                source.maxMorale + equipment.morale),
+            maxMorale = source.maxMorale + equipment.morale,
+            attackPower = (source.attackPower + equipment.attackPower) * count,
+            magicPower = (source.magicPower + equipment.magicPower) * count,
+            physicalDefense = source.physicalDefense + equipment.physicalDefense,
+            magicDefense = source.magicDefense + equipment.magicDefense,
+            shield = source.shield + equipment.shield,
+            physicalDamageReduction = source.physicalDamageReduction + equipment.physicalDamageReduction,
+            magicDamageReduction = source.magicDamageReduction + equipment.magicDamageReduction,
+            meleeDamageReduction = source.meleeDamageReduction + equipment.meleeDamageReduction,
+            rangedDamageReduction = source.rangedDamageReduction + equipment.rangedDamageReduction,
             attackMethod = source.attackMethod,
             attackType = source.attackType,
             attackCount = source.attackCount,
             attackTargetCount = source.attackTargetCount,
-            attackEfficiency = source.attackEfficiency,
+            attackEfficiency = source.attackEfficiency + equipment.attackEfficiency,
             meleeCounterCount = source.meleeCounterCount,
             meleeCounterTargetCount = source.meleeCounterTargetCount,
-            meleeCounterEfficiency = source.meleeCounterEfficiency,
+            meleeCounterEfficiency = source.meleeCounterEfficiency + equipment.meleeCounterEfficiency,
             rangedCounterCount = source.rangedCounterCount,
             rangedCounterTargetCount = source.rangedCounterTargetCount,
-            rangedCounterEfficiency = source.rangedCounterEfficiency,
-            breakthroughEfficiency = source.breakthroughEfficiency,
-            guardEfficiency = source.guardEfficiency,
+            rangedCounterEfficiency = source.rangedCounterEfficiency + equipment.rangedCounterEfficiency,
+            breakthroughEfficiency = source.breakthroughEfficiency + equipment.breakthroughEfficiency,
+            guardEfficiency = source.guardEfficiency + equipment.guardEfficiency,
             position = source.position,
             attackRange = source.attackRange,
-            speed = source.speed,
-            injuryRate = source.injuryRate,
+            speed = source.speed + equipment.speed,
+            injuryRate = Mathf.Clamp(source.injuryRate + equipment.injuryRate, 0, 100),
             isInjured = source.isInjured,
             isRouted = false,
             collapseEffectTriggered = false
@@ -488,6 +497,12 @@ public sealed class BattleActor
         actor.ApplyPermanentPassives();
         actor.ResetRoundCounters();
         return actor;
+    }
+
+    private static int EffectiveCurrentHealth(int currentHealth, int baseMaxHealth, int equipmentHealth)
+    {
+        if (currentHealth <= 0) return 0;
+        return Mathf.Clamp(currentHealth + equipmentHealth, 0, baseMaxHealth + equipmentHealth);
     }
 
     private static void CopyUnlockedSkills(GameUnit source, List<GameSkill> target)

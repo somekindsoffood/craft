@@ -4,18 +4,17 @@ using UnityEngine.SceneManagement;
 public sealed class MainMenuController : MonoBehaviour
 {
     private Texture2D backgroundTexture;
-    private Texture2D panelTexture;
     private Texture2D accentTexture;
-    private Texture2D buttonTexture;
-    private Texture2D buttonHoverTexture;
     private GUIStyle titleStyle;
     private GUIStyle subtitleStyle;
     private GUIStyle buttonStyle;
     private GUIStyle labelStyle;
     private GUIStyle smallStyle;
     private GUIStyle toggleStyle;
+    private GUIStyle textFieldStyle;
     private bool settingsOpen;
     private bool worldSetupOpen;
+    private bool testMenuOpen;
     private string statusMessage = "SELECT AN OPTION";
     private WorldGenerationSettings worldSettings;
     private string seedText;
@@ -41,10 +40,7 @@ public sealed class MainMenuController : MonoBehaviour
     private void OnDestroy()
     {
         Destroy(backgroundTexture);
-        Destroy(panelTexture);
         Destroy(accentTexture);
-        Destroy(buttonTexture);
-        Destroy(buttonHoverTexture);
     }
 
     private void OnGUI()
@@ -64,6 +60,10 @@ public sealed class MainMenuController : MonoBehaviour
         {
             DrawWorldSetup(width, height);
         }
+        else if (testMenuOpen)
+        {
+            DrawTestMenu(width, height);
+        }
         else if (settingsOpen)
         {
             DrawSettings(width, height);
@@ -80,7 +80,7 @@ public sealed class MainMenuController : MonoBehaviour
         float left = Mathf.Round(Mathf.Max(72f, width * 0.08f));
         float top = Mathf.Round(Mathf.Max(70f, height * 0.12f));
 
-        GUI.DrawTexture(new Rect(left, top, 58f, 6f), accentTexture);
+        FantasyUITheme.DrawDivider(new Rect(left, top + 8f, 160f, 12f));
         GUI.Label(new Rect(left, top + 34f, 620f, 110f), "CRAFT", titleStyle);
         GUI.Label(
             new Rect(left + 4f, top + 145f, 580f, 70f),
@@ -93,11 +93,11 @@ public sealed class MainMenuController : MonoBehaviour
     private void DrawMenu(float width, float height)
     {
         const float panelWidth = 390f;
-        const float panelHeight = 500f;
+        const float panelHeight = 574f;
         float left = GetPanelLeft(width, panelWidth);
         float top = Mathf.Round(Mathf.Max(16f, (height - panelHeight) * 0.5f));
 
-        GUI.DrawTexture(new Rect(left, top, panelWidth, panelHeight), panelTexture);
+        FantasyUITheme.DrawPanel(new Rect(left, top, panelWidth, panelHeight));
         GUI.Label(new Rect(left + 42f, top + 32f, 300f, 34f), "MAIN MENU", labelStyle);
 
         if (GUI.Button(new Rect(left + 42f, top + 92f, 306f, 58f), "NEW GAME", buttonStyle))
@@ -111,21 +111,29 @@ public sealed class MainMenuController : MonoBehaviour
             LoadGame();
         }
 
-        if (GUI.Button(new Rect(left + 42f, top + 240f, 306f, 58f), "SETTINGS", buttonStyle))
+        if (GUI.Button(new Rect(left + 42f, top + 240f, 306f, 58f), "测试项", buttonStyle))
+        {
+            testMenuOpen = true;
+            statusMessage = "SELECT A TEST SCENARIO";
+        }
+
+        if (GUI.Button(new Rect(left + 42f, top + 314f, 306f, 58f), "SETTINGS", buttonStyle))
         {
             settingsOpen = true;
         }
 
-        if (GUI.Button(new Rect(left + 42f, top + 314f, 306f, 58f), "EXIT GAME", buttonStyle))
+        if (GUI.Button(new Rect(left + 42f, top + 388f, 306f, 58f), "EXIT GAME", buttonStyle))
         {
             QuitGame();
         }
 
-        GUI.Label(new Rect(left + 42f, top + 414f, 306f, 24f), statusMessage, smallStyle);
+        GUI.Label(new Rect(left + 42f, top + 500f, 306f, 24f), statusMessage, smallStyle);
     }
 
     private void StartNewGame()
     {
+        worldSettings.testScenario = WorldGenerationSettings.NoTestScenario;
+        PlayerPrefs.SetInt("Craft.TestScenario", WorldGenerationSettings.NoTestScenario);
         if (!int.TryParse(seedText, out worldSettings.seed))
         {
             worldSettings.seed = CreateStableSeed(seedText);
@@ -135,10 +143,80 @@ public sealed class MainMenuController : MonoBehaviour
         companyNameText = string.IsNullOrWhiteSpace(companyNameText) ? "THE WAYFARERS" : companyNameText.Trim();
         PlayerPrefs.SetString("Craft.PlayerName", companyNameText.ToUpperInvariant());
         PlayerPrefs.SetInt("Craft.Progress", 0);
+        BlueprintProficiencyTracker.ClearSavedProgress();
         PlayerPrefs.SetInt("Craft.FastMode", fastMode ? 1 : 0);
         PlayerPrefs.Save();
         ApplyDayDuration();
         statusMessage = "STARTING A NEW GAME";
+        SceneManager.LoadScene("Game");
+    }
+
+    private void DrawTestMenu(float width, float height)
+    {
+        const float panelWidth = 520f;
+        const float panelHeight = 900f;
+        float left = Mathf.Round(Mathf.Max(16f, (width - panelWidth) * 0.5f));
+        float top = Mathf.Round(Mathf.Max(16f, (height - panelHeight) * 0.5f));
+
+        FantasyUITheme.DrawPanel(new Rect(left, top, panelWidth, panelHeight));
+        GUI.Label(new Rect(left + 42f, top + 30f, 436f, 34f), "测试项", labelStyle);
+        GUI.Label(new Rect(left + 42f, top + 76f, 436f, 24f),
+            "TEST SCENARIOS", smallStyle);
+
+        if (GUI.Button(new Rect(left + 42f, top + 122f, 436f, 66f),
+                "资源采集1", buttonStyle))
+        {
+            StartTestScenario(WorldGenerationSettings.ResourceGatheringTest);
+        }
+        GUI.Label(new Rect(left + 54f, top + 198f, 412f, 52f),
+            "24x24 小型地图，出生点附近配置八类基础资源点。", smallStyle);
+
+        if (GUI.Button(new Rect(left + 42f, top + 254f, 436f, 66f),
+                "锻造1", buttonStyle))
+        {
+            StartTestScenario(WorldGenerationSettings.ForgingTest);
+        }
+        GUI.Label(new Rect(left + 54f, top + 330f, 412f, 52f),
+            "单人生产角色，四系制造技能全部解锁；拥有全阶铁匠铺工具和全部完美材料。", smallStyle);
+
+        if (GUI.Button(new Rect(left + 42f, top + 386f, 436f, 66f),
+                "加工1", buttonStyle))
+        {
+            StartTestScenario(WorldGenerationSettings.ForgingProcessingTest);
+        }
+        GUI.Label(new Rect(left + 54f, top + 462f, 412f, 52f),
+            "单人角色，锻造技能全部解锁；拥有全套工具、全部加工道具各100件，以及1-7阶剑和盾各2件。", smallStyle);
+
+        if (GUI.Button(new Rect(left + 42f, top + 550f, 436f, 66f),
+                "宝石1", buttonStyle))
+        {
+            StartTestScenario(WorldGenerationSettings.GemTest);
+        }
+        GUI.Label(new Rect(left + 54f, top + 626f, 412f, 42f),
+            "七种原石各10个；拥有全部35张宝石图纸、3件装备、加工开槽工具和科学工具。", smallStyle);
+
+        if (GUI.Button(new Rect(left + 42f, top + 690f, 436f, 66f),
+                "图纸1", buttonStyle))
+        {
+            StartTestScenario(WorldGenerationSettings.BlueprintTest);
+        }
+        GUI.Label(new Rect(left + 54f, top + 766f, 412f, 42f),
+            "图纸测试地图，进入后自动拥有全部装备图纸。", smallStyle);
+
+        if (GUI.Button(new Rect(left + 42f, top + 830f, 436f, 58f), "BACK", buttonStyle))
+        {
+            testMenuOpen = false;
+            statusMessage = "SELECT AN OPTION";
+        }
+    }
+
+    private void StartTestScenario(int scenario)
+    {
+        PlayerPrefs.SetInt("Craft.TestScenario", scenario);
+        PlayerPrefs.SetInt("Craft.FastMode", fastMode ? 1 : 0);
+        PlayerPrefs.Save();
+        ApplyDayDuration();
+        statusMessage = "STARTING TEST SCENARIO";
         SceneManager.LoadScene("Game");
     }
 
@@ -171,11 +249,11 @@ public sealed class MainMenuController : MonoBehaviour
         float left = Mathf.Round(Mathf.Max(16f, (width - panelWidth) * 0.5f));
         float top = Mathf.Round(Mathf.Max(16f, (height - panelHeight) * 0.5f));
 
-        GUI.DrawTexture(new Rect(left, top, panelWidth, panelHeight), panelTexture);
+        FantasyUITheme.DrawPanel(new Rect(left, top, panelWidth, panelHeight));
         GUI.Label(new Rect(left + 42f, top + 28f, 436f, 34f), "CREATE WORLD", labelStyle);
 
         GUI.Label(new Rect(left + 42f, top + 82f, 180f, 26f), "WORLD SEED", smallStyle);
-        seedText = GUI.TextField(new Rect(left + 42f, top + 110f, 292f, 40f), seedText, 24);
+        seedText = GUI.TextField(new Rect(left + 42f, top + 110f, 292f, 40f), seedText, 24, textFieldStyle);
         if (GUI.Button(new Rect(left + 348f, top + 110f, 130f, 40f), "RANDOM", buttonStyle))
         {
             worldSettings.seed = UnityEngine.Random.Range(100000, 999999999);
@@ -183,7 +261,7 @@ public sealed class MainMenuController : MonoBehaviour
         }
 
         GUI.Label(new Rect(left + 42f, top + 166f, 220f, 26f), "COMPANY NAME", smallStyle);
-        companyNameText = GUI.TextField(new Rect(left + 42f, top + 194f, 436f, 40f), companyNameText, 24);
+        companyNameText = GUI.TextField(new Rect(left + 42f, top + 194f, 436f, 40f), companyNameText, 24, textFieldStyle);
 
         GUI.Label(new Rect(left + 42f, top + 254f, 180f, 26f), "MAP SIZE", smallStyle);
         string[] sizes = { "SMALL", "MEDIUM", "LARGE" };
@@ -260,6 +338,8 @@ public sealed class MainMenuController : MonoBehaviour
         }
 
         statusMessage = "LOADING YOUR GAME";
+        PlayerPrefs.SetInt("Craft.TestScenario", WorldGenerationSettings.NoTestScenario);
+        PlayerPrefs.Save();
         fastMode = PlayerPrefs.GetInt("Craft.FastMode", 1) == 1;
         ApplyDayDuration();
         SceneManager.LoadScene("Game");
@@ -272,7 +352,7 @@ public sealed class MainMenuController : MonoBehaviour
         float left = GetPanelLeft(width, panelWidth);
         float top = Mathf.Round(Mathf.Max(16f, (height - panelHeight) * 0.5f));
 
-        GUI.DrawTexture(new Rect(left, top, panelWidth, panelHeight), panelTexture);
+        FantasyUITheme.DrawPanel(new Rect(left, top, panelWidth, panelHeight));
         GUI.Label(new Rect(left + 42f, top + 38f, 340f, 34f), "SETTINGS", labelStyle);
         GUI.Label(new Rect(left + 42f, top + 105f, 340f, 28f), $"MASTER VOLUME  {Mathf.RoundToInt(volume * 100f)}%", smallStyle);
 
@@ -359,7 +439,7 @@ public sealed class MainMenuController : MonoBehaviour
             fontSize = 82,
             fontStyle = FontStyle.Bold,
             alignment = TextAnchor.MiddleLeft,
-            normal = { textColor = Color.white }
+            normal = { textColor = FantasyUITheme.Text }
         };
 
         subtitleStyle = new GUIStyle(GUI.skin.label)
@@ -367,7 +447,7 @@ public sealed class MainMenuController : MonoBehaviour
             fontSize = 17,
             fontStyle = FontStyle.Bold,
             alignment = TextAnchor.UpperLeft,
-            normal = { textColor = new Color(0.55f, 0.81f, 0.74f) }
+            normal = { textColor = FantasyUITheme.Gold }
         };
 
         labelStyle = new GUIStyle(GUI.skin.label)
@@ -375,7 +455,7 @@ public sealed class MainMenuController : MonoBehaviour
             fontSize = 18,
             fontStyle = FontStyle.Bold,
             alignment = TextAnchor.MiddleLeft,
-            normal = { textColor = Color.white }
+            normal = { textColor = FantasyUITheme.Text }
         };
 
         smallStyle = new GUIStyle(GUI.skin.label)
@@ -383,7 +463,7 @@ public sealed class MainMenuController : MonoBehaviour
             fontSize = 12,
             fontStyle = FontStyle.Bold,
             alignment = TextAnchor.MiddleLeft,
-            normal = { textColor = new Color(0.54f, 0.58f, 0.59f) }
+            normal = { textColor = FantasyUITheme.MutedText }
         };
 
         toggleStyle = new GUIStyle(GUI.skin.toggle)
@@ -395,25 +475,15 @@ public sealed class MainMenuController : MonoBehaviour
             hover = { textColor = Color.white }
         };
 
-        buttonStyle = new GUIStyle(GUI.skin.button)
-        {
-            fontSize = 16,
-            fontStyle = FontStyle.Bold,
-            alignment = TextAnchor.MiddleLeft,
-            padding = new RectOffset(24, 16, 0, 0),
-            normal = { background = buttonTexture, textColor = Color.white },
-            hover = { background = buttonHoverTexture, textColor = Color.white },
-            active = { background = accentTexture, textColor = new Color(0.05f, 0.08f, 0.08f) }
-        };
+        buttonStyle = FantasyUITheme.CreateMainMenuButtonStyle(16, TextAnchor.MiddleLeft);
+        buttonStyle.padding = new RectOffset(24, 16, 0, 0);
+        textFieldStyle = FantasyUITheme.CreateTextFieldStyle();
     }
 
     private void CreateTextures()
     {
-        backgroundTexture = CreateTexture(new Color(0.035f, 0.047f, 0.047f));
-        panelTexture = CreateTexture(new Color(0.055f, 0.071f, 0.071f, 0.96f));
-        accentTexture = CreateTexture(new Color(0.35f, 0.86f, 0.70f));
-        buttonTexture = CreateTexture(new Color(0.09f, 0.12f, 0.12f));
-        buttonHoverTexture = CreateTexture(new Color(0.14f, 0.20f, 0.19f));
+        backgroundTexture = CreateTexture(FantasyUITheme.Background);
+        accentTexture = CreateTexture(FantasyUITheme.Gold);
     }
 
     private static Texture2D CreateTexture(Color color)

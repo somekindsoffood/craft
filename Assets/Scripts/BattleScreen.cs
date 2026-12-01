@@ -126,14 +126,7 @@ public sealed class BattleScreen : MonoBehaviour
             wordWrap = true,
             normal = { textColor = new Color(0.76f, 0.78f, 0.72f) }
         };
-        buttonStyle ??= new GUIStyle(GUI.skin.button)
-        {
-            fontSize = 15,
-            fontStyle = FontStyle.Bold,
-            normal = { textColor = new Color(0.96f, 0.92f, 0.79f) },
-            hover = { textColor = new Color(1f, 1f, 0.9f) },
-            alignment = TextAnchor.MiddleCenter
-        };
+        buttonStyle ??= FantasyUITheme.CreateButtonStyle(15);
         statusStyle ??= new GUIStyle(GUI.skin.label)
         {
             fontSize = 16,
@@ -153,8 +146,11 @@ public sealed class BattleScreen : MonoBehaviour
     private void OnGUI()
     {
         EnsureStyles();
-        float width = Screen.width;
-        float height = Screen.height;
+        Rect screenRect = new Rect(0f, 0f, Screen.width, Screen.height);
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(screenRect);
+        GUI.BeginGroup(contentRect);
+        float width = contentRect.width;
+        float height = contentRect.height;
 
         GUI.DrawTexture(new Rect(0f, 0f, width, height), panelTexture);
 
@@ -162,6 +158,11 @@ public sealed class BattleScreen : MonoBehaviour
         DrawBattlefield(width, height);
         DrawLog(width, height);
         DrawControls(width, height);
+        GUI.EndGroup();
+
+        // BattleScreen is a separate OnGUI owner while an encounter is open;
+        // keep it inside the same safe opening and frame it at the final layer.
+        FantasyUITheme.DrawFullScreenBorder(screenRect);
     }
 
     private void DrawHeader(float width)
@@ -195,8 +196,7 @@ public sealed class BattleScreen : MonoBehaviour
         float fieldBottom = height * 0.56f;
         Rect field = new Rect(4f, fieldTop, width - 8f, fieldBottom - fieldTop);
 
-        GUI.DrawTexture(field, panelLightTexture);
-        GUI.DrawTexture(new Rect(field.x, field.y, field.width, 2f), accentTexture);
+        FantasyUITheme.DrawPanel(field);
 
         // 双方战队名
         float halfX = field.x + field.width * 0.5f;
@@ -312,7 +312,7 @@ public sealed class BattleScreen : MonoBehaviour
         bool routed = actor.IsRouted;
         Color old = GUI.color;
 
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         Color iconColor = dead
             ? new Color(0.3f, 0.3f, 0.3f)
             : isLeft ? new Color(0.3f, 0.62f, 0.5f) : new Color(0.78f, 0.32f, 0.28f);
@@ -351,7 +351,7 @@ public sealed class BattleScreen : MonoBehaviour
         float logTop = height * 0.56f;
         float controlsHeight = 64f;
         Rect logArea = new Rect(4f, logTop, width - 8f, height - logTop - controlsHeight - 8f);
-        GUI.DrawTexture(logArea, panelLightTexture);
+        FantasyUITheme.DrawPanel(logArea, true);
         GUI.Label(new Rect(logArea.x + 10f, logArea.y + 4f, 200f, 22f), "战斗日志", labelStyle);
         GUI.DrawTexture(new Rect(logArea.x + 8f, logArea.y + 28f, logArea.width - 16f, 1f), dividerTexture);
 

@@ -1,0 +1,407 @@
+category	displayName	rank	skillId1	skillName1	skillId2	skillName2	skillId3	skillName3
+匕首	锈刃小刀	1	production_forging_forging_1	简单锻造
+匕首	兽骨短匕	1	production_forging_forging_1	简单锻造
+匕首	猎鹿匕首	2	production_forging_forging_2	基础锻造
+匕首	雾影短匕	2	production_forging_forging_2	基础锻造
+匕首	蛇牙	3	production_forging_forging_3	熟练锻造	production_forging_crafting_2	基础制作
+匕首	寒鸦之喙	3	production_forging_forging_3	熟练锻造	production_forging_science_2	基础科学
+匕首	影缝	4	production_forging_forging_4	精品锻造	production_forging_science_3	进阶科学
+匕首	断喉	4	production_forging_forging_4	精品锻造	production_forging_magic_3	进阶魔法
+匕首	血蔷薇	5	production_forging_forging_5	大师锻造	production_forging_magic_5	大师魔法	production_forging_crafting_4	精品制作
+匕首	夜枭之眼	5	production_forging_forging_5	大师锻造	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+匕首	无面者	6	production_forging_forging_6	传说锻造	production_forging_crafting_6	传说制作	production_forging_science_5	前沿科学
+匕首	剥皮者	6	production_forging_forging_6	传说锻造	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+匕首	千面之刃	7	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+匕首	月陨	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+剑	铁剑	1	production_forging_forging_1	简单锻造
+剑	短剑	1	production_forging_forging_1	简单锻造
+剑	阔剑	2	production_forging_forging_2	基础锻造
+剑	长剑	2	production_forging_forging_2	基础锻造
+剑	霜纹剑	3	production_forging_forging_3	熟练锻造	production_forging_science_2	基础科学
+剑	斩马刀	3	production_forging_forging_3	熟练锻造	production_forging_magic_2	基础魔法
+剑	晨曦之刃	4	production_forging_forging_4	精品锻造	production_forging_magic_3	进阶魔法
+剑	暮色之剑	4	production_forging_forging_4	精品锻造	production_forging_crafting_3	熟练制作
+剑	龙焰之剑	5	production_forging_forging_5	大师锻造	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+剑	狮心剑	5	production_forging_forging_5	大师锻造	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+剑	灰烬使者	6	production_forging_forging_6	传说锻造	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+剑	誓约胜利之剑	6	production_forging_forging_6	传说锻造	production_forging_magic_6	奥义魔法	production_forging_crafting_5	大师制作
+剑	王者之剑	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+剑	诸神黄昏	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+战斧	伐木斧	1	production_forging_forging_1	简单锻造
+战斧	单手斧	1	production_forging_forging_1	简单锻造
+战斧	战斧	2	production_forging_forging_2	基础锻造
+战斧	断浪斧	2	production_forging_forging_2	基础锻造
+战斧	裂岩斧	3	production_forging_forging_3	熟练锻造	production_forging_magic_2	基础魔法
+战斧	劈山斧	3	production_forging_forging_3	熟练锻造	production_forging_crafting_2	基础制作
+战斧	嗜血斧	4	production_forging_forging_4	精品锻造	production_forging_crafting_3	熟练制作
+战斧	狂怒之斧	4	production_forging_forging_4	精品锻造	production_forging_science_3	进阶科学
+战斧	碎颅者	5	production_forging_forging_5	大师锻造	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+战斧	北境之斧	5	production_forging_forging_5	大师锻造	production_forging_magic_5	大师魔法	production_forging_crafting_4	精品制作
+战斧	血牙	6	production_forging_forging_6	传说锻造	production_forging_magic_6	奥义魔法	production_forging_crafting_5	大师制作
+战斧	灾厄之斧	6	production_forging_forging_6	传说锻造	production_forging_crafting_6	传说制作	production_forging_science_5	前沿科学
+战斧	吞天者	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+战斧	裂世者	7	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+战锤	石槌	1	production_forging_forging_1	简单锻造
+战锤	钉头锤	1	production_forging_forging_1	简单锻造
+战锤	铁锤	2	production_forging_forging_2	基础锻造
+战锤	破城锤	2	production_forging_forging_2	基础锻造
+战锤	山崩	3	production_forging_forging_3	熟练锻造	production_forging_crafting_2	基础制作
+战锤	裂地	3	production_forging_forging_3	熟练锻造	production_forging_science_2	基础科学
+战锤	雷音	4	production_forging_forging_4	精品锻造	production_forging_science_3	进阶科学
+战锤	碎星	4	production_forging_forging_4	精品锻造	production_forging_magic_3	进阶魔法
+战锤	撼岳	5	production_forging_forging_5	大师锻造	production_forging_magic_5	大师魔法	production_forging_crafting_4	精品制作
+战锤	重压	5	production_forging_forging_5	大师锻造	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+战锤	泰坦之握	6	production_forging_forging_6	传说锻造	production_forging_crafting_6	传说制作	production_forging_science_5	前沿科学
+战锤	碎心之锤	6	production_forging_forging_6	传说锻造	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+战锤	灭顶之锤	7	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+战锤	星陨	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+长矛	木矛	1	production_forging_forging_1	简单锻造
+长矛	鱼叉	1	production_forging_forging_1	简单锻造
+长矛	猎矛	2	production_forging_forging_2	基础锻造
+长矛	短枪	2	production_forging_forging_2	基础锻造
+长矛	骑枪	3	production_forging_forging_3	熟练锻造	production_forging_science_2	基础科学
+长矛	龙牙枪	3	production_forging_forging_3	熟练锻造	production_forging_magic_2	基础魔法
+长矛	裂空	4	production_forging_forging_4	精品锻造	production_forging_magic_3	进阶魔法
+长矛	镇魂	4	production_forging_forging_4	精品锻造	production_forging_crafting_3	熟练制作
+长矛	屠龙长枪	5	production_forging_forging_5	大师锻造	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+长矛	狮鹫枪	5	production_forging_forging_5	大师锻造	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+长矛	寒霜长枪	6	production_forging_forging_6	传说锻造	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+长矛	不毁之枪	6	production_forging_forging_6	传说锻造	production_forging_magic_6	奥义魔法	production_forging_crafting_5	大师制作
+长矛	冈尼尔	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+长矛	永恒之枪	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+弓	猎弓	1	production_forging_crafting_1	简单制作
+弓	短弓	1	production_forging_crafting_1	简单制作
+弓	长弓	2	production_forging_crafting_2	基础制作
+弓	桦木弓	2	production_forging_crafting_2	基础制作
+弓	角弓	3	production_forging_crafting_3	熟练制作	production_forging_magic_2	基础魔法
+弓	战弓	3	production_forging_crafting_3	熟练制作	production_forging_forging_2	基础锻造
+弓	穿云	4	production_forging_crafting_4	精品制作	production_forging_forging_3	熟练锻造
+弓	追风	4	production_forging_crafting_4	精品制作	production_forging_science_3	进阶科学
+弓	落月	5	production_forging_crafting_5	大师制作	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+弓	寒霜	5	production_forging_crafting_5	大师制作	production_forging_magic_5	大师魔法	production_forging_forging_4	精品锻造
+弓	破军	6	production_forging_crafting_6	传说制作	production_forging_magic_6	奥义魔法	production_forging_forging_5	大师锻造
+弓	贯日	6	production_forging_crafting_6	传说制作	production_forging_forging_6	传说锻造	production_forging_science_5	前沿科学
+弓	精灵王之弓	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学
+弓	逐星	7	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+弩	手弩	1	production_forging_crafting_1	简单制作
+弩	猎弩	1	production_forging_crafting_1	简单制作
+弩	连弩	2	production_forging_crafting_2	基础制作
+弩	重弩	2	production_forging_crafting_2	基础制作
+弩	破甲弩	3	production_forging_crafting_3	熟练制作	production_forging_forging_2	基础锻造
+弩	劲弩	3	production_forging_crafting_3	熟练制作	production_forging_science_2	基础科学
+弩	追魂	4	production_forging_crafting_4	精品制作	production_forging_science_3	进阶科学
+弩	暴雨	4	production_forging_crafting_4	精品制作	production_forging_magic_3	进阶魔法
+弩	连城	5	production_forging_crafting_5	大师制作	production_forging_magic_5	大师魔法	production_forging_forging_4	精品锻造
+弩	裂石	5	production_forging_crafting_5	大师制作	production_forging_forging_5	大师锻造	production_forging_science_4	深奥科学
+弩	锁魂	6	production_forging_crafting_6	传说制作	production_forging_forging_6	传说锻造	production_forging_science_5	前沿科学
+弩	鹰眼	6	production_forging_crafting_6	传说制作	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+弩	屠龙弩	7	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+弩	暗影弩	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_magic_7	起源魔法
+火枪	燧石短铳	1	production_forging_science_1	简单科学
+火枪	鸟铳	1	production_forging_science_1	简单科学
+火枪	长火铳	2	production_forging_science_2	基础科学
+火枪	双管枪	2	production_forging_science_2	基础科学
+火枪	猎魔枪	3	production_forging_science_3	进阶科学	production_forging_crafting_2	基础制作
+火枪	连珠枪	3	production_forging_science_3	进阶科学	production_forging_magic_2	基础魔法
+火枪	爆裂	4	production_forging_science_4	深奥科学	production_forging_magic_3	进阶魔法
+火枪	雷霆	4	production_forging_science_4	深奥科学	production_forging_forging_3	熟练锻造
+火枪	龙息	5	production_forging_science_5	前沿科学	production_forging_forging_5	大师锻造	production_forging_crafting_4	精品制作
+火枪	湮灭	5	production_forging_science_5	前沿科学	production_forging_crafting_5	大师制作	production_forging_magic_4	资深魔法
+火枪	银弹	6	production_forging_science_6	未来科学	production_forging_crafting_6	传说制作	production_forging_magic_5	大师魔法
+火枪	死亡低语	6	production_forging_science_6	未来科学	production_forging_magic_6	奥义魔法	production_forging_forging_5	大师锻造
+火枪	终焉	7	production_forging_science_7	无尽科学	production_forging_forging_7	神明锻造	production_forging_magic_7	起源魔法
+火枪	审判	7	production_forging_science_7	无尽科学	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作
+大炮	石臼炮	1	production_forging_science_1	简单科学
+大炮	回旋炮	1	production_forging_science_1	简单科学
+大炮	铁炮	2	production_forging_science_2	基础科学
+大炮	长管炮	2	production_forging_science_2	基础科学
+大炮	攻城炮	3	production_forging_science_3	进阶科学	production_forging_magic_2	基础魔法
+大炮	榴弹炮	3	production_forging_science_3	进阶科学	production_forging_forging_2	基础锻造
+大炮	雷霆	4	production_forging_science_4	深奥科学	production_forging_forging_3	熟练锻造
+大炮	山崩	4	production_forging_science_4	深奥科学	production_forging_crafting_3	熟练制作
+大炮	龙吼	5	production_forging_science_5	前沿科学	production_forging_crafting_5	大师制作	production_forging_magic_4	资深魔法
+大炮	裂地	5	production_forging_science_5	前沿科学	production_forging_magic_5	大师魔法	production_forging_forging_4	精品锻造
+大炮	落日	6	production_forging_science_6	未来科学	production_forging_magic_6	奥义魔法	production_forging_forging_5	大师锻造
+大炮	天罚	6	production_forging_science_6	未来科学	production_forging_forging_6	传说锻造	production_forging_crafting_5	大师制作
+大炮	末日钟	7	production_forging_science_7	无尽科学	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作
+大炮	安魂曲	7	production_forging_science_7	无尽科学	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+法杖	学徒杖	1	production_forging_magic_1	简单魔法
+法杖	木杖	1	production_forging_magic_1	简单魔法
+法杖	橡木法杖	2	production_forging_magic_2	基础魔法
+法杖	元素杖	2	production_forging_magic_2	基础魔法
+法杖	水晶杖	3	production_forging_magic_3	进阶魔法	production_forging_forging_2	基础锻造
+法杖	贤者杖	3	production_forging_magic_3	进阶魔法	production_forging_crafting_2	基础制作
+法杖	月辉	4	production_forging_magic_4	资深魔法	production_forging_crafting_3	熟练制作
+法杖	星语	4	production_forging_magic_4	资深魔法	production_forging_science_3	进阶科学
+法杖	巫毒	5	production_forging_magic_5	大师魔法	production_forging_science_5	前沿科学	production_forging_forging_4	精品锻造
+法杖	混沌	5	production_forging_magic_5	大师魔法	production_forging_forging_5	大师锻造	production_forging_crafting_4	精品制作
+法杖	万象	6	production_forging_magic_6	奥义魔法	production_forging_forging_6	传说锻造	production_forging_crafting_5	大师制作
+法杖	幽寂	6	production_forging_magic_6	奥义魔法	production_forging_crafting_6	传说制作	production_forging_science_5	前沿科学
+法杖	大法师之杖	7	production_forging_magic_7	起源魔法	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+法杖	世界之杖	7	production_forging_magic_7	起源魔法	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学
+战兽爪牙	野猪獠牙	1	production_forging_forging_1	简单锻造
+战兽爪牙	狼牙	1	production_forging_forging_1	简单锻造
+战兽爪牙	熊爪	2	production_forging_forging_2	基础锻造
+战兽爪牙	鹰喙	2	production_forging_forging_2	基础锻造
+战兽爪牙	狮鬃	3	production_forging_forging_3	熟练锻造	production_forging_science_2	基础科学
+战兽爪牙	蟒牙	3	production_forging_forging_3	熟练锻造	production_forging_magic_2	基础魔法
+战兽爪牙	霜狼獠牙	4	production_forging_forging_4	精品锻造	production_forging_magic_3	进阶魔法
+战兽爪牙	岩鳄之颚	4	production_forging_forging_4	精品锻造	production_forging_crafting_3	熟练制作
+战兽爪牙	翼龙爪	5	production_forging_forging_5	大师锻造	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+战兽爪牙	梦魇獠牙	5	production_forging_forging_5	大师锻造	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+战兽爪牙	利维坦之齿	6	production_forging_forging_6	传说锻造	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+战兽爪牙	芬里尔爪	6	production_forging_forging_6	传说锻造	production_forging_magic_6	奥义魔法	production_forging_crafting_5	大师制作
+战兽爪牙	巨龙獠牙	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+战兽爪牙	贝希摩斯之颚	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+帽子	布帽	1	production_forging_crafting_1	简单制作
+帽子	草帽	1	production_forging_crafting_1	简单制作
+帽子	皮帽	2	production_forging_crafting_2	基础制作
+帽子	风帽	2	production_forging_crafting_2	基础制作
+帽子	旅者兜帽	3	production_forging_crafting_3	熟练制作	production_forging_magic_2	基础魔法
+帽子	猎鹿帽	3	production_forging_crafting_3	熟练制作	production_forging_forging_2	基础锻造
+帽子	巫师尖帽	4	production_forging_crafting_4	精品制作	production_forging_forging_3	熟练锻造
+帽子	暗影兜帽	4	production_forging_crafting_4	精品制作	production_forging_science_3	进阶科学
+帽子	星织兜帽	5	production_forging_crafting_5	大师制作	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+帽子	夜行帽	5	production_forging_crafting_5	大师制作	production_forging_magic_5	大师魔法	production_forging_forging_4	精品锻造
+帽子	智者之冠	6	production_forging_crafting_6	传说制作	production_forging_magic_6	奥义魔法	production_forging_forging_5	大师锻造
+帽子	鸦羽帽	6	production_forging_crafting_6	传说制作	production_forging_forging_6	传说锻造	production_forging_science_5	前沿科学
+帽子	无面兜帽	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学
+帽子	命运之帽	7	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+头盔	皮盔	1	production_forging_forging_1	简单锻造
+头盔	铁盔	1	production_forging_forging_1	简单锻造
+头盔	锁子盔	2	production_forging_forging_2	基础锻造
+头盔	半面盔	2	production_forging_forging_2	基础锻造
+头盔	覆面盔	3	production_forging_forging_3	熟练锻造	production_forging_crafting_2	基础制作
+头盔	骑士盔	3	production_forging_forging_3	熟练锻造	production_forging_science_2	基础科学
+头盔	龙鳞盔	4	production_forging_forging_4	精品锻造	production_forging_science_3	进阶科学
+头盔	黑铁盔	4	production_forging_forging_4	精品锻造	production_forging_magic_3	进阶魔法
+头盔	狮鹫盔	5	production_forging_forging_5	大师锻造	production_forging_magic_5	大师魔法	production_forging_crafting_4	精品制作
+头盔	霜盔	5	production_forging_forging_5	大师锻造	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+头盔	血誓盔	6	production_forging_forging_6	传说锻造	production_forging_crafting_6	传说制作	production_forging_science_5	前沿科学
+头盔	梦魇盔	6	production_forging_forging_6	传说锻造	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+头盔	不死者之盔	7	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+头盔	皇帝盔	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+法袍	学徒袍	1	production_forging_crafting_1	简单制作
+法袍	粗布袍	1	production_forging_crafting_1	简单制作
+法袍	元素长袍	2	production_forging_crafting_2	基础制作
+法袍	旅者袍	2	production_forging_crafting_2	基础制作
+法袍	贤者长袍	3	production_forging_crafting_3	熟练制作	production_forging_science_2	基础科学
+法袍	月光袍	3	production_forging_crafting_3	熟练制作	production_forging_magic_2	基础魔法
+法袍	星辉袍	4	production_forging_crafting_4	精品制作	production_forging_magic_3	进阶魔法
+法袍	暗影袍	4	production_forging_crafting_4	精品制作	production_forging_forging_3	熟练锻造
+法袍	巫师袍	5	production_forging_crafting_5	大师制作	production_forging_forging_5	大师锻造	production_forging_science_4	深奥科学
+法袍	虚空织袍	5	production_forging_crafting_5	大师制作	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+法袍	时空袍	6	production_forging_crafting_6	传说制作	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+法袍	深渊袍	6	production_forging_crafting_6	传说制作	production_forging_magic_6	奥义魔法	production_forging_forging_5	大师锻造
+法袍	世界织袍	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_magic_7	起源魔法
+法袍	寂灭袍	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学
+皮甲	生皮甲	1	production_forging_crafting_1	简单制作
+皮甲	软革甲	1	production_forging_crafting_1	简单制作
+皮甲	硬皮甲	2	production_forging_crafting_2	基础制作
+皮甲	猎装	2	production_forging_crafting_2	基础制作
+皮甲	游侠轻甲	3	production_forging_crafting_3	熟练制作	production_forging_magic_2	基础魔法
+皮甲	蛇皮甲	3	production_forging_crafting_3	熟练制作	production_forging_forging_2	基础锻造
+皮甲	影行甲	4	production_forging_crafting_4	精品制作	production_forging_forging_3	熟练锻造
+皮甲	夜行皮甲	4	production_forging_crafting_4	精品制作	production_forging_science_3	进阶科学
+皮甲	龙皮甲	5	production_forging_crafting_5	大师制作	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+皮甲	梦魇皮甲	5	production_forging_crafting_5	大师制作	production_forging_magic_5	大师魔法	production_forging_forging_4	精品锻造
+皮甲	魅影甲	6	production_forging_crafting_6	传说制作	production_forging_magic_6	奥义魔法	production_forging_forging_5	大师锻造
+皮甲	噬魂皮甲	6	production_forging_crafting_6	传说制作	production_forging_forging_6	传说锻造	production_forging_science_5	前沿科学
+皮甲	无影甲	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学
+皮甲	混沌皮甲	7	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+铠甲	铁片甲	1	production_forging_forging_1	简单锻造
+铠甲	链甲	1	production_forging_forging_1	简单锻造
+铠甲	锁子甲	2	production_forging_forging_2	基础锻造
+铠甲	半身板甲	2	production_forging_forging_2	基础锻造
+铠甲	全身板甲	3	production_forging_forging_3	熟练锻造	production_forging_crafting_2	基础制作
+铠甲	骑士甲	3	production_forging_forging_3	熟练锻造	production_forging_science_2	基础科学
+铠甲	龙鳞甲	4	production_forging_forging_4	精品锻造	production_forging_science_3	进阶科学
+铠甲	霜铁甲	4	production_forging_forging_4	精品锻造	production_forging_magic_3	进阶魔法
+铠甲	秘银铠甲	5	production_forging_forging_5	大师锻造	production_forging_magic_5	大师魔法	production_forging_crafting_4	精品制作
+铠甲	黑曜甲	5	production_forging_forging_5	大师锻造	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+铠甲	血誓铠甲	6	production_forging_forging_6	传说锻造	production_forging_crafting_6	传说制作	production_forging_science_5	前沿科学
+铠甲	堕落者甲	6	production_forging_forging_6	传说锻造	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+铠甲	皇帝铠甲	7	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+铠甲	不死战甲	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+装甲	铁板甲	1	production_forging_forging_1	简单锻造
+装甲	重装甲	1	production_forging_forging_1	简单锻造
+装甲	攻城甲	2	production_forging_forging_2	基础锻造
+装甲	堡垒甲	2	production_forging_forging_2	基础锻造
+装甲	壁垒甲	3	production_forging_forging_3	熟练锻造	production_forging_science_2	基础科学
+装甲	巨人甲	3	production_forging_forging_3	熟练锻造	production_forging_magic_2	基础魔法
+装甲	魔像甲	4	production_forging_forging_4	精品锻造	production_forging_magic_3	进阶魔法
+装甲	黑曜装甲	4	production_forging_forging_4	精品锻造	production_forging_crafting_3	熟练制作
+装甲	龙钢甲	5	production_forging_forging_5	大师锻造	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+装甲	泰坦甲	5	production_forging_forging_5	大师锻造	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+装甲	深渊装甲	6	production_forging_forging_6	传说锻造	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+装甲	霜巨人甲	6	production_forging_forging_6	传说锻造	production_forging_magic_6	奥义魔法	production_forging_crafting_5	大师制作
+装甲	灭世装甲	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+装甲	世界之甲	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+鞋子	布鞋	1	production_forging_crafting_1	简单制作
+鞋子	草鞋	1	production_forging_crafting_1	简单制作
+鞋子	皮靴	2	production_forging_crafting_2	基础制作
+鞋子	旅者靴	2	production_forging_crafting_2	基础制作
+鞋子	游侠靴	3	production_forging_crafting_3	熟练制作	production_forging_magic_2	基础魔法
+鞋子	软底靴	3	production_forging_crafting_3	熟练制作	production_forging_forging_2	基础锻造
+鞋子	影靴	4	production_forging_crafting_4	精品制作	production_forging_forging_3	熟练锻造
+鞋子	夜行靴	4	production_forging_crafting_4	精品制作	production_forging_science_3	进阶科学
+鞋子	疾风靴	5	production_forging_crafting_5	大师制作	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+鞋子	风行者之靴	5	production_forging_crafting_5	大师制作	production_forging_magic_5	大师魔法	production_forging_forging_4	精品锻造
+鞋子	无影靴	6	production_forging_crafting_6	传说制作	production_forging_magic_6	奥义魔法	production_forging_forging_5	大师锻造
+鞋子	逐星靴	6	production_forging_crafting_6	传说制作	production_forging_forging_6	传说锻造	production_forging_science_5	前沿科学
+鞋子	瞬息靴	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学
+鞋子	虚空之靴	7	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+战靴	铁靴	1	production_forging_forging_1	简单锻造
+战靴	钉靴	1	production_forging_forging_1	简单锻造
+战靴	重靴	2	production_forging_forging_2	基础锻造
+战靴	骑士靴	2	production_forging_forging_2	基础锻造
+战靴	壁垒战靴	3	production_forging_forging_3	熟练锻造	production_forging_crafting_2	基础制作
+战靴	马刺靴	3	production_forging_forging_3	熟练锻造	production_forging_science_2	基础科学
+战靴	雷音靴	4	production_forging_forging_4	精品锻造	production_forging_science_3	进阶科学
+战靴	岩靴	4	production_forging_forging_4	精品锻造	production_forging_magic_3	进阶魔法
+战靴	龙爪靴	5	production_forging_forging_5	大师锻造	production_forging_magic_5	大师魔法	production_forging_crafting_4	精品制作
+战靴	践踏者	5	production_forging_forging_5	大师锻造	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+战靴	梦魇蹄铁	6	production_forging_forging_6	传说锻造	production_forging_crafting_6	传说制作	production_forging_science_5	前沿科学
+战靴	碎地靴	6	production_forging_forging_6	传说锻造	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+战靴	泰坦战靴	7	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+战靴	灭世之靴	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+手套	布手套	1	production_forging_crafting_1	简单制作
+手套	粗皮手套	1	production_forging_crafting_1	简单制作
+手套	锁子手套	2	production_forging_crafting_2	基础制作
+手套	猎手套	2	production_forging_crafting_2	基础制作
+手套	箭手手套	3	production_forging_crafting_3	熟练制作	production_forging_science_2	基础科学
+手套	精工手套	3	production_forging_crafting_3	熟练制作	production_forging_magic_2	基础魔法
+手套	影织手套	4	production_forging_crafting_4	精品制作	production_forging_magic_3	进阶魔法
+手套	法师手套	4	production_forging_crafting_4	精品制作	production_forging_forging_3	熟练锻造
+手套	龙鳞手套	5	production_forging_crafting_5	大师制作	production_forging_forging_5	大师锻造	production_forging_science_4	深奥科学
+手套	疾风手套	5	production_forging_crafting_5	大师制作	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+手套	无影手套	6	production_forging_crafting_6	传说制作	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+手套	吸魂手套	6	production_forging_crafting_6	传说制作	production_forging_magic_6	奥义魔法	production_forging_forging_5	大师锻造
+手套	命运手套	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_magic_7	起源魔法
+手套	混沌手套	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学
+护手	铁护手	1	production_forging_forging_1	简单锻造
+护手	链甲护手	1	production_forging_forging_1	简单锻造
+护手	重护手	2	production_forging_forging_2	基础锻造
+护手	尖刺护手	2	production_forging_forging_2	基础锻造
+护手	壁垒护手	3	production_forging_forging_3	熟练锻造	production_forging_magic_2	基础魔法
+护手	骑士护手	3	production_forging_forging_3	熟练锻造	production_forging_crafting_2	基础制作
+护手	雷音护手	4	production_forging_forging_4	精品锻造	production_forging_crafting_3	熟练制作
+护手	岩拳	4	production_forging_forging_4	精品锻造	production_forging_science_3	进阶科学
+护手	龙爪护手	5	production_forging_forging_5	大师锻造	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+护手	碎骨者	5	production_forging_forging_5	大师锻造	production_forging_magic_5	大师魔法	production_forging_crafting_4	精品制作
+护手	梦魇之握	6	production_forging_forging_6	传说锻造	production_forging_magic_6	奥义魔法	production_forging_crafting_5	大师制作
+护手	山岳护手	6	production_forging_forging_6	传说锻造	production_forging_crafting_6	传说制作	production_forging_science_5	前沿科学
+护手	泰坦之拳	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+护手	灭世护手	7	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+战兽护甲	兽皮甲	1	production_forging_crafting_1	简单制作
+战兽护甲	骨甲	1	production_forging_crafting_1	简单制作
+战兽护甲	硬革兽甲	2	production_forging_crafting_2	基础制作
+战兽护甲	鳞甲	2	production_forging_crafting_2	基础制作
+战兽护甲	合金兽甲	3	production_forging_crafting_3	熟练制作	production_forging_forging_2	基础锻造
+战兽护甲	刺甲	3	production_forging_crafting_3	熟练制作	production_forging_science_2	基础科学
+战兽护甲	魔鳞甲	4	production_forging_crafting_4	精品制作	production_forging_science_3	进阶科学
+战兽护甲	霜狼甲	4	production_forging_crafting_4	精品制作	production_forging_magic_3	进阶魔法
+战兽护甲	龙兽甲	5	production_forging_crafting_5	大师制作	production_forging_magic_5	大师魔法	production_forging_forging_4	精品锻造
+战兽护甲	梦魇鞍甲	5	production_forging_crafting_5	大师制作	production_forging_forging_5	大师锻造	production_forging_science_4	深奥科学
+战兽护甲	利维坦甲	6	production_forging_crafting_6	传说制作	production_forging_forging_6	传说锻造	production_forging_science_5	前沿科学
+战兽护甲	芬里尔甲	6	production_forging_crafting_6	传说制作	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+战兽护甲	巨龙甲	7	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+战兽护甲	贝希摩斯甲	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_magic_7	起源魔法
+盾牌	木盾	1	production_forging_forging_1	简单锻造
+盾牌	柳条盾	1	production_forging_forging_1	简单锻造
+盾牌	圆盾	2	production_forging_forging_2	基础锻造
+盾牌	铁盾	2	production_forging_forging_2	基础锻造
+盾牌	骑士盾	3	production_forging_forging_3	熟练锻造	production_forging_science_2	基础科学
+盾牌	塔盾	3	production_forging_forging_3	熟练锻造	production_forging_magic_2	基础魔法
+盾牌	龙鳞盾	4	production_forging_forging_4	精品锻造	production_forging_magic_3	进阶魔法
+盾牌	黑铁盾	4	production_forging_forging_4	精品锻造	production_forging_crafting_3	熟练制作
+盾牌	秘银盾	5	production_forging_forging_5	大师锻造	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+盾牌	壁垒盾	5	production_forging_forging_5	大师锻造	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+盾牌	血誓盾	6	production_forging_forging_6	传说锻造	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+盾牌	梦魇盾	6	production_forging_forging_6	传说锻造	production_forging_magic_6	奥义魔法	production_forging_crafting_5	大师制作
+盾牌	皇帝盾	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
+盾牌	不死者之盾	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+强化石	粗砾石	1	production_forging_forging_1	简单锻造
+强化石	磨刀石	1	production_forging_forging_1	简单锻造
+强化石	坚硬石	2	production_forging_forging_2	基础锻造
+强化石	淬火石	2	production_forging_forging_2	基础锻造
+强化石	精炼石	3	production_forging_forging_3	熟练锻造	production_forging_magic_2	基础魔法
+强化石	磨心石	3	production_forging_forging_3	熟练锻造	production_forging_crafting_2	基础制作
+强化石	元素结晶	4	production_forging_forging_4	精品锻造	production_forging_crafting_3	熟练制作
+强化石	魔纹石	4	production_forging_forging_4	精品锻造	production_forging_science_3	进阶科学
+强化石	星屑石	5	production_forging_forging_5	大师锻造	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+强化石	龙血石	5	production_forging_forging_5	大师锻造	production_forging_magic_5	大师魔法	production_forging_crafting_4	精品制作
+强化石	深渊结晶	6	production_forging_forging_6	传说锻造	production_forging_magic_6	奥义魔法	production_forging_crafting_5	大师制作
+强化石	时空碎片	6	production_forging_forging_6	传说锻造	production_forging_crafting_6	传说制作	production_forging_science_5	前沿科学
+强化石	世界碎片	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+强化石	混沌核心	7	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+护身符	木符	1	production_forging_crafting_1	简单制作
+护身符	骨符	1	production_forging_crafting_1	简单制作
+护身符	铜符	2	production_forging_crafting_2	基础制作
+护身符	护身铜牌	2	production_forging_crafting_2	基础制作
+护身符	银符	3	production_forging_crafting_3	熟练制作	production_forging_forging_2	基础锻造
+护身符	月长石符	3	production_forging_crafting_3	熟练制作	production_forging_science_2	基础科学
+护身符	星辉符	4	production_forging_crafting_4	精品制作	production_forging_science_3	进阶科学
+护身符	蛇形符	4	production_forging_crafting_4	精品制作	production_forging_magic_3	进阶魔法
+护身符	龙鳞符	5	production_forging_crafting_5	大师制作	production_forging_magic_5	大师魔法	production_forging_forging_4	精品锻造
+护身符	梦魇符	5	production_forging_crafting_5	大师制作	production_forging_forging_5	大师锻造	production_forging_science_4	深奥科学
+护身符	命运之符	6	production_forging_crafting_6	传说制作	production_forging_forging_6	传说锻造	production_forging_science_5	前沿科学
+护身符	渡鸦符	6	production_forging_crafting_6	传说制作	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+护身符	无面符	7	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学	production_forging_magic_7	起源魔法
+护身符	世界之符	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_magic_7	起源魔法
+戒指	铜环	1	production_forging_crafting_1	简单制作
+戒指	铁指环	1	production_forging_crafting_1	简单制作
+戒指	银戒	2	production_forging_crafting_2	基础制作
+戒指	金戒	2	production_forging_crafting_2	基础制作
+戒指	宝石戒	3	production_forging_crafting_3	熟练制作	production_forging_science_2	基础科学
+戒指	蛇戒	3	production_forging_crafting_3	熟练制作	production_forging_magic_2	基础魔法
+戒指	月辉戒	4	production_forging_crafting_4	精品制作	production_forging_magic_3	进阶魔法
+戒指	星痕戒	4	production_forging_crafting_4	精品制作	production_forging_forging_3	熟练锻造
+戒指	龙戒	5	production_forging_crafting_5	大师制作	production_forging_forging_5	大师锻造	production_forging_science_4	深奥科学
+戒指	黑曜戒	5	production_forging_crafting_5	大师制作	production_forging_science_5	前沿科学	production_forging_magic_4	资深魔法
+戒指	命运之戒	6	production_forging_crafting_6	传说制作	production_forging_science_6	未来科学	production_forging_magic_5	大师魔法
+戒指	吸魂戒	6	production_forging_crafting_6	传说制作	production_forging_magic_6	奥义魔法	production_forging_forging_5	大师锻造
+戒指	无界之戒	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_magic_7	起源魔法
+戒指	混沌之戒	7	production_forging_crafting_7	神明制作	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学
+技能卷轴	入门卷	1	production_forging_magic_1	简单魔法
+技能卷轴	基础卷	1	production_forging_magic_1	简单魔法
+技能卷轴	进阶卷	2	production_forging_magic_2	基础魔法
+技能卷轴	速成卷	2	production_forging_magic_2	基础魔法
+技能卷轴	专家卷	3	production_forging_magic_3	进阶魔法	production_forging_science_2	基础科学
+技能卷轴	秘术卷	3	production_forging_magic_3	进阶魔法	production_forging_forging_2	基础锻造
+技能卷轴	大师卷	4	production_forging_magic_4	资深魔法	production_forging_forging_3	熟练锻造
+技能卷轴	禁咒卷	4	production_forging_magic_4	资深魔法	production_forging_crafting_3	熟练制作
+技能卷轴	宗师卷	5	production_forging_magic_5	大师魔法	production_forging_crafting_5	大师制作	production_forging_science_4	深奥科学
+技能卷轴	上古卷	5	production_forging_magic_5	大师魔法	production_forging_science_5	前沿科学	production_forging_forging_4	精品锻造
+技能卷轴	传说卷	6	production_forging_magic_6	奥义魔法	production_forging_science_6	未来科学	production_forging_forging_5	大师锻造
+技能卷轴	失落卷	6	production_forging_magic_6	奥义魔法	production_forging_forging_6	传说锻造	production_forging_crafting_5	大师制作
+技能卷轴	禁典残页	7	production_forging_magic_7	起源魔法	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作
+技能卷轴	世界卷轴	7	production_forging_magic_7	起源魔法	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+药剂	治疗剂	1	production_forging_magic_1	简单魔法
+药剂	提神剂	1	production_forging_magic_1	简单魔法
+药剂	强效治疗	2	production_forging_magic_2	基础魔法
+药剂	熊力剂	2	production_forging_magic_2	基础魔法
+药剂	疾风剂	3	production_forging_magic_3	进阶魔法	production_forging_forging_2	基础锻造
+药剂	铁肤剂	3	production_forging_magic_3	进阶魔法	production_forging_crafting_2	基础制作
+药剂	龙血剂	4	production_forging_magic_4	资深魔法	production_forging_crafting_3	熟练制作
+药剂	暗影剂	4	production_forging_magic_4	资深魔法	production_forging_science_3	进阶科学
+药剂	不死鸟之泪	5	production_forging_magic_5	大师魔法	production_forging_science_5	前沿科学	production_forging_forging_4	精品锻造
+药剂	梦魇露	5	production_forging_magic_5	大师魔法	production_forging_forging_5	大师锻造	production_forging_crafting_4	精品制作
+药剂	不死之泉	6	production_forging_magic_6	奥义魔法	production_forging_forging_6	传说锻造	production_forging_crafting_5	大师制作
+药剂	星尘剂	6	production_forging_magic_6	奥义魔法	production_forging_crafting_6	传说制作	production_forging_science_5	前沿科学
+药剂	世界树之露	7	production_forging_magic_7	起源魔法	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
+药剂	混沌药剂	7	production_forging_magic_7	起源魔法	production_forging_forging_7	神明锻造	production_forging_science_7	无尽科学
+科学部件	木齿轮	1	production_forging_science_1	简单科学
+科学部件	简易发条	1	production_forging_science_1	简单科学
+科学部件	铜齿轮	2	production_forging_science_2	基础科学
+科学部件	铁连杆	2	production_forging_science_2	基础科学
+科学部件	精钢齿轮	3	production_forging_science_3	进阶科学	production_forging_crafting_2	基础制作
+科学部件	蒸汽阀	3	production_forging_science_3	进阶科学	production_forging_magic_2	基础魔法
+科学部件	魔能核心	4	production_forging_science_4	深奥科学	production_forging_magic_3	进阶魔法
+科学部件	差分机	4	production_forging_science_4	深奥科学	production_forging_forging_3	熟练锻造
+科学部件	星能装置	5	production_forging_science_5	前沿科学	production_forging_forging_5	大师锻造	production_forging_crafting_4	精品制作
+科学部件	永动轴	5	production_forging_science_5	前沿科学	production_forging_crafting_5	大师制作	production_forging_magic_4	资深魔法
+科学部件	虚空引擎	6	production_forging_science_6	未来科学	production_forging_crafting_6	传说制作	production_forging_magic_5	大师魔法
+科学部件	时空曲轴	6	production_forging_science_6	未来科学	production_forging_magic_6	奥义魔法	production_forging_forging_5	大师锻造
+科学部件	世界核心	7	production_forging_science_7	无尽科学	production_forging_forging_7	神明锻造	production_forging_magic_7	起源魔法
+科学部件	混沌引擎	7	production_forging_science_7	无尽科学	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作

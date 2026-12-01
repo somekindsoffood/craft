@@ -846,33 +846,14 @@ public sealed class MissionManager
     {
         if (unit?.equipmentSlots == null || slotIndex < 0 || slotIndex >= unit.equipmentSlots.Count) return;
         UnitEquipmentSlot slot = unit.equipmentSlots[slotIndex];
-        int total = Mathf.Clamp(slot.equippedQuantity + quantity, 0, unit.formationCount);
-        float existingTotal = slot.equippedArmamentTotal > 0f
-            ? slot.equippedArmamentTotal
-            : slot.armamentPercent * Mathf.Max(1, unit.formationCount);
-        float addedPerItem = EquipmentQualityRules.CalculateArmamentPercent(
-            equipment.rank, equipment.quality, slot.rank, slot.fullArmamentQuality);
-        EquipmentItem selected = slot.equippedItem;
-        if (selected == null || EquipmentScore(equipment) > EquipmentScore(selected)) selected = equipment.Copy();
-        slot.equippedItem = selected;
-        slot.equippedQuantity = total;
-        slot.equippedArmamentTotal = existingTotal + addedPerItem * quantity;
-        slot.CalculateArmamentPercent(selected, unit.formationCount);
+        slot?.AddEquipmentStack(equipment.Copy(), quantity, unit.formationCount);
     }
 
     private static void ApplyHeroEquipment(GameCharacter hero, int slotIndex, EquipmentItem equipment)
     {
         if (hero?.equipmentSlots == null || slotIndex < 0 || slotIndex >= hero.equipmentSlots.Count) return;
         UnitEquipmentSlot slot = hero.equipmentSlots[slotIndex];
-        slot.equippedItem = equipment.Copy();
-        slot.equippedQuantity = 1;
-        slot.equippedArmamentTotal = 0f;
-        slot.CalculateArmamentPercent(slot.equippedItem, 1);
-    }
-
-    private static int EquipmentScore(EquipmentItem item)
-    {
-        return item == null ? -1 : item.rank * 10 + (int)item.quality;
+        slot?.SetEquipmentStack(equipment.Copy(), 1, 1);
     }
 
     private void ExpireMissions(int day)

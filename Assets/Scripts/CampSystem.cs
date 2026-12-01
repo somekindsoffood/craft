@@ -317,13 +317,14 @@ public sealed class CampManager
     {
         if (camp == null) return null;
         CampLootResult result = GenerateLoot(camp, currentDay, random);
-        inventory?.EnsureFreeSlots(result?.materials.Count ?? 0);
         foreach (CampLootStack stack in result.materials)
         {
             if (stack?.definition == null || stack.quantity <= 0) continue;
             GameItem item = stack.definition.CreateInstance();
             item.SetQuality(stack.quality);
-            if (inventory != null && inventory.AddItem(item.ToInventoryItem(stack.quantity)))
+            InventoryItem inventoryItem = item.ToInventoryItem(stack.quantity);
+            inventory?.EnsureCapacityFor(inventoryItem);
+            if (inventory != null && inventory.AddItem(inventoryItem))
             {
                 result.collectedStackCount++;
             }
@@ -714,8 +715,8 @@ public sealed class CampManager
                 int index = y * world.width + x;
                 if (world.regionOwner[index] != regionIndex) continue;
                 TerrainType terrain = world.terrain[index];
-                if (terrain != TerrainType.Plains && terrain != TerrainType.Forest &&
-                    terrain != TerrainType.Hills && terrain != TerrainType.Marsh) continue;
+                if (ProceduralWorldGenerator.IsWater(terrain) ||
+                    ProceduralWorldGenerator.IsMountain(terrain)) continue;
                 var tile = new Vector2Int(x, y);
                 if (roadTiles.Contains(tile) || HasLocation(tile)) continue;
                 if (NearestCityDistance(tile) < minimumCityDistance ||
@@ -794,7 +795,7 @@ public sealed class CampManager
 
     private UnitRace RollRaceForTerrain(TerrainType terrain, int rank)
     {
-        float[] weights = terrain switch
+        float[] weights = ProceduralWorldGenerator.GetGameplayTerrain(terrain) switch
         {
             TerrainType.Forest => new[]
             {
@@ -944,6 +945,7 @@ public sealed class CampManager
     private static bool IsCampMaterial(ItemDefinition definition)
     {
         if (definition == null || definition.IsTool || definition.rank < 1 || definition.rank > 7) return false;
+        if (definition.type == ItemType.ProcessingSupply) return false;
         return definition.displayName != "硬木" && definition.displayName != "皮革";
     }
 

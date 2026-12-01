@@ -1,0 +1,80 @@
+# 匕首与剑图标生成提示词
+
+本批图标通过 Dreamina `image2image` 生成。两张输入图仅作为风格参考：卡通 3D 奇幻 RPG 装备图标、居中单件装备、厚深色描边、柔和高光、清晰材质和透明背景。统一要求：1:1 构图、最终 256×256、完整轮廓、留出边距；禁止第二把武器、人物、场景、底座、阴影、边框、文字、Logo 和水印。Dreamina 输出后统一执行连通白底抠除、预乘 Alpha 修正和 256×256 缩放。
+
+本次比例修正版额外锁定：匕首为短小单手武器，总长约占图标 55%–65%，刃长不超过握柄的 1.3 倍；剑为完整长刃武器，总长约占图标 75%–90%，刃长约为握柄的 2.4–3.2 倍，确保两类武器一眼可区分。
+
+## 匕首
+
+- 蛇牙：深蓝黑蛇形窄刃，钩状毒牙尖端，浅绿色毒光，双蛇头旧青铜护手，橄榄皮革握柄，翡翠蛇眼 pommel；3 阶，实用且有适度磨损。
+- 寒鸦之喙：黑化钢制鸟喙钩形刃，一侧细锯齿，乌鸦翼护手，炭黑皮革和钴蓝镶嵌；3 阶。
+- 影缝：黑银细针状直刃，紫色刃光，交错缝线式护手与握柄，黑曜石钮形 pommel；4 阶，精密隐匿风格。
+- 断喉：厚重黑铁执行匕首，深血槽和内钩刃，方形重护手，粗棕皮革；4 阶，沉重残酷但无血腥场景。
+- 血蔷薇：深红黑钢叶形刃，玫瑰刺脊和红宝石刃缘，暗金花瓣护手，酒红皮革，红宝石花蕾 pommel；5 阶，华丽危险。
+- 夜枭之眼：月银前弯刃、羽毛形槽纹、青铜猫头鹰翼护手、午夜蓝握柄、琥珀猫头鹰眼 pommel；5 阶。
+- 无面者：无任何纹理的哑黑镜钢窄刃，银色锋缘，椭圆无面护手，炭黑皮革和银环 pommel；6 阶，近黑银配色。
+- 剥皮者：宽弯剥皮刃，短钩尖，根部微锯齿，粗黑铁护指，深棕兽皮握柄，刻痕骨质 pommel；6 阶，猎人野外工具风格。
+- 千面之刃：极细双刃银刃，镜面对称分刃和虹彩脊线，铂金面具护手，靛蓝皮革银丝编织，欧泊 pommel；7 阶，神话级。
+- 月陨：新月形陨铁弯刃，银白内缘和星点纹理，浅金月牙护手，午夜蓝握柄，月光石 pommel；7 阶，天体风格。
+
+## 剑
+
+- 铁剑：普通直铁刃、手工锤痕和小缺口，实用黑铁护手，粗棕皮革；1 阶，明显粗糙低价。
+- 短剑：短而宽的直钢刃，简单中脊，黄铜直护手，棕皮木柄；1 阶，入门武器。
+- 阔剑：宽重双刃钢剑，宽中槽、方肩、厚青铜护手和深红棕握柄；2 阶，重量感明显。
+- 长剑：细长直钢刃，长比例中槽，银色微弯护手，海军蓝握柄；2 阶，灵活平衡。
+- 霜纹剑：银蓝钢刃刻有分叉霜纹，冰叶护手，白灰握柄和冰蓝晶 pommel；3 阶。
+- 斩马刀：长而宽的单刃前弯马刀，枪灰钢、圆盘护手、深红长握柄；3 阶，骑兵武器轮廓。
+- 晨曦之刃：金银直刃由护手处浅金过渡到银白尖端，太阳放射护手，象牙握柄，琥珀晶；4 阶，晨光配色。
+- 暮色之剑：深紫蓝直刃带红色暮光反射，黑银地平线护手，炭灰握柄和酒红宝石；4 阶。
+- 龙焰之剑：暗红钢双刃，内部橙色熔纹，龙角黑铁护手，深红鳞皮握柄，赤琥珀 pommel；5 阶，热量只在刃内。
+- 狮心剑：暖银金刃、狮鬃刻纹，中央狮首金色护手，黄褐皮革红线，心形黄水晶；5 阶，英雄风格。
+- 灰烬使者：烟灰色双手直刃，银缘下埋灰烬纹和少量余烬裂纹，烧黑护手，火山玻璃 pommel；6 阶。
+- 誓约胜利之剑：纯净银刃带细小金色符文，白金翼形护手，皇家蓝握柄，蓝宝石 pommel；6 阶，仪式英雄风格。
+- 王者之剑：白铂金长双刃，冠冕形金色护手嵌蓝宝石，紫色皇家握柄，巨大蓝宝石 pommel；7 阶，华丽对称。
+- 诸神黄昏：黑色陨铁锯齿双手刃，中央熔红裂线，暗铜角形护手，黑皮红金绑带，红色终焉晶；7 阶，毁灭神话风格。
+
+## 战斧至战兽爪牙：Dreamina 生成规范（126 张）
+
+本批使用两张匕首/剑参考图进行 image2image 风格约束，统一要求：透明背景、单件装备居中、完整轮廓、256×256、无人物/场景/底座/边框/文字/Logo/水印；成图后执行连通白底抠除、预乘 Alpha 修正并保存为 RGBA PNG。每个提示词都包含“仅生成指定类别，不得变成其他武器”的类别锁定语句，并按 1–7 阶控制磨损与华丽度：1 阶为粗糙、材料外露、手工痕迹明显；2–3 阶为实用和局部强化；4–5 阶为精工、镶嵌和稳定魔法材质；6–7 阶为复杂结构、贵金属、晶体和强烈但克制的魔法光泽。
+
+类别结构锁定：
+
+- 战斧：宽大的单/双面斧头、明显斧刃和斧眼、粗木柄或金属柄；禁止生成锤头、剑刃或枪管。
+- 战锤：钝击锤头、方柱/球面/多棱锤面和长柄；必须无连续锋刃；禁止生成战斧或剑。
+- 长矛：细长直枪杆、单一枪头、枪缨/尾铁；纵向比例显著长于剑；禁止横向弓臂和炮管。
+- 弓：弧形上下弓臂、清晰弓弦、中央握把；禁止弩托、扳机和枪管。
+- 弩：横向弩臂、弩托、箭槽、扳机/机括；体积紧凑厚重；禁止弓弦弧臂的长弓轮廓。
+- 火枪：长枪管、木或金属枪托、扳机护圈、击发机构；禁止炮架和车轮。
+- 大炮：粗大短/长炮管、炮口、炮架、轮子或固定炮座；尺寸和重量感远大于火枪。
+- 法杖：长杖杆、顶部独立晶体/法器/环形法阵，杖身与头部结构明显；禁止剑刃、枪管或弓弦。
+- 战兽爪牙：兽牙、兽爪、骨骼、兽皮和可佩戴的短柄/护套结构；禁止生成完整人类武器的刀剑轮廓。
+
+文件映射顺序与 docs/equipments.txt 的 case29–case154 一致：battleaxe_*、warhammer_*、spear_*、bow_*、crossbow_*、musket_*、cannon_*、staff_*、beast_*。资源均位于 Assets/Resources/equipments/。
+
+## 防具：帽子至盾牌（168 张）
+
+Dreamina 通用提示词：
+
+> One isolated fantasy RPG inventory icon of the specified equipment category, rank N; do not show its name or any writing. Use a polished colorful cartoon 3D render matching the rusty dagger and ornate sword reference icons: tactile materials, bold dark outline, readable bevels, soft highlights, centered three-quarter view, complete silhouette, 72% square fill and generous padding. Use a flat saturated pure green chroma-key background (#00ff00) for post-processing. Negative constraints: no text, letters, numbers, labels, logo, watermark, card, UI frame, border, checkerboard, white background, scenery, floor, cast shadow, extra objects, extra weapons, character, body parts, animal body, rider, mannequin, green material or green glow; show only the single equipment object.
+
+位阶替换词：1 阶使用“rough cheap materials, muted colors, very few fittings”；2 阶使用“basic serviceable materials, simple fittings, slightly worn”；3 阶使用“clean practical craftsmanship, shaped panels and rivets”；4 阶使用“refined craftsmanship, embossed patterns and a small magical accent”；5 阶使用“fine materials, layered construction, elegant trim and one small jewel”；6 阶使用“legendary craftsmanship, interlocking parts, luminous runes and precious trim”；7 阶使用“regal masterwork, luxurious trim, large jewel or emblem, flawless materials”。
+
+类别锁定词：
+
+- 帽子：soft fantasy hat or cap；有柔软冠部、明确帽檐、布料/草编/毛皮/刺绣；禁止头盔轮廓。
+- 头盔：protective helmet；硬质穹顶、眉带、面罩或护颊、铆钉；禁止出现头部和人物。
+- 法袍：full-length mage robe；完整垂落袍身、长袖、领口/兜帽、布褶和符文刺绣；禁止人物、法杖和武器。
+- 皮甲：light leather torso armor；重叠皮片、肩带、腰带、缝线和胸口开口；轮廓轻便灵活。
+- 铠甲：knight plate cuirass；宽阔金属胸甲、活动肩甲、腰甲片和铆钉；禁止额外剑盾。
+- 装甲：very heavy constructed armor torso；厚重多层装甲、强化核心、宽肩块、螺栓和堡垒/机械几何；明显比铠甲更厚重。
+- 鞋子：light low shoe or ankle boot；低帮、柔软鞋底、布/皮鞋面、简单缝线；禁止护胫、武器和人物脚。
+- 战靴：reinforced combat boot；高帮、硬底、金属鞋头、绑带/扣件/护胫；明显军事化且比鞋子厚重。
+- 手套：soft five-finger glove；五指分明、柔软皮革或布料、腕口和缝线；禁止金属护甲和额外武器。
+- 护手：armored metal gauntlet；分节金属指板、宽腕甲、铆钉和前臂保护；必须比手套更硬更重。
+- 战兽护甲：detached animal barding armor set；仅显示适合四足动物的颈胸甲、鞍具、侧腹甲和绑带；禁止完整动物、骑手和人形护甲。
+- 盾牌：single readable shield；单面盾牌、盾缘、中心凸钉/徽记和背部握把提示；禁止剑、矛、人物和场景。
+
+资源命名：`Resources/equipments/armor_<类型>_<装备名>.png`。所有成图统一缩放为 256×256、RGBA，并在导入前移除纯绿及边缘展示卡背景。
+
+

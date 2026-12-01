@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 public sealed class GamePlaceholder : MonoBehaviour
 {
@@ -14,7 +13,9 @@ public sealed class GamePlaceholder : MonoBehaviour
     private const float EdgeScrollSpeed = 620f;
     private const float KeyboardScrollSpeed = 1200f;
     private const float KeyboardZoomSpeed = 1.8f;
-    private const float BottomBarHeight = 64f;
+    private const float BottomBarHeight = 88f;
+    private const float TopNavigationWidth = 366f;
+    private const float TopNavigationHeight = 64f;
     private const float TileMoveSeconds = 3f;
     private const int CityGarrisonMaxTeams = 16;
     private const int CityGarrisonTeamsPerPatrol = 10;
@@ -22,8 +23,12 @@ public sealed class GamePlaceholder : MonoBehaviour
     private GeneratedWorld world;
     private WorldGenerationSettings settings;
     private WorldLocation selectedLocation;
+    private WorldLocation pendingLocationInteraction;
+    private MapWarband pendingWarbandInteraction;
+    private ContextActionType pendingContextAction;
     private int selectedRegionIndex = -1;
     private Vector2 regionListScroll;
+    private Vector2 sidebarScroll;
     private Vector2Int currentTile;
     private Vector2 displayPos;
     private List<Vector2Int> movePath;
@@ -32,6 +37,7 @@ public sealed class GamePlaceholder : MonoBehaviour
     private Vector2 stepFromPos;
     private Vector2 stepToPos;
     private float stepStartTime;
+    private float stepDurationSeconds = TileMoveSeconds;
     private bool isMoving;
     private string playerName;
     private InventorySystem inventory;
@@ -60,13 +66,20 @@ public sealed class GamePlaceholder : MonoBehaviour
     private Vector2 productionSkillTreeScroll;
     private string selectedBlueprintId;
     private string selectedBlacksmithBlueprintId;
+    private Vector2 blueprintGalleryScroll;
     private Vector2 blueprintDetailScroll;
+    private int selectedBlueprintTypeFilter = -1;
     private string craftNotice;
     private int selectedBattleReportIndex = -1;
     private Vector2 battleReportScroll;
 
     private Texture2D panelTexture;
     private Texture2D panelLightTexture;
+    private Texture2D teamBackgroundTexture;
+    private Texture2D characterOptionTexture;
+    private Texture2D missionListBackgroundTexture;
+    private Texture2D unitListBackgroundTexture;
+    private Texture2D characterPanelBackgroundTexture;
     private Texture2D accentTexture;
     private Texture2D cityTexture;
     private Texture2D landmarkTexture;
@@ -81,6 +94,8 @@ public sealed class GamePlaceholder : MonoBehaviour
     private readonly Dictionary<string, Texture2D> skillIconCache = new();
     private readonly Dictionary<string, Texture2D> unitPortraitCache = new();
     private readonly Dictionary<string, Texture2D> equipmentIconCache = new();
+    private readonly Dictionary<string, Texture2D> gemIconCache = new();
+    private readonly HashSet<Texture2D> equipmentResourceIcons = new();
     private readonly Dictionary<int, Texture2D> blacksmithProgressRingCache = new();
     private bool settlementAssetLoaded;
     private GUIStyle headingStyle;
@@ -92,8 +107,12 @@ public sealed class GamePlaceholder : MonoBehaviour
     private GUIStyle playerLabelStyle;
     private GUIStyle tabStyle;
     private GUIStyle activeTabStyle;
+    private GUIStyle navigationTabStyle;
+    private GUIStyle activeNavigationTabStyle;
     private GUIStyle catalogRowStyle;
     private GUIStyle catalogActiveRowStyle;
+    private GUIStyle characterRowNameStyle;
+    private GUIStyle characterRowDetailStyle;
 
     private Vector2 pan;
     private Vector2 dragStart;
@@ -114,18 +133,23 @@ public sealed class GamePlaceholder : MonoBehaviour
     private int activeBottomTab = -1;
     private Rect bottomBarRect;
     private Rect bottomPanelRect;
+    private Rect topNavigationRect;
 
     private bool cityInterfaceOpen;
     private bool blacksmithInterfaceOpen;
     private int selectedBlacksmithFunction = -1;
     private BlacksmithWorkshopSystem blacksmithWorkshop;
     private int selectedBlacksmithEquipmentIndex;
+    private EquipmentProcessingOption selectedBlacksmithProcessingOption =
+        EquipmentProcessingOption.Polish;
     private string blacksmithNotice;
     private bool blacksmithToolPickerOpen;
     private int blacksmithWorkerPickerSlot = -1;
     private Vector2 blacksmithToolPickerScroll;
     private Vector2 blacksmithWorkerPickerScroll;
     private Vector2 blacksmithOperationScroll;
+    private readonly Dictionary<string, int> blacksmithMaterialQualityMasks = new();
+    private readonly HashSet<string> blacksmithPreferHighQualityMaterials = new();
     private int activeBuildingIndex;
     private WorldLocation cityInterfaceLocation;
     private readonly Dictionary<WorldLocation, RecruitmentBuildingSystem> cityBuildingSystems = new();
@@ -154,7 +178,8 @@ public sealed class GamePlaceholder : MonoBehaviour
     private System.Random patrolRandom = new();
     private System.Random gatheringRandom = new();
     private readonly Dictionary<WorldLocation, int> cityPatrolSerials = new();
-    private readonly Dictionary<MapWarband, int> patrolGatherDays = new();
+    private WorldLocation playerGatheringLocation;
+    private readonly Dictionary<WorldLocation, MapWarband> patrolGatherers = new();
 
     private enum SelectionTargetType { Player, Warband, Encounter, Location }
 
@@ -170,7 +195,34 @@ public sealed class GamePlaceholder : MonoBehaviour
     private readonly List<SelectionOption> pendingSelectionOptions = new();
     private Rect selectionPopupRect;
     private Vector2 selectionPopupPosition;
+    private readonly List<ContextActionOption> contextActionOptions = new();
+    private Rect contextActionPopupRect;
+    private Vector2 contextActionPopupPosition;
+    private string contextActionTitle;
     private static readonly Dictionary<int, Texture2D> regionSwatchCache = new();
+
+    private enum ContextActionType
+    {
+        None,
+        MoveOnly,
+        ViewLocation,
+        EnterCity,
+        Gather,
+        ScoutLocation,
+        EnterLocation,
+        ViewWarband,
+        ScoutCamp,
+        AttackCamp,
+        AttackWarband
+    }
+
+    private struct ContextActionOption
+    {
+        public ContextActionType type;
+        public string label;
+        public WorldLocation location;
+        public MapWarband warband;
+    }
 
     private static readonly string[] BuildingNames =
     {
@@ -190,7 +242,7 @@ public sealed class GamePlaceholder : MonoBehaviour
     // 铁匠铺功能入口暂时只提供界面占位；具体功能会在后续系统中接入。
     private static readonly string[] BlacksmithFunctionNames =
     {
-        "锻造", "制作", "加工", "镶嵌", "附魔", "装饰"
+        "锻造", "制作", "加工", "科学", "魔法", "装饰"
     };
 
     private void Awake()
@@ -199,23 +251,73 @@ public sealed class GamePlaceholder : MonoBehaviour
             ? CityEconomy.FastModeDayDurationSeconds
             : CityEconomy.NormalModeDayDurationSeconds;
         settings = WorldGenerationSettings.Load();
+        // 装备定义完成注册后再创建图纸物品，避免 ItemRegistry 与 EquipmentRegistry
+        // 在静态初始化阶段互相访问。
+        EquipmentBlueprintItemRules.EnsureRegistered();
+        GemBlueprintItemRules.EnsureRegistered();
         world = ProceduralWorldGenerator.Generate(settings);
         gatheringRandom = new System.Random(settings.seed ^ unchecked((int)0x4b1d5a73));
         playerName = PlayerPrefs.GetString("Craft.PlayerName", "THE WAYFARERS");
         Vector2 spawnTile = FindPlayerSpawn();
         currentTile = new Vector2Int((int)spawnTile.x, (int)spawnTile.y);
         displayPos = TileCenter(spawnTile);
-        inventory = new InventorySystem(2);
-        AddStarterMaterials(inventory);
-        party = new CharacterPartySystem();
-        blacksmithWorkshop = new BlacksmithWorkshopSystem();
+        inventory = new InventorySystem(2, !settings.IsTestScenario);
+        if (!settings.IsTestScenario)
+        {
+            AddStarterMaterials(inventory);
+        }
+        else if (settings.testScenario == WorldGenerationSettings.ForgingTest)
+        {
+            AddForgingTestItems(inventory);
+        }
+        else if (settings.testScenario == WorldGenerationSettings.ForgingProcessingTest)
+        {
+            AddForgingProcessingTestItems(inventory);
+        }
+        else if (settings.testScenario == WorldGenerationSettings.GemTest)
+        {
+            AddGemTestItems(inventory);
+        }
+        bool isForgingTest = settings.testScenario == WorldGenerationSettings.ForgingTest ||
+            settings.testScenario == WorldGenerationSettings.ForgingProcessingTest ||
+            settings.testScenario == WorldGenerationSettings.GemTest;
+        party = isForgingTest
+            ? new CharacterPartySystem(new[] { "character_004" })
+            : new CharacterPartySystem();
+        if (settings.testScenario == WorldGenerationSettings.ForgingTest)
+        {
+            UnlockForgingTestSkills(party.SelectedCharacter);
+        }
+        else if (settings.testScenario == WorldGenerationSettings.ForgingProcessingTest)
+        {
+            UnlockForgingProcessingTestSkills(party.SelectedCharacter);
+        }
+        else if (settings.testScenario == WorldGenerationSettings.GemTest)
+        {
+            UnlockGemTestSkills(party.SelectedCharacter);
+        }
+        blacksmithWorkshop = new BlacksmithWorkshopSystem(!settings.IsTestScenario);
+        inventory.BlueprintUseHandler = LearnBlueprintFromInventory;
+        inventory.BlueprintIsUnlocked = blueprintId =>
+            blacksmithWorkshop.BlueprintProficiency.IsUnlocked(blueprintId);
+        if (settings.IsTestScenario &&
+            (settings.testScenario == WorldGenerationSettings.ForgingTest ||
+             settings.testScenario == WorldGenerationSettings.BlueprintTest ||
+             settings.testScenario == WorldGenerationSettings.GemTest))
+        {
+            blacksmithWorkshop.BlueprintProficiency.UnlockAllBlueprints();
+        }
+        else if (settings.testScenario != WorldGenerationSettings.ForgingProcessingTest)
+        {
+            GrantStarterBlueprints(inventory);
+        }
         selectedCharacter = party.SelectedCharacter;
         unitParty = new PartySystem();
         selectedPartyUnit = unitParty.SelectedUnit;
 
         SetupFactionsAndWarbands();
         campManager = new CampManager(world, mapWarbands, settings.seed);
-        campManager.InitializeStartingCamps(0);
+        if (!settings.IsTestScenario) campManager.InitializeStartingCamps(0);
         missionManager = new MissionManager(world, mapWarbands, campManager,
             settings.seed ^ unchecked((int)0x13c5a9d1), 0);
         if (UnitRegistry.Units.Count > 0)
@@ -226,16 +328,39 @@ public sealed class GamePlaceholder : MonoBehaviour
         }
         if (EquipmentRegistry.Definitions.Count > 0)
         {
-            selectedBlueprintId = EquipmentRegistry.Definitions[0].id;
-            selectedBlacksmithBlueprintId = EquipmentRegistry.Definitions[0].id;
+            selectedBlueprintId = FindInitialBlueprintId();
+            selectedBlacksmithBlueprintId = selectedBlueprintId;
         }
 
         panelTexture = MakeSolidTexture(new Color(0.035f, 0.043f, 0.041f, 0.99f));
         panelLightTexture = MakeSolidTexture(new Color(0.075f, 0.086f, 0.078f, 1f));
+        teamBackgroundTexture = Resources.Load<Texture2D>(
+            "UI/FantasyBorders/Panel/magic_panel_0");
+        characterOptionTexture = Resources.Load<Texture2D>(
+            "UI/FantasyBorders/Panel/magic_panel_3");
+        missionListBackgroundTexture = Resources.Load<Texture2D>(
+            "UI/FantasyBorders/Panel/magic_panel_4");
+        unitListBackgroundTexture = Resources.Load<Texture2D>(
+            "UI/FantasyBorders/Panel/magic_panel_5");
+        characterPanelBackgroundTexture = Resources.Load<Texture2D>(
+            "UI/FantasyBorders/Panel/magic_panel_6");
+        foreach (Texture2D backgroundTexture in new[]
+                 {
+                     teamBackgroundTexture,
+                     characterOptionTexture,
+                     missionListBackgroundTexture,
+                     unitListBackgroundTexture,
+                     characterPanelBackgroundTexture
+                 })
+        {
+            if (backgroundTexture == null) continue;
+            backgroundTexture.wrapMode = TextureWrapMode.Repeat;
+            backgroundTexture.filterMode = FilterMode.Bilinear;
+        }
         accentTexture = MakeSolidTexture(new Color(0.72f, 0.55f, 0.23f, 1f));
         mapBackdropTexture = MakeSolidTexture(new Color(0.08f, 0.14f, 0.15f, 1f));
-        navigationTexture = MakeSolidTexture(new Color(0.22f, 0.24f, 0.23f, 1f));
-        navigationActiveTexture = MakeSolidTexture(new Color(0.38f, 0.39f, 0.36f, 1f));
+        navigationTexture = MakeSolidTexture(FantasyUITheme.Surface);
+        navigationActiveTexture = MakeSolidTexture(new Color32(62, 55, 39, 255));
         navigationDividerTexture = MakeSolidTexture(new Color(0.10f, 0.11f, 0.10f, 1f));
         cityTexture = Resources.Load<Texture2D>("Images/city_0");
         settlementAssetLoaded = cityTexture != null;
@@ -258,7 +383,8 @@ public sealed class GamePlaceholder : MonoBehaviour
         foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
         {
             if (definition == null || definition.rank != 1 ||
-                !BlacksmithFunctionRules.CanCraftBlueprint(BlacksmithFunction.Forging, definition))
+                (definition.type != EquipmentType.Weapon && definition.type != EquipmentType.Armor) ||
+                !BlacksmithFunctionRules.TryGetBlueprintFunction(definition, out _))
             {
                 continue;
             }
@@ -276,15 +402,338 @@ public sealed class GamePlaceholder : MonoBehaviour
         foreach (KeyValuePair<string, int> entry in starterMaterialAmounts)
         {
             GameItem material = ItemRegistry.CreateInstance(entry.Key);
-            if (material != null) inventory.AddItem(material.ToInventoryItem(entry.Value));
+            if (material == null) continue;
+            InventoryItem inventoryItem = material.ToInventoryItem(entry.Value);
+            inventory.EnsureCapacityFor(inventoryItem);
+            inventory.AddItem(inventoryItem);
         }
 
-        // 六项铁匠铺功能各配发一个1阶工具，让玩家开局即可选择工具并开始基础加工。
+        // 六项基础铁匠铺功能各配发一个1阶工具；宝石加工沿用加工工具。
         for (int index = 0; index < BlacksmithWorkshopSystem.FunctionCount; index++)
         {
             string toolId = BlacksmithFunctionRules.ToolId((BlacksmithFunction)index, 1);
             GameItem tool = ItemRegistry.CreateInstance(toolId);
             if (tool != null) inventory.AddItem(tool.ToInventoryItem());
+        }
+    }
+
+    private void GrantStarterBlueprints(InventorySystem starterInventory)
+    {
+        if (blacksmithWorkshop == null) return;
+        foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
+        {
+            if (definition == null || definition.rank != 1 ||
+                (definition.type != EquipmentType.Weapon && definition.type != EquipmentType.Armor))
+            {
+                continue;
+            }
+            if (blacksmithWorkshop.BlueprintProficiency.IsUnlocked(definition.id)) continue;
+            GameItem blueprint = ItemRegistry.CreateInstance(
+                EquipmentBlueprintItemRules.GetItemId(definition.id));
+            if (blueprint == null || starterInventory == null) continue;
+            InventoryItem blueprintItem = blueprint.ToInventoryItem();
+            starterInventory.EnsureCapacityFor(blueprintItem);
+            starterInventory.AddItem(blueprintItem);
+        }
+    }
+
+    private bool LearnBlueprintFromInventory(InventoryItem inventoryItem)
+    {
+        if (inventoryItem?.item == null || inventory == null || blacksmithWorkshop == null ||
+            (!EquipmentBlueprintItemRules.TryGetEquipmentDefinitionId(
+                inventoryItem.item.definitionId, out string equipmentId) &&
+             !GemBlueprintItemRules.TryGetGemDefinitionId(
+                inventoryItem.item.definitionId, out string gemId))) return false;
+
+        if (GemBlueprintItemRules.TryGetGemDefinitionId(inventoryItem.item.definitionId,
+            out string learnedGemId))
+        {
+            BlueprintProficiencyTracker gemTracker = blacksmithWorkshop.BlueprintProficiency;
+            if (gemTracker.IsUnlocked(learnedGemId) ||
+                !inventory.TryRemoveItemQuantity(inventoryItem, 1)) return false;
+            if (gemTracker.Unlock(learnedGemId)) return true;
+            GameItem restoredGemBlueprint = inventoryItem.item.Copy();
+            restoredGemBlueprint.instanceId = System.Guid.NewGuid().ToString("N");
+            InventoryItem restored = restoredGemBlueprint.ToInventoryItem();
+            inventory.EnsureCapacityFor(restored);
+            inventory.AddItem(restored);
+            return false;
+        }
+
+        EquipmentDefinition definition = EquipmentRegistry.Find(equipmentId);
+        BlueprintProficiencyTracker tracker = blacksmithWorkshop.BlueprintProficiency;
+        if (definition == null || tracker.IsUnlocked(equipmentId) ||
+            !inventory.TryRemoveItemQuantity(inventoryItem, 1)) return false;
+
+        if (tracker.Unlock(equipmentId)) return true;
+        GameItem restoredItem = inventoryItem.item.Copy();
+        restoredItem.instanceId = System.Guid.NewGuid().ToString("N");
+        inventory.EnsureCapacityFor(restoredItem.ToInventoryItem());
+        inventory.AddItem(restoredItem.ToInventoryItem());
+        return false;
+    }
+
+    private string FindInitialBlueprintId()
+    {
+        if (blacksmithWorkshop == null) return null;
+        foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
+        {
+            if (definition != null && blacksmithWorkshop.BlueprintProficiency.IsUnlocked(definition.id))
+                return definition.id;
+        }
+        foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
+        {
+            if (definition != null && definition.rank == 1 &&
+                (definition.type == EquipmentType.Weapon || definition.type == EquipmentType.Armor))
+                return definition.id;
+        }
+        return null;
+    }
+
+    private static void AddForgingTestItems(InventorySystem inventory)
+    {
+        if (inventory == null) return;
+        AddAllBlacksmithTools(inventory);
+
+        foreach (ItemDefinition definition in ItemRegistry.Definitions)
+        {
+            if (!IsForgingTestMaterial(definition)) continue;
+            GameItem material = definition.CreateInstance();
+            material.SetQuality(ItemQuality.Perfect);
+            InventoryItem materialItem = material.ToInventoryItem(100);
+            inventory.EnsureCapacityFor(materialItem);
+            inventory.AddItem(materialItem);
+        }
+    }
+
+    private static void AddAllBlacksmithTools(InventorySystem inventory)
+    {
+        if (inventory == null) return;
+        const ToolCapability blacksmithTools =
+            ToolCapability.BlacksmithForging |
+            ToolCapability.BlacksmithCrafting |
+            ToolCapability.BlacksmithProcessing |
+            ToolCapability.BlacksmithSocketing |
+            ToolCapability.BlacksmithEnchanting |
+            ToolCapability.BlacksmithDecoration;
+
+        foreach (ItemDefinition definition in ItemRegistry.Definitions)
+        {
+            if (definition == null) continue;
+
+            if (definition.IsTool && (definition.toolCapabilities & blacksmithTools) != 0)
+            {
+                GameItem tool = definition.CreateInstance();
+                InventoryItem toolItem = tool.ToInventoryItem();
+                inventory.EnsureCapacityFor(toolItem);
+                inventory.AddItem(toolItem);
+            }
+        }
+    }
+
+    private static void AddForgingProcessingTestItems(InventorySystem inventory)
+    {
+        if (inventory == null) return;
+        AddAllBlacksmithTools(inventory);
+
+        foreach (ItemDefinition definition in ItemRegistry.Definitions)
+        {
+            if (definition?.type != ItemType.ProcessingSupply) continue;
+            InventoryItem supply = definition.CreateInstance().ToInventoryItem(100);
+            inventory.EnsureCapacityFor(supply);
+            inventory.AddItem(supply);
+        }
+
+        string[] swordNames =
+        {
+            "铁剑", "阔剑", "霜纹剑", "晨曦之刃", "龙焰之剑", "灰烬使者", "王者之剑"
+        };
+        int[] swordValues = { 70, 160, 320, 800, 1520, 3200, 5120 };
+        string[] shieldNames =
+        {
+            "木盾", "圆盾", "骑士盾", "龙鳞盾", "秘银盾", "血誓盾", "皇帝盾"
+        };
+        int[] shieldValues = { 60, 140, 400, 500, 1600, 2480, 5440 };
+
+        for (int rank = EquipmentQualityRules.MinRank; rank <= EquipmentQualityRules.MaxRank; rank++)
+        {
+            AddForgingProcessingTestEquipment(inventory, new EquipmentDefinition
+            {
+                id = $"test_forging_2_sword_{rank}",
+                displayName = swordNames[rank - 1],
+                category = "剑",
+                type = EquipmentType.Weapon,
+                rank = rank,
+                quality = EquipmentQualityRules.DefaultQuality,
+                value = swordValues[rank - 1],
+                color = new Color(0.62f, 0.64f, 0.68f),
+                baseCombatStats = EquipmentCombatStatsCatalog.Find(
+                    "剑", swordNames[rank - 1], rank)
+            });
+            AddForgingProcessingTestEquipment(inventory, new EquipmentDefinition
+            {
+                id = $"test_forging_2_shield_{rank}",
+                displayName = shieldNames[rank - 1],
+                category = "盾牌",
+                type = EquipmentType.Shield,
+                rank = rank,
+                quality = EquipmentQualityRules.DefaultQuality,
+                value = shieldValues[rank - 1],
+                color = new Color(0.48f, 0.34f, 0.22f),
+                baseCombatStats = EquipmentCombatStatsCatalog.Find(
+                    "盾牌", shieldNames[rank - 1], rank)
+            });
+        }
+    }
+
+    private static void AddGemTestItems(InventorySystem inventory)
+    {
+        if (inventory == null) return;
+
+        // 开槽属于“加工”工艺，需要1阶加工工具；科学工具同时提供后续宝石镶嵌测试入口。
+        string[] gemTestToolIds =
+        {
+            BlacksmithFunctionRules.ToolId(BlacksmithFunction.Processing, 1),
+            BlacksmithFunctionRules.ToolId(BlacksmithFunction.Socketing, 1)
+        };
+        foreach (string toolId in gemTestToolIds)
+        {
+            GameItem tool = ItemRegistry.CreateInstance(toolId);
+            if (tool == null) continue;
+            InventoryItem toolItem = tool.ToInventoryItem();
+            inventory.EnsureCapacityFor(toolItem);
+            inventory.AddItem(toolItem);
+        }
+
+        // 三件独立成品装备，用于测试初始凹槽和后续开槽。每件装备保留独立加工次数。
+        string[] equipmentIds =
+        {
+            "rusty_dagger_001",
+            "iron_sword_001",
+            "leather_armor_001"
+        };
+        foreach (string equipmentId in equipmentIds)
+        {
+            EquipmentDefinition definition = EquipmentRegistry.Find(equipmentId);
+            if (definition == null) continue;
+            InventoryItem equipmentItem = definition.CreateInstance().ToInventoryItem();
+            inventory.EnsureCapacityFor(equipmentItem);
+            inventory.AddItem(equipmentItem);
+        }
+
+        foreach (ItemDefinition definition in ItemRegistry.Definitions)
+        {
+            if (definition?.type != ItemType.RawGem) continue;
+
+            // 每次单独创建实例，确保同一种原石的10个样本各自拥有随机属性。
+            for (int copyIndex = 0; copyIndex < 10; copyIndex++)
+            {
+                InventoryItem rawGem = definition.CreateInstance().ToInventoryItem();
+                inventory.EnsureCapacityFor(rawGem);
+                inventory.AddItem(rawGem);
+            }
+        }
+
+        // 宝石1测试场景直接提供全部35张宝石图纸，便于测试1-5枚原石配方。
+        foreach (GemDefinition definition in GemRegistry.Definitions)
+        {
+            if (definition == null) continue;
+            GameItem blueprint = ItemRegistry.CreateInstance(
+                GemBlueprintItemRules.GetItemId(definition.id));
+            if (blueprint == null) continue;
+            InventoryItem blueprintItem = blueprint.ToInventoryItem();
+            inventory.EnsureCapacityFor(blueprintItem);
+            inventory.AddItem(blueprintItem);
+        }
+    }
+
+    private static void AddForgingProcessingTestEquipment(InventorySystem inventory,
+        EquipmentDefinition definition)
+    {
+        if (inventory == null || definition == null) return;
+        for (int copyIndex = 0; copyIndex < 2; copyIndex++)
+        {
+            InventoryItem item = definition.CreateInstance().ToInventoryItem();
+            inventory.EnsureCapacityFor(item);
+            inventory.AddItem(item);
+        }
+    }
+
+    private static bool IsForgingTestMaterial(ItemDefinition definition)
+    {
+        if (definition == null || !definition.IsConsumableItem) return false;
+        return definition.type == ItemType.Mineral || definition.type == ItemType.Wood ||
+               definition.type == ItemType.Metal || definition.type == ItemType.Leather ||
+               definition.type == ItemType.Bone || definition.type == ItemType.MagicStone ||
+               definition.type == ItemType.Fur || definition.type == ItemType.Blood ||
+               definition.type == ItemType.Soul || definition.type == ItemType.Cloth ||
+               definition.type == ItemType.BuildingMaterial;
+    }
+
+    private static void UnlockForgingTestSkills(GameCharacter character)
+    {
+        if (character == null) return;
+        ProductionSkillTreePage page = ProductionSkillTreeRegistry.Find(
+            ProductionSkillTreeType.Forging);
+        if (page == null) return;
+
+        foreach (ProductionSkillTreeBranch branch in page.branches)
+        {
+            if (branch.id != "forging" && branch.id != "crafting" &&
+                branch.id != "science" && branch.id != "magic" &&
+                branch.id != "equipment_specialization")
+            {
+                continue;
+            }
+
+            foreach (ProductionSkillTreeNode node in branch.nodes)
+            {
+                if (character.GetSkillLevel(node.id, SkillType.Production) > 0) continue;
+                int level = branch.id == "equipment_specialization"
+                    ? EquipmentSpecializationRules.MaxLevel
+                    : 1;
+                GameSkill skill = SkillRegistry.CreateInstance(node.id, level);
+                if (skill != null) character.AddSkill(skill);
+            }
+        }
+    }
+
+    private static void UnlockForgingProcessingTestSkills(GameCharacter character)
+    {
+        if (character == null) return;
+        ProductionSkillTreePage page = ProductionSkillTreeRegistry.Find(
+            ProductionSkillTreeType.Forging);
+        if (page == null) return;
+
+        foreach (ProductionSkillTreeBranch branch in page.branches)
+        {
+            if (branch.id != "forging") continue;
+            foreach (ProductionSkillTreeNode node in branch.nodes)
+            {
+                if (character.GetSkillLevel(node.id, SkillType.Production) > 0) continue;
+                GameSkill skill = SkillRegistry.CreateInstance(node.id);
+                if (skill != null) character.AddSkill(skill);
+            }
+            return;
+        }
+    }
+
+    private static void UnlockGemTestSkills(GameCharacter character)
+    {
+        if (character == null) return;
+        ProductionSkillTreePage page = ProductionSkillTreeRegistry.Find(
+            ProductionSkillTreeType.Processing);
+        if (page == null) return;
+        foreach (ProductionSkillTreeBranch branch in page.branches)
+        {
+            if (branch.id != "gem") continue;
+            foreach (ProductionSkillTreeNode node in branch.nodes)
+            {
+                GameSkill skill = SkillRegistry.CreateInstance(node.id);
+                if (skill != null) skill.level = node.tier;
+                if (skill != null && character.GetSkillLevel(node.id, SkillType.Production) <= 0)
+                    character.AddSkill(skill);
+            }
         }
     }
 
@@ -294,6 +743,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
         // 为每个城市建立势力，并建立随机敌对关系；邪恶势力与所有势力敌对
         FactionRegistry.SetupWorldFactions(world, random);
+        if (settings.IsTestScenario) return;
 
         // 每个城市初始随机建造一个对应种族的 1 阶招募建筑
         SetupInitialCityBuildings(random);
@@ -412,14 +862,19 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void Update()
     {
         worldTimeSeconds += Time.deltaTime;
-        TickDailyFactionIncome();
-        TickFactionRecruitment();
-        TickCityPatrols();
-        TickPatrolMovement();
+        if (!settings.IsTestScenario)
+        {
+            TickDailyFactionIncome();
+            TickFactionRecruitment();
+            TickCityPatrols();
+            TickPatrolGathering();
+            TickPatrolMovement();
+        }
+        StopPlayerGatheringIfUnavailable();
+        TickGatheringSessions(Time.deltaTime);
         int currentWorldDay = Mathf.FloorToInt(
             worldTimeSeconds / CityEconomy.GameDayDurationSeconds);
-        TickPatrolGathering(currentWorldDay);
-        campManager?.ProcessThroughDay(currentWorldDay);
+        if (!settings.IsTestScenario) campManager?.ProcessThroughDay(currentWorldDay);
         missionManager?.ProcessThroughDay(currentWorldDay);
         int missionPenalty = missionManager?.ConsumePendingGoldPenalty() ?? 0;
         if (missionPenalty > 0)
@@ -430,6 +885,12 @@ public sealed class GamePlaceholder : MonoBehaviour
 
         TickBattleEncounters();
         blacksmithWorkshop?.Tick(Time.deltaTime, inventory);
+        if (blacksmithWorkshop != null &&
+            blacksmithWorkshop.TryDequeueCompletionMessage(out string completionMessage))
+        {
+            blacksmithNotice = completionMessage;
+            notice = completionMessage;
+        }
         // NPC/system events can remove a target without advancing the world day.
         // Revalidate after combat settlement so affected missions disappear
         // immediately while player-cleared missions remain turn-in ready.
@@ -453,8 +914,11 @@ public sealed class GamePlaceholder : MonoBehaviour
         }
 
         float sidebarWidth = Mathf.Min(SidebarWidth, Screen.width * 0.38f);
-        float viewportWidth = Screen.width - sidebarWidth;
-        Rect viewport = new Rect(0f, 0f, viewportWidth, Screen.height);
+        Rect screenRect = new Rect(0f, 0f, Screen.width, Screen.height);
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(screenRect);
+        sidebarWidth = Mathf.Min(sidebarWidth, Mathf.Max(240f, contentRect.width * 0.32f));
+        float viewportWidth = contentRect.width - sidebarWidth;
+        Rect viewport = new Rect(contentRect.x, contentRect.y, viewportWidth, contentRect.height);
 
         // WASD / 方向键平移地图（速度比边缘滚动快）
         Vector2 keyboardMove = Vector2.zero;
@@ -484,16 +948,16 @@ public sealed class GamePlaceholder : MonoBehaviour
         }
 
         Vector2 mouse = guiMousePosition;
-        if (mouse.x < 0f || mouse.x > viewportWidth || mouse.y < 0f || mouse.y > Screen.height)
+        if (!viewport.Contains(mouse))
         {
             return;
         }
 
         Vector2 movement = Vector2.zero;
-        if (mouse.x <= EdgeScrollZone) movement.x += 1f;
-        if (mouse.x >= viewportWidth - EdgeScrollZone) movement.x -= 1f;
-        if (mouse.y <= EdgeScrollZone) movement.y += 1f;
-        if (mouse.y >= Screen.height - EdgeScrollZone) movement.y -= 1f;
+        if (mouse.x <= viewport.xMin + EdgeScrollZone) movement.x += 1f;
+        if (mouse.x >= viewport.xMax - EdgeScrollZone) movement.x -= 1f;
+        if (mouse.y <= viewport.yMin + EdgeScrollZone) movement.y += 1f;
+        if (mouse.y >= viewport.yMax - EdgeScrollZone) movement.y -= 1f;
 
         if (movement.sqrMagnitude > 0f)
         {
@@ -846,28 +1310,122 @@ public sealed class GamePlaceholder : MonoBehaviour
         }
     }
 
-    private void TickPatrolGathering(int currentDay)
+    private void StopPlayerGatheringIfUnavailable()
     {
-        if (world == null) return;
+        if (playerGatheringLocation == null) return;
+        WorldLocation location = playerGatheringLocation;
+        GatheringLocationState state = location.gathering;
+        if (state == null || state.IsDepleted || currentTile != location.tile)
+        {
+            if (state != null && !state.IsDepleted && !patrolGatherers.ContainsKey(location))
+            {
+                state.occupied = false;
+                state.cycleElapsedSeconds = 0f;
+            }
+            playerGatheringLocation = null;
+        }
+    }
+
+    private void TickPatrolGathering()
+    {
+        if (world == null || world.locations == null) return;
         foreach (MapWarband patrol in mapWarbands)
         {
             if (patrol == null || !patrol.isPatrolSquad || patrol.homeLocation == null) continue;
-            if (patrolGatherDays.TryGetValue(patrol, out int lastDay) && lastDay >= currentDay) continue;
-            WorldLocation gatheringLocation = world.locations.Find(location =>
-                location != null && location.type == WorldLocationType.Gathering &&
-                location.tile == patrol.tile && location.gathering != null &&
-                !location.gathering.IsDepleted);
-            if (gatheringLocation == null) continue;
-            GatheringResult result = GatheringLocationSystem.Gather(gatheringLocation.gathering,
-                gatheringRandom);
-            if (!result.success) continue;
-            GatheringLocationSystem.AddToCityStockpile(result, patrol.homeLocation);
-            patrolGatherDays[patrol] = currentDay;
+            TryStartPatrolGathering(patrol);
+        }
+    }
+
+    private bool TryStartPatrolGathering(MapWarband patrol)
+    {
+        if (patrol == null || world?.locations == null) return false;
+        foreach (MapWarband gatherer in patrolGatherers.Values)
+        {
+            if (gatherer == patrol) return true;
+        }
+
+        WorldLocation location = world.locations.Find(candidate =>
+            candidate != null && candidate.type == WorldLocationType.Gathering &&
+            candidate.tile == patrol.tile && candidate.gathering != null &&
+            !candidate.gathering.IsDepleted);
+        if (location == null || location.gathering.occupied) return false;
+
+        location.gathering.occupied = true;
+        location.gathering.cycleElapsedSeconds = 0f;
+        patrolGatherers[location] = patrol;
+        return true;
+    }
+
+    private void TickGatheringSessions(float deltaTime)
+    {
+        if (world == null || world.locations == null) return;
+        for (int index = world.locations.Count - 1; index >= 0; index--)
+        {
+            WorldLocation location = world.locations[index];
+            GatheringLocationState state = location?.gathering;
+            if (location == null || location.type != WorldLocationType.Gathering || state == null) continue;
+            if (state.IsDepleted)
+            {
+                RemoveDepletedGatheringLocation(location);
+                continue;
+            }
+            if (!state.occupied) continue;
+
+            state.cycleElapsedSeconds += Mathf.Max(0f, deltaTime);
+            while (state.occupied && state.cycleElapsedSeconds >= GatheringLocationSystem.GatheringCycleSeconds)
+            {
+                state.cycleElapsedSeconds -= GatheringLocationSystem.GatheringCycleSeconds;
+                GatheringResult result = GatheringLocationSystem.CompleteGatheringCycle(state, gatheringRandom);
+                if (playerGatheringLocation == location)
+                {
+                    GatheringLocationSystem.AddToInventory(result, inventory);
+                    if (result.reserveConsumed > 0)
+                    {
+                        GrantProductionExperience(selectedCharacter,
+                            Mathf.Max(1, state.Definition.rank) * result.reserveConsumed);
+                    }
+                    notice = result.message;
+                }
+                else if (patrolGatherers.TryGetValue(location, out MapWarband patrol))
+                {
+                    GatheringLocationSystem.AddToCityStockpile(result, patrol?.homeLocation);
+                }
+
+                if (state.IsDepleted)
+                {
+                    RemoveDepletedGatheringLocation(location);
+                    break;
+                }
+            }
+        }
+    }
+
+    private void RemoveDepletedGatheringLocation(WorldLocation location)
+    {
+        if (location == null) return;
+        if (location.gathering != null)
+        {
+            location.gathering.occupied = false;
+            location.gathering.cycleElapsedSeconds = 0f;
+        }
+        if (playerGatheringLocation == location) playerGatheringLocation = null;
+        if (pendingLocationInteraction == location) CancelMovement();
+        patrolGatherers.Remove(location);
+        world?.locations?.Remove(location);
+        if (selectedLocation == location)
+        {
+            selectedLocation = null;
+            notice = "采集点已枯竭并消失。";
         }
     }
 
     private void UpdatePatrolWarband(MapWarband patrol)
     {
+        foreach (MapWarband gatherer in patrolGatherers.Values)
+        {
+            if (gatherer == patrol) return;
+        }
+
         if (patrol.patrolStepActive)
         {
             float t = Mathf.Clamp01(
@@ -880,6 +1438,7 @@ public sealed class GamePlaceholder : MonoBehaviour
                 patrol.displayPosition = TileCenter(patrol.patrolToTile);
                 if (patrol.patrolPath != null && patrol.patrolPath.Count > 0)
                 {
+                    if (TryStartPatrolGathering(patrol)) return;
                     PatrolBeginStep(patrol);
                 }
                 else
@@ -1070,15 +1629,26 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void GenerateMarketGoods(WorldLocation location, int level, System.Random rng)
     {
         var materialPool = new List<ItemDefinition>();
+        var consumablePool = new List<ItemDefinition>();
         foreach (ItemDefinition def in ItemRegistry.Definitions)
         {
-            if (!def.IsTool) materialPool.Add(def);
+            if (def.IsTool || EquipmentBlueprintItemRules.IsBlueprintItem(def.id) ||
+                GemBlueprintItemRules.IsBlueprintItem(def.id)) continue;
+            if (def.type == ItemType.ProcessingSupply || def.type == ItemType.Potion ||
+                def.type == ItemType.Food)
+            {
+                consumablePool.Add(def);
+            }
+            else
+            {
+                materialPool.Add(def);
+            }
         }
 
         var equipmentPool = new List<EquipmentDefinition>(EquipmentRegistry.Definitions);
 
         // 铁匠铺专用工具：每座城市市场至少提供当前城市等级对应的一组工具，
-        // 让六类加工功能可以通过交易逐步解锁，而不会只存在于注册表中。
+        // 让六类基础加工功能可以通过交易逐步解锁；宝石加工沿用加工工具。
         int toolRank = Mathf.Clamp(level, 1, EquipmentQualityRules.MaxRank);
         for (int function = 0; function < BlacksmithWorkshopSystem.FunctionCount; function++)
         {
@@ -1115,7 +1685,72 @@ public sealed class GamePlaceholder : MonoBehaviour
         for (int i = 0; i < 1 + half; i++)
             AddEquipmentGood(location, level, equipmentPool, rng, EquipmentType.Accessory);
         for (int i = 0; i < 1 + half; i++)
-            AddConsumableGood(location, level, materialPool, rng);
+            AddConsumableGood(location, level, consumablePool, rng);
+        for (int i = 0; i < 1 + level / 4; i++)
+            AddBlueprintGood(location, level, rng);
+        for (int i = 0; i < 1 + level / 4; i++)
+            AddGemBlueprintGood(location, level, rng);
+    }
+
+    private void AddBlueprintGood(WorldLocation location, int level, System.Random rng)
+    {
+        if (location == null) return;
+        var candidates = new List<EquipmentDefinition>();
+        foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
+        {
+            if (definition == null || definition.rank > level ||
+                blacksmithWorkshop?.BlueprintProficiency.IsUnlocked(definition.id) == true)
+                continue;
+            candidates.Add(definition);
+        }
+        if (candidates.Count == 0) return;
+
+        EquipmentDefinition selected = candidates[rng.Next(candidates.Count)];
+        ItemDefinition blueprint = ItemRegistry.Find(
+            EquipmentBlueprintItemRules.GetItemId(selected.id));
+        if (blueprint == null) return;
+        location.marketGoods.Add(new MarketGood
+        {
+            definitionId = blueprint.id,
+            displayName = blueprint.displayName,
+            isEquipment = false,
+            rank = blueprint.rank,
+            quality = (int)blueprint.quality,
+            price = Mathf.Max(1, Mathf.RoundToInt(
+                blueprint.value * MarketPriceModifier(level))),
+            quantity = 1,
+            daysOnShelf = 0
+        });
+    }
+
+    private void AddGemBlueprintGood(WorldLocation location, int level, System.Random rng)
+    {
+        if (location == null) return;
+        var candidates = new List<GemDefinition>();
+        foreach (GemDefinition definition in GemRegistry.Definitions)
+        {
+            if (definition == null || definition.rank > level ||
+                blacksmithWorkshop?.BlueprintProficiency.IsUnlocked(definition.id) == true)
+                continue;
+            candidates.Add(definition);
+        }
+        if (candidates.Count == 0) return;
+        GemDefinition selected = candidates[rng.Next(candidates.Count)];
+        ItemDefinition blueprint = ItemRegistry.Find(
+            GemBlueprintItemRules.GetItemId(selected.id));
+        if (blueprint == null) return;
+        location.marketGoods.Add(new MarketGood
+        {
+            definitionId = blueprint.id,
+            displayName = blueprint.displayName,
+            isEquipment = false,
+            rank = blueprint.rank,
+            quality = (int)blueprint.quality,
+            price = Mathf.Max(1, Mathf.RoundToInt(
+                blueprint.value * MarketPriceModifier(level))),
+            quantity = 1,
+            daysOnShelf = 0
+        });
     }
 
     private void AddMaterialGood(WorldLocation location, int level, List<ItemDefinition> pool, System.Random rng)
@@ -1199,8 +1834,9 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void AddConsumableGood(WorldLocation location, int level, List<ItemDefinition> pool, System.Random rng)
     {
-        var consumables = pool.FindAll(d => d.type == ItemType.Potion || d.type == ItemType.Food);
-        if (consumables.Count == 0) consumables = pool;
+        var consumables = pool.FindAll(d => d.type == ItemType.ProcessingSupply
+            ? ProcessingSupplyRules.MinEquipmentRank(d.rank) <= level
+            : d.rank <= level);
         if (consumables.Count == 0) return;
 
         ItemDefinition def = consumables[rng.Next(consumables.Count)];
@@ -1285,11 +1921,71 @@ public sealed class GamePlaceholder : MonoBehaviour
         if (world != null)
         {
             Destroy(world.texture);
-            Destroy(world.grassTileTexture);
-            Destroy(world.roadTexture);
+            if (world.grassTileTextures != null)
+            {
+                foreach (Texture2D grassTileTexture in world.grassTileTextures)
+                {
+                    Destroy(grassTileTexture);
+                }
+            }
+            if (world.hillTileTextures != null)
+            {
+                foreach (Texture2D hillTileTexture in world.hillTileTextures)
+                {
+                    Destroy(hillTileTexture);
+                }
+            }
+            if (world.forestTileTextures != null)
+            {
+                foreach (Texture2D forestTileTexture in world.forestTileTextures)
+                {
+                    Destroy(forestTileTexture);
+                }
+            }
+            if (world.mountainTileTextures != null)
+            {
+                foreach (Texture2D mountainTileTexture in world.mountainTileTextures)
+                {
+                    Destroy(mountainTileTexture);
+                }
+            }
+            if (world.marshTileTextures != null)
+            {
+                foreach (Texture2D marshTileTexture in world.marshTileTextures)
+                {
+                    Destroy(marshTileTexture);
+                }
+            }
+            if (world.roadTileTextures != null)
+            {
+                foreach (Texture2D roadTileTexture in world.roadTileTextures)
+                {
+                    Destroy(roadTileTexture);
+                }
+            }
         }
         Destroy(panelTexture);
         Destroy(panelLightTexture);
+        if (teamBackgroundTexture != null)
+        {
+            Resources.UnloadAsset(teamBackgroundTexture);
+        }
+        if (characterOptionTexture != null)
+        {
+            Resources.UnloadAsset(characterOptionTexture);
+        }
+        if (missionListBackgroundTexture != null)
+        {
+            Resources.UnloadAsset(missionListBackgroundTexture);
+        }
+        if (unitListBackgroundTexture != null)
+        {
+            Resources.UnloadAsset(unitListBackgroundTexture);
+        }
+        if (characterPanelBackgroundTexture != null)
+        {
+            Resources.UnloadAsset(characterPanelBackgroundTexture);
+        }
         Destroy(accentTexture);
         if (cityTexture != null)
         {
@@ -1317,9 +2013,15 @@ public sealed class GamePlaceholder : MonoBehaviour
         unitPortraitCache.Clear();
         foreach (Texture2D icon in equipmentIconCache.Values)
         {
-            if (icon != null) Destroy(icon);
+            if (icon != null && !equipmentResourceIcons.Contains(icon)) Destroy(icon);
         }
         equipmentIconCache.Clear();
+        equipmentResourceIcons.Clear();
+        foreach (Texture2D icon in gemIconCache.Values)
+        {
+            if (icon != null) Destroy(icon);
+        }
+        gemIconCache.Clear();
         foreach (Texture2D ring in blacksmithProgressRingCache.Values)
         {
             if (ring != null) Destroy(ring);
@@ -1344,7 +2046,11 @@ public sealed class GamePlaceholder : MonoBehaviour
         guiMousePosition = Event.current.mousePosition;
         hasGuiMousePosition = true;
         float sidebarWidth = Mathf.Min(SidebarWidth, Screen.width * 0.38f);
-        Rect mapViewport = new Rect(0f, 0f, Screen.width - sidebarWidth, Screen.height);
+        Rect screenRect = new Rect(0f, 0f, Screen.width, Screen.height);
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(screenRect);
+        sidebarWidth = Mathf.Min(sidebarWidth, Mathf.Max(240f, contentRect.width * 0.32f));
+        Rect mapViewport = new Rect(contentRect.x, contentRect.y,
+            contentRect.width - sidebarWidth, contentRect.height);
 
         if (!centeredOnPlayer && mapViewport.width > 0f && mapViewport.height > 0f)
         {
@@ -1352,22 +2058,35 @@ public sealed class GamePlaceholder : MonoBehaviour
             centeredOnPlayer = true;
         }
 
-        float uiWidth = Screen.width - sidebarWidth;
-        bottomBarRect = new Rect(0f, Screen.height - BottomBarHeight, uiWidth, BottomBarHeight);
-        bottomPanelRect = new Rect(0f, 0f, uiWidth, Screen.height - BottomBarHeight);
+        float uiWidth = contentRect.width - sidebarWidth;
+        bottomBarRect = new Rect(contentRect.x, contentRect.yMax - BottomBarHeight,
+            uiWidth, BottomBarHeight);
+        bottomPanelRect = new Rect(contentRect.x, contentRect.y,
+            uiWidth, contentRect.height - BottomBarHeight);
+        float topNavigationWidth = Mathf.Min(TopNavigationWidth, Mathf.Max(0f, uiWidth - 32f));
+        topNavigationRect = new Rect(
+            contentRect.x + Mathf.Max(16f, uiWidth - topNavigationWidth - 16f),
+            contentRect.y + 16f,
+            topNavigationWidth,
+            TopNavigationHeight);
 
         bool pointerOverOpenPanel = activeBottomTab >= 0 &&
                                     bottomPanelRect.Contains(Event.current.mousePosition);
-        bool selectionPopupOpen = pendingSelectionOptions.Count > 0;
-        if (!pointerOverOpenPanel && !bottomBarRect.Contains(Event.current.mousePosition) &&
-            !cityInterfaceOpen && !selectionPopupOpen)
+        bool selectionPopupOpen = pendingSelectionOptions.Count > 0 || contextActionOptions.Count > 0;
+        bool finishingRightDrag = dragging && Event.current.type == EventType.MouseUp &&
+                                  Event.current.button == 1;
+        if (finishingRightDrag ||
+            (!pointerOverOpenPanel && !bottomBarRect.Contains(Event.current.mousePosition) &&
+             !topNavigationRect.Contains(Event.current.mousePosition) &&
+             !cityInterfaceOpen && !selectionPopupOpen))
         {
             HandleMapInput(mapViewport);
         }
         ResolveWarbandEncounters();
         DrawMap(mapViewport);
         DrawSelectionPopup();
-        DrawSidebar(new Rect(Screen.width - sidebarWidth, 0f, sidebarWidth, Screen.height));
+        DrawSidebar(new Rect(contentRect.x + uiWidth, contentRect.y,
+            sidebarWidth, contentRect.height));
 
         if (activeBottomTab == 1)
         {
@@ -1401,11 +2120,23 @@ public sealed class GamePlaceholder : MonoBehaviour
             DrawWorldMapPanel(bottomPanelRect);
         }
 
-        // The navigation bar is always the final layer, so an open panel cannot cover it.
+        // The bottom bar stays above regular pages but below full-screen city interfaces.
         DrawBottomNavigation(bottomBarRect);
 
-        // 城市交互界面作为最顶层覆盖层
+        // 城市界面覆盖普通页面；右上导航随后绘制，确保始终可见、可操作。
         DrawCityInterface();
+        DrawTopNavigation(topNavigationRect);
+        DrawContextActionPopup();
+
+        // The decorative frame belongs to the game viewport as a whole, not to any panel.
+        FantasyUITheme.DrawFullScreenBorder(new Rect(0f, 0f, Screen.width, Screen.height));
+
+        // Tooltip must be the final layer so it is never hidden by navigation, city panels,
+        // context menus, or the decorative fullscreen frame.
+        if (activeBottomTab == 1 && inventory != null)
+        {
+            inventory.DrawTooltipOverlay();
+        }
     }
 
     private void DrawMap(Rect viewport)
@@ -1415,10 +2146,6 @@ public sealed class GamePlaceholder : MonoBehaviour
         Rect mapRect = GetMapRect(viewport);
         GUI.DrawTexture(mapRect, world.texture, ScaleMode.StretchToFill, false);
         DrawHighResolutionTerrain(mapRect, viewport);
-        if (world.roadTexture != null)
-        {
-            GUI.DrawTexture(mapRect, world.roadTexture, ScaleMode.StretchToFill, true);
-        }
         if (world.regionTexture != null)
         {
             GUI.DrawTexture(mapRect, world.regionTexture, ScaleMode.StretchToFill, true);
@@ -1452,7 +2179,15 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawHighResolutionTerrain(Rect mapRect, Rect viewport)
     {
-        if (world.grassTileTexture == null || world.terrain == null) return;
+        if (world.terrain == null) return;
+        bool hasGrassTextures = world.grassTileTextures is { Length: > 0 };
+        bool hasHillTextures = world.hillTileTextures is { Length: > 0 };
+        bool hasForestTextures = world.forestTileTextures is { Length: > 0 };
+        bool hasMountainTextures = world.mountainTileTextures is { Length: > 0 };
+        bool hasMarshTextures = world.marshTileTextures is { Length: > 0 };
+        bool hasRoadTextures = world.roadTileTextures is { Length: > 0 };
+        if (!hasGrassTextures && !hasHillTextures && !hasForestTextures &&
+            !hasMountainTextures && !hasMarshTextures && !hasRoadTextures) return;
 
         float tileWidth = ProceduralWorldGenerator.TerrainArtworkSize /
                           world.texture.width * mapRect.width;
@@ -1497,7 +2232,7 @@ public sealed class GamePlaceholder : MonoBehaviour
                 ProceduralWorldGenerator.HexVerticalStep - rowOffset), 0, world.height - 1);
             for (int y = minY; y <= maxY; y++)
             {
-                if (world.terrain[y * world.width + x] != TerrainType.Plains) continue;
+                TerrainType terrain = world.terrain[y * world.width + x];
                 Vector2 center = TileToMapPoint(new Vector2(x, y), mapRect);
                 Rect tileRect = new Rect(center.x - tileWidth * 0.5f,
                     center.y - tileHeight * 0.5f, tileWidth, tileHeight);
@@ -1511,10 +2246,26 @@ public sealed class GamePlaceholder : MonoBehaviour
         tiles.Sort((left, right) => right.depth.CompareTo(left.depth));
         foreach ((float _, int x, int y) in tiles)
         {
+            int tileIndex = y * world.width + x;
+            TerrainType terrain = world.terrain[tileIndex];
+            int roadVariant = world.roadConnections != null && tileIndex < world.roadConnections.Length
+                ? world.roadConnections[tileIndex]
+                : 0;
+            bool hasRoadTile = world.roadTileTextures != null &&
+                               roadVariant > 0 && roadVariant < world.roadTileTextures.Length &&
+                               world.roadTileTextures[roadVariant] != null;
+            Texture2D[] textures = hasRoadTile
+                ? world.roadTileTextures
+                : ProceduralWorldGenerator.GetTerrainTileTextures(world, terrain);
+            int variant = hasRoadTile ? roadVariant :
+                ProceduralWorldGenerator.GetTerrainVariant(world, terrain, tileIndex);
+            if (textures == null || variant < 0 || variant >= textures.Length) continue;
+            Texture2D terrainTileTexture = textures[variant];
+            if (terrainTileTexture == null) continue;
             Vector2 center = TileToMapPoint(new Vector2(x, y), mapRect);
             GUI.DrawTexture(new Rect(center.x - tileWidth * 0.5f,
                     center.y - tileHeight * 0.5f, tileWidth, tileHeight),
-                world.grassTileTexture, ScaleMode.StretchToFill, true);
+                terrainTileTexture, ScaleMode.StretchToFill, true);
         }
     }
 
@@ -1542,8 +2293,12 @@ public sealed class GamePlaceholder : MonoBehaviour
         float popupWidth = 240f;
         float rowHeight = 40f;
         float popupHeight = 12f + pendingSelectionOptions.Count * (rowHeight + 6f);
-        float popupX = Mathf.Clamp(selectionPopupPosition.x, 0f, Screen.width - popupWidth);
-        float popupY = Mathf.Clamp(selectionPopupPosition.y, 0f, Screen.height - popupHeight);
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(
+            new Rect(0f, 0f, Screen.width, Screen.height));
+        float popupX = Mathf.Clamp(selectionPopupPosition.x,
+            contentRect.x, contentRect.xMax - popupWidth);
+        float popupY = Mathf.Clamp(selectionPopupPosition.y,
+            contentRect.y, contentRect.yMax - popupHeight);
         selectionPopupRect = new Rect(popupX, popupY, popupWidth, popupHeight);
 
         GUI.DrawTexture(selectionPopupRect, panelTexture);
@@ -1567,27 +2322,86 @@ public sealed class GamePlaceholder : MonoBehaviour
         }
     }
 
+    private void DrawContextActionPopup()
+    {
+        if (contextActionOptions.Count == 0) return;
+
+        if (Event.current.type == EventType.MouseDown &&
+            !contextActionPopupRect.Contains(Event.current.mousePosition))
+        {
+            contextActionOptions.Clear();
+            return;
+        }
+
+        const float popupWidth = 226f;
+        const float rowHeight = 38f;
+        float popupHeight = 38f + contextActionOptions.Count * (rowHeight + 6f) + 8f;
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(
+            new Rect(0f, 0f, Screen.width, Screen.height));
+        float popupX = Mathf.Clamp(contextActionPopupPosition.x,
+            contentRect.x, contentRect.xMax - popupWidth);
+        float popupY = Mathf.Clamp(contextActionPopupPosition.y,
+            contentRect.y, contentRect.yMax - popupHeight);
+        contextActionPopupRect = new Rect(popupX, popupY, popupWidth, popupHeight);
+
+        GUI.DrawTexture(contextActionPopupRect, panelTexture);
+        GUI.DrawTexture(new Rect(contextActionPopupRect.x, contextActionPopupRect.y,
+            3f, contextActionPopupRect.height), accentTexture);
+        GUI.Label(new Rect(contextActionPopupRect.x + 12f, contextActionPopupRect.y + 8f,
+            contextActionPopupRect.width - 24f, 22f), contextActionTitle, labelStyle);
+
+        float top = contextActionPopupRect.y + 38f;
+        for (int index = 0; index < contextActionOptions.Count; index++)
+        {
+            ContextActionOption option = contextActionOptions[index];
+            Rect row = new Rect(contextActionPopupRect.x + 8f, top,
+                contextActionPopupRect.width - 16f, rowHeight);
+            if (DrawCatalogSelection(row, option.label, false, true))
+            {
+                contextActionOptions.Clear();
+                ExecuteContextAction(option);
+                return;
+            }
+            top += rowHeight + 6f;
+        }
+    }
+
     private void DrawBottomNavigation(Rect rect)
     {
         GUI.DrawTexture(rect, navigationTexture);
         GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, 2f), accentTexture);
-        float tabWidth = rect.width / 7f;
-        DrawBottomTab(new Rect(rect.x, rect.y, tabWidth, rect.height), "队伍", 0);
-        DrawBottomTab(new Rect(rect.x + tabWidth, rect.y, tabWidth, rect.height), "物品", 1);
-        DrawBottomTab(new Rect(rect.x + tabWidth * 2f, rect.y, tabWidth, rect.height), "图纸", 2);
-        DrawBottomTab(new Rect(rect.x + tabWidth * 3f, rect.y, tabWidth, rect.height), "单位", 3);
-        DrawBottomTab(new Rect(rect.x + tabWidth * 4f, rect.y, tabWidth, rect.height), "任务", 4);
-        DrawBottomTab(new Rect(rect.x + tabWidth * 5f, rect.y, tabWidth, rect.height), "战报", 5);
-        DrawBottomTab(new Rect(rect.x + tabWidth * 6f, rect.y, tabWidth, rect.height), "地图", 6);
+        int[] tabs = { 0, 1, 4, 6 };
+        string[] labels = { "队伍", "物品", "任务", "地图" };
+        float tabWidth = rect.width / tabs.Length;
+        for (int index = 0; index < tabs.Length; index++)
+        {
+            DrawNavigationTab(new Rect(rect.x + tabWidth * index, rect.y,
+                tabWidth, rect.height), labels[index], tabs[index]);
+        }
     }
 
-    private void DrawBottomTab(Rect rect, string text, int tab)
+    private void DrawTopNavigation(Rect rect)
     {
-        if (activeBottomTab == tab)
+        if (rect.width <= 0f) return;
+
+        GUI.DrawTexture(rect, navigationTexture);
+        GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, 2f), accentTexture);
+        int[] tabs = { 2, 5, 3 };
+        string[] labels = { "图纸", "战报", "单位" };
+        float tabWidth = rect.width / tabs.Length;
+        for (int index = 0; index < tabs.Length; index++)
         {
-            GUI.DrawTexture(new Rect(rect.x + 3f, rect.y + 5f, rect.width - 6f, rect.height - 8f),
-                navigationActiveTexture);
+            DrawNavigationTab(new Rect(rect.x + tabWidth * index, rect.y,
+                tabWidth, rect.height), labels[index], tabs[index]);
         }
+    }
+
+    private void DrawNavigationTab(Rect rect, string text, int tab)
+    {
+        Rect selectionRect = new Rect(rect.x + 5f, rect.y + 9f,
+            rect.width - 10f, rect.height - 18f);
+        FantasyUITheme.DrawGameButtonSelection(selectionRect, activeBottomTab == tab,
+            rect.Contains(Event.current.mousePosition));
 
         if (tab > 0)
         {
@@ -1595,7 +2409,9 @@ public sealed class GamePlaceholder : MonoBehaviour
         }
 
         bool clicked = GUI.Button(rect, GUIContent.none, GUIStyle.none);
-        GUI.Label(rect, text, activeBottomTab == tab ? activeTabStyle : tabStyle);
+        GUI.Label(rect, text, activeBottomTab == tab
+            ? activeNavigationTabStyle
+            : navigationTabStyle);
         if (clicked)
         {
             SetActiveBottomTab(tab);
@@ -1620,6 +2436,10 @@ public sealed class GamePlaceholder : MonoBehaviour
         // Switching pages also closes transient state owned by the old page.
         CloseBottomTab(previousTab);
         activeBottomTab = tab;
+        if (tab == 1)
+        {
+            inventory?.OpenAtFirstPage();
+        }
     }
 
     private void CloseBottomTab(int tab)
@@ -1633,7 +2453,8 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawActiveMissionsPanel(Rect rect)
     {
         Rect panel = new Rect(rect.x + 16f, rect.y + 16f, rect.width - 32f, rect.height - 32f);
-        GUI.DrawTexture(panel, panelLightTexture);
+        FantasyUITheme.DrawPanel(panel);
+        FantasyUITheme.DrawPageBackground(panel);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 14f, panel.width - 40f, 30f),
             "进行中的任务", headingStyle);
 
@@ -1657,7 +2478,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawActiveMissionList(Rect rect, List<MissionInstance> missions)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        DrawListPanelBackground(rect, missionListBackgroundTexture);
         GUI.Label(new Rect(rect.x + 12f, rect.y + 8f, rect.width - 24f, 22f), "任务列表", labelStyle);
         if (missions.Count == 0)
         {
@@ -1688,7 +2509,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawActiveMissionDetail(Rect rect, MissionInstance mission)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         if (mission == null)
         {
             GUI.Label(new Rect(rect.x + 16f, rect.y + 16f, rect.width - 32f, 44f),
@@ -1735,7 +2556,8 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawWorldMapPanel(Rect rect)
     {
         Rect panel = new Rect(rect.x + 16f, rect.y + 16f, rect.width - 32f, rect.height - 32f);
-        GUI.DrawTexture(panel, panelLightTexture);
+        FantasyUITheme.DrawPanel(panel);
+        FantasyUITheme.DrawPageBackground(panel);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 14f, panel.width - 40f, 30f), "世界地图", headingStyle);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 48f, panel.width - 40f, 20f),
             "点击区域或地图上的城市查看信息", smallStyle);
@@ -1825,7 +2647,7 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawRegionList(float left, float top, float width, float height)
     {
         Rect listRect = new Rect(left, top, width, height);
-        GUI.DrawTexture(listRect, panelTexture);
+        FantasyUITheme.DrawPanel(listRect, true);
         GUI.Label(new Rect(left + 14f, top + 10f, width - 28f, 22f), "区域列表", labelStyle);
 
         List<WorldLocation> cities = world.regionCities ?? new List<WorldLocation>();
@@ -1992,7 +2814,7 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawPartyUnitPanel(Rect rect)
     {
         Rect panel = new Rect(rect.x + 16f, rect.y + 16f, rect.width - 32f, rect.height - 32f);
-        GUI.DrawTexture(panel, panelLightTexture);
+        DrawTeamBackground(panel, teamBackgroundTexture);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 14f, panel.width - 40f, 30f), "队伍", headingStyle);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 45f, panel.width - 40f, 20f),
             unitParty == null
@@ -2024,7 +2846,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawPartyUnitList(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        DrawListPanelBackground(rect, unitListBackgroundTexture);
         GUI.Label(new Rect(rect.x + 12f, rect.y + 10f, rect.width - 24f, 22f), "战斗单位名单", labelStyle);
 
         if (unitParty == null || unitParty.Members.Count == 0)
@@ -2052,7 +2874,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawPartyUnitInspector(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         if (selectedPartyUnit == null)
         {
             GUI.Label(new Rect(rect.x + 20f, rect.y + 20f, rect.width - 40f, 28f),
@@ -2091,7 +2913,7 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawCharacterPanel(Rect rect)
     {
         Rect panel = new Rect(rect.x + 16f, rect.y + 16f, rect.width - 32f, rect.height - 32f);
-        GUI.DrawTexture(panel, panelLightTexture);
+        DrawTeamBackground(panel, teamBackgroundTexture);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 14f, panel.width - 40f, 30f), "队伍", headingStyle);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 45f, panel.width - 40f, 20f),
             party == null
@@ -2121,9 +2943,49 @@ public sealed class GamePlaceholder : MonoBehaviour
         DrawCharacterInspector(inspectorRect);
     }
 
+    private void DrawTeamBackground(Rect rect, Texture2D backgroundTexture)
+    {
+        if (Event.current.type != EventType.Repaint || rect.width <= 0f || rect.height <= 0f)
+        {
+            return;
+        }
+
+        if (backgroundTexture == null)
+        {
+            GUI.DrawTexture(rect, panelLightTexture);
+            return;
+        }
+
+        // Tile at native pixel density so the material is never stretched.
+        GUI.DrawTextureWithTexCoords(rect, backgroundTexture,
+            new Rect(0f, 0f,
+                rect.width / backgroundTexture.width,
+                rect.height / backgroundTexture.height), true);
+    }
+
+    private static void DrawListPanelBackground(Rect rect, Texture2D backgroundTexture)
+    {
+        FantasyUITheme.DrawPanel(rect, true);
+        if (Event.current.type != EventType.Repaint || backgroundTexture == null)
+        {
+            return;
+        }
+
+        const float rim = 10f;
+        Rect innerRect = new Rect(rect.x + rim, rect.y + rim,
+            Mathf.Max(0f, rect.width - rim * 2f),
+            Mathf.Max(0f, rect.height - rim * 2f));
+        if (innerRect.width <= 0f || innerRect.height <= 0f) return;
+
+        GUI.DrawTextureWithTexCoords(innerRect, backgroundTexture,
+            new Rect(0f, 0f,
+                innerRect.width / backgroundTexture.width,
+                innerRect.height / backgroundTexture.height), false);
+    }
+
     private void DrawCharacterList(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        DrawListPanelBackground(rect, characterPanelBackgroundTexture);
         GUI.Label(new Rect(rect.x + 12f, rect.y + 10f, rect.width - 24f, 22f), "人物名单", labelStyle);
 
         if (party == null || party.Members.Count == 0)
@@ -2146,7 +3008,7 @@ public sealed class GamePlaceholder : MonoBehaviour
             GameCharacter character = party.Members[index];
             Rect row = new Rect(0f, index * (rowHeight + rowSpacing), content.width, rowHeight);
             bool isProductionCharacter = character.HasProductionProfession;
-            if (DrawCatalogSelection(row, string.Empty, selectedCharacter == character, true))
+            if (DrawCharacterSelection(row, selectedCharacter == character, index))
             {
                 if (party.Select(index))
                 {
@@ -2166,11 +3028,11 @@ public sealed class GamePlaceholder : MonoBehaviour
             }
 
             GUI.Label(new Rect(nameLeft, row.y + 5f, row.xMax - nameLeft - 10f, 23f),
-                character.displayName, labelStyle);
+                character.displayName, characterRowNameStyle);
             GUI.Label(new Rect(row.x + 12f, row.y + 31f, row.width - 24f, 34f),
-                CharacterProfessionLabel(character), smallStyle);
+                CharacterProfessionLabel(character), characterRowDetailStyle);
             GUI.Label(new Rect(row.x + 12f, row.y + 66f, row.width - 24f, 18f),
-                $"位阶 {character.rank}    {character.RaceLabel}", smallStyle);
+                $"位阶 {character.rank}    {character.RaceLabel}", characterRowDetailStyle);
         }
 
         GUI.EndScrollView();
@@ -2178,7 +3040,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawCharacterInspector(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        DrawListPanelBackground(rect, characterPanelBackgroundTexture);
         if (selectedCharacter == null)
         {
             GUI.Label(new Rect(rect.x + 20f, rect.y + 20f, rect.width - 40f, 28f),
@@ -2237,6 +3099,14 @@ public sealed class GamePlaceholder : MonoBehaviour
             showDetailedCharacterInfo = true;
         }
 
+        EquipmentCombatStats characterEquipment = selectedCharacter.GetEquipmentCombatStats();
+        int characterMaxHealth = selectedCharacter.maxHealth + characterEquipment.health;
+        int characterHealth = selectedCharacter.health <= 0
+            ? 0
+            : Mathf.Min(characterMaxHealth, selectedCharacter.health + characterEquipment.health);
+        int characterMaxMorale = selectedCharacter.maxMorale + characterEquipment.morale;
+        int characterMorale = Mathf.Min(characterMaxMorale,
+            selectedCharacter.morale + characterEquipment.morale);
         string[] combatValues = showDetailedCharacterInfo
             ? new[]
             {
@@ -2247,31 +3117,34 @@ public sealed class GamePlaceholder : MonoBehaviour
                 $"经验：{selectedCharacter.experience}",
                 $"战斗职业：{selectedCharacter.profession}",
                 $"生产职业：{ProductionProfessionLabel(selectedCharacter)}",
-                $"生命力：{selectedCharacter.health}/{selectedCharacter.maxHealth}",
-                $"士气：{selectedCharacter.morale}/{selectedCharacter.maxMorale}",
-                $"攻击力：{selectedCharacter.attackPower}",
-                $"魔攻力：{selectedCharacter.magicPower}",
-                $"物防：{selectedCharacter.physicalDefense}",
-                $"魔防：{selectedCharacter.magicDefense}",
-                $"护盾：{selectedCharacter.shield}",
-                $"物理减伤：{selectedCharacter.physicalDamageReduction}%",
-                $"魔法减伤：{selectedCharacter.magicDamageReduction}%",
+                $"生命力：{characterHealth}/{characterMaxHealth}",
+                $"士气：{characterMorale}/{characterMaxMorale}",
+                $"攻击力：{selectedCharacter.attackPower + characterEquipment.attackPower}",
+                $"魔攻力：{selectedCharacter.magicPower + characterEquipment.magicPower}",
+                $"物防：{selectedCharacter.physicalDefense + characterEquipment.physicalDefense}",
+                $"魔防：{selectedCharacter.magicDefense + characterEquipment.magicDefense}",
+                $"护盾：{selectedCharacter.shield + characterEquipment.shield}",
+                $"物理减伤：{selectedCharacter.physicalDamageReduction + characterEquipment.physicalDamageReduction}%",
+                $"魔法减伤：{selectedCharacter.magicDamageReduction + characterEquipment.magicDamageReduction}%",
+                $"近战减伤：{selectedCharacter.meleeDamageReduction + characterEquipment.meleeDamageReduction}%",
+                $"远程减伤：{selectedCharacter.rangedDamageReduction + characterEquipment.rangedDamageReduction}%",
                 $"攻击方式：{selectedCharacter.AttackMethodLabel}",
                 $"攻击类型：{selectedCharacter.AttackTypeLabel}",
                 $"攻击次数：{selectedCharacter.attackCount}",
                 $"攻击目标数：{selectedCharacter.attackTargetCount}",
-                $"攻击效率：{selectedCharacter.attackEfficiency}%",
+                $"攻击效率：{selectedCharacter.attackEfficiency + characterEquipment.attackEfficiency}%",
                 $"近战反击次数：{selectedCharacter.meleeCounterCount}",
                 $"近战反击目标数：{selectedCharacter.meleeCounterTargetCount}",
-                $"近战反击效率：{selectedCharacter.meleeCounterEfficiency}%",
+                $"近战反击效率：{selectedCharacter.meleeCounterEfficiency + characterEquipment.meleeCounterEfficiency}%",
                 $"远程反击次数：{selectedCharacter.rangedCounterCount}",
                 $"远程反击目标数：{selectedCharacter.rangedCounterTargetCount}",
-                $"远程反击效率：{selectedCharacter.rangedCounterEfficiency}%",
-                $"突破效率：{selectedCharacter.breakthroughEfficiency}%",
-                $"守护效率：{selectedCharacter.guardEfficiency}%",
+                $"远程反击效率：{selectedCharacter.rangedCounterEfficiency + characterEquipment.rangedCounterEfficiency}%",
+                $"突破效率：{selectedCharacter.breakthroughEfficiency + characterEquipment.breakthroughEfficiency}%",
+                $"守护效率：{selectedCharacter.guardEfficiency + characterEquipment.guardEfficiency}%",
+                $"速度：{selectedCharacter.speed + characterEquipment.speed}",
                 $"位置：{selectedCharacter.PositionLabel}",
                 $"攻击距离：{selectedCharacter.attackRange}",
-                $"负伤率：{selectedCharacter.injuryRate}%"
+                $"负伤率：{Mathf.Clamp(selectedCharacter.injuryRate + characterEquipment.injuryRate, 0, 100)}%"
             }
             : new[]
             {
@@ -2282,13 +3155,13 @@ public sealed class GamePlaceholder : MonoBehaviour
                 $"经验：{selectedCharacter.experience}",
                 $"战斗职业：{selectedCharacter.profession}",
                 $"生产职业：{ProductionProfessionLabel(selectedCharacter)}",
-                $"生命力：{selectedCharacter.health}/{selectedCharacter.maxHealth}",
-                $"士气：{selectedCharacter.morale}/{selectedCharacter.maxMorale}",
-                $"攻击力：{selectedCharacter.attackPower}",
-                $"魔攻力：{selectedCharacter.magicPower}",
-                $"物防：{selectedCharacter.physicalDefense}",
-                $"魔防：{selectedCharacter.magicDefense}",
-                $"护盾：{selectedCharacter.shield}",
+                $"生命力：{characterHealth}/{characterMaxHealth}",
+                $"士气：{characterMorale}/{characterMaxMorale}",
+                $"攻击力：{selectedCharacter.attackPower + characterEquipment.attackPower}",
+                $"魔攻力：{selectedCharacter.magicPower + characterEquipment.magicPower}",
+                $"物防：{selectedCharacter.physicalDefense + characterEquipment.physicalDefense}",
+                $"魔防：{selectedCharacter.magicDefense + characterEquipment.magicDefense}",
+                $"护盾：{selectedCharacter.shield + characterEquipment.shield}",
                 $"攻击方式：{selectedCharacter.AttackMethodLabel}",
                 $"攻击类型：{selectedCharacter.AttackTypeLabel}",
                 $"位置：{selectedCharacter.PositionLabel}",
@@ -2393,7 +3266,7 @@ public sealed class GamePlaceholder : MonoBehaviour
             return;
         }
 
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 14f, rect.y + 10f, rect.width - 28f, 24f),
             $"{page.displayName}技能树", labelStyle);
         GUI.Label(new Rect(rect.x + 14f, rect.y + 34f, rect.width - 28f, 20f),
@@ -2406,29 +3279,50 @@ public sealed class GamePlaceholder : MonoBehaviour
         const float nodeHeight = 62f;
         const float nodeGap = 14f;
         const float branchGap = 20f;
+        const int specializationColumns = 5;
+        const float specializationRowGap = 10f;
         int maxNodeCount = 1;
         foreach (ProductionSkillTreeBranch branch in page.branches)
         {
+            if (branch.id == "equipment_specialization") continue;
             maxNodeCount = Mathf.Max(maxNodeCount, branch.nodes.Count);
         }
 
-        float contentWidth = branchLabelWidth + nodeWidth * maxNodeCount +
-            nodeGap * (maxNodeCount - 1) + 24f;
-        float contentHeight = page.branches.Count * (nodeHeight + branchGap) + 8f;
+        int widestColumns = Mathf.Max(maxNodeCount, specializationColumns);
+        float contentWidth = branchLabelWidth + nodeWidth * widestColumns +
+            nodeGap * (widestColumns - 1) + 24f;
+        float contentHeight = 8f;
+        foreach (ProductionSkillTreeBranch branch in page.branches)
+        {
+            int rows = branch.id == "equipment_specialization"
+                ? Mathf.Max(1, Mathf.CeilToInt(branch.nodes.Count / (float)specializationColumns))
+                : 1;
+            contentHeight += rows * nodeHeight + Mathf.Max(0, rows - 1) *
+                specializationRowGap + branchGap;
+        }
         Rect content = new Rect(0f, 0f, contentWidth, contentHeight);
         productionSkillTreeScroll = GUI.BeginScrollView(scrollRect, productionSkillTreeScroll, content);
 
+        float branchTop = 8f;
         for (int branchIndex = 0; branchIndex < page.branches.Count; branchIndex++)
         {
             ProductionSkillTreeBranch branch = page.branches[branchIndex];
-            float top = 8f + branchIndex * (nodeHeight + branchGap);
-            GUI.Label(new Rect(0f, top + 18f, branchLabelWidth - 8f, 26f),
+            bool specializationBranch = branch.id == "equipment_specialization";
+            int branchRows = specializationBranch
+                ? Mathf.Max(1, Mathf.CeilToInt(branch.nodes.Count / (float)specializationColumns))
+                : 1;
+            float branchHeight = branchRows * nodeHeight +
+                Mathf.Max(0, branchRows - 1) * specializationRowGap;
+            GUI.Label(new Rect(0f, branchTop + 18f, branchLabelWidth - 8f, 26f),
                 branch.displayName, labelStyle);
 
             for (int nodeIndex = 0; nodeIndex < branch.nodes.Count; nodeIndex++)
             {
                 ProductionSkillTreeNode node = branch.nodes[nodeIndex];
-                float left = branchLabelWidth + nodeIndex * (nodeWidth + nodeGap);
+                int column = specializationBranch ? nodeIndex % specializationColumns : nodeIndex;
+                int row = specializationBranch ? nodeIndex / specializationColumns : 0;
+                float left = branchLabelWidth + column * (nodeWidth + nodeGap);
+                float top = branchTop + row * (nodeHeight + specializationRowGap);
                 Rect nodeRect = new Rect(left, top, nodeWidth, nodeHeight);
                 if (!string.IsNullOrEmpty(node.prerequisiteId))
                 {
@@ -2457,10 +3351,17 @@ public sealed class GamePlaceholder : MonoBehaviour
 
                 GUI.Label(new Rect(nodeRect.x + 6f, nodeRect.y + 5f,
                     nodeRect.width - 12f, 32f), node.displayName, smallStyle);
-                string state = learned ? "已掌握" : available ? "可学习" : "锁定";
+                bool specialization = branch.id == "equipment_specialization";
+                string state = specialization
+                    ? $"Lv.{Mathf.Min(nodeLevel, EquipmentSpecializationRules.MaxLevel)}/" +
+                      EquipmentSpecializationRules.MaxLevel
+                    : learned ? "已掌握" : available ? "可学习" : "锁定";
                 GUI.Label(new Rect(nodeRect.x + 6f, nodeRect.yMax - 23f,
-                    nodeRect.width - 12f, 18f), $"{node.TierLabel}  {state}", smallStyle);
+                    nodeRect.width - 12f, 18f), specialization
+                        ? state
+                        : $"{node.TierLabel}  {state}", smallStyle);
             }
+            branchTop += branchHeight + branchGap;
         }
 
         GUI.EndScrollView();
@@ -2473,9 +3374,12 @@ public sealed class GamePlaceholder : MonoBehaviour
             string prerequisite = string.IsNullOrEmpty(selectedNode.prerequisiteId)
                 ? "无"
                 : FindProductionSkillTreeNode(selectedNode.prerequisiteId)?.displayName ?? selectedNode.prerequisiteId;
-            string state = selectedCharacter.GetSkillLevel(selectedNode.id, SkillType.Production) > 0
-                ? "已掌握"
-                : prerequisiteMet ? "可学习" : "锁定";
+            int selectedLevel = selectedCharacter.GetSkillLevel(
+                selectedNode.id, SkillType.Production);
+            string state = selectedNode.branchId == "equipment_specialization" && selectedLevel > 0
+                ? $"Lv.{Mathf.Min(selectedLevel, EquipmentSpecializationRules.MaxLevel)}/" +
+                  EquipmentSpecializationRules.MaxLevel
+                : selectedLevel > 0 ? "已掌握" : prerequisiteMet ? "可学习" : "锁定";
             GUI.Label(new Rect(rect.x + 14f, rect.yMax - 40f, rect.width - 28f, 20f),
                 $"{selectedNode.displayName}  /  {selectedNode.TierLabel}  /  前置：{prerequisite}  /  {state}",
                 smallStyle);
@@ -2542,67 +3446,299 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawEquipmentRecipePanel(Rect rect)
     {
         Rect panel = new Rect(rect.x + 16f, rect.y + 16f, rect.width - 32f, rect.height - 32f);
-        GUI.DrawTexture(panel, panelLightTexture);
+        FantasyUITheme.DrawPanel(panel);
+        FantasyUITheme.DrawPageBackground(panel);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 14f, panel.width - 40f, 30f), "图纸", headingStyle);
+        List<EquipmentDefinition> visibleBlueprints = GetFilteredBlueprints();
+        int unlockedCount = 0;
+        foreach (EquipmentDefinition definition in visibleBlueprints)
+        {
+            if (blacksmithWorkshop?.BlueprintProficiency.IsUnlocked(definition.id) ?? false)
+                unlockedCount++;
+        }
         GUI.Label(new Rect(panel.x + 20f, panel.y + 45f, panel.width - 40f, 20f),
-            $"已登记图纸  {EquipmentRegistry.Definitions.Count}", smallStyle);
+            $"当前分类 {visibleBlueprints.Count + GetFilteredGemBlueprints().Count} 张  /  " +
+            $"已学习 {unlockedCount + CountUnlockedGemBlueprints()} 张  /  " +
+            $"总计 {EquipmentRegistry.Definitions.Count + GemRegistry.Definitions.Count} 张",
+            smallStyle);
 
         float contentTop = panel.y + 78f;
-        float contentHeight = panel.yMax - contentTop - 16f;
-        float listWidth = Mathf.Clamp(panel.width * 0.25f, 220f, 280f);
-        Rect listRect = new Rect(panel.x + 16f, contentTop, listWidth, contentHeight);
-        Rect inspectorRect = new Rect(listRect.xMax + 10f, contentTop,
-            panel.xMax - listRect.xMax - 26f, contentHeight);
+        const float filterHeight = 38f;
+        Rect filterRect = new Rect(panel.x + 16f, panel.yMax - filterHeight - 10f,
+            panel.width - 32f, filterHeight);
+        float usableHeight = Mathf.Max(0f, filterRect.y - contentTop - 16f);
+        float responsiveMinimumDetail = Mathf.Min(135f, usableHeight * 0.42f);
+        float compactDetailHeight = Mathf.Min(185f,
+            Mathf.Max(responsiveMinimumDetail, usableHeight * 0.24f));
+        float galleryHeight = Mathf.Max(0f, usableHeight - compactDetailHeight - 10f);
+        Rect galleryRect = new Rect(panel.x + 16f, contentTop, panel.width - 32f, galleryHeight);
+        Rect inspectorRect = new Rect(panel.x + 16f, galleryRect.yMax + 10f,
+            panel.width - 32f, Mathf.Max(0f, filterRect.y - galleryRect.yMax - 10f));
 
-        DrawBlueprintList(listRect);
+        if (selectedBlueprintTypeFilter == 100)
+            DrawGemBlueprintGallery(galleryRect, GetFilteredGemBlueprints());
+        else
+            DrawBlueprintGallery(galleryRect, visibleBlueprints);
         DrawBlueprintInspector(inspectorRect);
+        DrawBlueprintTypeFilters(filterRect);
     }
 
-    private void DrawBlueprintList(Rect rect)
+    private List<EquipmentDefinition> GetFilteredBlueprints()
     {
-        GUI.DrawTexture(rect, panelTexture);
-        GUI.Label(new Rect(rect.x + 12f, rect.y + 10f, rect.width - 24f, 22f), "配方目录", labelStyle);
-
-        float top = rect.y + 42f;
+        var result = new List<EquipmentDefinition>();
         foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
         {
-            Rect row = new Rect(rect.x + 10f, top, rect.width - 20f, 46f);
+            if (definition == null || !BlueprintMatchesTypeFilter(definition)) continue;
+            result.Add(definition);
+        }
+        result.Sort((left, right) =>
+        {
+            int rankCompare = left.rank.CompareTo(right.rank);
+            if (rankCompare != 0) return rankCompare;
+            int categoryCompare = string.Compare(left.category, right.category,
+                System.StringComparison.Ordinal);
+            return categoryCompare != 0
+                ? categoryCompare
+                : string.Compare(left.displayName, right.displayName,
+                    System.StringComparison.Ordinal);
+        });
+        return result;
+    }
+
+    private List<GemDefinition> GetFilteredGemBlueprints()
+    {
+        var result = new List<GemDefinition>();
+        if (selectedBlueprintTypeFilter != 100) return result;
+        foreach (GemDefinition definition in GemRegistry.Definitions)
+        {
+            if (definition != null) result.Add(definition);
+        }
+        result.Sort((left, right) =>
+        {
+            int rankCompare = left.rank.CompareTo(right.rank);
+            return rankCompare != 0 ? rankCompare :
+                string.Compare(left.displayName, right.displayName,
+                    System.StringComparison.Ordinal);
+        });
+        return result;
+    }
+
+    private int CountUnlockedGemBlueprints()
+    {
+        int count = 0;
+        foreach (GemDefinition definition in GemRegistry.Definitions)
+        {
+            if (definition != null &&
+                blacksmithWorkshop?.BlueprintProficiency.IsUnlocked(definition.id) == true)
+                count++;
+        }
+        return count;
+    }
+
+    private bool BlueprintMatchesTypeFilter(EquipmentDefinition definition)
+    {
+        if (definition == null || selectedBlueprintTypeFilter < 0) return definition != null;
+        return selectedBlueprintTypeFilter == (int)EquipmentType.Unassigned
+            ? definition.type == EquipmentType.Unassigned
+            : (int)definition.type == selectedBlueprintTypeFilter;
+    }
+
+    private void DrawBlueprintGallery(Rect rect, List<EquipmentDefinition> blueprints)
+    {
+        if (rect.width <= 20f || rect.height <= 40f) return;
+        FantasyUITheme.DrawPanel(rect, true);
+        if (blueprints == null || blueprints.Count == 0)
+        {
+            GUI.Label(new Rect(rect.x + 18f, rect.y + 18f, rect.width - 36f, 26f),
+                "当前类型没有图纸。", labelStyle);
+            return;
+        }
+
+        const float gap = 12f;
+        Rect viewport = new Rect(rect.x + 10f, rect.y + 10f,
+            rect.width - 20f, rect.height - 20f);
+        float cardHeight = Mathf.Max(150f, viewport.height - 24f);
+        float cardWidth = Mathf.Clamp(cardHeight * 0.78f, 190f, 360f);
+        float contentWidth = 8f + blueprints.Count * (cardWidth + gap) - gap + 8f;
+        Rect content = new Rect(0f, 0f, Mathf.Max(viewport.width - 4f, contentWidth), cardHeight);
+        blueprintGalleryScroll = GUI.BeginScrollView(viewport, blueprintGalleryScroll,
+            content, true, false);
+
+        for (int index = 0; index < blueprints.Count; index++)
+        {
+            EquipmentDefinition definition = blueprints[index];
+            Rect card = new Rect(8f + index * (cardWidth + gap), 0f, cardWidth, cardHeight - 2f);
             bool selected = selectedBlueprintId == definition.id;
-            if (DrawCatalogSelection(row,
-                    $"{definition.displayName}    位阶 {definition.rank}", selected, true))
+            bool unlocked = blacksmithWorkshop?.BlueprintProficiency.IsUnlocked(definition.id) ?? false;
+            bool hovered = card.Contains(Event.current.mousePosition);
+            FantasyUITheme.DrawSelection(card, selected, hovered);
+            if (GUI.Button(card, GUIContent.none, GUIStyle.none))
             {
                 selectedBlueprintId = definition.id;
                 blueprintDetailScroll = Vector2.zero;
                 craftNotice = null;
             }
 
-            top += 52f;
+            float imageSize = Mathf.Clamp(Mathf.Min(card.width - 32f, card.height - 100f),
+                90f, 320f);
+            Rect imageFrame = new Rect(card.x + (card.width - imageSize - 14f) * 0.5f,
+                card.y + 10f, imageSize + 14f, imageSize + 14f);
+            GUI.DrawTexture(imageFrame, selected ? navigationActiveTexture : panelLightTexture);
+            GUI.DrawTexture(new Rect(imageFrame.x + 7f, imageFrame.y + 7f, imageSize, imageSize),
+                GetEquipmentIcon(definition), ScaleMode.ScaleToFit, true);
+
+            float labelTop = imageFrame.yMax + 5f;
+            GUI.Label(new Rect(card.x + 8f, labelTop, card.width - 16f, 22f),
+                definition.displayName, selected ? activeTabStyle : tabStyle);
+            GUI.Label(new Rect(card.x + 8f, labelTop + 22f, card.width - 16f, 18f),
+                $"{definition.TypeLabel}  /  {definition.rank}阶", smallStyle);
+            GUI.Label(new Rect(card.x + 8f, labelTop + 42f, card.width - 16f, 18f),
+                unlocked
+                    ? blacksmithWorkshop.GetBlueprintProficiencyText(definition.id)
+                    : "未学习", smallStyle);
         }
 
-        if (EquipmentRegistry.Definitions.Count == 0)
+        GUI.EndScrollView();
+    }
+
+    private void DrawGemBlueprintGallery(Rect rect, List<GemDefinition> blueprints)
+    {
+        if (rect.width <= 20f || rect.height <= 40f) return;
+        FantasyUITheme.DrawPanel(rect, true);
+        if (blueprints == null || blueprints.Count == 0)
         {
-            GUI.Label(new Rect(rect.x + 14f, top, rect.width - 28f, 40f), "暂无可用配方", smallStyle);
+            GUI.Label(new Rect(rect.x + 18f, rect.y + 18f, rect.width - 36f, 26f),
+                "当前没有宝石图纸。", labelStyle);
+            return;
         }
+        const float gap = 12f;
+        Rect viewport = new Rect(rect.x + 10f, rect.y + 10f,
+            rect.width - 20f, rect.height - 20f);
+        float cardHeight = Mathf.Max(150f, viewport.height - 24f);
+        float cardWidth = Mathf.Clamp(cardHeight * 0.78f, 190f, 300f);
+        float contentWidth = 8f + blueprints.Count * (cardWidth + gap) - gap + 8f;
+        Rect content = new Rect(0f, 0f, Mathf.Max(viewport.width - 4f, contentWidth),
+            cardHeight);
+        blueprintGalleryScroll = GUI.BeginScrollView(viewport, blueprintGalleryScroll,
+            content, true, false);
+        for (int index = 0; index < blueprints.Count; index++)
+        {
+            GemDefinition definition = blueprints[index];
+            Rect card = new Rect(8f + index * (cardWidth + gap), 0f,
+                cardWidth, cardHeight - 2f);
+            bool selected = selectedBlueprintId == definition.id;
+            bool unlocked = blacksmithWorkshop?.BlueprintProficiency.IsUnlocked(
+                definition.id) ?? false;
+            FantasyUITheme.DrawSelection(card, selected,
+                card.Contains(Event.current.mousePosition));
+            if (GUI.Button(card, GUIContent.none, GUIStyle.none))
+            {
+                selectedBlueprintId = definition.id;
+                blueprintDetailScroll = Vector2.zero;
+                craftNotice = null;
+            }
+            float imageSize = Mathf.Clamp(Mathf.Min(card.width - 32f, card.height - 100f),
+                90f, 240f);
+            Rect imageFrame = new Rect(card.x + (card.width - imageSize - 14f) * 0.5f,
+                card.y + 10f, imageSize + 14f, imageSize + 14f);
+            GUI.DrawTexture(imageFrame, selected ? navigationActiveTexture : panelLightTexture);
+            GUI.DrawTexture(new Rect(imageFrame.x + 7f, imageFrame.y + 7f,
+                imageSize, imageSize), GetGemIcon(definition), ScaleMode.ScaleToFit, true);
+            float labelTop = imageFrame.yMax + 5f;
+            GUI.Label(new Rect(card.x + 8f, labelTop, card.width - 16f, 22f),
+                definition.displayName, selected ? activeTabStyle : tabStyle);
+            GUI.Label(new Rect(card.x + 8f, labelTop + 22f, card.width - 16f, 18f),
+                $"宝石 / {definition.rank}阶 / 凹槽{definition.SourceStoneCount}", smallStyle);
+            GUI.Label(new Rect(card.x + 8f, labelTop + 42f, card.width - 16f, 18f),
+                unlocked ? blacksmithWorkshop.GetBlueprintProficiencyText(definition.id)
+                    : "未学习", smallStyle);
+        }
+        GUI.EndScrollView();
+    }
+
+    private void DrawBlueprintTypeFilters(Rect rect)
+    {
+        FantasyUITheme.DrawPanel(rect, true);
+        int[] filters =
+        {
+            -1,
+            (int)EquipmentType.Weapon,
+            (int)EquipmentType.Armor,
+            (int)EquipmentType.Helmet,
+            (int)EquipmentType.Shield,
+            (int)EquipmentType.Accessory,
+            (int)EquipmentType.Unassigned,
+            100
+        };
+        string[] labels = { "全部", "武器", "防具", "头盔", "盾牌", "饰品", "其他", "宝石" };
+        const float gap = 4f;
+        float buttonWidth = (rect.width - 20f - gap * (filters.Length - 1)) / filters.Length;
+        for (int index = 0; index < filters.Length; index++)
+        {
+            Rect buttonRect = new Rect(rect.x + 10f + index * (buttonWidth + gap),
+                rect.y + 5f, buttonWidth, rect.height - 10f);
+            if (!DrawCatalogSelection(buttonRect, labels[index],
+                    selectedBlueprintTypeFilter == filters[index])) continue;
+
+            selectedBlueprintTypeFilter = filters[index];
+            blueprintGalleryScroll = Vector2.zero;
+            List<EquipmentDefinition> filtered = GetFilteredBlueprints();
+            List<GemDefinition> gemFiltered = GetFilteredGemBlueprints();
+            if (filtered.Count == 0 && gemFiltered.Count == 0)
+            {
+                selectedBlueprintId = null;
+                blueprintDetailScroll = Vector2.zero;
+                craftNotice = null;
+            }
+            else if (selectedBlueprintTypeFilter == 100 &&
+                GemRegistry.Find(selectedBlueprintId) == null)
+            {
+                selectedBlueprintId = gemFiltered[0].id;
+                blueprintDetailScroll = Vector2.zero;
+                craftNotice = null;
+            }
+            else if (selectedBlueprintTypeFilter != 100 &&
+                (FindSelectedBlueprint() == null ||
+                 !BlueprintMatchesTypeFilter(FindSelectedBlueprint())))
+            {
+                selectedBlueprintId = filtered[0].id;
+                blueprintDetailScroll = Vector2.zero;
+                craftNotice = null;
+            }
+        }
+
     }
 
     private void DrawBlueprintInspector(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        if (rect.width <= 40f || rect.height <= 60f) return;
+        FantasyUITheme.DrawPanel(rect, true);
         EquipmentDefinition definition = FindSelectedBlueprint();
         if (definition == null)
         {
+            GemDefinition gem = GemRegistry.Find(selectedBlueprintId);
+            if (gem != null)
+            {
+                DrawGemBlueprintInspector(rect, gem);
+                return;
+            }
             GUI.Label(new Rect(rect.x + 20f, rect.y + 20f, rect.width - 40f, 28f),
-                "没有可查看的装备配方", labelStyle);
+                "没有可查看的配方", labelStyle);
             return;
         }
 
-        GUI.Label(new Rect(rect.x + 18f, rect.y + 12f, rect.width - 36f, 30f),
+        GUI.Label(new Rect(rect.x + 18f, rect.y + 8f, rect.width - 36f, 26f),
             definition.displayName, headingStyle);
-        GUI.Label(new Rect(rect.x + 18f, rect.y + 45f, rect.width - 36f, 20f),
-            $"{definition.TypeLabel}  /  位阶 {definition.rank}  /  {definition.QualityLabel}", smallStyle);
+        GUI.Label(new Rect(rect.x + 18f, rect.y + 36f, rect.width * 0.56f, 18f),
+            $"{definition.TypeLabel}  /  位阶 {definition.rank}  /  打造品质随机", smallStyle);
+        bool blueprintUnlocked = blacksmithWorkshop?.BlueprintProficiency.IsUnlocked(definition.id) ?? false;
+        GUI.Label(new Rect(rect.x + rect.width * 0.56f, rect.y + 36f,
+            rect.width * 0.44f - 18f, 18f),
+            blueprintUnlocked ? "图纸状态：已学习" : "图纸状态：未学习（请在背包中使用图纸）", smallStyle);
 
-        Rect body = new Rect(rect.x + 18f, rect.y + 78f, rect.width - 36f, rect.height - 94f);
-        float contentHeight = 470f + definition.craftRequirements.Count * 26f +
+        Rect body = new Rect(rect.x + 18f, rect.y + 62f,
+            rect.width - 36f, Mathf.Max(0f, rect.height - 72f));
+        float contentHeight = 500f + definition.craftRequirements.Count * 26f +
             definition.materialRequirements.Count * 26f;
         Rect content = new Rect(0f, 0f, Mathf.Max(120f, body.width - 18f), contentHeight);
         blueprintDetailScroll = GUI.BeginScrollView(body, blueprintDetailScroll, content);
@@ -2614,7 +3750,7 @@ public sealed class GamePlaceholder : MonoBehaviour
         float propertyColumn = width * 0.5f;
         DrawBlueprintValue(propertyColumn, propertyTop, "类型", definition.TypeLabel);
         DrawBlueprintValue(0f, propertyTop, "位阶", definition.rank.ToString());
-        DrawBlueprintValue(0f, propertyTop + 28f, "品质", definition.QualityLabel);
+        DrawBlueprintValue(0f, propertyTop + 28f, "品质", "概率生成");
         DrawBlueprintValue(0f, propertyTop + 56f, "价值", definition.value.ToString());
         DrawBlueprintValue(propertyColumn, propertyTop + 28f, "符文片段", definition.runeFragments.ToString());
         DrawBlueprintValue(propertyColumn, propertyTop + 56f, "镶嵌凹槽", definition.socketCount.ToString());
@@ -2686,19 +3822,77 @@ public sealed class GamePlaceholder : MonoBehaviour
         }
 
         float craftTop = lineTop + 14f;
-        if (GUI.Button(new Rect(0f, craftTop, Mathf.Min(220f, width), 42f), "打造装备", buttonStyle))
+        GUI.Label(new Rect(0f, craftTop, width, 22f),
+            $"图纸熟练度：{blacksmithWorkshop?.GetBlueprintProficiencyText(definition.id) ?? "未学习"}",
+            smallStyle);
+        bool previousEnabled = GUI.enabled;
+        GUI.enabled = previousEnabled && blueprintUnlocked;
+        if (GUI.Button(new Rect(0f, craftTop + 28f, Mathf.Min(220f, width), 42f),
+            blueprintUnlocked ? "打造装备" : "未学习图纸", buttonStyle))
         {
             bool crafted = EquipmentCraftingSystem.TryCraft(definition.id, inventory,
-                selectedCharacter, out _, out craftNotice);
+                selectedCharacter, blacksmithWorkshop?.BlueprintProficiency,
+                out _, out craftNotice);
             if (crafted) GrantProductionExperience(selectedCharacter,
                 Mathf.Max(1, definition.rank) * 10);
         }
+        GUI.enabled = previousEnabled;
 
         if (!string.IsNullOrEmpty(craftNotice))
         {
-            GUI.Label(new Rect(0f, craftTop + 50f, width, 44f), craftNotice, smallStyle);
+            GUI.Label(new Rect(0f, craftTop + 78f, width, 44f), craftNotice, smallStyle);
         }
 
+        GUI.EndScrollView();
+    }
+
+    private void DrawGemBlueprintInspector(Rect rect, GemDefinition definition)
+    {
+        GUI.Label(new Rect(rect.x + 18f, rect.y + 8f, rect.width - 36f, 26f),
+            definition.displayName, headingStyle);
+        GUI.Label(new Rect(rect.x + 18f, rect.y + 36f, rect.width * 0.56f, 18f),
+            $"宝石 / 位阶 {definition.rank} / 占用凹槽 {definition.SourceStoneCount}", smallStyle);
+        bool unlocked = blacksmithWorkshop?.BlueprintProficiency.IsUnlocked(definition.id) ?? false;
+        GUI.Label(new Rect(rect.x + rect.width * 0.56f, rect.y + 36f,
+            rect.width * 0.44f - 18f, 18f),
+            unlocked ? "图纸状态：已学习" : "图纸状态：未学习（请在背包中使用图纸）", smallStyle);
+
+        Rect body = new Rect(rect.x + 18f, rect.y + 62f,
+            rect.width - 36f, Mathf.Max(0f, rect.height - 72f));
+        Rect content = new Rect(0f, 0f, Mathf.Max(120f, body.width - 18f), 360f);
+        blueprintDetailScroll = GUI.BeginScrollView(body, blueprintDetailScroll, content);
+        GUI.DrawTexture(new Rect(0f, 0f, 72f, 72f), GetGemIcon(definition),
+            ScaleMode.ScaleToFit, true);
+        GUI.Label(new Rect(88f, 0f, content.width - 88f, 22f),
+            "加工产物保留质量、光泽、花纹，并占用对应数量凹槽。", smallStyle);
+        float top = 86f;
+        GUI.Label(new Rect(0f, top, content.width, 22f), "原石配方", labelStyle);
+        top += 28f;
+        foreach (GemMaterialRequirement material in definition.materialRequirements)
+        {
+            if (material == null) continue;
+            int available = inventory == null ? 0 :
+                inventory.GetConsumableQuantity(material.rawGemDefinitionId);
+            GUI.Label(new Rect(0f, top, content.width, 22f),
+                $"{material.displayName}  {available} / {material.amount}", smallStyle);
+            top += 24f;
+        }
+        top += 8f;
+        GUI.Label(new Rect(0f, top, content.width, 22f), "宝石技能", labelStyle);
+        top += 28f;
+        foreach (GemSkillRequirement requirement in definition.skillRequirements)
+        {
+            if (requirement == null) continue;
+            int level = selectedCharacter == null ? 0 :
+                selectedCharacter.GetSkillLevel(requirement.id, SkillType.Production);
+            GUI.Label(new Rect(0f, top, content.width, 22f),
+                $"{requirement.displayName} Lv.{requirement.level}  [{(level >= requirement.level ? "满足" : "缺少")}]",
+                smallStyle);
+            top += 24f;
+        }
+        GUI.Label(new Rect(0f, top + 8f, content.width, 22f),
+            $"加工时间：{definition.craftTimeSeconds} 秒    图纸熟练度：{blacksmithWorkshop?.GetBlueprintProficiencyText(definition.id) ?? "未学习"}",
+            smallStyle);
         GUI.EndScrollView();
     }
 
@@ -2717,7 +3911,8 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawBattleReportPanel(Rect rect)
     {
         Rect panel = new Rect(rect.x + 16f, rect.y + 16f, rect.width - 32f, rect.height - 32f);
-        GUI.DrawTexture(panel, panelLightTexture);
+        FantasyUITheme.DrawPanel(panel);
+        FantasyUITheme.DrawPageBackground(panel);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 14f, panel.width - 40f, 30f), "战报", headingStyle);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 45f, panel.width - 40f, 20f),
             $"历史战斗  {BattleReportStore.Reports.Count}", smallStyle);
@@ -2735,7 +3930,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawBattleReportList(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 12f, rect.y + 10f, rect.width - 24f, 22f), "战报列表", labelStyle);
 
         if (BattleReportStore.Reports.Count == 0)
@@ -2761,7 +3956,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawBattleReportInspector(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         if (selectedBattleReportIndex < 0 ||
             selectedBattleReportIndex >= BattleReportStore.Reports.Count)
         {
@@ -2794,7 +3989,8 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawUnitCatalogPanel(Rect rect)
     {
         Rect panel = new Rect(rect.x + 16f, rect.y + 16f, rect.width - 32f, rect.height - 32f);
-        GUI.DrawTexture(panel, panelLightTexture);
+        FantasyUITheme.DrawPanel(panel);
+        FantasyUITheme.DrawPageBackground(panel);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 14f, panel.width - 40f, 30f), "单位", headingStyle);
         GUI.Label(new Rect(panel.x + 20f, panel.y + 45f, panel.width - 40f, 20f),
             $"已注册单位  {UnitRegistry.Units.Count}", smallStyle);
@@ -2812,7 +4008,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawRegisteredUnitList(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 12f, rect.y + 10f, rect.width - 24f, 22f), "单位目录", labelStyle);
 
         float top = rect.y + 38f;
@@ -2859,7 +4055,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawRegisteredUnitInspector(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         if (selectedCatalogUnit == null)
         {
             GUI.Label(new Rect(rect.x + 20f, rect.y + 20f, rect.width - 40f, 28f),
@@ -2899,19 +4095,24 @@ public sealed class GamePlaceholder : MonoBehaviour
     {
         Rect portrait = GetCatalogPortraitRect(rect);
         DrawUnitPortrait(portrait);
+        EquipmentCombatStats equipment = unit.GetEquipmentCombatStats();
+        int maxHealth = unit.maxHealth + equipment.health;
+        int health = unit.health <= 0 ? 0 : Mathf.Min(maxHealth, unit.health + equipment.health);
+        int maxMorale = unit.maxMorale + equipment.morale;
+        int morale = Mathf.Min(maxMorale, unit.morale + equipment.morale);
 
         float infoLeft = portrait.xMax + 24f;
         float infoWidth = rect.xMax - infoLeft;
         GUI.Label(new Rect(infoLeft, rect.y, infoWidth, 24f), "基础属性", labelStyle);
         string[] values =
         {
-            $"生命力：{unit.health}/{unit.maxHealth}",
-            $"士气：{unit.morale}/{unit.maxMorale}",
-            $"攻击力：{unit.attackPower}",
-            $"魔攻力：{unit.magicPower}",
-            $"物防：{unit.physicalDefense}",
-            $"魔防：{unit.magicDefense}",
-            $"护盾：{unit.shield}"
+            $"生命力：{health}/{maxHealth}",
+            $"士气：{morale}/{maxMorale}",
+            $"攻击力：{unit.attackPower + equipment.attackPower}",
+            $"魔攻力：{unit.magicPower + equipment.magicPower}",
+            $"物防：{unit.physicalDefense + equipment.physicalDefense}",
+            $"魔防：{unit.magicDefense + equipment.magicDefense}",
+            $"护盾：{unit.shield + equipment.shield}"
         };
         DrawCatalogValues(new Rect(infoLeft, rect.y + 34f, infoWidth, 104f), values, 2);
 
@@ -2930,6 +4131,11 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawDetailedCatalogUnit(Rect rect, GameUnit unit)
     {
+        EquipmentCombatStats equipment = unit.GetEquipmentCombatStats();
+        int maxHealth = unit.maxHealth + equipment.health;
+        int health = unit.health <= 0 ? 0 : Mathf.Min(maxHealth, unit.health + equipment.health);
+        int maxMorale = unit.maxMorale + equipment.morale;
+        int morale = Mathf.Min(maxMorale, unit.morale + equipment.morale);
         Rect viewportPortrait = GetCatalogPortraitRect(rect);
         float portraitWidth = viewportPortrait.width;
         float infoWidth = rect.width - portraitWidth - 38f;
@@ -2953,30 +4159,33 @@ public sealed class GamePlaceholder : MonoBehaviour
             $"位阶：{unit.rank}",
             $"种族：{unit.RaceLabel}",
             $"位置：{unit.PositionLabel}",
-            $"生命力：{unit.health}/{unit.maxHealth}",
-            $"士气：{unit.morale}/{unit.maxMorale}",
-            $"攻击力：{unit.attackPower}",
-            $"魔攻力：{unit.magicPower}",
-            $"物防：{unit.physicalDefense}",
-            $"魔防：{unit.magicDefense}",
-            $"护盾：{unit.shield}",
-            $"物理减伤：{unit.physicalDamageReduction}%",
-            $"魔法减伤：{unit.magicDamageReduction}%",
+            $"生命力：{health}/{maxHealth}",
+            $"士气：{morale}/{maxMorale}",
+            $"攻击力：{unit.attackPower + equipment.attackPower}",
+            $"魔攻力：{unit.magicPower + equipment.magicPower}",
+            $"物防：{unit.physicalDefense + equipment.physicalDefense}",
+            $"魔防：{unit.magicDefense + equipment.magicDefense}",
+            $"护盾：{unit.shield + equipment.shield}",
+            $"物理减伤：{unit.physicalDamageReduction + equipment.physicalDamageReduction}%",
+            $"魔法减伤：{unit.magicDamageReduction + equipment.magicDamageReduction}%",
+            $"近战减伤：{unit.meleeDamageReduction + equipment.meleeDamageReduction}%",
+            $"远程减伤：{unit.rangedDamageReduction + equipment.rangedDamageReduction}%",
             $"攻击方式：{unit.AttackMethodLabel}",
             $"攻击类型：{unit.AttackTypeLabel}",
             $"攻击次数：{unit.attackCount}",
             $"攻击目标数：{unit.attackTargetCount}",
-            $"攻击效率：{unit.attackEfficiency}%",
+            $"攻击效率：{unit.attackEfficiency + equipment.attackEfficiency}%",
             $"近战反击次数：{unit.meleeCounterCount}",
             $"近战反击目标数：{unit.meleeCounterTargetCount}",
-            $"近战反击效率：{unit.meleeCounterEfficiency}%",
+            $"近战反击效率：{unit.meleeCounterEfficiency + equipment.meleeCounterEfficiency}%",
             $"远程反击次数：{unit.rangedCounterCount}",
             $"远程反击目标数：{unit.rangedCounterTargetCount}",
-            $"远程反击效率：{unit.rangedCounterEfficiency}%",
-            $"突破效率：{unit.breakthroughEfficiency}%",
-            $"守护效率：{unit.guardEfficiency}%",
+            $"远程反击效率：{unit.rangedCounterEfficiency + equipment.rangedCounterEfficiency}%",
+            $"突破效率：{unit.breakthroughEfficiency + equipment.breakthroughEfficiency}%",
+            $"守护效率：{unit.guardEfficiency + equipment.guardEfficiency}%",
+            $"速度：{unit.speed + equipment.speed}",
             $"攻击距离：{unit.attackRange}",
-            $"负伤率：{unit.injuryRate}%"
+            $"负伤率：{Mathf.Clamp(unit.injuryRate + equipment.injuryRate, 0, 100)}%"
         };
         DrawCatalogValues(new Rect(infoLeft, 0f, infoWidth, attributeHeight), values, 2);
 
@@ -3120,11 +4329,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private bool DrawCatalogSelection(Rect rect, string text, bool selected, bool alignLeft = false)
     {
-        GUI.DrawTexture(rect, selected ? navigationActiveTexture : panelLightTexture);
-        if (selected)
-        {
-            GUI.DrawTexture(new Rect(rect.x, rect.y, 3f, rect.height), accentTexture);
-        }
+        FantasyUITheme.DrawSelection(rect, selected, rect.Contains(Event.current.mousePosition));
 
         bool clicked = GUI.Button(rect, GUIContent.none, GUIStyle.none);
         GUIStyle style = alignLeft
@@ -3132,6 +4337,46 @@ public sealed class GamePlaceholder : MonoBehaviour
             : selected ? activeTabStyle : tabStyle;
         GUI.Label(rect, text, style);
         return clicked;
+    }
+
+    private bool DrawCharacterSelection(Rect rect, bool selected, int index)
+    {
+        bool hovered = rect.Contains(Event.current.mousePosition);
+        if (Event.current.type == EventType.Repaint)
+        {
+            if (characterOptionTexture == null)
+            {
+                FantasyUITheme.DrawSelection(rect, selected, hovered);
+            }
+            else
+            {
+                float yOffset = (index * 173f % characterOptionTexture.height) /
+                                characterOptionTexture.height;
+                Color previous = GUI.color;
+                GUI.color = selected
+                    ? new Color(0.94f, 0.82f, 0.58f, 1f)
+                    : hovered
+                        ? new Color(1f, 0.95f, 0.82f, 1f)
+                        : Color.white;
+                GUI.DrawTextureWithTexCoords(rect, characterOptionTexture,
+                    new Rect(0f, yOffset,
+                        rect.width / characterOptionTexture.width,
+                        rect.height / characterOptionTexture.height), false);
+                GUI.color = selected
+                    ? new Color(0.58f, 0.36f, 0.12f, 1f)
+                    : hovered
+                        ? new Color(0.72f, 0.55f, 0.23f, 1f)
+                        : new Color(0.42f, 0.30f, 0.16f, 1f);
+                const float border = 2f;
+                GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, border), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(rect.x, rect.yMax - border, rect.width, border), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(rect.x, rect.y, border, rect.height), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(rect.xMax - border, rect.y, border, rect.height), Texture2D.whiteTexture);
+                GUI.color = previous;
+            }
+        }
+
+        return GUI.Button(rect, GUIContent.none, GUIStyle.none);
     }
 
     private int CountRegisteredUnits(UnitRace race)
@@ -3495,53 +4740,107 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawSidebar(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
-        GUI.DrawTexture(new Rect(rect.x, 0f, 4f, rect.height), accentTexture);
+        FantasyUITheme.DrawPanel(rect);
         float left = rect.x + 28f;
         float width = rect.width - 56f;
+        float top = rect.y;
 
-        GUI.Label(new Rect(left, 24f, width, 38f), "WORLD MAP", headingStyle);
-        GUI.Label(new Rect(left, 64f, width, 24f),
-            $"SEED {settings.seed}  /  {settings.SizeLabel}", smallStyle);
-        GUI.Label(new Rect(left, 84f, width, 20f),
-            $"ROAD CONNECTIONS  {world.roads.Count}", smallStyle);
-        GUI.DrawTexture(new Rect(left, 102f, width, 1f), accentTexture);
+        GUI.Label(new Rect(left, top + 24f, width, 38f), "世界地图", headingStyle);
+        GUI.Label(new Rect(left, top + 64f, width, 24f),
+            $"种子 {settings.seed}  /  {settings.SizeLabel}", smallStyle);
+        GUI.Label(new Rect(left, top + 84f, width, 20f),
+            $"{playerName}  /  金币 {gold:N0}", smallStyle);
+        FantasyUITheme.DrawDivider(new Rect(left, top + 106f, width, 10f));
+
+        Rect viewport = new Rect(rect.x + 10f, rect.y + 118f,
+            rect.width - 20f, Mathf.Max(80f, rect.height - 154f));
+        float contentWidth = Mathf.Max(180f, viewport.width - 18f);
+        float contentHeight = GetSidebarContentHeight(viewport.height);
+        Rect content = new Rect(0f, 0f, contentWidth, contentHeight);
+        sidebarScroll = GUI.BeginScrollView(viewport, sidebarScroll, content, false, true);
+        float contentLeft = 12f;
+        float contentTop = 8f;
+        float detailWidth = contentWidth - 24f;
 
         if (sidebarSelectedEncounter != null)
         {
-            DrawEncounterDetailPanel(left, 126f, width, sidebarSelectedEncounter);
+            DrawEncounterDetailPanel(contentLeft, contentTop, detailWidth, sidebarSelectedEncounter);
         }
         else if (playerCompanySelected)
         {
-            DrawCompanyDetailPanel(left, 126f, width);
+            DrawCompanyDetailPanel(contentLeft, contentTop, detailWidth);
         }
         else if (selectedMapWarband != null)
         {
-            DrawWarbandDetailPanel(left, 126f, width, selectedMapWarband);
+            DrawWarbandDetailPanel(contentLeft, contentTop, detailWidth, selectedMapWarband);
         }
         else if (selectedLocation == null)
         {
-            DrawCompanyPanel(left, 126f, width);
+            DrawCompanyPanel(contentLeft, contentTop, detailWidth);
         }
         else if (selectedLocation.IsSettlement)
         {
-            DrawSettlementPanel(left, 126f, width, selectedLocation);
+            DrawSettlementPanel(contentLeft, contentTop, detailWidth, selectedLocation);
         }
         else if (selectedLocation.type == WorldLocationType.Gathering)
         {
-            DrawGatheringLocationPanel(left, 126f, width, selectedLocation);
+            DrawGatheringLocationPanel(contentLeft, contentTop, detailWidth, selectedLocation);
         }
         else
         {
-            DrawLandmarkPanel(left, 126f, width, selectedLocation);
+            DrawLandmarkPanel(contentLeft, contentTop, detailWidth, selectedLocation);
+        }
+        GUI.EndScrollView();
+
+        GUI.Label(new Rect(left, rect.yMax - 30f, width, 24f),
+            $"地图缩放 {Mathf.RoundToInt(zoom * 100f)}%", smallStyle);
+    }
+
+    private float GetSidebarContentHeight(float viewportHeight)
+    {
+        float requiredHeight;
+        if (sidebarSelectedEncounter != null)
+        {
+            requiredHeight = 190f + GetFormationGridHeight(sidebarSelectedEncounter.LeftWarband) +
+                             GetFormationGridHeight(sidebarSelectedEncounter.RightWarband);
+        }
+        else if (playerCompanySelected)
+        {
+            requiredHeight = 120f + FormationRows(unitParty?.Members.Count ?? 0) * 86f;
+        }
+        else if (selectedMapWarband != null)
+        {
+            requiredHeight = (selectedMapWarband.camp?.definition != null ? 150f : 124f) +
+                             FormationRows(selectedMapWarband.members?.Count ?? 0) * 86f;
+        }
+        else if (selectedLocation?.IsSettlement == true)
+        {
+            int garrisonCount = 0;
+            foreach (MapWarband warband in GetCityGarrisonWarbands(selectedLocation))
+            {
+                garrisonCount += warband?.members?.Count ?? 0;
+            }
+            requiredHeight = 640f + FormationRows(garrisonCount) * 86f;
+        }
+        else if (selectedLocation?.type == WorldLocationType.Gathering)
+        {
+            requiredHeight = 450f;
+        }
+        else if (selectedLocation != null)
+        {
+            requiredHeight = 500f;
+        }
+        else
+        {
+            requiredHeight = 540f;
         }
 
-        GUI.Label(new Rect(left, rect.height - 120f, width, 24f),
-            $"MAP SCALE  {Mathf.RoundToInt(zoom * 100f)}%", smallStyle);
-        if (GUI.Button(new Rect(left, rect.height - 82f, width, 48f), "RETURN TO MAIN MENU", buttonStyle))
-        {
-            SceneManager.LoadScene("main_menu");
-        }
+        return Mathf.Max(viewportHeight, requiredHeight);
+    }
+
+    private static int FormationRows(int count)
+    {
+        return count <= 0 ? 0 : Mathf.CeilToInt(count / 5f);
     }
 
     private void DrawCompanyPanel(float left, float top, float width)
@@ -3554,7 +4853,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
         GUI.Label(new Rect(left, top + 188f, width, 30f), "MAP CONTROLS", labelStyle);
         GUI.Label(new Rect(left, top + 224f, width, 76f),
-            "Left-click to interact. Right-click to move. Right-drag to pan and use the wheel to zoom.", smallStyle);
+            "左键选择目标。右键目标打开交互菜单，右键地块移动；按住右键拖动地图，滚轮缩放。", smallStyle);
 
         string moveStatus = isMoving
             ? $"MOVING  {moveToTile.x}, {moveToTile.y}"
@@ -3872,17 +5171,18 @@ public sealed class GamePlaceholder : MonoBehaviour
             return;
         }
 
-        Rect overlay = new Rect(0f, 0f, Screen.width, Screen.height);
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(
+            new Rect(0f, 0f, Screen.width, Screen.height));
+        Rect overlay = contentRect;
         GUI.DrawTexture(overlay, panelTexture);
         GUI.DrawTexture(new Rect(overlay.x, overlay.y, overlay.width, 4f), accentTexture);
 
-        // 接近全屏的城市界面
-        float marginX = Mathf.Max(24f, Screen.width * 0.03f);
-        float marginY = Mathf.Max(24f, Screen.height * 0.04f);
-        float panelWidth = Screen.width - marginX * 2f;
-        float panelHeight = Screen.height - marginY * 2f;
-        Rect panel = new Rect(marginX, marginY, panelWidth, panelHeight);
-        GUI.DrawTexture(panel, panelLightTexture);
+        // 城市界面只占用边框内的安全区域，避免弹窗内容进入外框。
+        float marginX = Mathf.Max(24f, contentRect.width * 0.03f);
+        float marginY = Mathf.Max(24f, contentRect.height * 0.04f);
+        Rect panel = new Rect(contentRect.x + marginX, contentRect.y + marginY,
+            contentRect.width - marginX * 2f, contentRect.height - marginY * 2f);
+        FantasyUITheme.DrawPanel(panel);
         GUI.DrawTexture(new Rect(panel.x, panel.y, panel.width, 2f), accentTexture);
 
         GUI.Label(new Rect(panel.x + 28f, panel.y + 20f, panel.width - 200f, 34f),
@@ -3908,15 +5208,17 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawBlacksmithInterface()
     {
-        Rect overlay = new Rect(0f, 0f, Screen.width, Screen.height);
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(
+            new Rect(0f, 0f, Screen.width, Screen.height));
+        Rect overlay = contentRect;
         GUI.DrawTexture(overlay, panelTexture);
         GUI.DrawTexture(new Rect(overlay.x, overlay.y, overlay.width, 4f), accentTexture);
 
-        float marginX = Mathf.Max(24f, Screen.width * 0.05f);
-        float marginY = Mathf.Max(24f, Screen.height * 0.05f);
-        Rect panel = new Rect(marginX, marginY, Screen.width - marginX * 2f,
-            Screen.height - marginY * 2f);
-        GUI.DrawTexture(panel, panelLightTexture);
+        float marginX = Mathf.Max(24f, contentRect.width * 0.05f);
+        float marginY = Mathf.Max(24f, contentRect.height * 0.05f);
+        Rect panel = new Rect(contentRect.x + marginX, contentRect.y + marginY,
+            contentRect.width - marginX * 2f, contentRect.height - marginY * 2f);
+        FantasyUITheme.DrawPanel(panel);
         GUI.DrawTexture(new Rect(panel.x, panel.y, panel.width, 2f), accentTexture);
 
         if (blacksmithWorkshop == null)
@@ -3940,10 +5242,12 @@ public sealed class GamePlaceholder : MonoBehaviour
             $"{cityInterfaceLocation?.name ?? "城市"}  /  工匠工作台", smallStyle);
 
         Rect functionArea = new Rect(panel.x + 28f, panel.y + 94f,
-            panel.width - 56f, Mathf.Clamp(panel.height * 0.32f, 230f, 286f));
+            panel.width - 56f, Mathf.Clamp(panel.height * 0.42f, 330f, 430f));
         float gap = 14f;
         float cardWidth = Mathf.Max(150f, (functionArea.width - gap * 2f) / 3f);
-        float cardHeight = Mathf.Clamp((functionArea.height - gap) / 2f, 92f, 132f);
+        int functionRows = Mathf.CeilToInt(BlacksmithFunctionNames.Length / 3f);
+        float cardHeight = Mathf.Clamp(
+            (functionArea.height - gap * (functionRows - 1)) / functionRows, 82f, 132f);
         for (int index = 0; index < BlacksmithFunctionNames.Length; index++)
         {
             int row = index / 3;
@@ -4007,7 +5311,7 @@ public sealed class GamePlaceholder : MonoBehaviour
     /// </summary>
     private void DrawBlacksmithProgressOverview(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 16f, rect.y + 12f, rect.width - 32f, 24f),
             "六项工艺进度", labelStyle);
         GUI.Label(new Rect(rect.x + 16f, rect.y + 36f, rect.width - 32f, 18f),
@@ -4017,7 +5321,9 @@ public sealed class GamePlaceholder : MonoBehaviour
         float gridTop = rect.y + 62f;
         float gridWidth = rect.width - 32f;
         float cardWidth = Mathf.Max(170f, (gridWidth - gap * 2f) / 3f);
-        float cardHeight = Mathf.Max(82f, (rect.yMax - gridTop - 14f - gap) / 2f);
+        int rows = Mathf.CeilToInt(BlacksmithWorkshopSystem.FunctionCount / 3f);
+        float cardHeight = Mathf.Max(72f,
+            (rect.yMax - gridTop - 14f - gap * (rows - 1)) / rows);
         for (int index = 0; index < BlacksmithWorkshopSystem.FunctionCount; index++)
         {
             int row = index / 3;
@@ -4063,18 +5369,23 @@ public sealed class GamePlaceholder : MonoBehaviour
             EquipmentDefinition definition = job.IsBlueprintJob
                 ? EquipmentRegistry.Find(job.blueprintId)
                 : EquipmentRegistry.Find(job.equipment?.definitionId);
-            if (definition != null)
+            Texture2D jobIcon = definition != null
+                ? GetEquipmentIcon(definition)
+                : job.IsGemBlueprintJob
+                    ? GetGemIcon(GemRegistry.Find(job.gemBlueprintId))
+                    : panelLightTexture;
+            if (definition != null || job.IsGemBlueprintJob)
             {
                 DrawBlacksmithCircularProgress(new Rect(row.x, row.y, 36f, 36f),
-                    GetEquipmentIcon(definition), job.Progress);
+                    jobIcon, job.Progress);
             }
             GUI.Label(new Rect(row.x + 44f, row.y, row.width - 96f, 18f),
                 job.DisplayName, smallStyle);
             GUI.Label(new Rect(row.xMax - 48f, row.y, 44f, 18f),
                 job.ProgressLabel, smallStyle);
+            string jobKind = job.IsGemBlueprintJob || !job.IsBlueprintJob ? "加工" : "制造";
             GUI.Label(new Rect(row.x + 44f, row.y + 19f, row.width - 92f, 16f),
-                $"{(job.IsBlueprintJob ? "制造" : "加工")} · {job.worker?.displayName ?? "未指定"}",
-                smallStyle);
+                $"{jobKind} · {job.worker?.displayName ?? "未指定"}", smallStyle);
         }
         if (jobCount > visibleJobs)
         {
@@ -4141,7 +5452,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawBlacksmithOperationInterface(Rect panel, BlacksmithFunction function)
     {
-        GUI.DrawTexture(panel, panelLightTexture);
+        FantasyUITheme.DrawPanel(panel);
         GUI.DrawTexture(new Rect(panel.x, panel.y, panel.width, 2f), accentTexture);
         GUI.Label(new Rect(panel.x + 24f, panel.y + 18f, panel.width - 300f, 34f),
             BlacksmithFunctionRules.Label(function), headingStyle);
@@ -4176,40 +5487,53 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawBlacksmithOperationSidebar(Rect rect, BlacksmithFunction function)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 12f, rect.y + 12f, rect.width - 24f, 24f), "当前配置", labelStyle);
 
         GameItem selectedTool = blacksmithWorkshop.GetSelectedTool(function, inventory);
         Rect toolRect = new Rect(rect.x + 10f, rect.y + 48f, rect.width - 20f, 58f);
         GUI.DrawTexture(toolRect, panelLightTexture);
+        FantasyUITheme.DrawSelection(toolRect, false,
+            toolRect.Contains(Event.current.mousePosition));
         GUI.Label(new Rect(toolRect.x + 8f, toolRect.y + 6f, toolRect.width - 16f, 18f), "使用工具", smallStyle);
-        GUI.Label(new Rect(toolRect.x + 8f, toolRect.y + 26f, toolRect.width - 82f, 24f),
+        GUI.Label(new Rect(toolRect.x + 8f, toolRect.y + 26f, toolRect.width - 16f, 24f),
             selectedTool == null ? "未选择工具" : $"{selectedTool.displayName}（{selectedTool.rank}阶）",
             labelStyle);
-        if (GUI.Button(new Rect(toolRect.xMax - 68f, toolRect.y + 17f, 58f, 30f), "选择", buttonStyle))
+        if (GUI.Button(toolRect, GUIContent.none, GUIStyle.none))
         {
             blacksmithToolPickerOpen = true;
             blacksmithToolPickerScroll = Vector2.zero;
             blacksmithNotice = null;
         }
 
-        GUI.Label(new Rect(rect.x + 12f, rect.y + 120f, rect.width - 24f, 24f),
+        float workerLabelTop = rect.y + 120f;
+        if (function == BlacksmithFunction.Processing)
+        {
+            GUI.Label(new Rect(rect.x + 12f, workerLabelTop, rect.width - 24f, 24f),
+                "加工方式", labelStyle);
+            DrawBlacksmithProcessingOptions(new Rect(
+                rect.x + 10f, workerLabelTop + 30f, rect.width - 20f, 40f));
+            workerLabelTop += 78f;
+        }
+
+        GUI.Label(new Rect(rect.x + 12f, workerLabelTop, rect.width - 24f, 24f),
             $"操作人物（{blacksmithWorkshop.GetWorkers(function).Count}/{blacksmithWorkshop.GetUnlockedWorkerSlots(function)}）",
             labelStyle);
         IReadOnlyList<GameCharacter> workers = blacksmithWorkshop.GetWorkers(function);
         int slots = blacksmithWorkshop.GetUnlockedWorkerSlots(function);
-        float top = rect.y + 150f;
+        float top = workerLabelTop + 30f;
         for (int index = 0; index < slots; index++)
         {
             GameCharacter worker = index < workers.Count ? workers[index] : null;
             Rect workerRect = new Rect(rect.x + 10f, top, rect.width - 20f, 48f);
             GUI.DrawTexture(workerRect, panelLightTexture);
-            GUI.Label(new Rect(workerRect.x + 8f, workerRect.y + 5f, workerRect.width - 70f, 18f),
+            FantasyUITheme.DrawSelection(workerRect, false,
+                workerRect.Contains(Event.current.mousePosition));
+            GUI.Label(new Rect(workerRect.x + 8f, workerRect.y + 5f, workerRect.width - 16f, 18f),
                 worker == null ? $"人物栏 {index + 1}：空" : worker.displayName, smallStyle);
-            GUI.Label(new Rect(workerRect.x + 8f, workerRect.y + 25f, workerRect.width - 70f, 17f),
+            GUI.Label(new Rect(workerRect.x + 8f, workerRect.y + 25f, workerRect.width - 16f, 17f),
                 worker == null ? "点击选择工匠" : CharacterProfessionLabel(worker), smallStyle);
-            if (GUI.Button(new Rect(workerRect.xMax - 58f, workerRect.y + 9f, 50f, 30f),
-                worker == null ? "选择" : "更换", buttonStyle))
+            if (GUI.Button(workerRect, GUIContent.none, GUIStyle.none))
             {
                 blacksmithWorkerPickerSlot = index;
                 blacksmithWorkerPickerScroll = Vector2.zero;
@@ -4232,14 +5556,61 @@ public sealed class GamePlaceholder : MonoBehaviour
         }
     }
 
+    private void DrawBlacksmithProcessingOptions(Rect rect)
+    {
+        EquipmentProcessingOption[] options =
+        {
+            EquipmentProcessingOption.Polish,
+            EquipmentProcessingOption.Socket,
+            EquipmentProcessingOption.Engrave,
+            EquipmentProcessingOption.GemCraft
+        };
+        const float gap = 4f;
+        float buttonWidth = (rect.width - gap * (options.Length - 1)) / options.Length;
+        for (int index = 0; index < options.Length; index++)
+        {
+            EquipmentProcessingOption option = options[index];
+            bool selected = selectedBlacksmithProcessingOption == option;
+            Rect buttonRect = new Rect(rect.x + index * (buttonWidth + gap), rect.y,
+                buttonWidth, rect.height);
+            GUI.DrawTexture(buttonRect, selected ? navigationActiveTexture : navigationTexture);
+            if (selected)
+            {
+                GUI.DrawTexture(new Rect(buttonRect.x, buttonRect.yMax - 3f,
+                    buttonRect.width, 3f),
+                    accentTexture);
+            }
+            GUI.Label(buttonRect, EquipmentProcessingRules.Label(option), labelStyle);
+            if (GUI.Button(buttonRect, GUIContent.none, GUIStyle.none) && !selected)
+            {
+                selectedBlacksmithProcessingOption = option;
+                blacksmithOperationScroll = Vector2.zero;
+                blacksmithNotice = null;
+            }
+        }
+    }
+
     private void DrawBlacksmithOperationItems(Rect rect, BlacksmithFunction function)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
+        string processingLabel = EquipmentProcessingRules.Label(
+            selectedBlacksmithProcessingOption);
+        bool gemProcessingMode = function == BlacksmithFunction.Processing &&
+            selectedBlacksmithProcessingOption == EquipmentProcessingOption.GemCraft;
         GUI.Label(new Rect(rect.x + 14f, rect.y + 12f, rect.width - 28f, 24f),
-            function == BlacksmithFunction.Forging || function == BlacksmithFunction.Crafting
-                ? "可制造图纸" : "可进行操作的装备", labelStyle);
+            gemProcessingMode
+                ? "可加工宝石图纸"
+                : function == BlacksmithFunction.Processing
+                ? $"可{processingLabel}装备"
+                : BlacksmithFunctionRules.SupportsBlueprintCrafting(function)
+                    ? "可制造图纸" : "可进行操作的装备", labelStyle);
         GUI.Label(new Rect(rect.x + 14f, rect.y + 38f, rect.width - 28f, 20f),
-            "选择项目后加入下方加工队列。工具阶位必须不低于装备阶位。", smallStyle);
+            gemProcessingMode
+                ? "当前选择：宝石加工    工具阶位必须不低于宝石图纸位阶。"
+                : function == BlacksmithFunction.Processing
+                ? $"当前选择：{processingLabel}    工具阶位必须不低于装备阶位。"
+                : "选择项目后加入下方加工队列。工具阶位必须不低于装备阶位。",
+            smallStyle);
 
         float queueHeight = Mathf.Clamp(rect.height * 0.30f, 130f, 190f);
         Rect itemRect = new Rect(rect.x + 10f, rect.y + 68f, rect.width - 20f,
@@ -4252,26 +5623,49 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawBlacksmithOperationItemList(Rect rect, BlacksmithFunction function)
     {
         GUI.DrawTexture(rect, panelLightTexture);
-        bool blueprintMode = function == BlacksmithFunction.Forging ||
-            function == BlacksmithFunction.Crafting;
+        bool gemBlueprintMode = function == BlacksmithFunction.Processing &&
+            selectedBlacksmithProcessingOption == EquipmentProcessingOption.GemCraft;
+        bool blueprintMode = gemBlueprintMode ||
+            BlacksmithFunctionRules.SupportsBlueprintCrafting(function);
         var blueprints = new List<EquipmentDefinition>();
+        var gemBlueprints = new List<GemDefinition>();
         if (blueprintMode)
         {
-            foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
+            if (gemBlueprintMode)
             {
-                if (BlacksmithFunctionRules.CanCraftBlueprint(function, definition))
+                foreach (GemDefinition definition in GemRegistry.Definitions)
                 {
-                    blueprints.Add(definition);
+                    if (blacksmithWorkshop.BlueprintProficiency.IsUnlocked(definition.id))
+                        gemBlueprints.Add(definition);
+                }
+            }
+            else
+            {
+                foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
+                {
+                    if (BlacksmithFunctionRules.CanCraftBlueprint(function, definition) &&
+                        blacksmithWorkshop.BlueprintProficiency.IsUnlocked(definition.id))
+                    {
+                        blueprints.Add(definition);
+                    }
                 }
             }
         }
         List<InventoryItem> equipmentItems = blueprintMode ? null : GetBlacksmithEquipmentItems();
-        int itemCount = blueprintMode ? blueprints.Count : equipmentItems.Count;
+        if (function == BlacksmithFunction.Processing && !gemBlueprintMode)
+        {
+            equipmentItems.RemoveAll(item =>
+                !CanUseSelectedProcessingOption(item?.equipment));
+        }
+        int itemCount = blueprintMode
+            ? (gemBlueprintMode ? gemBlueprints.Count : blueprints.Count)
+            : equipmentItems.Count;
 
         const float gap = 10f;
         const float minCardWidth = 230f;
-        const float blueprintCardHeight = 178f;
-        const float equipmentCardHeight = 142f;
+        float blueprintCardHeight = (gemBlueprintMode ? 270f : 322f) +
+            (settings != null && settings.IsTestScenario ? 122f : 0f);
+        float equipmentCardHeight = function == BlacksmithFunction.Processing ? 222f : 142f;
         Rect viewport = new Rect(rect.x + 4f, rect.y + 4f, rect.width - 8f, rect.height - 8f);
         float availableWidth = Mathf.Max(minCardWidth, viewport.width - 18f);
         int columns = Mathf.Max(1, Mathf.FloorToInt((availableWidth + gap) /
@@ -4288,19 +5682,44 @@ public sealed class GamePlaceholder : MonoBehaviour
         if (itemCount == 0)
         {
             GUI.Label(new Rect(14f, 18f, content.width - 28f, 24f),
-                blueprintMode ? "当前没有可制造图纸。" : "背包中没有可操作的装备。", smallStyle);
+                blueprintMode ? "没有已学习的图纸；请在城市市场购买图纸并在背包双击学习。" :
+                    function == BlacksmithFunction.Processing
+                        ? $"背包中没有可{EquipmentProcessingRules.Label(selectedBlacksmithProcessingOption)}的装备。"
+                        : "背包中没有可操作的装备。", smallStyle);
         }
         else if (blueprintMode)
         {
-            for (int index = 0; index < blueprints.Count; index++)
+            if (gemBlueprintMode)
             {
-                EquipmentDefinition definition = blueprints[index];
-                int column = index % columns;
-                int row = index / columns;
-                Rect card = new Rect(column * (cardWidth + gap),
-                    10f + row * (cardHeight + gap), cardWidth, cardHeight);
-                bool canUse = tool != null && tool.rank >= definition.rank;
-                DrawBlacksmithBlueprintCard(card, definition, canUse);
+                for (int index = 0; index < gemBlueprints.Count; index++)
+                {
+                    GemDefinition definition = gemBlueprints[index];
+                    int column = index % columns;
+                    int row = index / columns;
+                    Rect card = new Rect(column * (cardWidth + gap),
+                        10f + row * (cardHeight + gap), cardWidth, cardHeight);
+                    bool canEnqueue = blacksmithWorkshop.CanEnqueueGemBlueprint(
+                        definition, inventory, out int craftableCount, out string reason);
+                    DrawBlacksmithGemBlueprintCard(card, definition, canEnqueue,
+                        craftableCount, reason);
+                }
+            }
+            else
+            {
+                for (int index = 0; index < blueprints.Count; index++)
+                {
+                    EquipmentDefinition definition = blueprints[index];
+                    int column = index % columns;
+                    int row = index / columns;
+                    Rect card = new Rect(column * (cardWidth + gap),
+                        10f + row * (cardHeight + gap), cardWidth, cardHeight);
+                    int qualityMask = GetBlacksmithMaterialQualityMask(definition.id);
+                    bool canEnqueue = blacksmithWorkshop.CanEnqueueBlueprint(
+                        function, definition, inventory, qualityMask,
+                        out int craftableCount, out string reason);
+                    DrawBlacksmithBlueprintCard(card, definition, canEnqueue,
+                        craftableCount, reason, function, qualityMask);
+                }
             }
         }
         else
@@ -4313,37 +5732,181 @@ public sealed class GamePlaceholder : MonoBehaviour
                 int row = index / columns;
                 Rect card = new Rect(column * (cardWidth + gap),
                     10f + row * (cardHeight + gap), cardWidth, cardHeight);
-                bool canUse = tool != null && tool.rank >= item.equipment.rank;
+                bool hasTool = tool != null && tool.rank >= item.equipment.rank;
+                bool hasSupplies = function != BlacksmithFunction.Processing ||
+                    selectedBlacksmithProcessingOption != EquipmentProcessingOption.Polish ||
+                    EquipmentRefinementRules.HasRequiredSupplies(
+                        item.equipment, inventory, out _);
+                bool canUse = hasTool && hasSupplies;
                 DrawBlacksmithEquipmentCard(card, item, canUse, function);
             }
         }
         GUI.EndScrollView();
     }
 
-    private void DrawBlacksmithBlueprintCard(Rect card, EquipmentDefinition definition, bool canUse)
+    private void DrawBlacksmithGemBlueprintCard(Rect card, GemDefinition definition,
+        bool canEnqueue, int craftableCount, string reason)
     {
-        GUI.DrawTexture(card, canUse ? panelTexture : navigationTexture);
+        GUI.DrawTexture(card, canEnqueue ? panelTexture : navigationTexture);
+        GUI.DrawTexture(new Rect(card.x + 10f, card.y + 10f, 64f, 64f),
+            GetGemIcon(definition), ScaleMode.StretchToFill, false);
+        GUI.Label(new Rect(card.x + 82f, card.y + 10f, card.width - 92f, 22f),
+            definition.displayName, labelStyle);
+        GUI.Label(new Rect(card.x + 82f, card.y + 36f, card.width - 92f, 20f),
+            $"宝石 / {definition.rank}阶 / 占用凹槽 {definition.SourceStoneCount}", smallStyle);
+        string materialText = "原石：";
+        foreach (GemMaterialRequirement requirement in definition.materialRequirements)
+        {
+            if (requirement == null) continue;
+            materialText += $"{requirement.displayName}×{requirement.amount} ";
+        }
+        GUI.Label(new Rect(card.x + 10f, card.y + 82f, card.width - 20f, 36f),
+            materialText, materialStyle);
+        GUI.Label(new Rect(card.x + 10f, card.y + 120f, card.width - 20f, 20f),
+            $"原石足够加工：{craftableCount} 枚", smallStyle);
+        GUI.Label(new Rect(card.x + 10f, card.y + 142f, card.width - 20f, 20f),
+            $"加工耗时：{FormatCraftDuration(blacksmithWorkshop.GetGemBlueprintDurationSeconds(definition, inventory))}",
+            smallStyle);
+        float top = 166f;
+        foreach (GemSkillRequirement requirement in definition.skillRequirements)
+        {
+            if (requirement == null) continue;
+            GUI.Label(new Rect(card.x + 10f, card.y + top, card.width - 20f, 18f),
+                $"{requirement.displayName} Lv.{requirement.level}", smallStyle);
+            top += 18f;
+        }
+        if (!canEnqueue)
+            GUI.Label(new Rect(card.x + 10f, card.yMax - 34f, card.width - 116f, 24f),
+                reason, smallStyle);
+        bool previousEnabled = GUI.enabled;
+        GUI.enabled = previousEnabled && canEnqueue;
+        if (GUI.Button(new Rect(card.xMax - 98f, card.yMax - 38f, 88f, 30f),
+            "加入队列", buttonStyle))
+        {
+            blacksmithWorkshop.TryEnqueueGemBlueprint(definition, inventory,
+                out blacksmithNotice);
+        }
+        GUI.enabled = previousEnabled;
+    }
+
+    private bool CanUseSelectedProcessingOption(EquipmentItem equipment)
+    {
+        if (equipment == null || equipment.processingPoints <= 0) return false;
+        return selectedBlacksmithProcessingOption != EquipmentProcessingOption.Polish ||
+            equipment.quality != EquipmentQuality.Holy;
+    }
+
+    private void DrawBlacksmithBlueprintCard(Rect card, EquipmentDefinition definition,
+        bool canEnqueue, int craftableCount, string reason, BlacksmithFunction function,
+        int qualityMask)
+    {
+        GUI.DrawTexture(card, canEnqueue ? panelTexture : navigationTexture);
         Texture2D icon = GetEquipmentIcon(definition);
         GUI.DrawTexture(new Rect(card.x + 10f, card.y + 10f, 64f, 64f), icon,
             ScaleMode.StretchToFill, false);
         GUI.Label(new Rect(card.x + 82f, card.y + 10f, card.width - 92f, 22f),
             definition.displayName, labelStyle);
         GUI.Label(new Rect(card.x + 82f, card.y + 36f, card.width - 92f, 20f),
-            $"{definition.TypeLabel}  /  {definition.rank}阶 {definition.QualityLabel}", smallStyle);
-        GUI.Label(new Rect(card.x + 10f, card.y + 80f, card.width - 20f, 50f),
-            $"材料：{GetDefinitionMaterialSummary(definition)}", materialStyle);
-        if (!canUse)
+            $"{definition.TypeLabel}  /  {definition.rank}阶  /  品质随机", smallStyle);
+        GUI.Label(new Rect(card.x + 10f, card.y + 80f, card.width - 20f, 66f),
+            $"材料：{GetDefinitionMaterialSummary(definition, qualityMask)}", materialStyle);
+        string countText = craftableCount == int.MaxValue
+            ? "无需材料"
+            : $"材料足够制造：{craftableCount} 件";
+        GUI.Label(new Rect(card.x + 10f, card.y + 146f, card.width - 20f, 20f),
+            countText, smallStyle);
+        float duration = blacksmithWorkshop.GetBlueprintDurationSeconds(
+            function, definition, inventory);
+        bool hasSelectedTool = blacksmithWorkshop.GetSelectedTool(function, inventory) != null;
+        GUI.Label(new Rect(card.x + 10f, card.y + 166f, card.width - 20f, 20f),
+            $"{(hasSelectedTool ? "制作耗时" : "同阶工具耗时")}：{FormatCraftDuration(duration)}",
+            smallStyle);
+        GUI.Label(new Rect(card.x + 10f, card.y + 188f, card.width - 20f, 20f),
+            $"图纸熟练度：{blacksmithWorkshop.GetBlueprintProficiencyText(definition.id)}",
+            smallStyle);
+
+        bool preferHighQuality = blacksmithPreferHighQualityMaterials.Contains(definition.id);
+        float testDetailsHeight = 0f;
+        if (settings != null && settings.IsTestScenario)
         {
-            GUI.Label(new Rect(card.x + 10f, card.yMax - 32f, card.width - 112f, 22f),
-                "需要更高阶工具", smallStyle);
+            testDetailsHeight = 122f;
+            if (blacksmithWorkshop.TryGetBlueprintQualityPreview(
+                function, definition, inventory, qualityMask, preferHighQuality,
+                out EquipmentCraftQualityPreview preview, out _))
+            {
+                GUI.Label(new Rect(card.x + 10f, card.y + 210f, card.width - 20f, 18f),
+                    $"[测试] 总评分 {EquipmentCraftQualityRules.FormatScore(preview.totalScore)}",
+                    smallStyle);
+                GUI.Label(new Rect(card.x + 10f, card.y + 230f, card.width - 20f, 18f),
+                    $"材{EquipmentCraftQualityRules.FormatScore(preview.materialScore)}  " +
+                    $"技{EquipmentCraftQualityRules.FormatScore(preview.skillScore)}  " +
+                    $"图{EquipmentCraftQualityRules.FormatScore(preview.proficiencyScore)}  " +
+                    $"专{EquipmentCraftQualityRules.FormatScore(preview.specializationScore)}",
+                    smallStyle);
+                GUI.Label(new Rect(card.x + 10f, card.y + 250f, card.width - 20f, 18f),
+                    $"图纸熟练度 {preview.blueprintMasteryPoints:0.#}/" +
+                    $"{preview.blueprintMasteryTarget:0.#}点（满熟练 +1）", smallStyle);
+                DrawBlacksmithQualityProbabilityLine(card, preview.probabilities, 0, 3, 270f);
+                DrawBlacksmithQualityProbabilityLine(card, preview.probabilities, 3, 6, 290f);
+                DrawBlacksmithQualityProbabilityLine(card, preview.probabilities, 6, 9, 310f);
+            }
+            else
+            {
+            GUI.Label(new Rect(card.x + 10f, card.y + 210f, card.width - 20f, 18f),
+                    "[测试] 当前条件不足，无法计算评分与概率", smallStyle);
+            }
         }
-        else if (GUI.Button(new Rect(card.xMax - 98f, card.yMax - 38f, 88f, 30f),
-            "加入队列", buttonStyle))
+
+        GUI.Label(new Rect(card.x + 10f, card.y + 210f + testDetailsHeight,
+            card.width - 20f, 18f),
+            "使用材料品质", smallStyle);
+        DrawBlacksmithMaterialQualityButtons(
+            new Rect(card.x + 10f, card.y + 230f + testDetailsHeight,
+                card.width - 20f, 26f),
+            definition.id, qualityMask);
+
+        bool nextPreference = GUI.Toggle(
+            new Rect(card.x + 10f, card.y + 260f + testDetailsHeight,
+                card.width - 20f, 22f),
+            preferHighQuality, "优先使用高品质原材料");
+        if (nextPreference != preferHighQuality)
+        {
+            if (nextPreference) blacksmithPreferHighQualityMaterials.Add(definition.id);
+            else blacksmithPreferHighQualityMaterials.Remove(definition.id);
+        }
+        if (!canEnqueue)
+        {
+            GUI.Label(new Rect(card.x + 10f, card.yMax - 34f, card.width - 116f, 24f),
+                reason, smallStyle);
+        }
+
+        bool previousEnabled = GUI.enabled;
+        GUI.enabled = previousEnabled && canEnqueue;
+        bool clicked = GUI.Button(new Rect(card.xMax - 98f, card.yMax - 38f, 88f, 30f),
+            "加入队列", buttonStyle);
+        GUI.enabled = previousEnabled;
+        if (clicked)
         {
             blacksmithWorkshop.TryEnqueueBlueprint(
-                (BlacksmithFunction)selectedBlacksmithFunction, definition, inventory,
+                function, definition, inventory, qualityMask,
+                blacksmithPreferHighQualityMaterials.Contains(definition.id),
                 out blacksmithNotice);
         }
+    }
+
+    private void DrawBlacksmithQualityProbabilityLine(Rect card, float[] probabilities,
+        int startIndex, int endIndex, float top)
+    {
+        var values = new List<string>();
+        for (int index = startIndex; index < endIndex; index++)
+        {
+            float probability = probabilities != null && index < probabilities.Length
+                ? probabilities[index]
+                : 0f;
+            values.Add($"{EquipmentQualityRules.Label((EquipmentQuality)index)} {probability:0.#}%");
+        }
+        GUI.Label(new Rect(card.x + 10f, card.y + top, card.width - 20f, 18f),
+            string.Join("  ", values), smallStyle);
     }
 
     private void DrawBlacksmithEquipmentCard(Rect card, InventoryItem item, bool canUse,
@@ -4352,6 +5915,16 @@ public sealed class GamePlaceholder : MonoBehaviour
         EquipmentItem equipment = item.equipment;
         GUI.DrawTexture(card, canUse ? panelTexture : navigationTexture);
         EquipmentDefinition definition = EquipmentRegistry.Find(equipment.definitionId);
+        definition ??= new EquipmentDefinition
+        {
+            id = equipment.definitionId,
+            displayName = equipment.displayName,
+            category = equipment.category,
+            type = equipment.type,
+            rank = equipment.rank,
+            quality = equipment.quality,
+            color = equipment.color
+        };
         GUI.DrawTexture(new Rect(card.x + 10f, card.y + 10f, 64f, 64f),
             GetEquipmentIcon(definition), ScaleMode.StretchToFill, false);
         GUI.Label(new Rect(card.x + 82f, card.y + 10f, card.width - 92f, 22f),
@@ -4359,7 +5932,51 @@ public sealed class GamePlaceholder : MonoBehaviour
         GUI.Label(new Rect(card.x + 82f, card.y + 36f, card.width - 92f, 20f),
             $"{equipment.category}  /  {equipment.rank}阶 {equipment.QualityLabel}", smallStyle);
         GUI.Label(new Rect(card.x + 10f, card.y + 82f, card.width - 20f, 20f),
-            $"数量：{item.quantity}", smallStyle);
+            function == BlacksmithFunction.Processing
+                ? $"剩余加工：{equipment.processingPoints}    魔力：{equipment.magicValue}    凹槽：{equipment.GetUsedSocketCount()}/{equipment.socketCount}"
+                : $"数量：{item.quantity}", smallStyle);
+        inventory?.DrawEquipmentProcessingPoints(
+            new Rect(card.x + 10f, card.y + 10f, 64f, 64f), equipment);
+        if (function == BlacksmithFunction.Processing)
+        {
+            float processingDuration = blacksmithWorkshop.GetProcessingDurationSeconds(
+                equipment, inventory, selectedBlacksmithProcessingOption);
+            GUI.Label(new Rect(card.x + 10f, card.y + 104f, card.width - 20f, 18f),
+                $"加工耗时：{FormatCraftDuration(processingDuration)}（制造耗时的1/3）",
+                smallStyle);
+            if (selectedBlacksmithProcessingOption == EquipmentProcessingOption.Polish)
+            {
+                string requirements = EquipmentRefinementRules
+                    .FormatRequirements(equipment, inventory).Replace("，", "\n");
+                GUI.Label(new Rect(card.x + 10f, card.y + 124f, card.width - 20f, 38f),
+                    $"精锻消耗：{requirements}",
+                    smallStyle);
+            }
+            if (!canUse)
+            {
+                string unavailableReason = "需要更高阶工具";
+                if (selectedBlacksmithProcessingOption == EquipmentProcessingOption.Polish &&
+                    !EquipmentRefinementRules.HasRequiredSupplies(
+                        equipment, inventory, out string supplyReason))
+                {
+                    unavailableReason = supplyReason;
+                }
+                GUI.Label(new Rect(card.x + 10f, card.yMax - 34f, card.width - 112f, 24f),
+                    unavailableReason, smallStyle);
+            }
+
+            bool previousEnabled = GUI.enabled;
+            GUI.enabled = previousEnabled && canUse;
+            if (GUI.Button(new Rect(card.xMax - 108f, card.yMax - 38f, 98f, 30f),
+                $"进行{EquipmentProcessingRules.Label(selectedBlacksmithProcessingOption)}",
+                buttonStyle))
+            {
+                blacksmithWorkshop.TryEnqueue(function, equipment, inventory,
+                    selectedBlacksmithProcessingOption, out blacksmithNotice);
+            }
+            GUI.enabled = previousEnabled;
+            return;
+        }
         if (!canUse)
         {
             GUI.Label(new Rect(card.x + 10f, card.yMax - 32f, card.width - 112f, 22f),
@@ -4383,15 +6000,28 @@ public sealed class GamePlaceholder : MonoBehaviour
             GUI.Label(new Rect(rect.x + 10f, top, rect.width - 20f, 20f), "队列为空。", smallStyle);
             return;
         }
-        foreach (BlacksmithJob job in jobs)
+        for (int index = 0; index < jobs.Count; index++)
         {
+            BlacksmithJob job = jobs[index];
             if (job == null) continue;
             Rect row = new Rect(rect.x + 8f, top, rect.width - 16f, 38f);
             GUI.DrawTexture(row, panelTexture);
-            GUI.Label(new Rect(row.x + 8f, row.y + 4f, row.width - 170f, 18f),
-                $"{job.DisplayName}  /  {job.worker?.displayName ?? "未指定"}", smallStyle);
-            DrawProgressBar(new Rect(row.x + 8f, row.y + 24f, row.width - 116f, 7f), job.Progress);
-            GUI.Label(new Rect(row.xMax - 100f, row.y + 12f, 90f, 18f), job.ProgressLabel, smallStyle);
+            string qualityScore = job.IsBlueprintJob ? $"  /  评分 {job.QualityScoreLabel}" : string.Empty;
+            string processingOption = job.function == BlacksmithFunction.Processing
+                ? $"  /  {job.ProcessingLabel}"
+                : string.Empty;
+            GUI.Label(new Rect(row.x + 8f, row.y + 4f, row.width - 228f, 18f),
+                $"{job.DisplayName}  /  {job.worker?.displayName ?? "未指定"}{processingOption}{qualityScore}", smallStyle);
+            DrawProgressBar(new Rect(row.x + 8f, row.y + 24f, row.width - 174f, 7f), job.Progress);
+            GUI.Label(new Rect(row.xMax - 160f, row.y + 12f, 74f, 18f),
+                job.ProgressLabel, smallStyle);
+            if (GUI.Button(new Rect(row.xMax - 76f, row.y + 5f, 66f, 28f),
+                "取消", buttonStyle))
+            {
+                blacksmithWorkshop.TryCancelJob(function, job.id, inventory,
+                    out blacksmithNotice);
+                return;
+            }
             top += 44f;
             if (top + 38f > rect.yMax) break;
         }
@@ -4401,9 +6031,12 @@ public sealed class GamePlaceholder : MonoBehaviour
     {
         DrawBlacksmithPickerBackground($"选择{BlacksmithFunctionRules.Label(function)}工具");
         IReadOnlyList<GameItem> tools = blacksmithWorkshop.GetAvailableTools(function, inventory);
-        Rect body = new Rect(Screen.width * 0.18f, Screen.height * 0.16f,
-            Screen.width * 0.64f, Screen.height * 0.64f);
-        GUI.DrawTexture(body, panelLightTexture);
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(
+            new Rect(0f, 0f, Screen.width, Screen.height));
+        Rect body = new Rect(contentRect.x + contentRect.width * 0.18f,
+            contentRect.y + contentRect.height * 0.16f,
+            contentRect.width * 0.64f, contentRect.height * 0.64f);
+        FantasyUITheme.DrawPanel(body);
         GUI.Label(new Rect(body.x + 18f, body.y + 16f, body.width - 36f, 24f),
             "背包工具（其他物品已过滤）", labelStyle);
         float top = body.y + 52f;
@@ -4412,12 +6045,15 @@ public sealed class GamePlaceholder : MonoBehaviour
             Rect row = new Rect(body.x + 14f, top, body.width - 28f, 44f);
             bool selected = blacksmithWorkshop.GetSelectedTool(function, inventory)?.definitionId == tool.definitionId;
             GUI.DrawTexture(row, selected ? navigationActiveTexture : panelTexture);
+            FantasyUITheme.DrawSelection(row, selected,
+                row.Contains(Event.current.mousePosition));
             GUI.Label(new Rect(row.x + 10f, row.y + 5f, row.width - 180f, 20f),
                 $"{tool.displayName}  /  {tool.rank}阶  /  {tool.ToolCapabilityLabel}", smallStyle);
             GUI.Label(new Rect(row.x + 10f, row.y + 25f, row.width - 180f, 16f),
                 $"数量：{inventory.GetQuantity(tool.definitionId)}", smallStyle);
-            if (GUI.Button(new Rect(row.xMax - 100f, row.y + 7f, 88f, 30f),
-                selected ? "已选择" : "选择", buttonStyle))
+            GUI.Label(new Rect(row.xMax - 110f, row.y + 10f, 96f, 24f),
+                selected ? "已选择" : string.Empty, smallStyle);
+            if (GUI.Button(row, GUIContent.none, GUIStyle.none))
             {
                 blacksmithWorkshop.SelectTool(function, tool.definitionId, inventory, out blacksmithNotice);
                 CloseBlacksmithPickers();
@@ -4438,31 +6074,36 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawBlacksmithWorkerPicker(BlacksmithFunction function, int slotIndex)
     {
         DrawBlacksmithPickerBackground($"选择{BlacksmithFunctionRules.Label(function)}工匠");
-        Rect body = new Rect(Screen.width * 0.18f, Screen.height * 0.14f,
-            Screen.width * 0.64f, Screen.height * 0.70f);
-        GUI.DrawTexture(body, panelLightTexture);
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(
+            new Rect(0f, 0f, Screen.width, Screen.height));
+        Rect body = new Rect(contentRect.x + contentRect.width * 0.18f,
+            contentRect.y + contentRect.height * 0.14f,
+            contentRect.width * 0.64f, contentRect.height * 0.70f);
+        FantasyUITheme.DrawPanel(body);
         GUI.Label(new Rect(body.x + 18f, body.y + 16f, body.width - 36f, 24f),
-            "可用人物（已在其他工艺工作的角色不可选）", labelStyle);
+            "可用人物（同一人物可以同时负责多项工艺）", labelStyle);
         float top = body.y + 54f;
         IReadOnlyList<GameCharacter> currentWorkers = blacksmithWorkshop.GetWorkers(function);
         foreach (GameCharacter character in party.Members)
         {
             if (character == null || !character.IsAlive || !character.HasProductionProfession) continue;
             bool current = slotIndex < currentWorkers.Count && currentWorkers[slotIndex] == character;
-            if (!current && blacksmithWorkshop.IsWorkerAssigned(character)) continue;
-            Rect row = new Rect(body.x + 14f, top, body.width - 28f, 46f);
+            Rect row = new Rect(body.x + 14f, top, body.width - 28f, 54f);
             GUI.DrawTexture(row, current ? navigationActiveTexture : panelTexture);
+            FantasyUITheme.DrawSelection(row, current,
+                row.Contains(Event.current.mousePosition));
             GUI.Label(new Rect(row.x + 10f, row.y + 5f, row.width - 130f, 20f),
-                character.displayName, smallStyle);
+                $"{character.displayName}  /  {CharacterProfessionLabel(character)}", smallStyle);
             GUI.Label(new Rect(row.x + 10f, row.y + 25f, row.width - 130f, 16f),
-                CharacterProfessionLabel(character), smallStyle);
-            if (GUI.Button(new Rect(row.xMax - 112f, row.y + 8f, 100f, 30f),
-                current ? "当前人物" : "选择", buttonStyle))
+                BuildBlacksmithAssignmentText(character), smallStyle);
+            GUI.Label(new Rect(row.xMax - 112f, row.y + 15f, 100f, 24f),
+                current ? "当前人物" : string.Empty, smallStyle);
+            if (GUI.Button(row, GUIContent.none, GUIStyle.none))
             {
                 if (!current) blacksmithWorkshop.ReplaceWorker(function, slotIndex, character, out blacksmithNotice);
                 CloseBlacksmithPickers();
             }
-            top += 52f;
+            top += 60f;
         }
         if (GUI.Button(new Rect(body.xMax - 110f, body.yMax + 14f, 96f, 36f), "取消", buttonStyle))
         {
@@ -4473,16 +6114,22 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawBlacksmithPickerBackground(string title)
     {
         DrawBlacksmithModalBackdrop();
-        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, 4f), accentTexture);
-        GUI.Label(new Rect(Screen.width * 0.18f, Screen.height * 0.08f, Screen.width * 0.64f, 32f),
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(
+            new Rect(0f, 0f, Screen.width, Screen.height));
+        GUI.DrawTexture(new Rect(contentRect.x, contentRect.y, contentRect.width, 4f), accentTexture);
+        GUI.Label(new Rect(contentRect.x + contentRect.width * 0.18f,
+                contentRect.y + contentRect.height * 0.08f,
+                contentRect.width * 0.64f, 32f),
             title, headingStyle);
     }
 
     private static void DrawBlacksmithModalBackdrop()
     {
         // 保留铁匠铺总览的轮廓，只压暗背景，突出当前弹窗。
+        Rect contentRect = FantasyUITheme.GetFullScreenContentRect(
+            new Rect(0f, 0f, Screen.width, Screen.height));
         GUI.color = new Color(0f, 0f, 0f, 0.58f);
-        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+        GUI.DrawTexture(contentRect, Texture2D.whiteTexture);
         GUI.color = Color.white;
     }
 
@@ -4492,7 +6139,7 @@ public sealed class GamePlaceholder : MonoBehaviour
         blacksmithWorkerPickerSlot = -1;
     }
 
-    private string GetDefinitionMaterialSummary(EquipmentDefinition definition)
+    private string GetDefinitionMaterialSummary(EquipmentDefinition definition, int qualityMask)
     {
         if (definition == null || definition.materialRequirements == null ||
             definition.materialRequirements.Count == 0) return "无";
@@ -4500,11 +6147,71 @@ public sealed class GamePlaceholder : MonoBehaviour
         foreach (EquipmentMaterialRequirement material in definition.materialRequirements)
         {
             if (material == null) continue;
-            int available = inventory?.GetConsumableQuantity(material.id) ?? 0;
+            int available = inventory?.GetConsumableQuantity(material.id, qualityMask) ?? 0;
             string color = available < material.amount ? "#E36A6A" : "#AEB8A6";
             values.Add($"<color={color}>{material.displayName} {available}/{material.amount}</color>");
         }
         return string.Join("  ", values);
+    }
+
+    private int GetBlacksmithMaterialQualityMask(string blueprintId)
+    {
+        if (string.IsNullOrWhiteSpace(blueprintId)) return ItemQualityRules.AllMask;
+        return blacksmithMaterialQualityMasks.TryGetValue(blueprintId, out int mask)
+            ? mask
+            : ItemQualityRules.AllMask;
+    }
+
+    private void DrawBlacksmithMaterialQualityButtons(Rect rect, string blueprintId,
+        int qualityMask)
+    {
+        IReadOnlyList<ItemQuality> qualities = ItemQualityRules.Qualities;
+        const float gap = 4f;
+        float buttonWidth = (rect.width - gap * (qualities.Count - 1)) / qualities.Count;
+        int updatedMask = qualityMask;
+        for (int index = 0; index < qualities.Count; index++)
+        {
+            ItemQuality quality = qualities[index];
+            int bit = ItemQualityRules.Bit(quality);
+            bool selected = (qualityMask & bit) != 0;
+            Rect buttonRect = new Rect(rect.x + index * (buttonWidth + gap), rect.y,
+                buttonWidth, rect.height);
+            GUI.DrawTexture(buttonRect, selected ? navigationActiveTexture : navigationTexture);
+            Color previousColor = GUI.color;
+            GUI.color = selected
+                ? MaterialQualityColor(quality)
+                : new Color(0.38f, 0.38f, 0.38f, 1f);
+            GUI.DrawTexture(new Rect(buttonRect.x, buttonRect.yMax - 3f, buttonRect.width, 3f),
+                Texture2D.whiteTexture);
+            GUI.color = previousColor;
+            GUI.Label(buttonRect, ItemQualityRules.Label(quality), mapLabelStyle);
+            if (GUI.Button(buttonRect, GUIContent.none, GUIStyle.none)) updatedMask ^= bit;
+        }
+        if (updatedMask != qualityMask) blacksmithMaterialQualityMasks[blueprintId] = updatedMask;
+    }
+
+    private static Color MaterialQualityColor(ItemQuality quality)
+    {
+        return quality switch
+        {
+            ItemQuality.Impure => new Color(0.46f, 0.39f, 0.31f),
+            ItemQuality.Normal => new Color(0.72f, 0.75f, 0.74f),
+            ItemQuality.Fine => new Color(0.30f, 0.72f, 0.38f),
+            ItemQuality.Pure => new Color(0.27f, 0.58f, 0.92f),
+            ItemQuality.Perfect => new Color(0.96f, 0.73f, 0.20f),
+            _ => Color.white
+        };
+    }
+
+    private static string FormatCraftDuration(float seconds)
+    {
+        int totalSeconds = Mathf.Max(0, Mathf.CeilToInt(seconds));
+        if (totalSeconds < 60) return $"{totalSeconds}秒";
+        int minutes = totalSeconds / 60;
+        int remainingSeconds = totalSeconds % 60;
+        return remainingSeconds == 0
+            ? $"{minutes}分钟"
+            : $"{minutes}分{remainingSeconds}秒";
     }
 
     private void DrawBlacksmithFunctionCard(Rect card, int index, bool allowInput)
@@ -4514,7 +6221,6 @@ public sealed class GamePlaceholder : MonoBehaviour
         GUI.DrawTexture(new Rect(card.x, card.y, card.width, 2f),
             selected ? accentTexture : navigationDividerTexture);
 
-        // 图案资源尚未接入，先保留稳定尺寸的图标占位区域。
         Rect iconRect = new Rect(card.x + 16f, card.y + 18f, 58f, 58f);
         GUI.DrawTexture(iconRect, panelLightTexture);
         GUI.Label(iconRect, "图案", mapLabelStyle);
@@ -4536,7 +6242,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawBlacksmithWorkspace(Rect rect, BlacksmithFunction function)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         float gap = 12f;
         float leftWidth = Mathf.Clamp(rect.width * 0.38f, 280f, 390f);
         Rect workerRect = new Rect(rect.x + 10f, rect.y + 10f, leftWidth, rect.height - 20f);
@@ -4613,7 +6319,8 @@ public sealed class GamePlaceholder : MonoBehaviour
         {
             if (character == null || IsBlacksmithWorkerAssigned(currentWorkers, character)) continue;
             Rect candidate = new Rect(rect.x + 10f, top, rect.width - 20f, 28f);
-            if (GUI.Button(candidate, $"{character.displayName}  /  {CharacterProfessionLabel(character)}",
+            if (GUI.Button(candidate,
+                $"{character.displayName}  /  {BuildBlacksmithAssignmentText(character)}",
                 buttonStyle))
             {
                 blacksmithWorkshop.AssignWorker(function, character, out blacksmithNotice);
@@ -4743,9 +6450,22 @@ public sealed class GamePlaceholder : MonoBehaviour
         return names.Count == 0 ? "未指定" : string.Join("、", names);
     }
 
+    private string BuildBlacksmithAssignmentText(GameCharacter character)
+    {
+        if (blacksmithWorkshop == null || character == null) return "当前未分配工艺";
+        List<BlacksmithFunction> functions = blacksmithWorkshop.GetAssignedFunctions(character);
+        if (functions.Count == 0) return "当前未分配工艺";
+        var labels = new List<string>();
+        foreach (BlacksmithFunction function in functions)
+        {
+            labels.Add(BlacksmithFunctionRules.Label(function));
+        }
+        return $"正在进行：{string.Join("、", labels)}";
+    }
+
     private void DrawBuildingList(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 14f, rect.y + 10f, rect.width - 28f, 24f), "城市建筑", labelStyle);
 
         float top = rect.y + 46f;
@@ -4767,7 +6487,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawBuildingDetail(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         if (activeBuildingIndex < 0 || activeBuildingIndex >= BuildingNames.Length)
         {
             GUI.Label(new Rect(rect.x + 20f, rect.y + 20f, rect.width - 40f, 40f),
@@ -4864,7 +6584,7 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawMissionList(Rect rect, List<MissionInstance> availableMissions,
         List<MissionInstance> acceptedMissions)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        DrawListPanelBackground(rect, missionListBackgroundTexture);
         GUI.Label(new Rect(rect.x + 10f, rect.y + 8f, rect.width - 20f, 20f), "领主大厅任务", labelStyle);
         float viewportTop = rect.y + 34f;
         Rect viewport = new Rect(rect.x + 8f, viewportTop, rect.width - 16f, rect.height - 42f);
@@ -4900,7 +6620,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawMissionDetail(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         MissionInstance mission = selectedMission;
         if (mission == null || mission.publisher != cityInterfaceLocation)
         {
@@ -5109,7 +6829,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawTavernList(Rect rect, List<TavernRecruit> candidates)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 10f, rect.y + 6f, rect.width - 20f, 20f), "候选冒险者", labelStyle);
 
         if (candidates.Count == 0)
@@ -5148,7 +6868,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawTavernDetail(Rect rect, TavernRecruitmentSystem tavern, List<TavernRecruit> candidates)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         if (selectedTavernRecruitIndex < 0 || selectedTavernRecruitIndex >= candidates.Count)
         {
             GUI.Label(new Rect(rect.x + 14f, rect.y + 14f, rect.width - 28f, 40f),
@@ -5265,7 +6985,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawTradingInventory(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 10f, rect.y + 6f, rect.width - 20f, 20f), "我的背包", labelStyle);
 
         float slotSize = Mathf.Floor(Mathf.Min(48f,
@@ -5349,18 +7069,22 @@ public sealed class GamePlaceholder : MonoBehaviour
             {
                 EquipmentItem equipment = selectedItem.equipment;
                 EquipmentDefinition equipmentDef = EquipmentRegistry.Find(equipment.definitionId);
-                string equipmentTypeLabel = equipmentDef?.TypeLabel ?? "装备";
+                string equipmentTypeLabel = equipmentDef?.TypeLabel ??
+                    (!string.IsNullOrWhiteSpace(equipment.category) ? equipment.category : "装备");
                 GUI.Label(new Rect(rect.x + 12f, lineTop, rect.width - 24f, 20f),
                     $"类型：{equipmentTypeLabel}    位阶：Lv.{equipment.rank}", smallStyle);
                 lineTop += 20f;
                 GUI.Label(new Rect(rect.x + 12f, lineTop, rect.width - 24f, 20f),
                     $"品质：{equipment.QualityLabel}    价值：{equipment.value}", smallStyle);
                 lineTop += 20f;
+                GUI.Label(new Rect(rect.x + 12f, lineTop, rect.width - 24f, 20f),
+                    $"加工次数：{equipment.processingPoints}    魔力：{equipment.magicValue}", smallStyle);
+                lineTop += 20f;
                 if (equipment.socketCount > 0 || equipment.runeFragments > 0 ||
                     equipment.decorationPart > 0 || equipment.enhancementPart > 0)
                 {
                     GUI.Label(new Rect(rect.x + 12f, lineTop, rect.width - 24f, 20f),
-                        $"凹槽：{equipment.socketCount}    符文：{equipment.runeFragments}" +
+                        $"凹槽：{equipment.GetUsedSocketCount()}/{equipment.socketCount}    符文：{equipment.runeFragments}" +
                         $"    装饰：{equipment.decorationPart}    强化：{equipment.enhancementPart}", smallStyle);
                     lineTop += 20f;
                 }
@@ -5409,14 +7133,19 @@ public sealed class GamePlaceholder : MonoBehaviour
             smallStyle);
         if (item.quantity > 1)
         {
-            GUI.Label(new Rect(rect.xMax - 22f, rect.yMax - 21f, 18f, 18f),
+            GUI.Label(new Rect(rect.xMax - 30f, rect.yMax - 21f, 26f, 18f),
                 item.quantity.ToString(), smallStyle);
+        }
+        inventory?.DrawMaterialQualityFrame(rect, item);
+        if (item.equipment != null)
+        {
+            inventory?.DrawEquipmentProcessingPoints(rect, item.equipment);
         }
     }
 
     private void DrawTradingMarket(Rect rect)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 10f, rect.y + 6f, rect.width - 20f, 20f), "市场货架", labelStyle);
 
         List<MarketGood> goods = cityInterfaceLocation == null
@@ -5510,8 +7239,13 @@ public sealed class GamePlaceholder : MonoBehaviour
             {
                 ItemDefinition def = ItemRegistry.Find(selectedGood.definitionId);
                 string typeLabel = def?.TypeLabel ?? "材料";
+                string itemDetail = def?.type == ItemType.ProcessingSupply
+                    ? $"类型：{typeLabel}·{ProcessingSupplyRules.KindLabel(def.processingSupplyKind)}    " +
+                      $"等级：{selectedGood.rank}    " +
+                      $"适用装备：{ProcessingSupplyRules.EquipmentRankLabel(selectedGood.rank)}"
+                    : $"材质：{typeLabel}    位阶：Lv.{selectedGood.rank}";
                 GUI.Label(new Rect(rect.x + 12f, lineTop, rect.width - 24f, 20f),
-                    $"材质：{typeLabel}    位阶：Lv.{selectedGood.rank}", smallStyle);
+                    itemDetail, smallStyle);
                 lineTop += 20f;
             }
             string qualityLabel = selectedGood.isEquipment
@@ -5715,7 +7449,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawRecruitmentList(Rect rect, List<RecruitmentBuildingDefinition> available)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 10f, rect.y + 6f, rect.width - 20f, 20f), "可招募单位", labelStyle);
 
         float rowHeight = 62f;
@@ -5760,7 +7494,7 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private void DrawRecruitmentDetail(Rect rect, List<RecruitmentBuildingDefinition> available)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         if (selectedRecruitmentBuildingIndex < 0 || selectedRecruitmentBuildingIndex >= available.Count)
         {
             GUI.Label(new Rect(rect.x + 16f, rect.y + 16f, rect.width - 32f, 40f),
@@ -5896,7 +7630,7 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawBuiltList(Rect rect, List<RecruitmentBuildingDefinition> buildings,
         RecruitmentBuildingSystem system)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 10f, rect.y + 6f, rect.width - 20f, 20f), "已建造", labelStyle);
 
         if (buildings.Count == 0)
@@ -5928,7 +7662,7 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void DrawUnbuiltList(Rect rect, List<RecruitmentBuildingDefinition> buildings,
         RecruitmentBuildingSystem system)
     {
-        GUI.DrawTexture(rect, panelTexture);
+        FantasyUITheme.DrawPanel(rect, true);
         GUI.Label(new Rect(rect.x + 10f, rect.y + 6f, rect.width - 20f, 20f), "可建造", labelStyle);
 
         if (buildings.Count == 0)
@@ -6009,7 +7743,10 @@ public sealed class GamePlaceholder : MonoBehaviour
             if (rowIndex >= 5) break;
             Rect row = new Rect(rect.x + 20f, top, rect.width - 40f, 52f);
             bool selected = selectedBlacksmithBlueprintId == def.id;
-            if (DrawCatalogSelection(row, $"{def.displayName}  位阶 {def.rank}  {def.QualityLabel}", selected, true))
+            bool unlocked = blacksmithWorkshop?.BlueprintProficiency.IsUnlocked(def.id) ?? false;
+            if (DrawCatalogSelection(row,
+                $"{def.displayName}  位阶 {def.rank}  品质随机" + (unlocked ? "" : "  [未学习]"),
+                selected, true))
             {
                 selectedBlacksmithBlueprintId = def.id;
                 craftNotice = null;
@@ -6043,15 +7780,24 @@ public sealed class GamePlaceholder : MonoBehaviour
         GUI.Label(new Rect(rect.x + 20f, lineTop + 4f, rect.width - 40f, 22f),
             $"制造时间：{definition.craftTimeSeconds} 秒", smallStyle);
         lineTop += 30f;
+        GUI.Label(new Rect(rect.x + 20f, lineTop + 4f, rect.width - 40f, 22f),
+            $"图纸熟练度：{blacksmithWorkshop?.GetBlueprintProficiencyText(definition.id) ?? "未学习"}",
+            smallStyle);
+        lineTop += 30f;
 
+        bool blueprintUnlocked = blacksmithWorkshop?.BlueprintProficiency.IsUnlocked(definition.id) ?? false;
+        bool previousEnabled = GUI.enabled;
+        GUI.enabled = previousEnabled && blueprintUnlocked;
         if (GUI.Button(new Rect(rect.x + 20f, lineTop + 6f, Mathf.Min(200f, rect.width - 40f), 42f),
-            "打造", buttonStyle))
+            blueprintUnlocked ? "打造" : "未学习图纸", buttonStyle))
         {
             bool crafted = EquipmentCraftingSystem.TryCraft(definition.id, inventory,
-                selectedCharacter, out _, out craftNotice);
+                selectedCharacter, blacksmithWorkshop?.BlueprintProficiency,
+                out _, out craftNotice);
             if (crafted) GrantProductionExperience(selectedCharacter,
                 Mathf.Max(1, definition.rank) * 10);
         }
+        GUI.enabled = previousEnabled;
 
         if (!string.IsNullOrEmpty(craftNotice))
         {
@@ -6071,10 +7817,18 @@ public sealed class GamePlaceholder : MonoBehaviour
         GUI.Label(new Rect(left, top + 126f, width, 68f),
             "An important location beyond the safety of civilized lands.", smallStyle);
 
-        if (GUI.Button(new Rect(left, top + 218f, width, 46f), "SCOUT", buttonStyle))
-            notice = "Scouting reveals defenders and possible rewards.";
-        if (GUI.Button(new Rect(left, top + 276f, width, 46f), "ENTER LOCATION", buttonStyle))
-            notice = "A battle or event scene will start here.";
+        if (IsPlayerAtLocation(location))
+        {
+            if (GUI.Button(new Rect(left, top + 218f, width, 46f), "侦查地点", buttonStyle))
+                PerformLocationContextAction(location, ContextActionType.ScoutLocation);
+            if (GUI.Button(new Rect(left, top + 276f, width, 46f), "进入地点", buttonStyle))
+                PerformLocationContextAction(location, ContextActionType.EnterLocation);
+        }
+        else
+        {
+            GUI.Label(new Rect(left, top + 218f, width, 78f),
+                "右键该地点并选择交互方式，队伍抵达后会自动执行。", smallStyle);
+        }
         if (GUI.Button(new Rect(left, top + 334f, width, 46f), "LEAVE", buttonStyle))
             selectedLocation = null;
         GUI.Label(new Rect(left, top + 404f, width, 72f), notice, smallStyle);
@@ -6101,39 +7855,56 @@ public sealed class GamePlaceholder : MonoBehaviour
         GUI.Label(new Rect(left, top + 148f, width, 24f),
             $"剩余储量：{state.remainingReserve} / {state.maxReserve} 基础单位", smallStyle);
         DrawProgressBar(new Rect(left, top + 178f, width, 10f),
-            state.maxReserve <= 0 ? 0f : state.remainingReserve / (float)state.maxReserve);
+            state.maxReserve <= 0 ? 0f : (float)state.remainingReserve / state.maxReserve);
         GUI.Label(new Rect(left, top + 202f, width, 42f),
-            $"一次采集消耗 {definition.gatherMin}-{definition.gatherMax} 单位，品质概率：杂质33% 普通30% 优良20% 纯粹12% 完美5%", smallStyle);
+            $"开采进度：{state.miningProgress:P0}（每40秒 +{GatheringLocationSystem.MiningProgressPerCycle(state.richness):P1}）",
+            smallStyle);
+        DrawProgressBar(new Rect(left, top + 232f, width, 10f), state.miningProgress);
+        float cycleProgress = Mathf.Clamp01(state.cycleElapsedSeconds /
+            GatheringLocationSystem.GatheringCycleSeconds);
+        GUI.Label(new Rect(left, top + 246f, width, 24f),
+            $"本轮采集：{state.cycleElapsedSeconds:0.0} / {GatheringLocationSystem.GatheringCycleSeconds:0} 秒",
+            smallStyle);
+        DrawProgressBar(new Rect(left, top + 274f, width, 10f), cycleProgress);
 
         bool playerAtLocation = IsPlayerAtLocation(location);
         if (!playerAtLocation)
         {
-            GUI.Label(new Rect(left, top + 270f, width, 50f), "玩家队伍到达该地块后才能开始采集。", smallStyle);
+            GUI.Label(new Rect(left, top + 300f, width, 50f), "玩家队伍到达该地块后才能开始采集。", smallStyle);
             return;
         }
 
         if (state.IsDepleted)
         {
-            GUI.Label(new Rect(left, top + 270f, width, 28f), "该采集点已枯竭，无法继续采集。", smallStyle);
+            GUI.Label(new Rect(left, top + 300f, width, 28f), "该采集点已枯竭，无法继续采集。", smallStyle);
             return;
         }
 
-        if (GUI.Button(new Rect(left, top + 270f, width, 46f), "开始采集", buttonStyle))
+        bool playerIsGathering = playerGatheringLocation == location;
+        bool occupiedByAnotherParty = state.occupied && !playerIsGathering;
+        string actionLabel = playerIsGathering ? "停止采集" :
+            occupiedByAnotherParty ? "其他队伍正在采集" : "开始采集";
+        bool previousGuiEnabled = GUI.enabled;
+        GUI.enabled = !occupiedByAnotherParty;
+        if (GUI.Button(new Rect(left, top + 300f, width, 46f), actionLabel, buttonStyle))
         {
-            GatheringResult result = GatheringLocationSystem.Gather(state, gatheringRandom);
-            if (result.success)
+            if (playerIsGathering)
             {
-                GatheringLocationSystem.AddToInventory(result, inventory);
-                notice = result.message;
-                GrantProductionExperience(selectedCharacter,
-                    Mathf.Max(1, definition.rank) * Mathf.Max(1, result.reserveConsumed));
+                state.occupied = false;
+                state.cycleElapsedSeconds = 0f;
+                playerGatheringLocation = null;
+                notice = "已停止采集。未完成的本轮计时已清零。";
             }
             else
             {
-                notice = result.message;
+                state.occupied = true;
+                state.cycleElapsedSeconds = 0f;
+                playerGatheringLocation = location;
+                notice = $"开始采集；每 {GatheringLocationSystem.GatheringCycleSeconds:0} 秒完成一轮。";
             }
         }
-        GUI.Label(new Rect(left, top + 332f, width, 68f), notice, smallStyle);
+        GUI.enabled = previousGuiEnabled;
+        GUI.Label(new Rect(left, top + 356f, width, 68f), notice, smallStyle);
     }
 
     private void GrantProductionExperience(GameCharacter character, int amount)
@@ -6186,32 +7957,71 @@ public sealed class GamePlaceholder : MonoBehaviour
     private void HandleMapInput(Rect viewport)
     {
         Event current = Event.current;
-        if (!viewport.Contains(current.mousePosition)) return;
+        Vector2 localMousePosition = current.mousePosition - viewport.position;
+        Rect localViewport = new Rect(0f, 0f, viewport.width, viewport.height);
+
+        if (current.type == EventType.MouseUp && current.button == 1 && dragging)
+        {
+            bool wasDrag = dragMoved;
+            dragging = false;
+            dragMoved = false;
+            if (!wasDrag && localViewport.Contains(localMousePosition))
+            {
+                MapWarband camp = FindWarbandAt(localMousePosition, localViewport, true);
+                WorldLocation location = FindLocationAt(localMousePosition, localViewport);
+                MapWarband warband = camp == null && location == null
+                    ? FindWarbandAt(localMousePosition, localViewport, false)
+                    : null;
+                Vector2 popupPosition = localMousePosition + viewport.position;
+                if (camp != null)
+                {
+                    ShowWarbandContextActions(camp, popupPosition);
+                }
+                else if (location != null)
+                {
+                    ShowLocationContextActions(location, popupPosition);
+                }
+                else if (warband != null)
+                {
+                    ShowWarbandContextActions(warband, popupPosition);
+                }
+                else
+                {
+                    pendingLocationInteraction = null;
+                    pendingWarbandInteraction = null;
+                    pendingContextAction = ContextActionType.None;
+                    TryMovePlayerTo(localMousePosition, localViewport);
+                }
+            }
+            current.Use();
+            return;
+        }
+
+        if (!localViewport.Contains(localMousePosition)) return;
 
         if (current.type == EventType.ScrollWheel)
         {
-            SetZoom(zoom - current.delta.y * 0.06f, viewport);
+            SetZoom(zoom - current.delta.y * 0.06f, localViewport);
             current.Use();
         }
         else if (current.type == EventType.MouseDown && current.button == 0)
         {
             // 左键：选取目标（例如点击城市进行交互）
-            SelectLocationAt(current.mousePosition, viewport);
+            SelectLocationAt(localMousePosition, localViewport);
             current.Use();
         }
         else if (current.type == EventType.MouseDown && current.button == 1)
         {
-            // 右键：开始移动
+            // 右键单击用于移动/交互；超过拖动阈值后只平移地图。
             dragging = true;
             dragMoved = false;
-            pressPosition = current.mousePosition;
-            dragStart = current.mousePosition - pan;
-            TryMovePlayerTo(current.mousePosition, viewport);
+            pressPosition = localMousePosition;
+            dragStart = localMousePosition - pan;
             current.Use();
         }
         else if (current.type == EventType.MouseDrag && dragging && current.button == 1)
         {
-            if (!dragMoved && Vector2.Distance(current.mousePosition, pressPosition) > 3f)
+            if (!dragMoved && Vector2.Distance(localMousePosition, pressPosition) > 3f)
             {
                 dragMoved = true;
                 CancelMovement();
@@ -6219,14 +8029,9 @@ public sealed class GamePlaceholder : MonoBehaviour
 
             if (dragMoved)
             {
-                pan = ClampPan(current.mousePosition - dragStart, viewport);
+                pan = ClampPan(localMousePosition - dragStart, localViewport);
             }
             current.Use();
-        }
-        else if (current.type == EventType.MouseUp && current.button == 1)
-        {
-            dragging = false;
-            dragMoved = false;
         }
     }
 
@@ -6234,6 +8039,65 @@ public sealed class GamePlaceholder : MonoBehaviour
     {
         movePath?.Clear();
         isMoving = false;
+        pendingLocationInteraction = null;
+        pendingWarbandInteraction = null;
+        pendingContextAction = ContextActionType.None;
+    }
+
+    private MapWarband FindWarbandAt(Vector2 screenPoint, Rect viewport, bool campsOnly)
+    {
+        if (world == null) return null;
+
+        Rect mapRect = GetMapRect(viewport);
+        float markerSize = Mathf.Max(12f, mapRect.width / world.width * 0.72f);
+        MapWarband best = null;
+        float bestDistance = float.MaxValue;
+        foreach (MapWarband warband in mapWarbands)
+        {
+            if (warband == null || warband.isGarrison || (campsOnly && !warband.isCamp)) continue;
+            Vector2 point = MapPointToScreen(
+                warband.isPatrolSquad ? warband.displayPosition : TileCenter(warband.tile), mapRect);
+            float dx = screenPoint.x - point.x;
+            float dy = screenPoint.y - point.y;
+            if (Mathf.Abs(dx) > markerSize * 0.6f ||
+                dy < -markerSize * 0.9f || dy > markerSize * 0.35f)
+            {
+                continue;
+            }
+
+            float distance = dx * dx + dy * dy;
+            if (distance >= bestDistance) continue;
+            bestDistance = distance;
+            best = warband;
+        }
+        return best;
+    }
+
+    private WorldLocation FindLocationAt(Vector2 screenPoint, Rect viewport)
+    {
+        if (world?.locations == null) return null;
+
+        Rect mapRect = GetMapRect(viewport);
+        float markerSize = Mathf.Max(12f, mapRect.width / world.width * 0.92f);
+        WorldLocation bestLocation = null;
+        float bestDistance = float.MaxValue;
+        foreach (WorldLocation location in world.locations)
+        {
+            if (location == null) continue;
+            Vector2 point = TileToMapPoint(location.tile, mapRect);
+            float dx = screenPoint.x - point.x;
+            float dy = screenPoint.y - point.y;
+            if (Mathf.Abs(dx) > markerSize * 0.5f || Mathf.Abs(dy) > markerSize * 0.72f)
+            {
+                continue;
+            }
+
+            float distance = dx * dx + dy * dy;
+            if (distance >= bestDistance) continue;
+            bestDistance = distance;
+            bestLocation = location;
+        }
+        return bestLocation;
     }
 
     private void SelectLocationAt(Vector2 screenPoint, Rect viewport)
@@ -6341,7 +8205,7 @@ public sealed class GamePlaceholder : MonoBehaviour
         {
             pendingSelectionOptions.Clear();
             pendingSelectionOptions.AddRange(options);
-            selectionPopupPosition = screenPoint;
+            selectionPopupPosition = screenPoint + viewport.position;
             return;
         }
 
@@ -6351,10 +8215,12 @@ public sealed class GamePlaceholder : MonoBehaviour
         selectedMapWarband = null;
         sidebarSelectedEncounter = null;
         pendingSelectionOptions.Clear();
+        sidebarScroll = Vector2.zero;
     }
 
     private void ApplySelection(SelectionOption option)
     {
+        sidebarScroll = Vector2.zero;
         switch (option.type)
         {
             case SelectionTargetType.Player:
@@ -6395,6 +8261,342 @@ public sealed class GamePlaceholder : MonoBehaviour
         }
     }
 
+    private void ShowLocationContextActions(WorldLocation location, Vector2 popupPosition)
+    {
+        if (location == null) return;
+        pendingSelectionOptions.Clear();
+        contextActionOptions.Clear();
+        contextActionTitle = location.name;
+        contextActionPopupPosition = popupPosition;
+        contextActionOptions.Add(new ContextActionOption
+        {
+            type = ContextActionType.ViewLocation,
+            label = "查看信息",
+            location = location
+        });
+        contextActionOptions.Add(new ContextActionOption
+        {
+            type = ContextActionType.MoveOnly,
+            label = "移动",
+            location = location
+        });
+
+        if (location.IsSettlement)
+        {
+            contextActionOptions.Add(new ContextActionOption
+            {
+                type = ContextActionType.EnterCity,
+                label = IsPlayerAtLocation(location) ? "进入城市" : "前往并进入城市",
+                location = location
+            });
+        }
+        else if (location.type == WorldLocationType.Gathering)
+        {
+            GatheringLocationState state = location.gathering;
+            if (state != null && !state.IsDepleted &&
+                (!state.occupied || playerGatheringLocation == location))
+            {
+                contextActionOptions.Add(new ContextActionOption
+                {
+                    type = ContextActionType.Gather,
+                    label = IsPlayerAtLocation(location) ? "开始采集" : "前往并开始采集",
+                    location = location
+                });
+            }
+        }
+        else
+        {
+            contextActionOptions.Add(new ContextActionOption
+            {
+                type = ContextActionType.ScoutLocation,
+                label = "侦查地点",
+                location = location
+            });
+            contextActionOptions.Add(new ContextActionOption
+            {
+                type = ContextActionType.EnterLocation,
+                label = "进入地点",
+                location = location
+            });
+        }
+    }
+
+    private void ShowWarbandContextActions(MapWarband warband, Vector2 popupPosition)
+    {
+        if (warband == null) return;
+        pendingSelectionOptions.Clear();
+        contextActionOptions.Clear();
+        contextActionTitle = warband.displayName;
+        contextActionPopupPosition = popupPosition;
+        contextActionOptions.Add(new ContextActionOption
+        {
+            type = ContextActionType.ViewWarband,
+            label = "查看信息",
+            warband = warband
+        });
+        contextActionOptions.Add(new ContextActionOption
+        {
+            type = ContextActionType.MoveOnly,
+            label = "移动",
+            warband = warband
+        });
+
+        if (warband.isCamp)
+        {
+            contextActionOptions.Add(new ContextActionOption
+            {
+                type = ContextActionType.ScoutCamp,
+                label = "侦查营地",
+                warband = warband
+            });
+            contextActionOptions.Add(new ContextActionOption
+            {
+                type = ContextActionType.AttackCamp,
+                label = "讨伐营地",
+                warband = warband
+            });
+        }
+        else if (warband.faction?.IsEnemy(FactionRegistry.PlayerFactionId) == true)
+        {
+            contextActionOptions.Add(new ContextActionOption
+            {
+                type = ContextActionType.AttackWarband,
+                label = "攻击战队",
+                warband = warband
+            });
+        }
+    }
+
+    private void ExecuteContextAction(ContextActionOption option)
+    {
+        if (option.type == ContextActionType.ViewLocation)
+        {
+            CancelMovement();
+            ApplySelection(new SelectionOption
+            {
+                type = SelectionTargetType.Location,
+                location = option.location
+            });
+            return;
+        }
+        if (option.type == ContextActionType.ViewWarband)
+        {
+            CancelMovement();
+            ApplySelection(new SelectionOption
+            {
+                type = SelectionTargetType.Warband,
+                warband = option.warband
+            });
+            return;
+        }
+
+        if (option.location != null)
+        {
+            BeginLocationContextAction(option.location, option.type);
+        }
+        else if (option.warband != null)
+        {
+            BeginWarbandContextAction(option.warband, option.type);
+        }
+    }
+
+    private void BeginLocationContextAction(WorldLocation location, ContextActionType action)
+    {
+        if (location == null || world?.locations == null || !world.locations.Contains(location))
+        {
+            notice = "该地点已不存在。";
+            return;
+        }
+
+        ApplySelection(new SelectionOption
+        {
+            type = SelectionTargetType.Location,
+            location = location
+        });
+        if (IsPlayerAtLocation(location) &&
+            (action != ContextActionType.MoveOnly || !isMoving))
+        {
+            PerformLocationContextAction(location, action);
+            return;
+        }
+        if (!TryMovePlayerTo(location.tile)) return;
+
+        pendingLocationInteraction = location;
+        pendingWarbandInteraction = null;
+        pendingContextAction = action;
+        notice = action == ContextActionType.MoveOnly
+            ? $"正在前往 {location.name}。"
+            : $"正在前往 {location.name}，抵达后将自动执行“{ContextActionLabel(action)}”。";
+    }
+
+    private void BeginWarbandContextAction(MapWarband warband, ContextActionType action)
+    {
+        if (warband == null || !mapWarbands.Contains(warband))
+        {
+            notice = "该目标已不存在。";
+            return;
+        }
+
+        ApplySelection(new SelectionOption
+        {
+            type = SelectionTargetType.Warband,
+            warband = warband
+        });
+        Vector2Int target = warband.tile;
+        if (action == ContextActionType.ScoutCamp)
+        {
+            if (IsAdjacentTo(currentTile, warband.tile))
+            {
+                PerformWarbandContextAction(warband, action);
+                return;
+            }
+            if (!TryFindApproachTile(warband.tile, out target))
+            {
+                notice = "无法找到可用于侦查该营地的位置。";
+                return;
+            }
+        }
+        else if (currentTile == target &&
+            (action != ContextActionType.MoveOnly || !isMoving))
+        {
+            PerformWarbandContextAction(warband, action);
+            return;
+        }
+
+        if (!TryMovePlayerTo(target)) return;
+        pendingLocationInteraction = null;
+        pendingWarbandInteraction = warband;
+        pendingContextAction = action;
+        notice = action == ContextActionType.MoveOnly
+            ? $"正在前往 {warband.displayName} 所在位置。"
+            : $"正在接近 {warband.displayName}，抵达后将自动执行“{ContextActionLabel(action)}”。";
+    }
+
+    private void PerformLocationContextAction(WorldLocation location, ContextActionType action)
+    {
+        if (location == null || !IsPlayerAtLocation(location)) return;
+        if (action == ContextActionType.MoveOnly)
+        {
+            notice = $"已到达 {location.name}。";
+            return;
+        }
+        if (action == ContextActionType.EnterCity)
+        {
+            OpenCityInterface(location);
+            notice = $"已进入 {location.name}。";
+            return;
+        }
+        if (action == ContextActionType.Gather)
+        {
+            GatheringLocationState state = location.gathering;
+            if (state == null || state.IsDepleted)
+            {
+                notice = "该采集点已经枯竭。";
+                return;
+            }
+            if (playerGatheringLocation == location)
+            {
+                notice = $"正在采集 {location.name}。";
+                return;
+            }
+            if (state.occupied)
+            {
+                notice = "其他队伍正在采集该资源点。";
+                return;
+            }
+
+            state.occupied = true;
+            state.cycleElapsedSeconds = 0f;
+            playerGatheringLocation = location;
+            notice = $"已开始采集 {location.name}；每 {GatheringLocationSystem.GatheringCycleSeconds:0} 秒完成一轮。";
+            return;
+        }
+        if (action == ContextActionType.ScoutLocation)
+        {
+            notice = $"已完成对 {location.name} 的侦查。";
+            return;
+        }
+
+        notice = $"已进入 {location.name} 的交互范围。";
+    }
+
+    private void PerformWarbandContextAction(MapWarband warband, ContextActionType action)
+    {
+        if (warband == null || !mapWarbands.Contains(warband))
+        {
+            notice = "该目标已不存在。";
+            return;
+        }
+        if (action == ContextActionType.MoveOnly)
+        {
+            notice = currentTile == warband.tile
+                ? $"已到达 {warband.displayName} 所在位置。"
+                : $"已到达 {warband.displayName} 原先所在的位置。";
+            return;
+        }
+        if (action == ContextActionType.ScoutCamp)
+        {
+            if (!IsAdjacentTo(currentTile, warband.tile)) return;
+            string heroes = warband.CharacterCount > 0 ? $"，{warband.CharacterCount}名英雄" : "";
+            notice = $"侦查完成：{warband.displayName} 有 {warband.FormationCount}支守军编队{heroes}。";
+            return;
+        }
+        if (action != ContextActionType.AttackCamp && action != ContextActionType.AttackWarband) return;
+        if (currentTile != warband.tile) return;
+
+        mapWarbands.Remove(warband);
+        if (warband.camp != null) warband.camp.isEngaged = true;
+        if (selectedMapWarband == warband) selectedMapWarband = null;
+        StartBattleEncounter(warband);
+    }
+
+    private bool TryFindApproachTile(Vector2Int target, out Vector2Int approachTile)
+    {
+        approachTile = currentTile;
+        List<Vector2Int> bestPath = null;
+        foreach (Vector2Int direction in GetNeighborDirections(target.x))
+        {
+            Vector2Int candidate = target + direction;
+            if (!IsPassable(candidate)) continue;
+            if (candidate == currentTile)
+            {
+                approachTile = candidate;
+                return true;
+            }
+            List<Vector2Int> path = FindPath(currentTile, candidate);
+            if (path == null || path.Count == 0 || path.Contains(target) ||
+                bestPath != null && path.Count >= bestPath.Count) continue;
+            bestPath = path;
+            approachTile = candidate;
+        }
+        return bestPath != null;
+    }
+
+    private static bool IsAdjacentTo(Vector2Int from, Vector2Int target)
+    {
+        foreach (Vector2Int direction in GetNeighborDirections(target.x))
+        {
+            if (target + direction == from) return true;
+        }
+        return false;
+    }
+
+    private static string ContextActionLabel(ContextActionType action)
+    {
+        return action switch
+        {
+            ContextActionType.MoveOnly => "移动",
+            ContextActionType.EnterCity => "进入城市",
+            ContextActionType.Gather => "开始采集",
+            ContextActionType.ScoutLocation => "侦查地点",
+            ContextActionType.EnterLocation => "进入地点",
+            ContextActionType.ScoutCamp => "侦查营地",
+            ContextActionType.AttackCamp => "讨伐营地",
+            ContextActionType.AttackWarband => "攻击战队",
+            _ => "交互"
+        };
+    }
+
     private void TryMovePlayerTo(Vector2 screenPoint, Rect viewport)
     {
         if (world == null) return;
@@ -6416,17 +8618,37 @@ public sealed class GamePlaceholder : MonoBehaviour
         Vector2 mapPoint = ScreenToMapPoint(screenPoint, mapRect);
         Vector2Int target = TileAtMapPoint(mapPoint);
 
-        if (target == currentTile)
+        TryMovePlayerTo(target);
+    }
+
+    private bool TryMovePlayerTo(Vector2Int target)
+    {
+        if (world == null) return false;
+        if (HasActivePlayerEncounter())
         {
             CancelMovement();
-            return;
+            notice = "你正处于交战中，无法移动。";
+            return false;
         }
 
         if (!IsPassable(target))
         {
             CancelMovement();
             notice = "无法移动到该地形。";
-            return;
+            return false;
+        }
+
+        Vector2 currentPosition = GetCurrentMovementPosition();
+        if (TryGetCurrentEdge(currentPosition, out Vector2Int edgeFrom, out Vector2Int edgeTo))
+        {
+            return RedirectFromCurrentEdge(currentPosition, edgeFrom, edgeTo, target);
+        }
+
+        if (target == currentTile)
+        {
+            CancelMovement();
+            displayPos = TileCenter(currentTile);
+            return false;
         }
 
         List<Vector2Int> path = FindPath(currentTile, target);
@@ -6434,13 +8656,84 @@ public sealed class GamePlaceholder : MonoBehaviour
         {
             CancelMovement();
             notice = "无法到达该位置。";
-            return;
+            return false;
         }
 
         movePath = path;
+        float estimatedSeconds = path.Count * TileMoveSeconds;
         // 立即迈出第一步，消除响应延迟
         BeginStep();
-        notice = $"正在前往目的地，预计耗时 {path.Count * TileMoveSeconds} 秒。";
+        notice = $"正在前往目的地，预计耗时 {estimatedSeconds:0.0} 秒。";
+        return true;
+    }
+
+    private Vector2 GetCurrentMovementPosition()
+    {
+        if (!isMoving) return displayPos;
+        float duration = Mathf.Max(0.0001f, stepDurationSeconds);
+        float progress = Mathf.Clamp01((Time.realtimeSinceStartup - stepStartTime) / duration);
+        return Vector2.Lerp(stepFromPos, stepToPos, progress);
+    }
+
+    private bool TryGetCurrentEdge(Vector2 position, out Vector2Int edgeFrom,
+        out Vector2Int edgeTo)
+    {
+        edgeFrom = moveFromTile;
+        edgeTo = moveToTile;
+        if (edgeFrom == edgeTo) return false;
+
+        Vector2 fromCenter = TileCenter(edgeFrom);
+        Vector2 toCenter = TileCenter(edgeTo);
+        float edgeLength = Vector2.Distance(fromCenter, toCenter);
+        if (edgeLength <= 0.0001f) return false;
+        if (Vector2.Distance(position, fromCenter) <= 0.001f ||
+            Vector2.Distance(position, toCenter) <= 0.001f) return false;
+
+        float distanceSum = Vector2.Distance(position, fromCenter) +
+                            Vector2.Distance(position, toCenter);
+        return Mathf.Abs(distanceSum - edgeLength) <= edgeLength * 0.01f;
+    }
+
+    private bool RedirectFromCurrentEdge(Vector2 position, Vector2Int edgeFrom,
+        Vector2Int edgeTo, Vector2Int target)
+    {
+        List<Vector2Int> fromPath = FindPath(edgeFrom, target);
+        List<Vector2Int> toPath = FindPath(edgeTo, target);
+        if (fromPath == null && toPath == null)
+        {
+            CancelMovement();
+            notice = "无法到达该位置。";
+            return false;
+        }
+
+        Vector2 fromCenter = TileCenter(edgeFrom);
+        Vector2 toCenter = TileCenter(edgeTo);
+        float edgeLength = Mathf.Max(0.0001f, Vector2.Distance(fromCenter, toCenter));
+        float fromFraction = Vector2.Distance(position, fromCenter) / edgeLength;
+        float toFraction = Vector2.Distance(position, toCenter) / edgeLength;
+        float fromCost = fromPath == null ? float.PositiveInfinity : fromFraction + fromPath.Count;
+        float toCost = toPath == null ? float.PositiveInfinity : toFraction + toPath.Count;
+
+        // 路程相同时延续原方向，避免在边线中点附近因细微浮点差异来回转向。
+        bool chooseTo = toCost <= fromCost;
+        Vector2Int endpoint = chooseTo ? edgeTo : edgeFrom;
+        Vector2 endpointCenter = chooseTo ? toCenter : fromCenter;
+        List<Vector2Int> path = chooseTo ? toPath : fromPath;
+        float partialFraction = chooseTo ? toFraction : fromFraction;
+
+        displayPos = position;
+        movePath = path ?? new List<Vector2Int>();
+        moveFromTile = chooseTo ? edgeFrom : edgeTo;
+        moveToTile = endpoint;
+        stepFromPos = position;
+        stepToPos = endpointCenter;
+        stepStartTime = Time.realtimeSinceStartup;
+        stepDurationSeconds = Mathf.Max(0.01f, TileMoveSeconds * partialFraction);
+        isMoving = true;
+
+        float estimatedSeconds = (partialFraction + movePath.Count) * TileMoveSeconds;
+        notice = $"已调整路线，预计耗时 {estimatedSeconds:0.0} 秒。";
+        return true;
     }
 
     private void BeginStep()
@@ -6457,6 +8750,7 @@ public sealed class GamePlaceholder : MonoBehaviour
         stepFromPos = TileCenter(moveFromTile);
         stepToPos = TileCenter(moveToTile);
         stepStartTime = Time.realtimeSinceStartup;
+        stepDurationSeconds = TileMoveSeconds;
         isMoving = true;
     }
 
@@ -6503,7 +8797,8 @@ public sealed class GamePlaceholder : MonoBehaviour
             return;
         }
 
-        float t = Mathf.Clamp01((Time.realtimeSinceStartup - stepStartTime) / TileMoveSeconds);
+        float t = Mathf.Clamp01((Time.realtimeSinceStartup - stepStartTime) /
+                                Mathf.Max(0.0001f, stepDurationSeconds));
         // 严格沿两个六边形中心的直线移动
         displayPos = Vector2.Lerp(stepFromPos, stepToPos, t);
 
@@ -6515,6 +8810,30 @@ public sealed class GamePlaceholder : MonoBehaviour
             if (movePath == null || movePath.Count == 0)
             {
                 isMoving = false;
+                ContextActionType action = pendingContextAction;
+                WorldLocation locationInteraction = pendingLocationInteraction;
+                MapWarband warbandInteraction = pendingWarbandInteraction;
+                pendingContextAction = ContextActionType.None;
+                pendingLocationInteraction = null;
+                pendingWarbandInteraction = null;
+                if (locationInteraction != null && world.locations.Contains(locationInteraction) &&
+                    IsPlayerAtLocation(locationInteraction))
+                {
+                    PerformLocationContextAction(locationInteraction, action);
+                    return;
+                }
+                if (warbandInteraction != null && mapWarbands.Contains(warbandInteraction))
+                {
+                    PerformWarbandContextAction(warbandInteraction, action);
+                    return;
+                }
+                if (action != ContextActionType.None &&
+                    (locationInteraction != null || warbandInteraction != null))
+                {
+                    notice = "交互目标已经消失，行动已取消。";
+                    return;
+                }
+
                 WorldLocation arrived = world.locations.Find(location =>
                     location != null && location.tile == currentTile);
                 notice = arrived != null && arrived.type == WorldLocationType.Gathering
@@ -6536,14 +8855,13 @@ public sealed class GamePlaceholder : MonoBehaviour
         }
 
         TerrainType terrain = world.terrain[tile.y * world.width + tile.x];
-        if (terrain == TerrainType.Mountains)
+        if (ProceduralWorldGenerator.IsMountain(terrain))
         {
             return world.locations.Exists(location => location != null &&
                 location.type == WorldLocationType.Gathering && location.tile == tile &&
                 location.gathering != null && !location.gathering.IsDepleted);
         }
-        return terrain != TerrainType.DeepWater &&
-               terrain != TerrainType.ShallowWater;
+        return !ProceduralWorldGenerator.IsWater(terrain);
     }
 
     private List<Vector2Int> FindPath(Vector2Int start, Vector2Int goal)
@@ -6688,6 +9006,12 @@ public sealed class GamePlaceholder : MonoBehaviour
 
     private Vector2 FindPlayerSpawn()
     {
+        if (world.playerSpawnTile.HasValue)
+        {
+            Vector2Int spawn = world.playerSpawnTile.Value;
+            return new Vector2(spawn.x, spawn.y);
+        }
+
         foreach (WorldLocation location in world.locations)
         {
             if (!location.IsSettlement) continue;
@@ -6701,8 +9025,8 @@ public sealed class GamePlaceholder : MonoBehaviour
                         int tileX = Mathf.Clamp(location.tile.x + x, 0, world.width - 1);
                         int tileY = Mathf.Clamp(location.tile.y + y, 0, world.height - 1);
                         TerrainType terrain = world.terrain[tileY * world.width + tileX];
-                        if (terrain != TerrainType.DeepWater && terrain != TerrainType.ShallowWater &&
-                            terrain != TerrainType.Mountains)
+                        if (!ProceduralWorldGenerator.IsWater(terrain) &&
+                            !ProceduralWorldGenerator.IsMountain(terrain))
                         {
                             return new Vector2(tileX, tileY);
                         }
@@ -6743,13 +9067,7 @@ public sealed class GamePlaceholder : MonoBehaviour
             richText = true,
             wordWrap = true
         };
-        buttonStyle ??= new GUIStyle(GUI.skin.button)
-        {
-            fontSize = 14,
-            fontStyle = FontStyle.Bold,
-            alignment = TextAnchor.MiddleLeft,
-            padding = new RectOffset(18, 12, 0, 0)
-        };
+        buttonStyle ??= FantasyUITheme.CreateButtonStyle(14, TextAnchor.MiddleLeft);
         mapLabelStyle ??= new GUIStyle(GUI.skin.label)
         {
             fontSize = 12,
@@ -6762,7 +9080,7 @@ public sealed class GamePlaceholder : MonoBehaviour
             fontSize = 13,
             normal = { textColor = new Color(0.84f, 1f, 0.91f) }
         };
-        tabStyle ??= new GUIStyle(GUI.skin.button)
+        tabStyle ??= new GUIStyle(GUI.skin.label)
         {
             fontSize = 15,
             fontStyle = FontStyle.Bold,
@@ -6775,6 +9093,28 @@ public sealed class GamePlaceholder : MonoBehaviour
         {
             normal = { textColor = new Color(0.91f, 0.74f, 0.38f) },
             hover = { textColor = new Color(1f, 0.86f, 0.52f) }
+        };
+        navigationTabStyle ??= new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 15,
+            fontStyle = FontStyle.Bold,
+            alignment = TextAnchor.MiddleCenter,
+            normal = { textColor = new Color32(70, 51, 31, 255) },
+            hover = { textColor = new Color32(45, 31, 17, 255) },
+            active = { textColor = new Color32(45, 31, 17, 255) }
+        };
+        activeNavigationTabStyle ??= new GUIStyle(navigationTabStyle)
+        {
+            normal = { textColor = new Color32(45, 31, 17, 255) },
+            hover = { textColor = new Color32(36, 23, 12, 255) }
+        };
+        characterRowNameStyle ??= new GUIStyle(labelStyle)
+        {
+            normal = { textColor = new Color32(74, 49, 24, 255) }
+        };
+        characterRowDetailStyle ??= new GUIStyle(smallStyle)
+        {
+            normal = { textColor = new Color32(91, 65, 37, 255) }
         };
         catalogRowStyle ??= new GUIStyle(tabStyle)
         {
@@ -6939,9 +9279,212 @@ public sealed class GamePlaceholder : MonoBehaviour
             return cached;
         }
 
-        Texture2D icon = MakeEquipmentIcon(definition);
+        Texture2D icon = LoadEquipmentResourceIcon(definition);
+        if (icon != null)
+        {
+            equipmentResourceIcons.Add(icon);
+        }
+        else
+        {
+            icon = MakeEquipmentIcon(definition);
+        }
         equipmentIconCache[key] = icon;
         return icon;
+    }
+
+    private Texture2D GetGemIcon(GemDefinition definition)
+    {
+        if (definition == null) return null;
+        if (gemIconCache.TryGetValue(definition.id, out Texture2D cached) && cached != null)
+            return cached;
+        Texture2D icon = MakeGemIcon(definition.color);
+        gemIconCache[definition.id] = icon;
+        return icon;
+    }
+
+    private static Texture2D LoadEquipmentResourceIcon(EquipmentDefinition definition)
+    {
+        if (definition == null) return null;
+
+        string resourceName = definition.id switch
+        {
+            "rusty_dagger_001" => "rusty_dagger",
+            "doc_dagger_01_bone" => "bone_dagger",
+            "doc_dagger_02" => "hunters_dagger",
+            "doc_dagger_04_mist" => "mist_dagger",
+            "doc_dagger_03" => "snake_fang_dagger",
+            "doc_dagger_03_crow" => "crow_beak_dagger",
+            "doc_dagger_04" => "shadow_stitch_dagger",
+            "doc_dagger_04_throat" => "throat_cutter_dagger",
+            "doc_dagger_05" => "blood_rose_dagger",
+            "doc_dagger_05_owl" => "owl_eye_dagger",
+            "doc_dagger_06" => "faceless_dagger",
+            "doc_dagger_06_skinner" => "skinner_dagger",
+            "doc_dagger_07" => "thousand_faces_dagger",
+            "doc_dagger_07_moonfall" => "moonfall_dagger",
+            "iron_sword_001" => "iron_sword",
+            "doc_sword_01_short" => "short_sword",
+            "doc_sword_02" => "broad_sword",
+            "doc_sword_02_long" => "long_sword",
+            "doc_sword_03" => "frost_pattern_sword",
+            "doc_sword_03_saber" => "horse_cutter_saber",
+            "doc_sword_04" => "dawn_blade",
+            "doc_sword_04_dusk" => "dusk_sword",
+            "doc_sword_05" => "dragonflame_sword",
+            "doc_sword_05_lionheart" => "lionheart_sword",
+            "doc_sword_06" => "ashbringer_sword",
+            "doc_sword_06_oath" => "oath_victory_sword",
+            "doc_sword_07" => "kings_sword",
+            "doc_sword_07_ragnarok" => "ragnarok_sword",
+            "doc_battleaxe_woodcutter" => "battleaxe_woodcutter",
+            "doc_battleaxe_hatchet" => "battleaxe_hatchet",
+            "doc_battleaxe_war" => "battleaxe_war",
+            "doc_battleaxe_wavebreaker" => "battleaxe_wavebreaker",
+            "doc_battleaxe_rocksplitter" => "battleaxe_rocksplitter",
+            "doc_battleaxe_mountain" => "battleaxe_mountain",
+            "doc_battleaxe_bloodthirst" => "battleaxe_bloodthirst",
+            "doc_battleaxe_fury" => "battleaxe_fury",
+            "doc_battleaxe_skullcrusher" => "battleaxe_skullcrusher",
+            "doc_battleaxe_northern" => "battleaxe_northern",
+            "doc_battleaxe_bloodfang" => "battleaxe_bloodfang",
+            "doc_battleaxe_calamity" => "battleaxe_calamity",
+            "doc_battleaxe_skyswallow" => "battleaxe_skyswallow",
+            "doc_battleaxe_worldrend" => "battleaxe_worldrend",
+            "doc_warhammer_stone" => "warhammer_stone",
+            "doc_warhammer_mace" => "warhammer_mace",
+            "doc_warhammer_iron" => "warhammer_iron",
+            "doc_warhammer_gatebreaker" => "warhammer_gatebreaker",
+            "doc_warhammer_landslide" => "warhammer_landslide",
+            "doc_warhammer_earthsplitter" => "warhammer_earthsplitter",
+            "doc_warhammer_thunder" => "warhammer_thunder",
+            "doc_warhammer_starbreaker" => "warhammer_starbreaker",
+            "doc_warhammer_mountainshaker" => "warhammer_mountainshaker",
+            "doc_warhammer_heavypressure" => "warhammer_heavypressure",
+            "doc_warhammer_titan" => "warhammer_titan",
+            "doc_warhammer_heartshatter" => "warhammer_heartshatter",
+            "doc_warhammer_doomfall" => "warhammer_doomfall",
+            "doc_warhammer_starfall" => "warhammer_starfall",
+            "doc_spear_wood" => "spear_wood",
+            "doc_spear_harpoon" => "spear_harpoon",
+            "doc_spear_hunter" => "spear_hunter",
+            "doc_spear_short" => "spear_short",
+            "doc_spear_cavalry" => "spear_cavalry",
+            "doc_spear_dragontooth" => "spear_dragontooth",
+            "doc_spear_skyripper" => "spear_skyripper",
+            "doc_spear_soulseal" => "spear_soulseal",
+            "doc_spear_dragonslayer" => "spear_dragonslayer",
+            "doc_spear_griffin" => "spear_griffin",
+            "doc_spear_frost" => "spear_frost",
+            "doc_spear_unbreakable" => "spear_unbreakable",
+            "doc_spear_gungnir" => "spear_gungnir",
+            "doc_spear_eternal" => "spear_eternal",
+            "doc_bow_hunter" => "bow_hunter",
+            "doc_bow_short" => "bow_short",
+            "doc_bow_long" => "bow_long",
+            "doc_bow_birch" => "bow_birch",
+            "doc_bow_horn" => "bow_horn",
+            "doc_bow_war" => "bow_war",
+            "doc_bow_cloudpiercer" => "bow_cloudpiercer",
+            "doc_bow_windchaser" => "bow_windchaser",
+            "doc_bow_moonfall" => "bow_moonfall",
+            "doc_bow_frost" => "bow_frost",
+            "doc_bow_armybreaker" => "bow_armybreaker",
+            "doc_bow_sunpiercer" => "bow_sunpiercer",
+            "doc_bow_elvenking" => "bow_elvenking",
+            "doc_bow_starchaser" => "bow_starchaser",
+            "doc_crossbow_hand" => "crossbow_hand",
+            "doc_crossbow_hunter" => "crossbow_hunter",
+            "doc_crossbow_repeating" => "crossbow_repeating",
+            "doc_crossbow_heavy" => "crossbow_heavy",
+            "doc_crossbow_armorpiercer" => "crossbow_armorpiercer",
+            "doc_crossbow_power" => "crossbow_power",
+            "doc_crossbow_soulchaser" => "crossbow_soulchaser",
+            "doc_crossbow_rainstorm" => "crossbow_rainstorm",
+            "doc_crossbow_citylink" => "crossbow_citylink",
+            "doc_crossbow_stonesplitter" => "crossbow_stonesplitter",
+            "doc_crossbow_soullock" => "crossbow_soullock",
+            "doc_crossbow_eagleeye" => "crossbow_eagleeye",
+            "doc_crossbow_dragonslayer" => "crossbow_dragonslayer",
+            "doc_crossbow_shadow" => "crossbow_shadow",
+            "doc_musket_flint" => "musket_flint",
+            "doc_musket_bird" => "musket_bird",
+            "doc_musket_long" => "musket_long",
+            "doc_musket_double" => "musket_double",
+            "doc_musket_demonhunter" => "musket_demonhunter",
+            "doc_musket_repeating" => "musket_repeating",
+            "doc_musket_burst" => "musket_burst",
+            "doc_musket_thunder" => "musket_thunder",
+            "doc_musket_dragonbreath" => "musket_dragonbreath",
+            "doc_musket_annihilation" => "musket_annihilation",
+            "doc_musket_silverbullet" => "musket_silverbullet",
+            "doc_musket_deathwhisper" => "musket_deathwhisper",
+            "doc_musket_endtimes" => "musket_endtimes",
+            "doc_musket_judgment" => "musket_judgment",
+            "doc_cannon_mortar" => "cannon_mortar",
+            "doc_cannon_swivel" => "cannon_swivel",
+            "doc_cannon_iron" => "cannon_iron",
+            "doc_cannon_long" => "cannon_long",
+            "doc_cannon_siege" => "cannon_siege",
+            "doc_cannon_howitzer" => "cannon_howitzer",
+            "doc_cannon_thunder" => "cannon_thunder",
+            "doc_cannon_landslide" => "cannon_landslide",
+            "doc_cannon_dragonroar" => "cannon_dragonroar",
+            "doc_cannon_earthsplitter" => "cannon_earthsplitter",
+            "doc_cannon_sunset" => "cannon_sunset",
+            "doc_cannon_divinepunishment" => "cannon_divinepunishment",
+            "doc_cannon_doomsbell" => "cannon_doomsbell",
+            "doc_cannon_requiem" => "cannon_requiem",
+            "doc_staff_apprentice" => "staff_apprentice",
+            "doc_staff_wood" => "staff_wood",
+            "doc_staff_oak" => "staff_oak",
+            "doc_staff_elemental" => "staff_elemental",
+            "doc_staff_crystal" => "staff_crystal",
+            "doc_staff_sage" => "staff_sage",
+            "doc_staff_moonlight" => "staff_moonlight",
+            "doc_staff_starspeech" => "staff_starspeech",
+            "doc_staff_voodoo" => "staff_voodoo",
+            "doc_staff_chaos" => "staff_chaos",
+            "doc_staff_myriad" => "staff_myriad",
+            "doc_staff_silence" => "staff_silence",
+            "doc_staff_archmage" => "staff_archmage",
+            "doc_staff_world" => "staff_world",
+            "doc_beast_boar" => "beast_boar",
+            "doc_beast_wolf" => "beast_wolf",
+            "doc_beast_bear" => "beast_bear",
+            "doc_beast_eagle" => "beast_eagle",
+            "doc_beast_lion" => "beast_lion",
+            "doc_beast_python" => "beast_python",
+            "doc_beast_frostwolf" => "beast_frostwolf",
+            "doc_beast_crocodile" => "beast_crocodile",
+            "doc_beast_wyvern" => "beast_wyvern",
+            "doc_beast_nightmare" => "beast_nightmare",
+            "doc_beast_leviathan" => "beast_leviathan",
+            "doc_beast_fenrir" => "beast_fenrir",
+            "doc_beast_dragon" => "beast_dragon",
+            "doc_beast_behemoth" => "beast_behemoth",
+            _ => string.Empty
+        };
+        // Armor icons are stored using the same category/display-name key as
+        // the equipment documentation. This keeps every armor blueprint on
+        // the generated asset without another 168-entry switch table.
+        if (string.IsNullOrWhiteSpace(resourceName) &&
+            (definition.type == EquipmentType.Armor ||
+             definition.type == EquipmentType.Helmet ||
+             definition.type == EquipmentType.Shield) &&
+            !string.IsNullOrWhiteSpace(definition.category) &&
+            !string.IsNullOrWhiteSpace(definition.displayName))
+        {
+            resourceName = $"armor_{definition.category}_{definition.displayName}";
+        }
+        if (string.IsNullOrWhiteSpace(resourceName)) return null;
+
+        Texture2D texture = Resources.Load<Texture2D>("equipments/" + resourceName);
+        if (texture != null)
+        {
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.filterMode = FilterMode.Bilinear;
+        }
+        return texture;
     }
 
     private static Texture2D MakeEquipmentIcon(EquipmentDefinition definition)
@@ -7005,6 +9548,31 @@ public sealed class GamePlaceholder : MonoBehaviour
                 break;
         }
 
+        texture.Apply();
+        return texture;
+    }
+
+    private static Texture2D MakeGemIcon(Color gemColor)
+    {
+        Texture2D texture = NewIconTexture();
+        Color outline = new Color(0.08f, 0.09f, 0.12f, 1f);
+        Color highlight = Color.Lerp(gemColor, Color.white, 0.45f);
+        Color shadow = Color.Lerp(gemColor, Color.black, 0.42f);
+        Fill(texture, 0, 0, 32, 32, new Color(0.10f, 0.11f, 0.13f, 1f));
+        for (int y = 4; y < 28; y++)
+        {
+            int halfWidth = y <= 16 ? y - 4 : 28 - y;
+            int left = 16 - halfWidth;
+            int width = halfWidth * 2 + 1;
+            Fill(texture, left, y, width, 1, outline);
+            if (width > 4)
+            {
+                int inset = 2;
+                Fill(texture, left + inset, y, width - inset * 2, 1,
+                    y < 16 ? highlight : shadow);
+            }
+        }
+        Fill(texture, 13, 10, 5, 5, Color.Lerp(gemColor, Color.white, 0.75f));
         texture.Apply();
         return texture;
     }

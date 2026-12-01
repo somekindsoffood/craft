@@ -40,3 +40,6 @@ sysinfo.txt
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# 即梦生成测试图片（本地流程验证用，不入库）
+Assets/Resources/test/

@@ -26,6 +26,45 @@ public enum ItemQuality
     Perfect = 3
 }
 
+public static class ItemQualityRules
+{
+    private static readonly ItemQuality[] qualities =
+    {
+        ItemQuality.Impure,
+        ItemQuality.Normal,
+        ItemQuality.Fine,
+        ItemQuality.Pure,
+        ItemQuality.Perfect
+    };
+
+    public const int AllMask = (1 << 5) - 1;
+    public static IReadOnlyList<ItemQuality> Qualities => qualities;
+
+    public static int Bit(ItemQuality quality)
+    {
+        int index = (int)quality - (int)ItemQuality.Impure;
+        return index >= 0 && index < qualities.Length ? 1 << index : 0;
+    }
+
+    public static bool Includes(int mask, ItemQuality quality)
+    {
+        return (mask & Bit(quality)) != 0;
+    }
+
+    public static string Label(ItemQuality quality)
+    {
+        return quality switch
+        {
+            ItemQuality.Impure => "杂质",
+            ItemQuality.Normal => "普通",
+            ItemQuality.Fine => "优良",
+            ItemQuality.Pure => "纯粹",
+            ItemQuality.Perfect => "完美",
+            _ => quality.ToString()
+        };
+    }
+}
+
 public enum ItemType
 {
     Mineral,
@@ -42,7 +81,528 @@ public enum ItemType
     Potion,
     Tool,
     BuildingMaterial,
-    Miscellaneous
+    Miscellaneous,
+    ProcessingSupply,
+    RawGem,
+    Gem
+}
+
+[Serializable]
+public sealed class RawGemAttributes
+{
+    /// <summary>原石内部质量指标，不等同于 ItemQuality。</summary>
+    public int quality;
+    /// <summary>原石的光泽指标。</summary>
+    public int luster;
+    /// <summary>原石的花纹指标。</summary>
+    public int pattern;
+
+    public RawGemAttributes Copy()
+    {
+        return new RawGemAttributes
+        {
+            quality = quality,
+            luster = luster,
+            pattern = pattern
+        };
+    }
+}
+
+[Serializable]
+public sealed class GemAttributes
+{
+    public int quality;
+    public int luster;
+    public int pattern;
+    public int sourceStoneCount;
+
+    public GemAttributes Copy()
+    {
+        return new GemAttributes
+        {
+            quality = quality,
+            luster = luster,
+            pattern = pattern,
+            sourceStoneCount = sourceStoneCount
+        };
+    }
+
+    public string Format() => $"质量：{quality}，光泽：{luster}，花纹：{pattern}，占用凹槽：{sourceStoneCount}";
+}
+
+/// <summary>原石的公共规则与展示文本，供后续切割、镶嵌系统复用。</summary>
+public static class RawGemRules
+{
+    public const int Count = 7;
+    public const int MinAttributeValue = 10;
+    public const int MaxAttributeValue = 300;
+
+    public static RawGemAttributes CreateRandomAttributes()
+    {
+        return new RawGemAttributes
+        {
+            quality = UnityEngine.Random.Range(MinAttributeValue, MaxAttributeValue + 1),
+            luster = UnityEngine.Random.Range(MinAttributeValue, MaxAttributeValue + 1),
+            pattern = UnityEngine.Random.Range(MinAttributeValue, MaxAttributeValue + 1)
+        };
+    }
+
+    public static string AttributeText(GameItem item)
+    {
+        if (item?.rawGemAttributes == null) return string.Empty;
+        return $"质量：{item.rawGemAttributes.quality}，" +
+               $"光泽：{item.rawGemAttributes.luster}，" +
+               $"花纹：{item.rawGemAttributes.pattern}";
+    }
+}
+
+[Serializable]
+public sealed class GemMaterialRequirement
+{
+    public string rawGemDefinitionId;
+    public string displayName;
+    public int amount;
+
+    public GemMaterialRequirement(string definitionId, string name, int requiredAmount)
+    {
+        rawGemDefinitionId = definitionId;
+        displayName = name;
+        amount = Mathf.Max(1, requiredAmount);
+    }
+}
+
+[Serializable]
+public sealed class GemSkillRequirement
+{
+    public string id;
+    public string displayName;
+    public int level;
+
+    public GemSkillRequirement(string skillId, string name, int requiredLevel)
+    {
+        id = skillId;
+        displayName = name;
+        level = Mathf.Max(1, requiredLevel);
+    }
+}
+
+[Serializable]
+public sealed class GemDefinition
+{
+    public string id;
+    public string displayName;
+    public int rank;
+    public int value;
+    public int craftTimeSeconds;
+    public Color color;
+    public List<GemMaterialRequirement> materialRequirements = new();
+    public List<GemSkillRequirement> skillRequirements = new();
+
+    public int SourceStoneCount
+    {
+        get
+        {
+            int total = 0;
+            foreach (GemMaterialRequirement requirement in materialRequirements)
+            {
+                if (requirement != null) total += Mathf.Max(1, requirement.amount);
+            }
+            return Mathf.Max(1, total);
+        }
+    }
+}
+
+public static class GemRegistry
+{
+    private static readonly List<GemDefinition> definitions = new();
+
+    static GemRegistry()
+    {
+        string[][] names =
+        {
+            new[] { "赤焰晶砂", "炎脉晶核", "烬心红玉", "熔火棱晶", "炎界耀晶" },
+            new[] { "冰纹蓝晶", "寒潮晶核", "霜月蓝玉", "冻原棱晶", "永霜天晶" },
+            new[] { "青芽翠晶", "林歌晶核", "古木翡翠", "森罗棱晶", "世界树心晶" },
+            new[] { "暮辉紫晶", "夜幕晶核", "影月紫玉", "深暮棱晶", "虚夜星晶" },
+            new[] { "金曦晶砂", "曜脉晶核", "日铸金玉", "星铸棱晶", "天穹曜晶" },
+            new[] { "月纹银晶", "月隐晶核", "寒月银玉", "幻月棱晶", "永夜月晶" },
+            new[] { "黯空晶砂", "虚蚀晶核", "渊界紫玉", "终寂棱晶", "混沌虚晶" }
+        };
+        string[] colors = { "#d15a3f", "#5e9fd1", "#5fa66b", "#9767b7", "#d1a34f", "#7794d1", "#765c9e" };
+        string[] rawNames = { "炎心原石", "霜蓝原石", "森语原石", "暮紫原石", "曜金原石", "月影原石", "虚空原石" };
+        for (int rawIndex = 0; rawIndex < names.Length; rawIndex++)
+        {
+            ColorUtility.TryParseHtmlString(colors[rawIndex], out Color baseColor);
+            for (int amount = 1; amount <= 5; amount++)
+            {
+                Color color = Color.Lerp(baseColor, Color.white, (amount - 1) * 0.06f);
+                int definitionIndex = rawIndex * 5 + amount;
+                definitions.Add(new GemDefinition
+                {
+                    id = $"gem_{definitionIndex}",
+                    displayName = names[rawIndex][amount - 1],
+                    rank = amount,
+                    value = 80 * amount,
+                    craftTimeSeconds = 12 * amount,
+                    color = color,
+                    materialRequirements = new List<GemMaterialRequirement>
+                    {
+                        new($"raw_gem_{rawIndex + 1}", rawNames[rawIndex], amount)
+                    },
+                    // 单链单技能：N 阶宝石要求「宝石」链条第 N 级。
+                    skillRequirements = new List<GemSkillRequirement>
+                    {
+                        new("production_processing_gem_" + amount,
+                            GemSkillRules.Name(amount), amount)
+                    }
+                });
+            }
+        }
+    }
+
+    public static IReadOnlyList<GemDefinition> Definitions => definitions;
+
+    public static GemDefinition Find(string id)
+    {
+        foreach (GemDefinition definition in definitions)
+        {
+            if (definition.id == id) return definition;
+        }
+        return null;
+    }
+
+    public static GameItem CreateInstance(string id, GemAttributes attributes)
+    {
+        GemDefinition definition = Find(id);
+        if (definition == null) return null;
+        var item = new GameItem(new ItemDefinition
+        {
+            id = definition.id,
+            displayName = definition.displayName,
+            type = ItemType.Gem,
+            rank = definition.rank,
+            quality = ItemQuality.Normal,
+            value = definition.value,
+            isConsumable = false,
+            canStack = false
+        });
+        item.gemAttributes = attributes?.Copy() ?? new GemAttributes
+        {
+            quality = RawGemRules.MinAttributeValue,
+            luster = RawGemRules.MinAttributeValue,
+            pattern = RawGemRules.MinAttributeValue,
+            sourceStoneCount = definition.SourceStoneCount
+        };
+        return item;
+    }
+}
+
+public static class GemSkillRules
+{
+    // 加工技能树「宝石」链条，与 docs/characters.txt 一致。
+    private static readonly string[] tierNames =
+    {
+        "宝石鉴定", "宝石镶嵌", "宝石加工", "精细宝石雕刻",
+        "大师宝石创意", "宝石能量构造", "无限宝石"
+    };
+
+    public static string Name(int level) => tierNames[Mathf.Clamp(level, 1, tierNames.Length) - 1];
+}
+
+public static class GemBlueprintItemRules
+{
+    public const string ItemIdPrefix = "gem_blueprint_";
+
+    public static string GetItemId(string gemDefinitionId) =>
+        string.IsNullOrWhiteSpace(gemDefinitionId) ? string.Empty : ItemIdPrefix + gemDefinitionId;
+
+    public static bool TryGetGemDefinitionId(string itemId, out string gemDefinitionId)
+    {
+        gemDefinitionId = null;
+        if (string.IsNullOrWhiteSpace(itemId) || !itemId.StartsWith(ItemIdPrefix, StringComparison.Ordinal))
+            return false;
+        gemDefinitionId = itemId.Substring(ItemIdPrefix.Length);
+        return GemRegistry.Find(gemDefinitionId) != null;
+    }
+
+    public static bool IsBlueprintItem(string itemId) => TryGetGemDefinitionId(itemId, out _);
+
+    public static void EnsureRegistered()
+    {
+        foreach (GemDefinition definition in GemRegistry.Definitions)
+        {
+            ItemRegistry.Register(new ItemDefinition
+            {
+                id = GetItemId(definition.id),
+                displayName = $"图纸：{definition.displayName}",
+                type = ItemType.Miscellaneous,
+                rank = definition.rank,
+                quality = ItemQuality.Normal,
+                value = Mathf.Max(20, Mathf.RoundToInt(definition.value * 0.3f)),
+                isConsumable = true
+            });
+        }
+    }
+}
+
+public static class GemCraftingSystem
+{
+    public static bool TryCreate(GemDefinition definition, IReadOnlyList<InventoryItem> consumed,
+        GameCharacter worker, out GameItem gem, out string message)
+    {
+        gem = null;
+        if (definition == null || consumed == null || consumed.Count == 0)
+        {
+            message = "没有可加工的原石。";
+            return false;
+        }
+
+        float quality = 0f;
+        float luster = 0f;
+        float pattern = 0f;
+        int count = 0;
+        foreach (InventoryItem entry in consumed)
+        {
+            if (entry?.item?.type != ItemType.RawGem || entry.item.rawGemAttributes == null) continue;
+            int amount = Mathf.Max(1, entry.quantity);
+            quality += entry.item.rawGemAttributes.quality * amount;
+            luster += entry.item.rawGemAttributes.luster * amount;
+            pattern += entry.item.rawGemAttributes.pattern * amount;
+            count += amount;
+        }
+
+        if (count < definition.SourceStoneCount)
+        {
+            message = "原石数量不足，无法完成宝石加工。";
+            return false;
+        }
+
+        float skillBonus = GetSkillBonus(definition, worker);
+        var attributes = new GemAttributes
+        {
+            quality = Mathf.Clamp(Mathf.RoundToInt(quality / count + skillBonus),
+                RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue),
+            luster = Mathf.Clamp(Mathf.RoundToInt(luster / count + skillBonus),
+                RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue),
+            pattern = Mathf.Clamp(Mathf.RoundToInt(pattern / count + skillBonus),
+                RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue),
+            sourceStoneCount = definition.SourceStoneCount
+        };
+        gem = GemRegistry.CreateInstance(definition.id, attributes);
+        if (gem == null)
+        {
+            message = "无法创建宝石成品。";
+            return false;
+        }
+        gem.SetGemAttributes(attributes);
+        ItemQuality resultQuality = GetResultQuality(consumed);
+        gem.SetQuality(resultQuality);
+        message = $"获得{definition.displayName}（质量{attributes.quality}，光泽{attributes.luster}，花纹{attributes.pattern}）。";
+        return true;
+    }
+
+    public static bool TrySocketGem(EquipmentItem equipment, InventoryItem gemItem,
+        InventorySystem inventory, out string message)
+    {
+        message = string.Empty;
+        if (equipment == null || gemItem?.item == null || gemItem.item.type != ItemType.Gem ||
+            gemItem.item.gemAttributes == null || inventory == null)
+        {
+            message = "请选择装备和宝石。";
+            return false;
+        }
+
+        int requiredSlots = Mathf.Max(1, gemItem.item.gemAttributes.sourceStoneCount);
+        int usedSlots = equipment.GetUsedSocketCount();
+        if (equipment.socketCount - usedSlots < requiredSlots)
+        {
+            message = $"凹槽不足：需要{requiredSlots}个，剩余{Mathf.Max(0, equipment.socketCount - usedSlots)}个。";
+            return false;
+        }
+        if (!inventory.TryRemoveItemQuantity(gemItem, 1))
+        {
+            message = "宝石已经不在背包中。";
+            return false;
+        }
+
+        equipment.socketedGems ??= new List<GameItem>();
+        equipment.socketedGems.Add(gemItem.item.Copy());
+        equipment.socketedCount = equipment.GetUsedSocketCount();
+        message = $"已将{gemItem.item.displayName}镶嵌到{equipment.displayName}。";
+        return true;
+    }
+
+    private static float GetSkillBonus(GemDefinition definition, GameCharacter worker)
+    {
+        if (definition?.skillRequirements == null || worker == null) return 0f;
+        float bonus = 0f;
+        int count = 0;
+        foreach (GemSkillRequirement requirement in definition.skillRequirements)
+        {
+            if (requirement == null) continue;
+            bonus += Mathf.Max(0, worker.GetSkillLevel(requirement.id, SkillType.Production) - requirement.level) * 2f;
+            count++;
+        }
+        return count == 0 ? 0f : Mathf.Clamp(bonus / count, 0f, 20f);
+    }
+
+    private static ItemQuality GetResultQuality(IReadOnlyList<InventoryItem> consumed)
+    {
+        int total = 0;
+        int count = 0;
+        foreach (InventoryItem entry in consumed)
+        {
+            if (entry?.item == null) continue;
+            total += (int)entry.item.quality * Mathf.Max(1, entry.quantity);
+            count += Mathf.Max(1, entry.quantity);
+        }
+        if (count <= 0) return ItemQuality.Normal;
+        return (ItemQuality)Mathf.Clamp(Mathf.RoundToInt((float)total / count),
+            (int)ItemQuality.Impure, (int)ItemQuality.Perfect);
+    }
+}
+
+public enum ProcessingSupplyKind
+{
+    None,
+    Whetstone,
+    BladeOil,
+    Sandpaper,
+    Borax,
+    TemperingGrease,
+    Beeswax,
+    Charcoal,
+    PicklingSolution
+}
+
+/// <summary>加工道具等级与可加工装备位阶的统一映射。</summary>
+public static class ProcessingSupplyRules
+{
+    public const int MinLevel = 1;
+    public const int MaxLevel = 4;
+
+    public static int MinEquipmentRank(int level)
+    {
+        return Mathf.Clamp(level, MinLevel, MaxLevel) switch
+        {
+            1 => 1,
+            2 => 3,
+            3 => 5,
+            _ => 7
+        };
+    }
+
+    public static int MaxEquipmentRank(int level)
+    {
+        return Mathf.Clamp(level, MinLevel, MaxLevel) switch
+        {
+            1 => 2,
+            2 => 4,
+            3 => 6,
+            _ => 7
+        };
+    }
+
+    public static bool SupportsEquipmentRank(int supplyLevel, int equipmentRank)
+    {
+        return equipmentRank >= MinEquipmentRank(supplyLevel) &&
+            equipmentRank <= MaxEquipmentRank(supplyLevel);
+    }
+
+    public static bool SupportsEquipmentRank(GameItem item, int equipmentRank)
+    {
+        return item != null && item.type == ItemType.ProcessingSupply &&
+            SupportsEquipmentRank(item.rank, equipmentRank);
+    }
+
+    public static string EquipmentRankLabel(int level)
+    {
+        int min = MinEquipmentRank(level);
+        int max = MaxEquipmentRank(level);
+        return min == max ? $"{min}阶" : $"{min}-{max}阶";
+    }
+
+    public static string KindLabel(ProcessingSupplyKind kind)
+    {
+        return kind switch
+        {
+            ProcessingSupplyKind.Whetstone => "磨刀石",
+            ProcessingSupplyKind.BladeOil => "护刀油",
+            ProcessingSupplyKind.Sandpaper => "磨砂纸",
+            ProcessingSupplyKind.Borax => "硼砂",
+            ProcessingSupplyKind.TemperingGrease => "回火脂",
+            ProcessingSupplyKind.Beeswax => "蜂蜡",
+            ProcessingSupplyKind.Charcoal => "木炭",
+            ProcessingSupplyKind.PicklingSolution => "酸洗药液",
+            _ => "未分类"
+        };
+    }
+
+    public static string ItemId(ProcessingSupplyKind kind, int level)
+    {
+        string family = kind switch
+        {
+            ProcessingSupplyKind.Whetstone => "whetstone",
+            ProcessingSupplyKind.BladeOil => "blade_oil",
+            ProcessingSupplyKind.Sandpaper => "sandpaper",
+            ProcessingSupplyKind.Borax => "borax",
+            ProcessingSupplyKind.TemperingGrease => "tempering_grease",
+            ProcessingSupplyKind.Beeswax => "beeswax",
+            ProcessingSupplyKind.Charcoal => "charcoal",
+            ProcessingSupplyKind.PicklingSolution => "pickling_solution",
+            _ => string.Empty
+        };
+        return string.IsNullOrEmpty(family)
+            ? string.Empty
+            : $"processing_supply_{family}_{Mathf.Clamp(level, MinLevel, MaxLevel)}";
+    }
+}
+
+/// <summary>稳定映射装备定义与玩家可获得、可学习的图纸物品。</summary>
+public static class EquipmentBlueprintItemRules
+{
+    public const string ItemIdPrefix = "blueprint_";
+
+    public static string GetItemId(string equipmentDefinitionId)
+    {
+        return string.IsNullOrWhiteSpace(equipmentDefinitionId)
+            ? string.Empty
+            : ItemIdPrefix + equipmentDefinitionId;
+    }
+
+    public static bool TryGetEquipmentDefinitionId(string itemId, out string equipmentDefinitionId)
+    {
+        equipmentDefinitionId = null;
+        if (string.IsNullOrWhiteSpace(itemId) || !itemId.StartsWith(ItemIdPrefix,
+            StringComparison.Ordinal)) return false;
+        equipmentDefinitionId = itemId.Substring(ItemIdPrefix.Length);
+        return !string.IsNullOrWhiteSpace(equipmentDefinitionId);
+    }
+
+    public static bool IsBlueprintItem(string itemId)
+    {
+        return TryGetEquipmentDefinitionId(itemId, out _);
+    }
+
+    /// <summary>在装备定义完成注册后调用，避免静态注册过程的循环依赖。</summary>
+    public static void EnsureRegistered()
+    {
+        foreach (EquipmentDefinition equipment in EquipmentRegistry.Definitions)
+        {
+            if (equipment == null) continue;
+            string id = GetItemId(equipment.id);
+            ItemRegistry.Register(new ItemDefinition
+            {
+                id = id,
+                displayName = $"图纸：{equipment.displayName}",
+                type = ItemType.Miscellaneous,
+                rank = equipment.rank,
+                quality = ItemQuality.Normal,
+                value = Mathf.Max(20, Mathf.RoundToInt(equipment.value * 0.3f)),
+                isConsumable = true
+            });
+        }
+    }
 }
 
 [Serializable]
@@ -55,10 +615,14 @@ public sealed class ItemDefinition
     public ItemQuality quality = ItemQuality.Normal;
     public int value;
     public bool isConsumable = true;
+    public bool canStack = true;
     public ToolCapability toolCapabilities = ToolCapability.None;
+    public ProcessingSupplyKind processingSupplyKind = ProcessingSupplyKind.None;
+    public RawGemAttributes rawGemAttributes;
 
     public bool IsTool => type == ItemType.Tool;
     public bool IsConsumableItem => !IsTool && isConsumable;
+    public bool IsStackable => IsConsumableItem && canStack;
 
     public string ToolCapabilityLabel
     {
@@ -73,8 +637,8 @@ public sealed class ItemDefinition
             if ((toolCapabilities & ToolCapability.BlacksmithForging) != 0) labels.Add("锻造");
             if ((toolCapabilities & ToolCapability.BlacksmithCrafting) != 0) labels.Add("制作");
             if ((toolCapabilities & ToolCapability.BlacksmithProcessing) != 0) labels.Add("加工");
-            if ((toolCapabilities & ToolCapability.BlacksmithSocketing) != 0) labels.Add("镶嵌");
-            if ((toolCapabilities & ToolCapability.BlacksmithEnchanting) != 0) labels.Add("附魔");
+            if ((toolCapabilities & ToolCapability.BlacksmithSocketing) != 0) labels.Add("科学");
+            if ((toolCapabilities & ToolCapability.BlacksmithEnchanting) != 0) labels.Add("魔法");
             if ((toolCapabilities & ToolCapability.BlacksmithDecoration) != 0) labels.Add("装饰");
             return string.Join("、", labels);
         }
@@ -103,6 +667,9 @@ public sealed class ItemDefinition
         ItemType.Tool => "工具",
         ItemType.BuildingMaterial => "建材",
         ItemType.Miscellaneous => "杂项",
+        ItemType.ProcessingSupply => "加工道具",
+        ItemType.RawGem => "原石",
+        ItemType.Gem => "宝石",
         _ => type.ToString()
     };
 
@@ -133,7 +700,11 @@ public sealed class GameItem
     public ItemQuality quality;
     public int value;
     public bool isConsumable;
+    public bool canStack;
     public ToolCapability toolCapabilities;
+    public ProcessingSupplyKind processingSupplyKind;
+    public RawGemAttributes rawGemAttributes;
+    public GemAttributes gemAttributes;
 
     public string TypeLabel => type switch
     {
@@ -152,11 +723,15 @@ public sealed class GameItem
         ItemType.Tool => "工具",
         ItemType.BuildingMaterial => "建材",
         ItemType.Miscellaneous => "杂项",
+        ItemType.ProcessingSupply => "加工道具",
+        ItemType.RawGem => "原石",
+        ItemType.Gem => "宝石",
         _ => type.ToString()
     };
 
     public bool IsTool => type == ItemType.Tool;
     public bool IsConsumableItem => !IsTool && isConsumable;
+    public bool IsStackable => IsConsumableItem && canStack;
 
     public string ToolCapabilityLabel
     {
@@ -171,8 +746,8 @@ public sealed class GameItem
             if ((toolCapabilities & ToolCapability.BlacksmithForging) != 0) labels.Add("锻造");
             if ((toolCapabilities & ToolCapability.BlacksmithCrafting) != 0) labels.Add("制作");
             if ((toolCapabilities & ToolCapability.BlacksmithProcessing) != 0) labels.Add("加工");
-            if ((toolCapabilities & ToolCapability.BlacksmithSocketing) != 0) labels.Add("镶嵌");
-            if ((toolCapabilities & ToolCapability.BlacksmithEnchanting) != 0) labels.Add("附魔");
+            if ((toolCapabilities & ToolCapability.BlacksmithSocketing) != 0) labels.Add("科学");
+            if ((toolCapabilities & ToolCapability.BlacksmithEnchanting) != 0) labels.Add("魔法");
             if ((toolCapabilities & ToolCapability.BlacksmithDecoration) != 0) labels.Add("装饰");
             return string.Join("、", labels);
         }
@@ -204,12 +779,35 @@ public sealed class GameItem
         quality = definition.quality;
         value = Mathf.Max(0, definition.value);
         isConsumable = definition.IsConsumableItem;
+        canStack = definition.canStack;
         toolCapabilities = definition.IsTool ? definition.toolCapabilities : ToolCapability.None;
+        processingSupplyKind = definition.type == ItemType.ProcessingSupply
+            ? definition.processingSupplyKind
+            : ProcessingSupplyKind.None;
+        rawGemAttributes = definition.type == ItemType.RawGem
+            ? RawGemRules.CreateRandomAttributes()
+            : null;
+        gemAttributes = null;
     }
 
     public GameItem Copy()
     {
-        return (GameItem)MemberwiseClone();
+        GameItem copy = (GameItem)MemberwiseClone();
+        copy.rawGemAttributes = rawGemAttributes?.Copy();
+        copy.gemAttributes = gemAttributes?.Copy();
+        return copy;
+    }
+
+    public void SetGemAttributes(GemAttributes attributes)
+    {
+        gemAttributes = attributes?.Copy();
+        if (gemAttributes == null) return;
+        int baseValue = ItemRegistry.Find(definitionId)?.value ?? value;
+        value = Mathf.Max(1, Mathf.RoundToInt(baseValue * Mathf.Clamp(
+            (gemAttributes.quality + gemAttributes.luster + gemAttributes.pattern) / 300f,
+            0.5f, 3f)));
+        isConsumable = false;
+        canStack = false;
     }
 
     public void SetQuality(ItemQuality itemQuality)
@@ -259,6 +857,9 @@ public sealed class GameItem
             ItemType.Potion => new Color(0.74f, 0.25f, 0.34f),
             ItemType.Tool => new Color(0.55f, 0.43f, 0.25f),
             ItemType.BuildingMaterial => new Color(0.58f, 0.50f, 0.42f),
+            ItemType.ProcessingSupply => new Color(0.60f, 0.55f, 0.38f),
+            ItemType.RawGem => new Color(0.48f, 0.70f, 0.78f),
+            ItemType.Gem => new Color(0.72f, 0.42f, 0.78f),
             _ => new Color(0.65f, 0.65f, 0.60f)
         };
     }
@@ -277,6 +878,8 @@ public static class ItemRegistry
         Register(CreateConstructionTools());
         RegisterBlacksmithTools();
         RegisterCampMaterials();
+        RegisterRawGems();
+        RegisterProcessingSupplies();
     }
 
     private static void RegisterCampMaterials()
@@ -337,6 +940,79 @@ public static class ItemRegistry
             value = value,
             isConsumable = true
         });
+    }
+
+    private static void RegisterRawGems()
+    {
+        string[] names =
+        {
+            "炎心原石", "霜蓝原石", "森语原石", "暮紫原石",
+            "曜金原石", "月影原石", "虚空原石"
+        };
+        int[] values = { 70, 65, 75, 55, 60, 80, 50 };
+
+        for (int index = 0; index < RawGemRules.Count; index++)
+        {
+            Register(new ItemDefinition
+            {
+                id = $"raw_gem_{index + 1}",
+                displayName = names[index],
+                type = ItemType.RawGem,
+                // 原石七种类型彼此并列；rank 仅为兼容现有物品接口，不能用于比较原石强弱。
+                rank = 1,
+                quality = ItemQuality.Normal,
+                value = values[index],
+                // 原石可在切割等后续工艺中被消耗，但每个实例独立占格，不合并堆叠。
+                isConsumable = true,
+                canStack = false
+            });
+        }
+    }
+
+    private static void RegisterProcessingSupplies()
+    {
+        ProcessingSupplyKind[] kinds =
+        {
+            ProcessingSupplyKind.Whetstone,
+            ProcessingSupplyKind.BladeOil,
+            ProcessingSupplyKind.Sandpaper,
+            ProcessingSupplyKind.Borax,
+            ProcessingSupplyKind.TemperingGrease,
+            ProcessingSupplyKind.Beeswax,
+            ProcessingSupplyKind.Charcoal,
+            ProcessingSupplyKind.PicklingSolution
+        };
+        string[][] names =
+        {
+            new[] { "开刃石", "整刃石", "细磨石", "收锋石" },
+            new[] { "防潮刀油", "养护刀油", "封存刀油", "长效刀油" },
+            new[] { "粗磨砂纸", "整面砂纸", "细磨砂纸", "抛光砂纸" },
+            new[] { "原矿硼砂", "淘洗硼砂", "煅烧硼砂", "结晶硼砂" },
+            new[] { "兽脂回火膏", "熟炼回火膏", "定温回火膏", "匀热回火膏" },
+            new[] { "生蜂蜡", "滤净蜂蜡", "白蜂蜡", "硬化蜂蜡" },
+            new[] { "柴炭", "窑炭", "白炭", "炉用精炭" },
+            new[] { "醋洗液", "除锈液", "去鳞液", "精洗液" }
+        };
+        int[] values = { 10, 40, 160, 640 };
+
+        for (int family = 0; family < kinds.Length; family++)
+        {
+            for (int level = ProcessingSupplyRules.MinLevel;
+                level <= ProcessingSupplyRules.MaxLevel; level++)
+            {
+                Register(new ItemDefinition
+                {
+                    id = ProcessingSupplyRules.ItemId(kinds[family], level),
+                    displayName = names[family][level - 1],
+                    type = ItemType.ProcessingSupply,
+                    rank = level,
+                    quality = ItemQuality.Normal,
+                    value = values[level - 1],
+                    isConsumable = true,
+                    processingSupplyKind = kinds[family]
+                });
+            }
+        }
     }
 
     public static string GetMaterialId(string displayName)
@@ -407,6 +1083,10 @@ public static class ItemRegistry
         else
         {
             definition.toolCapabilities = ToolCapability.None;
+        }
+        if (definition.type != ItemType.ProcessingSupply)
+        {
+            definition.processingSupplyKind = ProcessingSupplyKind.None;
         }
         definitions.Add(definition);
         return true;

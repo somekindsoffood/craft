@@ -58,6 +58,9 @@ public sealed class UnitEquipmentSlot
     // Sum of each equipped item's armament contribution. This preserves mixed
     // qualities/ranks submitted to a formation instead of treating all items as the best one.
     public float equippedArmamentTotal;
+    // Sum before formation weighting. Mixed equipment remains exact even when
+    // equippedItem only points to the strongest representative item for display.
+    public EquipmentCombatStats equippedCombatStatTotal = new();
     public EquipmentItem equippedItem;
     public List<string> allowedNames = new();
 
@@ -115,6 +118,7 @@ public sealed class UnitEquipmentSlot
         {
             equippedItem = null;
             equippedArmamentTotal = 0f;
+            equippedCombatStatTotal = new EquipmentCombatStats();
             armamentPercent = 0f;
             return armamentPercent;
         }
@@ -126,8 +130,78 @@ public sealed class UnitEquipmentSlot
         {
             equippedArmamentTotal = itemPercent * equippedQuantity;
         }
+        equippedCombatStatTotal ??= new EquipmentCombatStats();
+        if (equippedCombatStatTotal.IsEmpty)
+        {
+            equippedCombatStatTotal.Add(item.CombatStats, equippedQuantity);
+        }
         armamentPercent = equippedArmamentTotal / Mathf.Max(1, unitCount);
         return armamentPercent;
+    }
+
+    public bool SetEquipmentStack(EquipmentItem item, int quantity, int unitCount)
+    {
+        if (item == null || !Accepts(item)) return false;
+        int accepted = Mathf.Clamp(quantity, 0, Mathf.Max(0, unitCount));
+        equippedItem = item;
+        equippedQuantity = accepted;
+        equippedArmamentTotal = 0f;
+        equippedCombatStatTotal = new EquipmentCombatStats();
+        if (accepted > 0) equippedCombatStatTotal.Add(item.CombatStats, accepted);
+        CalculateArmamentPercent(item, unitCount);
+        return true;
+    }
+
+    public int AddEquipmentStack(EquipmentItem item, int quantity, int unitCount)
+    {
+        if (item == null || quantity <= 0 || !Accepts(item)) return 0;
+        int capacity = Mathf.Max(0, unitCount - equippedQuantity);
+        int added = Mathf.Clamp(quantity, 0, capacity);
+        if (added <= 0) return 0;
+
+        equippedCombatStatTotal ??= new EquipmentCombatStats();
+        if (equippedCombatStatTotal.IsEmpty && equippedItem != null && equippedQuantity > 0)
+        {
+            equippedCombatStatTotal.Add(equippedItem.CombatStats, equippedQuantity);
+        }
+
+        float existingTotal = equippedArmamentTotal > 0f
+            ? equippedArmamentTotal
+            : armamentPercent * Mathf.Max(1, unitCount);
+        float addedPerItem = EquipmentQualityRules.CalculateArmamentPercent(
+            item.rank, item.quality, rank, fullArmamentQuality);
+        if (equippedItem == null || EquipmentScore(item) > EquipmentScore(equippedItem))
+        {
+            equippedItem = item;
+        }
+        equippedQuantity += added;
+        equippedArmamentTotal = existingTotal + addedPerItem * added;
+        equippedCombatStatTotal.Add(item.CombatStats, added);
+        CalculateArmamentPercent(equippedItem, unitCount);
+        return added;
+    }
+
+    public EquipmentCombatStats GetWeightedCombatStats(int unitCount)
+    {
+        return unitCount <= 0
+            ? new EquipmentCombatStats()
+            : GetCombatStatTotal(unitCount).DividedBy(unitCount);
+    }
+
+    public EquipmentCombatStats GetCombatStatTotal(int unitCount = -1)
+    {
+        if (equippedQuantity <= 0) return new EquipmentCombatStats();
+        equippedCombatStatTotal ??= new EquipmentCombatStats();
+        if (equippedCombatStatTotal.IsEmpty && equippedItem != null)
+        {
+            equippedCombatStatTotal.Add(equippedItem.CombatStats, equippedQuantity);
+        }
+
+        if (unitCount >= 0 && equippedQuantity > unitCount)
+        {
+            return equippedCombatStatTotal.Scaled(unitCount / (float)equippedQuantity);
+        }
+        return equippedCombatStatTotal.Copy();
     }
 
     public bool Accepts(EquipmentItem item)
@@ -154,6 +228,7 @@ public sealed class UnitEquipmentSlot
         copy.equippedQuantity = equippedQuantity;
         copy.armamentPercent = armamentPercent;
         copy.equippedArmamentTotal = equippedArmamentTotal;
+        copy.equippedCombatStatTotal = equippedCombatStatTotal?.Copy() ?? new EquipmentCombatStats();
         copy.equippedItem = equippedItem?.Copy();
         if (allowedNames != null)
         {
@@ -163,6 +238,11 @@ public sealed class UnitEquipmentSlot
             }
         }
         return copy;
+    }
+
+    private static int EquipmentScore(EquipmentItem item)
+    {
+        return item == null ? -1 : item.rank * 10 + (int)item.quality;
     }
 }
 
@@ -218,8 +298,18 @@ public sealed class GameUnit
 
     public bool IsAlive => health > 0;
     public bool IsInjured => isInjured;
-    public int CombatPower => Mathf.Max(0,
-        maxHealth + maxMorale + attackPower + magicPower + physicalDefense + magicDefense + shield);
+    public int CombatPower
+    {
+        get
+        {
+            EquipmentCombatStats equipment = GetEquipmentCombatStats();
+            return Mathf.Max(0,
+                maxHealth + equipment.health + maxMorale + equipment.morale +
+                attackPower + equipment.attackPower + magicPower + equipment.magicPower +
+                physicalDefense + equipment.physicalDefense +
+                magicDefense + equipment.magicDefense + shield + equipment.shield);
+        }
+    }
     /// <summary>
     /// 单个单位的招募价格。若未显式指定，则按位阶自动推导：
     /// 基准价格约为对应位阶装备材料价值的 2 倍（80→160→320→640→1280→2560→5120）。
@@ -238,6 +328,17 @@ public sealed class GameUnit
             _ => 160
         };
     public int EquipmentSlotCount => equipmentSlots.Count;
+    public EquipmentCombatStats GetEquipmentCombatStats(int unitCount = -1)
+    {
+        int count = unitCount < 0 ? formationCount : unitCount;
+        var result = new EquipmentCombatStats();
+        if (equipmentSlots == null || count <= 0) return result;
+        foreach (UnitEquipmentSlot slot in equipmentSlots)
+        {
+            if (slot != null) result.Add(slot.GetCombatStatTotal(count));
+        }
+        return result.DividedBy(count);
+    }
     public float TotalArmamentPercent
     {
         get
@@ -323,7 +424,16 @@ public sealed class GameUnit
             slot.maxRank = Mathf.Clamp(slot.maxRank, slot.minRank, EquipmentQualityRules.MaxRank);
             slot.minimumQuality = EquipmentQualityRules.ClampQuality(slot.minimumQuality);
             slot.fullArmamentQuality = EquipmentQualityRules.ClampQuality(slot.fullArmamentQuality);
-            slot.equippedQuantity = Mathf.Clamp(slot.equippedQuantity, 0, formationCount);
+            int previousQuantity = Mathf.Max(0, slot.equippedQuantity);
+            int clampedQuantity = Mathf.Clamp(previousQuantity, 0, formationCount);
+            if (clampedQuantity < previousQuantity && previousQuantity > 0)
+            {
+                float retainedRatio = clampedQuantity / (float)previousQuantity;
+                slot.equippedArmamentTotal *= retainedRatio;
+                slot.equippedCombatStatTotal = slot.equippedCombatStatTotal?.Scaled(retainedRatio) ??
+                    new EquipmentCombatStats();
+            }
+            slot.equippedQuantity = clampedQuantity;
             slot.CalculateArmamentPercent(slot.equippedItem, formationCount);
         }
     }
@@ -357,11 +467,7 @@ public sealed class GameUnit
     {
         if (slotIndex < 0 || slotIndex >= equipmentSlots.Count || item == null) return false;
         UnitEquipmentSlot slot = equipmentSlots[slotIndex];
-        if (slot == null || !slot.Accepts(item)) return false;
-        slot.equippedArmamentTotal = 0f;
-        slot.equippedQuantity = Mathf.Clamp(quantity, 0, formationCount);
-        slot.CalculateArmamentPercent(item, formationCount);
-        return true;
+        return slot != null && slot.SetEquipmentStack(item, quantity, formationCount);
     }
 
     public bool IsSkillUnlocked(GameSkill skill)

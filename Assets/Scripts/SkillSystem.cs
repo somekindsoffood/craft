@@ -63,7 +63,7 @@ public sealed class ProductionSkillTreeNode
     public string prerequisiteId;
 
     public string TierLabel => branchId == "equipment_specialization"
-        ? $"专精 {tier}"
+        ? "最高10级"
         : $"阶位 {tier}";
 
     public ProductionSkillTreeNode(string nodeId, string name, ProductionSkillTreeType treeType,
@@ -75,6 +75,132 @@ public sealed class ProductionSkillTreeNode
         branchId = branch;
         tier = Mathf.Max(1, nodeTier);
         prerequisiteId = prerequisite;
+    }
+}
+
+public sealed class EquipmentSpecializationDefinition
+{
+    public string category;
+    public string skillId;
+    public string displayName;
+
+    public EquipmentSpecializationDefinition(string equipmentCategory, string id)
+    {
+        category = equipmentCategory;
+        skillId = id;
+        displayName = $"{equipmentCategory}专精";
+    }
+}
+
+public static class EquipmentSpecializationRules
+{
+    public const int MaxLevel = 10;
+    public const float ScorePerLevel = 0.25f;
+    public const float MaxScore = 1.5f;
+    private const string SkillPrefix = "production_forging_equipment_specialization_";
+
+    private static readonly EquipmentSpecializationDefinition[] definitions =
+    {
+        new("匕首", $"{SkillPrefix}dagger"),
+        new("剑", $"{SkillPrefix}sword"),
+        new("战斧", $"{SkillPrefix}battle_axe"),
+        new("战锤", $"{SkillPrefix}warhammer"),
+        new("长矛", $"{SkillPrefix}spear"),
+        new("弓", $"{SkillPrefix}bow"),
+        new("弩", $"{SkillPrefix}crossbow"),
+        new("火枪", $"{SkillPrefix}firearm"),
+        new("大炮", $"{SkillPrefix}cannon"),
+        new("法杖", $"{SkillPrefix}staff"),
+        new("战兽爪牙", $"{SkillPrefix}beast_claw"),
+        new("帽子", $"{SkillPrefix}hat"),
+        new("头盔", $"{SkillPrefix}helmet"),
+        new("法袍", $"{SkillPrefix}robe"),
+        new("皮甲", $"{SkillPrefix}leather_armor"),
+        new("铠甲", $"{SkillPrefix}plate_armor"),
+        new("装甲", $"{SkillPrefix}powered_armor"),
+        new("鞋子", $"{SkillPrefix}shoes"),
+        new("战靴", $"{SkillPrefix}battle_boots"),
+        new("手套", $"{SkillPrefix}gloves"),
+        new("护手", $"{SkillPrefix}gauntlets"),
+        new("战兽护甲", $"{SkillPrefix}beast_armor"),
+        new("盾牌", $"{SkillPrefix}shield"),
+        new("强化石", $"{SkillPrefix}enhancement_stone"),
+        new("护身符", $"{SkillPrefix}amulet"),
+        new("戒指", $"{SkillPrefix}ring"),
+        new("技能卷轴", $"{SkillPrefix}skill_scroll"),
+        new("药剂", $"{SkillPrefix}potion"),
+        new("科学部件", $"{SkillPrefix}science_component")
+    };
+
+    private static readonly Dictionary<string, int> legacyIndexByCategory = new()
+    {
+        { "法袍", 1 }, { "皮甲", 1 }, { "铠甲", 1 }, { "装甲", 1 },
+        { "战兽护甲", 1 }, { "盾牌", 1 },
+        { "帽子", 2 }, { "头盔", 2 },
+        { "鞋子", 3 }, { "战靴", 3 },
+        { "手套", 4 }, { "护手", 4 },
+        { "匕首", 5 }, { "剑", 5 }, { "战斧", 5 }, { "战锤", 5 },
+        { "战兽爪牙", 5 }, { "长矛", 6 }, { "弓", 7 }, { "弩", 7 },
+        { "火枪", 8 }, { "大炮", 9 }, { "强化石", 9 }, { "科学部件", 9 },
+        { "法杖", 10 }, { "护身符", 11 }, { "戒指", 11 },
+        { "药剂", 12 }, { "技能卷轴", 13 }
+    };
+
+    public static IReadOnlyList<EquipmentSpecializationDefinition> Definitions => definitions;
+
+    public static bool IsSpecializationSkill(string skillId)
+    {
+        return !string.IsNullOrWhiteSpace(skillId) &&
+            skillId.StartsWith(SkillPrefix, StringComparison.Ordinal);
+    }
+
+    public static int ClampLevel(int level)
+    {
+        return Mathf.Clamp(level, 1, MaxLevel);
+    }
+
+    public static string SkillIdForCategory(string category)
+    {
+        if (string.IsNullOrWhiteSpace(category)) return string.Empty;
+        foreach (EquipmentSpecializationDefinition definition in definitions)
+        {
+            if (definition.category == category) return definition.skillId;
+        }
+        return string.Empty;
+    }
+
+    public static float CalculateScore(GameCharacter worker, EquipmentDefinition definition)
+    {
+        if (worker == null || definition == null) return 0f;
+        string skillId = SkillIdForCategory(definition.category);
+        if (string.IsNullOrEmpty(skillId)) return 0f;
+        int level = worker.GetSkillLevel(skillId, SkillType.Production);
+        if (legacyIndexByCategory.TryGetValue(definition.category, out int legacyIndex))
+        {
+            level = Mathf.Max(level, worker.GetSkillLevel(
+                $"{SkillPrefix}{legacyIndex}", SkillType.Production));
+        }
+        return CalculateScore(level, definition.rank);
+    }
+
+    public static float CalculateScore(int level, int equipmentRank)
+    {
+        level = Mathf.Clamp(level, 0, MaxLevel);
+        int rank = EquipmentQualityRules.ClampRank(equipmentRank);
+        float score = 0f;
+        for (int currentLevel = 1; currentLevel <= level; currentLevel++)
+        {
+            int maximumAffectedRank = currentLevel switch
+            {
+                1 => 2,
+                2 => 4,
+                3 => 5,
+                4 => 6,
+                _ => 7
+            };
+            if (rank <= maximumAffectedRank) score += ScorePerLevel;
+        }
+        return Mathf.Min(MaxScore, score);
     }
 }
 
@@ -133,6 +259,22 @@ public static class ProductionSkillTreeRegistry
         return null;
     }
 
+    public static ProductionSkillTreeNode FindNode(string nodeId)
+    {
+        if (string.IsNullOrWhiteSpace(nodeId)) return null;
+        foreach (ProductionSkillTreePage page in pages)
+        {
+            foreach (ProductionSkillTreeBranch branch in page.branches)
+            {
+                foreach (ProductionSkillTreeNode node in branch.nodes)
+                {
+                    if (node.id == nodeId) return node;
+                }
+            }
+        }
+        return null;
+    }
+
     private static ProductionSkillTreePage CreateForgingPage()
     {
         var page = new ProductionSkillTreePage(ProductionSkillTreeType.Forging, "锻造");
@@ -148,16 +290,21 @@ public static class ProductionSkillTreeRegistry
         page.branches.Add(CreateBranch(ProductionSkillTreeType.Forging, "magic", "魔法",
             new[] { "简单魔法", "基础魔法", "进阶魔法", "资深魔法", "大师魔法", "奥义魔法", "起源魔法" },
             null));
-        page.branches.Add(CreateBranch(ProductionSkillTreeType.Forging,
-            "equipment_specialization", "装备专精",
-            new[]
-            {
-                "护甲专精", "头盔专精", "鞋子专精", "护手专精", "近战武器专精",
-                "长柄武器专精", "弓弩专精", "枪械专精", "机械专精", "法杖专精",
-                "饰品专精", "药剂专精", "技能卷轴专精"
-            },
-            null, false));
+        page.branches.Add(CreateEquipmentSpecializationBranch());
         return page;
+    }
+
+    private static ProductionSkillTreeBranch CreateEquipmentSpecializationBranch()
+    {
+        var branch = new ProductionSkillTreeBranch("equipment_specialization", "装备专精");
+        foreach (EquipmentSpecializationDefinition definition in
+                 EquipmentSpecializationRules.Definitions)
+        {
+            branch.nodes.Add(new ProductionSkillTreeNode(definition.skillId,
+                definition.displayName, ProductionSkillTreeType.Forging,
+                branch.id, 1, null));
+        }
+        return branch;
     }
 
     private static ProductionSkillTreePage CreateProcessingPage()
@@ -167,9 +314,10 @@ public static class ProductionSkillTreeRegistry
             "工艺",
             new[] { "绿皮工艺", "野人工艺", "人类工艺", "精灵工艺", "矮人工艺", "半神工艺", "创世工艺" },
             "production_processing"));
-        page.branches.Add(CreateBranch(ProductionSkillTreeType.Processing, "gems", "宝石",
+        // 宝石技能链与 docs/characters.txt 保持一致：单条 1-7 阶分支。
+        page.branches.Add(CreateBranch(ProductionSkillTreeType.Processing, "gem", "宝石",
             new[] { "宝石鉴定", "宝石镶嵌", "宝石加工", "精细宝石雕刻", "大师宝石创意", "宝石能量构造", "无限宝石" },
-            null));
+            "production_processing_gem_1"));
         page.branches.Add(CreateBranch(ProductionSkillTreeType.Processing, "runes", "符文",
             new[] { "原始宗教符号", "信徒的符文", "祭祀的符文", "维京人的力量", "远古的启迪", "英灵的刻痕", "天启幻梦" },
             null));
@@ -335,7 +483,9 @@ public static class SkillRegistry
             }
         }
 
-        skill.level = Mathf.Max(1, skill.level);
+        skill.level = EquipmentSpecializationRules.IsSpecializationSkill(skill.id)
+            ? EquipmentSpecializationRules.ClampLevel(skill.level)
+            : Mathf.Max(1, skill.level);
         definitions.Add(skill);
         return true;
     }
@@ -347,7 +497,9 @@ public static class SkillRegistry
             if (definition.id != skillId) continue;
 
             GameSkill instance = definition.Copy();
-            instance.level = Mathf.Max(1, level);
+            instance.level = EquipmentSpecializationRules.IsSpecializationSkill(instance.id)
+                ? EquipmentSpecializationRules.ClampLevel(level)
+                : Mathf.Max(1, level);
             return instance;
         }
 
