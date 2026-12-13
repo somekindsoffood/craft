@@ -269,7 +269,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         playerName = PlayerPrefs.GetString("Craft.PlayerName", "THE WAYFARERS");
         Vector2 spawnTile = FindPlayerSpawn();
         Vector2Int startTile = new Vector2Int((int)spawnTile.x, (int)spawnTile.y);
-        // 附魔1 需放置全部工具、1 阶装备、1-7 阶剑盾与 28 枚符文，共 103 件，超出 2 页 100 格。
+        // 附魔1 的全套工具、测试装备和全部符文需要三页背包。
         int inventoryPages = settings.testScenario == WorldGenerationSettings.EnchantTest ? 3 : 2;
         inventory = new InventorySystem(inventoryPages, !settings.IsTestScenario);
         if (!settings.IsTestScenario)
@@ -828,8 +828,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
     }
 
     /// <summary>
-    /// 附魔1 预置一件已镶嵌 4 枚不同战斗符文的护甲，进入游戏即可直接看到 4 层“战潮共鸣”，
-    /// 用于验证同类型符文只结算最高层共鸣。
+    /// 附魔1 预置渡鸦、双狼、女武神、神驹，直接展示战斗 4 与创世 4。
     /// </summary>
     private static void AddEnchantTestResonanceSample(InventorySystem inventory)
     {
@@ -858,7 +857,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         inventory.AddItem(item);
     }
 
-    /// <summary>附魔1 附赠全部 28 种符文各 1 枚，用于符文镶嵌/魔力消耗测试。</summary>
+    /// <summary>附魔1 按注册表提供全部符文各 1 枚，用于符文镶嵌/魔力消耗测试。</summary>
     private static void AddEnchantTestRunes(InventorySystem inventory)
     {
         if (inventory == null) return;
@@ -3733,8 +3732,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             $"位置：{selectedCharacter.PositionLabel}",
             $"攻击距离：{selectedCharacter.attackRange}",
             $"最大回复率：{combatant.maxRecoveryRate}%",
-            $"暴击率：{selectedCharacter.criticalChance}%",
-            $"暴击伤害：{selectedCharacter.criticalDamage}%"
+            $"暴击率：{combatant.criticalChance}%",
+            $"暴击伤害：{combatant.criticalDamage}%"
         };
         int columns = Mathf.Clamp(Mathf.FloorToInt(width / 180f), 1, 4);
         float combatGridHeight = Mathf.CeilToInt(combatValues.Length / (float)columns) * 22f;
@@ -6519,10 +6518,11 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         Rect queueRect = new Rect(rect.x + 10f, equipmentRect.yMax + gap, innerWidth,
             Mathf.Max(96f, rect.yMax - equipmentRect.yMax - gap - 10f));
 
-        DrawBlacksmithEnchantSummary(summaryRect, function);
         DrawBlacksmithEnchantEquipmentList(equipmentRect);
         DrawBlacksmithEnchantRuneList(runeRect);
         DrawBlacksmithOperationQueue(queueRect, function);
+        // 最后绘制汇总，悬停预览可以覆盖下方列表。
+        DrawBlacksmithEnchantSummary(summaryRect, function);
     }
 
     private void DrawBlacksmithEnchantSummary(Rect rect, BlacksmithFunction function)
@@ -6532,8 +6532,9 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         EquipmentItem equipment = selectedItem?.equipment;
         List<GameItem> runes = GetSelectedEnchantRunes();
         int totalMagic = TotalRuneMagic(runes);
+        var current = equipment?.ActiveResonances;
 
-        GUI.Label(new Rect(rect.x + 12f, rect.y + 6f, rect.width - 24f, 22f), "附魔 = 符文镶嵌", labelStyle);
+        GUI.Label(new Rect(rect.x + 12f, rect.y + 6f, 68f, 22f), "附魔", labelStyle);
 
         float rowTop = rect.y + 32f;
         GUI.Label(new Rect(rect.x + 12f, rowTop, rect.width * 0.5f - 18f, 20f),
@@ -6550,7 +6551,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         GUI.Label(new Rect(rect.x + 12f, rowTop + 44f, rect.width * 0.5f - 18f, 20f),
             equipment == null
                 ? string.Empty
-                : $"当前共鸣 {equipment.ActiveResonances.Count} 层", smallStyle);
+                : $"当前共鸣 {current.Count} 组  ·  悬停上方查看加成", smallStyle);
 
         string runeNames;
         if (runes.Count == 0) runeNames = "符文：请在右侧勾选要镶嵌的符文";
@@ -6591,6 +6592,33 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             }
         }
         GUI.enabled = previousEnabled;
+
+        Rect preview = new Rect(rect.x + 80f, rect.y + 6f, rect.width - 92f, 22f);
+        if (equipment == null)
+        {
+            GUI.Label(preview, "同名符文的基础属性叠加，共鸣只计一种。", smallStyle);
+        }
+        else
+        {
+            var levels = canEnchant
+                ? RuneResonanceRules.Evaluate(equipment.socketedRunes, runes)
+                : current;
+            string status = canEnchant ? "镶嵌后共鸣" : "当前共鸣";
+            string conditions = string.Join("  ", levels.ConvertAll(level => level.Condition));
+            string summary = levels.Count == 0 ? $"{status}  无" : $"{status}  {conditions}";
+            if (detailLineStyle.CalcSize(new GUIContent(summary)).x > preview.width)
+                summary = $"{status}  {levels.Count} 组（悬停查看）";
+            GUI.Label(preview, summary, detailLineStyle);
+            if (levels.Count > 0 && preview.Contains(Event.current.mousePosition))
+            {
+                var text = new GUIContent(string.Join("\n", levels.ConvertAll(level => level.DisplayText)));
+                float width = Mathf.Min(rect.width - 24f, smallStyle.CalcSize(text).x + 30f);
+                float height = smallStyle.CalcHeight(text, width - 20f) + 20f;
+                Rect panel = new Rect(rect.x + 12f, preview.yMax, width, height);
+                FantasyUITheme.DrawPanel(panel, true);
+                GUI.Label(new Rect(panel.x + 10f, panel.y + 10f, width - 20f, height - 20f), text, smallStyle);
+            }
+        }
     }
 
     private void DrawBlacksmithEnchantEquipmentList(Rect rect)
@@ -6678,7 +6706,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         {
             InventoryItem runeItem = runes[index];
             GameItem rune = runeItem.item;
-            RuneAttributes attributes = rune.runeAttributes;
+            RuneDefinition attributes = rune.runeAttributes;
             bool isSelected = selectedBlacksmithRuneIds.Contains(runeItem.id);
             Rect row = new Rect(0f, index * (rowHeight + rowGap), content.width, rowHeight);
             GUI.DrawTexture(row, isSelected ? navigationActiveTexture : navigationTexture);
@@ -6686,12 +6714,16 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             {
                 GUI.DrawTexture(new Rect(row.x, row.yMax - 3f, row.width, 3f), accentTexture);
             }
+            string name = $"{(isSelected ? "√ " : string.Empty)}{rune.displayName}  魔力{attributes.magic}  ";
+            string type = RuneRules.TypeLabel(attributes.runeType);
+            string origin = RuneRules.OriginLabel(attributes.origin);
+            string tags = $"{type} {attributes.TypeThresholds}  {origin} {attributes.OriginThresholds}";
+            if (detailLineStyle.CalcSize(new GUIContent(name + tags)).x > row.width - 16f)
+                tags = $"{type}·{origin}";
             GUI.Label(new Rect(row.x + 8f, row.y + 2f, row.width - 16f, 20f),
-                $"{(isSelected ? "√ " : string.Empty)}{rune.displayName}  " +
-                $"{RuneRules.TypeLabel(attributes.runeType)}·{RuneRules.OriginLabel(attributes.origin)}  " +
-                $"魔力{attributes.magic}", detailLineStyle);
+                name + tags, detailLineStyle);
             GUI.Label(new Rect(row.x + 8f, row.y + 20f, row.width - 16f, 18f),
-                RuneRules.BonusText(attributes.bonusStat, attributes.bonusValue), detailLineStyle);
+                attributes.BonusText, detailLineStyle);
             if (GUI.Button(row, GUIContent.none, GUIStyle.none))
             {
                 if (isSelected) selectedBlacksmithRuneIds.Remove(runeItem.id);
@@ -8293,6 +8325,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 detailLines.Add($"材质：{item.TypeLabel}    位阶：Lv.{item.rank}");
                 if (item.type == ItemType.RawGem) detailLines.Add(RawGemRules.AttributeText(item));
                 if (item.type == ItemType.Gem) detailLines.Add(item.gemAttributes?.Format());
+                item.runeAttributes?.AppendTooltipLines(detailLines);
                 string grade = item.type == ItemType.RawGem ? "" : $"品质：{item.QualityLabel}    ";
                 detailLines.Add($"{grade}价值：{item.value}    数量：{selectedItem.quantity}");
                 if (item.IsTool) detailLines.Add($"用途：{item.ToolCapabilityLabel}");
@@ -8303,8 +8336,10 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             float viewportHeight = Mathf.Max(60f, rect.yMax - detailTop - 4f);
             float contentHeight = 26f + detailLines.Count * 20f + 44f;
             Rect viewport = new Rect(rect.x + 2f, detailTop, rect.width - 4f, viewportHeight);
-            Rect content = new Rect(0f, 0f, viewport.width - 16f,
-                Mathf.Max(viewportHeight, contentHeight));
+            float detailWidth = viewport.width - 16f;
+            foreach (string line in detailLines)
+                detailWidth = Mathf.Max(detailWidth, detailLineStyle.CalcSize(new GUIContent(line)).x + 20f);
+            Rect content = new Rect(0f, 0f, detailWidth, Mathf.Max(viewportHeight, contentHeight));
             cityInventoryDetailScroll = GUI.BeginScrollView(
                 viewport, cityInventoryDetailScroll, content);
             GUI.Label(new Rect(10f, 0f, content.width - 4f, 22f),

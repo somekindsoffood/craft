@@ -62,6 +62,11 @@ public sealed class GameCharacter
     [System.Runtime.Serialization.OnDeserialized]
     private void RestoreCombatDefaults(System.Runtime.Serialization.StreamingContext context)
     {
+        // 英雄保留装备实例，旧存档中的装备汇总需要按当前符文定义刷新。
+        if (equipmentSlots != null)
+            foreach (var slot in equipmentSlots)
+                if (slot?.equippedItem?.socketedRunes?.Count > 0) slot.SetHeroItem(slot.equippedItem);
+
         // 旧档缺少暴击伤害，不能把缺失字段当作玩家主动设置的 0% 回复率。
         if (criticalDamage != 0) return;
         morale = maxMorale = 100;

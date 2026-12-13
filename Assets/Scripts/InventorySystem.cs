@@ -31,9 +31,9 @@ public sealed class InventoryItem
     public GameItem item;
 
     [System.Runtime.Serialization.OnDeserialized]
-    private void RestoreGemName(System.Runtime.Serialization.StreamingContext context)
+    private void RestoreItemName(System.Runtime.Serialization.StreamingContext context)
     {
-        if (item != null && (item.type is ItemType.Gem or ItemType.RawGem ||
+        if (item != null && (item.type is ItemType.Gem or ItemType.RawGem or ItemType.Rune ||
             GemBlueprintItemRules.IsBlueprintItem(item.definitionId))) displayName = item.displayName;
     }
 
@@ -1243,11 +1243,10 @@ public sealed partial class InventorySystem
         if (lines == null || equipment?.socketedRunes == null) return;
         foreach (GameItem rune in equipment.socketedRunes)
         {
-            if (rune?.runeAttributes == null) continue;
-            lines.Add($"{rune.displayName}  " +
-                $"{RuneRules.TypeLabel(rune.runeAttributes.runeType)}·" +
-                $"{RuneRules.OriginLabel(rune.runeAttributes.origin)}  " +
-                RuneRules.BonusText(rune.runeAttributes.bonusStat, rune.runeAttributes.bonusValue));
+            RuneDefinition definition = rune?.runeAttributes;
+            if (definition == null) continue;
+            lines.Add($"{rune.displayName}  {RuneRules.TypeLabel(definition.runeType)}·" +
+                $"{RuneRules.OriginLabel(definition.origin)}  {definition.BonusText}");
         }
     }
 
@@ -1561,10 +1560,9 @@ public sealed partial class InventorySystem
                 $"属性倍率：{equipment.AttributeMultiplier * 100f:0}%    破损率：{equipment.BreakageRate * 100f:0.##}%"
             };
             // 属性加成优先显示在数值区最前面，且不加前缀。
-            foreach (string stat in equipment.CombatStats.FormatParts())
-            {
-                lines.Add(stat);
-            }
+            List<string> stats = equipment.CombatStats.FormatParts();
+            int statsStart = lines.Count;
+            lines.AddRange(stats);
             lines.Add(string.Empty);
             // 剩余加工次数紧邻镶嵌槽的上一行。
             lines.Add($"剩余加工次数：{equipment.processingPoints}");
@@ -1585,6 +1583,24 @@ public sealed partial class InventorySystem
                         $"花纹{gem.gemAttributes.pattern} " +
                         $"占用{gem.gemAttributes.sourceStoneCount}槽");
                 }
+            }
+            // 满槽装备可能同时有多组共鸣。高度不足时合并短属性，保留每枚符文及每组共鸣。
+            if (stats.Count > 1 && 38f + lines.Count * 20f > Screen.height - 16f)
+            {
+                lines.RemoveRange(statsStart, stats.Count);
+                string row = string.Empty;
+                float maxWidth = Mathf.Min(496f, Screen.width - 40f);
+                foreach (string stat in stats)
+                {
+                    string next = row.Length == 0 ? stat : $"{row}    {stat}";
+                    if (row.Length > 0 && tooltipStyle.CalcSize(new GUIContent(next)).x > maxWidth)
+                    {
+                        lines.Insert(statsStart++, row);
+                        row = stat;
+                    }
+                    else row = next;
+                }
+                lines.Insert(statsStart, row);
             }
         }
         else if (item.item != null)
@@ -1661,8 +1677,9 @@ public sealed partial class InventorySystem
         {
             contentWidth = Mathf.Max(contentWidth, tooltipStyle.CalcSize(new GUIContent(line)).x);
         }
-        width = Mathf.Clamp(contentWidth + 24f, width, 520f);
-        height = 26f + lines.Count * 20f + 12f;
+        width = Mathf.Clamp(contentWidth + 24f, width, Screen.width - 16f);
+        float rowHeight = Mathf.Clamp((Screen.height - 54f) / Mathf.Max(1, lines.Count), 15f, 20f);
+        height = 38f + lines.Count * rowHeight;
         Vector2 mouse = Event.current.mousePosition;
         const float screenMargin = 8f;
         const float cursorGap = 16f;
@@ -1689,7 +1706,7 @@ public sealed partial class InventorySystem
         foreach (string line in lines)
         {
             GUI.Label(new Rect(tooltipRect.x + 10f, lineTop, width - 20f, 18f), line, tooltipStyle);
-            lineTop += 20f;
+            lineTop += rowHeight;
         }
     }
 

@@ -1597,7 +1597,7 @@ public sealed class BlacksmithWorkshopSystem
                         result = $"镶嵌{job.runes.Count}枚符文（{job.RuneLabel.Replace("镶嵌", string.Empty)}），" +
                             $"魔力消耗{magicCost}（{equipment.magicValue}/{equipment.magicCapacity}），" +
                             $"符文槽{equipment.runeSlotUsed}/{equipment.runeSlotCount}，" +
-                            $"共鸣{equipment.ActiveResonances.Count}层";
+                            $"共鸣{equipment.ActiveResonances.Count}组";
                     }
                     else
                     {

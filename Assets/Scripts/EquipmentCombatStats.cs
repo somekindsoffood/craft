@@ -22,7 +22,9 @@ public enum EquipmentCombatStatType
     MagicDamageReduction,
     MeleeDamageReduction,
     RangedDamageReduction,
-    EnemyMorale
+    EnemyMorale,
+    CriticalChance,
+    CriticalDamage
 }
 
 [Serializable]
@@ -66,7 +68,9 @@ public sealed class EquipmentCombatStats
     public int magicDamageReduction;
     public int meleeDamageReduction;
     public int rangedDamageReduction;
-    // 负值表示开战时压制敌方士气，与符文 RuneBonusStat.EnemyMorale 同号。
+    [System.Runtime.Serialization.OptionalField] public int criticalChance;
+    [System.Runtime.Serialization.OptionalField] public int criticalDamage;
+    // 装饰共鸣仍可提供敌方士气压制。
     public int enemyMorale;
 
     public bool IsEmpty =>
@@ -76,7 +80,8 @@ public sealed class EquipmentCombatStats
         rangedCounterEfficiency == 0 && breakthroughEfficiency == 0 &&
         guardEfficiency == 0 && maxRecoveryRate == 0 && physicalDamageReduction == 0 &&
         magicDamageReduction == 0 && meleeDamageReduction == 0 &&
-        rangedDamageReduction == 0 && enemyMorale == 0;
+        rangedDamageReduction == 0 && enemyMorale == 0 &&
+        criticalChance == 0 && criticalDamage == 0;
 
     public EquipmentCombatStats Copy()
     {
@@ -105,6 +110,8 @@ public sealed class EquipmentCombatStats
         meleeDamageReduction += other.meleeDamageReduction * multiplier;
         rangedDamageReduction += other.rangedDamageReduction * multiplier;
         enemyMorale += other.enemyMorale * multiplier;
+        criticalChance += other.criticalChance * multiplier;
+        criticalDamage += other.criticalDamage * multiplier;
     }
 
     public void Add(EquipmentCombatStatType type, int value)
@@ -130,6 +137,8 @@ public sealed class EquipmentCombatStats
             case EquipmentCombatStatType.MeleeDamageReduction: meleeDamageReduction += value; break;
             case EquipmentCombatStatType.RangedDamageReduction: rangedDamageReduction += value; break;
             case EquipmentCombatStatType.EnemyMorale: enemyMorale += value; break;
+            case EquipmentCombatStatType.CriticalChance: criticalChance += value; break;
+            case EquipmentCombatStatType.CriticalDamage: criticalDamage += value; break;
         }
     }
 
@@ -155,7 +164,9 @@ public sealed class EquipmentCombatStats
             magicDamageReduction = ScaleValue(magicDamageReduction, multiplier),
             meleeDamageReduction = ScaleValue(meleeDamageReduction, multiplier),
             rangedDamageReduction = ScaleValue(rangedDamageReduction, multiplier),
-            enemyMorale = ScaleValue(enemyMorale, multiplier)
+            enemyMorale = ScaleValue(enemyMorale, multiplier),
+            criticalChance = ScaleValue(criticalChance, multiplier),
+            criticalDamage = ScaleValue(criticalDamage, multiplier)
         };
     }
 
@@ -175,16 +186,18 @@ public sealed class EquipmentCombatStats
         AddPart(parts, "魔防", magicDefense);
         AddPart(parts, "护盾", shield);
         AddPart(parts, "速度", speed);
-        AddPart(parts, "攻击效率", attackEfficiency);
-        AddPart(parts, "近战反击效率", meleeCounterEfficiency);
-        AddPart(parts, "远程反击效率", rangedCounterEfficiency);
-        AddPart(parts, "突破效率", breakthroughEfficiency);
-        AddPart(parts, "守护效率", guardEfficiency);
-        AddPart(parts, "最大回复率", maxRecoveryRate);
-        AddPart(parts, "物理减伤", physicalDamageReduction);
-        AddPart(parts, "魔法减伤", magicDamageReduction);
-        AddPart(parts, "近战减伤", meleeDamageReduction);
-        AddPart(parts, "远程减伤", rangedDamageReduction);
+        AddPart(parts, "攻击效率", attackEfficiency, "%");
+        AddPart(parts, "近战反击效率", meleeCounterEfficiency, "%");
+        AddPart(parts, "远程反击效率", rangedCounterEfficiency, "%");
+        AddPart(parts, "突破效率", breakthroughEfficiency, "%");
+        AddPart(parts, "守护效率", guardEfficiency, "%");
+        AddPart(parts, "最大回复率", maxRecoveryRate, "%");
+        AddPart(parts, "物理减伤", physicalDamageReduction, "%");
+        AddPart(parts, "魔法减伤", magicDamageReduction, "%");
+        AddPart(parts, "近战减伤", meleeDamageReduction, "%");
+        AddPart(parts, "远程减伤", rangedDamageReduction, "%");
+        AddPart(parts, "暴击率", criticalChance, "%");
+        AddPart(parts, "暴击伤害", criticalDamage, "%");
         AddPart(parts, "敌方士气", enemyMorale);
         return parts;
     }
@@ -201,10 +214,10 @@ public sealed class EquipmentCombatStats
         return Mathf.FloorToInt(value * multiplier + 0.5f);
     }
 
-    private static void AddPart(List<string> parts, string label, int value)
+    private static void AddPart(List<string> parts, string label, int value, string suffix = "")
     {
         if (value == 0) return;
-        parts.Add(value > 0 ? $"{label}+{value}" : $"{label}{value}");
+        parts.Add($"{label}{value:+0;-0}{suffix}");
     }
 }
 

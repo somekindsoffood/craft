@@ -1022,6 +1022,15 @@ public sealed class EquipmentItem
     // 已镶嵌的符文实例；符文槽占用与已使用魔力都由它推导。
     public List<GameItem> socketedRunes = new();
 
+    [System.Runtime.Serialization.OnDeserialized]
+    private void RestoreRuneUsage(System.Runtime.Serialization.StreamingContext context)
+    {
+        // 旧存档的符文消耗可能不同，以现有定义重算，保留刻印所得容量。
+        if (socketedRunes == null || socketedRunes.Count == 0) return;
+        runeSlotUsed = socketedRunes.Count;
+        magicValue = RuneMagicCost;
+    }
+
     public int GetUsedSocketCount()
     {
         if (socketedGems == null || socketedGems.Count == 0)
@@ -1079,9 +1088,7 @@ public sealed class EquipmentItem
             if (socketedRunes == null) return result;
             foreach (GameItem rune in socketedRunes)
             {
-                if (rune?.runeAttributes == null) continue;
-                result.Add(RuneRules.ToCombatStatType(rune.runeAttributes.bonusStat),
-                    rune.runeAttributes.bonusValue);
+                rune?.runeAttributes?.ApplyTo(result);
             }
             return result;
         }
@@ -1105,7 +1112,7 @@ public sealed class EquipmentItem
     /// <summary>剩余可镶嵌符文的可使用魔力。</summary>
     public int FreeMagicCapacity => Mathf.Max(0, magicCapacity - magicValue);
 
-    /// <summary>当前已触发的最高层级符文共鸣。</summary>
+    /// <summary>当前各组生效的最高档符文共鸣。</summary>
     public List<RuneResonanceLevel> ActiveResonances =>
         RuneResonanceRules.Evaluate(socketedRunes);
 
@@ -1131,7 +1138,7 @@ public sealed class EquipmentItem
         processingPoints = EquipmentProcessingRules.RollInitialProcessingPoints();
         magicValue = Mathf.Clamp(Mathf.Max(0, definition.magicValue), 0,
             EquipmentProcessingRules.MaxMagicValue);
-        magicCapacity = Mathf.Max(0, definition.magicCapacity);
+        magicCapacity = Mathf.Clamp(definition.magicCapacity, 0, EquipmentProcessingRules.MaxMagicValue);
         runeSlotCount = Mathf.Clamp(Mathf.Max(0, definition.runeSlotCount), 0,
             EquipmentProcessingRules.MaxRuneSlotCount);
         runeSlotUsed = Mathf.Clamp(Mathf.Max(0, definition.runeSlotUsed), 0, runeSlotCount);
@@ -1239,7 +1246,7 @@ public static class EquipmentRegistry
         definition.value = Mathf.Max(0, definition.value);
         definition.magicValue = Mathf.Clamp(Mathf.Max(0, definition.magicValue), 0,
             EquipmentProcessingRules.MaxMagicValue);
-        definition.magicCapacity = Mathf.Max(0, definition.magicCapacity);
+        definition.magicCapacity = Mathf.Clamp(definition.magicCapacity, 0, EquipmentProcessingRules.MaxMagicValue);
         if (definition.baseCombatStats == null || definition.baseCombatStats.IsEmpty)
         {
             definition.baseCombatStats = EquipmentCombatStatsCatalog.Find(

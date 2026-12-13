@@ -199,7 +199,7 @@ public sealed class BattleActor
     public float ProcChance(float baseline) => Mathf.Clamp(baseline * MoraleFactor, 0f, 100f);
 
     public bool isInjured;
-    // 负值表示开战时压制敌方士气（来自符文与共鸣）。
+    // 负值表示开战时压制敌方士气（来自装饰共鸣）。
     public int enemyMorale;
 
     // 英雄无敌式堆叠：一个编队作为一个单位堆叠行动
@@ -493,8 +493,8 @@ public sealed class BattleActor
             attackRange = source.attackRange,
             speed = source.speed + equipment.speed,
             maxRecoveryRate = Mathf.Clamp(source.maxRecoveryRate + equipment.maxRecoveryRate, 0, 100),
-            criticalChance = source.criticalChance,
-            criticalDamage = source.criticalDamage,
+            criticalChance = source.criticalChance + equipment.criticalChance,
+            criticalDamage = source.criticalDamage + equipment.criticalDamage,
             isInjured = source.isInjured,
             isRouted = false,
             collapseEffectTriggered = false,
@@ -564,8 +564,8 @@ public sealed class BattleActor
             attackRange = source.attackRange,
             speed = source.speed + equipment.speed,
             maxRecoveryRate = Mathf.Clamp(source.maxRecoveryRate + equipment.maxRecoveryRate, 0, 100),
-            criticalChance = source.criticalChance,
-            criticalDamage = source.criticalDamage,
+            criticalChance = source.criticalChance + equipment.criticalChance,
+            criticalDamage = source.criticalDamage + equipment.criticalDamage,
             isInjured = source.isInjured,
             isRouted = false,
             collapseEffectTriggered = false,
@@ -1501,7 +1501,7 @@ public sealed class BattleSystem : IDisposable
         return false;
     }
 
-    /// <summary>开战瞬间结算符文的“敌方士气”压制：一方全体压制值叠加后扣减对方士气。</summary>
+    /// <summary>开战瞬间结算装饰共鸣的“敌方士气”压制：一方全体压制值叠加后扣减对方士气。</summary>
     private void ApplyEnemyMoralePressure()
     {
         if (actors.Count == 0) return;

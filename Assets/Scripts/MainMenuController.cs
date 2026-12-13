@@ -197,7 +197,7 @@ public sealed class MainMenuController : MonoBehaviour
         (WorldGenerationSettings.GemTest, "宝石1",
             "21种原石各10块、35张宝石图纸、1–5阶加工工具、科学工具和3件装备。"),
         (WorldGenerationSettings.EnchantTest, "附魔1",
-            "出生在城市地块上，可在附魔工艺中刻印；拥有全套工具、5件1阶装备及1-7阶剑/盾各2件。"),
+            "出生在城市，拥有全套工具、45种符文、1–7阶剑盾和一件已达战斗4、创世4的软革甲。"),
         (WorldGenerationSettings.DecorationTest, "装饰1",
             "出生在城市地块上；拥有全部装饰品各200、1-7阶剑各一把及7阶装饰工具，可在装饰工艺中测试风格与共鸣。"),
         (WorldGenerationSettings.BlueprintTest, "图纸1",
