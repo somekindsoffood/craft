@@ -93,7 +93,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
     private readonly HashSet<Texture2D> generatedUnitPortraits = new();
     private readonly Dictionary<Texture2D, Texture2D> teamGlowCache = new();
     private readonly Dictionary<string, Texture2D> equipmentIconCache = new();
-    private readonly Dictionary<string, Texture2D> gemIconCache = new();
+    private readonly Dictionary<string, Texture2D> itemIconCache = new();
+    private readonly List<Texture2D> generatedGemIcons = new();
     private readonly HashSet<Texture2D> equipmentResourceIcons = new();
     private readonly Dictionary<int, Texture2D> blacksmithProgressRingCache = new();
     private bool settlementAssetLoaded;
@@ -531,6 +532,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
     private void BindBag(InventorySystem bag)
     {
         bag.EquipmentIconProvider = GetEquipmentIcon;
+        bag.ItemIconProvider = GetItemIcon;
         bag.BlueprintUseHandler = entry => LearnBlueprintFromInventory(entry, bag);
         bag.BlueprintIsUnlocked = id => blacksmithWorkshop.BlueprintProficiency.IsUnlocked(id);
     }
@@ -2433,11 +2435,12 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         }
         equipmentIconCache.Clear();
         equipmentResourceIcons.Clear();
-        foreach (Texture2D icon in gemIconCache.Values)
+        foreach (Texture2D icon in generatedGemIcons)
         {
             if (icon != null) Destroy(icon);
         }
-        gemIconCache.Clear();
+        generatedGemIcons.Clear();
+        itemIconCache.Clear();
         foreach (Texture2D ring in blacksmithProgressRingCache.Values)
         {
             if (ring != null) Destroy(ring);
@@ -4194,7 +4197,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 card.y + 10f, imageSize + 14f, imageSize + 14f);
             GUI.DrawTexture(imageFrame, selected ? navigationActiveTexture : panelLightTexture);
             GUI.DrawTexture(new Rect(imageFrame.x + 7f, imageFrame.y + 7f,
-                imageSize, imageSize), GetGemIcon(definition), ScaleMode.ScaleToFit, true);
+                imageSize, imageSize), GetItemIcon(definition.id), ScaleMode.ScaleToFit, true);
             float labelTop = imageFrame.yMax + 5f;
             GUI.Label(new Rect(card.x + 8f, labelTop, card.width - 16f, 22f),
                 definition.displayName, selected ? activeTabStyle : tabStyle);
@@ -4384,6 +4387,18 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         GUI.EndScrollView();
     }
 
+    private void DrawGemMaterialLine(Rect rect, string itemId, string text)
+    {
+        Texture2D icon = GetItemIcon(itemId);
+        if (icon != null)
+        {
+            GUI.DrawTexture(new Rect(rect.x, rect.y, rect.height, rect.height),
+                icon, ScaleMode.ScaleToFit, true);
+            rect.xMin += rect.height + 5f;
+        }
+        GUI.Label(rect, text, smallStyle);
+    }
+
     private void DrawGemBlueprintInspector(Rect rect, GemDefinition definition)
     {
         GUI.Label(new Rect(rect.x + 18f, rect.y + 8f, rect.width - 36f, 26f),
@@ -4400,7 +4415,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         float height = 264f + 24f * (definition.materialRequirements.Count + definition.rawMaterials.Count);
         Rect content = new Rect(0f, 0f, Mathf.Max(120f, body.width - 18f), height);
         blueprintDetailScroll = GUI.BeginScrollView(body, blueprintDetailScroll, content);
-        GUI.DrawTexture(new Rect(0f, 0f, 72f, 72f), GetGemIcon(definition),
+        GUI.DrawTexture(new Rect(0f, 0f, 72f, 72f), GetItemIcon(definition.id),
             ScaleMode.ScaleToFit, true);
         GUI.Label(new Rect(88f, 0f, content.width - 88f, 22f),
             $"单次基础耗时 {FormatCraftDuration(definition.craftTimeSeconds)}    加工后保留质量、光泽和花纹", smallStyle);
@@ -4416,8 +4431,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             if (material == null) continue;
             int available = inventory == null ? 0 :
                 inventory.GetQuantity(material.definitionId);
-            GUI.Label(new Rect(0f, top, content.width, 22f),
-                $"{material.label}  {available} / {material.amount}", smallStyle);
+            DrawGemMaterialLine(new Rect(0f, top, content.width, 22f), material.definitionId,
+                $"{material.label}  {available} / {material.amount}");
             top += 24f;
         }
         top += 8f;
@@ -4426,8 +4441,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         foreach (var stone in definition.rawMaterials)
         {
             var raw = ItemRegistry.Find(stone.Key);
-            GUI.Label(new Rect(0f, top, content.width, 22f),
-                $"{raw.rank}阶  {raw.displayName} ×{stone.Value}", smallStyle);
+            DrawGemMaterialLine(new Rect(0f, top, content.width, 22f), stone.Key,
+                $"{raw.rank}阶  {raw.displayName} ×{stone.Value}");
             top += 24f;
         }
         GUI.Label(new Rect(0f, top, content.width, 22f), "宝石技能", labelStyle);
@@ -6172,7 +6187,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             Texture2D jobIcon = definition != null
                 ? GetEquipmentIcon(definition)
                 : job.IsGemBlueprintJob
-                    ? GetGemIcon(GemRegistry.Find(job.gemBlueprintId))
+                    ? GetItemIcon(job.gemBlueprintId)
                     : panelLightTexture;
             if (definition != null || job.IsGemBlueprintJob)
             {
@@ -6201,7 +6216,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         float inset = 6f;
         GUI.DrawTexture(new Rect(rect.x + inset, rect.y + inset,
             rect.width - inset * 2f, rect.height - inset * 2f),
-            equipmentIcon ?? panelLightTexture, ScaleMode.StretchToFill, false);
+            equipmentIcon ?? panelLightTexture, ScaleMode.ScaleToFit, true);
     }
 
     private Texture2D GetBlacksmithProgressRing(float progress)
@@ -6718,11 +6733,20 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             string type = RuneRules.TypeLabel(attributes.runeType);
             string origin = RuneRules.OriginLabel(attributes.origin);
             string tags = $"{type} {attributes.TypeThresholds}  {origin} {attributes.OriginThresholds}";
-            if (detailLineStyle.CalcSize(new GUIContent(name + tags)).x > row.width - 16f)
+            Texture2D icon = GetItemIcon(attributes.id);
+            bool compact = row.width < 260f;
+            float iconSize = compact ? 20f : 36f;
+            float inset = icon == null ? 8f : iconSize + 8f;
+            if (icon != null)
+                GUI.DrawTexture(new Rect(row.x + 3f, row.y + 2f, iconSize, iconSize),
+                    icon, ScaleMode.ScaleToFit, true);
+            float textWidth = row.width - inset - 8f;
+            if (detailLineStyle.CalcSize(new GUIContent(name + tags)).x > textWidth)
                 tags = $"{type}·{origin}";
-            GUI.Label(new Rect(row.x + 8f, row.y + 2f, row.width - 16f, 20f),
+            GUI.Label(new Rect(row.x + inset, row.y + 2f, textWidth, 20f),
                 name + tags, detailLineStyle);
-            GUI.Label(new Rect(row.x + 8f, row.y + 20f, row.width - 16f, 18f),
+            float bonusInset = compact ? 8f : inset;
+            GUI.Label(new Rect(row.x + bonusInset, row.y + 20f, row.width - bonusInset - 8f, 18f),
                 attributes.BonusText, detailLineStyle);
             if (GUI.Button(row, GUIContent.none, GUIStyle.none))
             {
@@ -6873,7 +6897,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
     {
         GUI.DrawTexture(card, canEnqueue ? panelTexture : navigationTexture);
         GUI.DrawTexture(new Rect(card.x + 10f, card.y + 8f, 64f, 64f),
-            GetGemIcon(definition), ScaleMode.StretchToFill, false);
+            GetItemIcon(definition.id), ScaleMode.ScaleToFit, true);
         GUI.Label(new Rect(card.x + 82f, card.y + 8f, card.width - 92f, 22f),
             definition.displayName, labelStyle);
         GUI.Label(new Rect(card.x + 82f, card.y + 32f, card.width - 92f, 18f),
@@ -6882,8 +6906,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         foreach (var part in definition.materialRequirements)
         {
             int held = inventory.GetQuantity(part.definitionId);
-            GUI.Label(new Rect(card.x + 10f, card.y + top, card.width - 20f, 20f),
-                $"{part.label}    {held} / {part.amount}" + (held < part.amount ? "  缺少" : ""), smallStyle);
+            DrawGemMaterialLine(new Rect(card.x + 10f, card.y + top, card.width - 20f, 20f),
+                part.definitionId, $"{part.label}    {held} / {part.amount}" + (held < part.amount ? "  缺少" : ""));
             top += 21f;
         }
         float seconds = blacksmithWorkshop.GetGemBlueprintDurationSeconds(definition, inventory);
@@ -8370,16 +8394,25 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         }
     }
 
-    private void DrawTradingSlotItem(Rect rect, InventoryItem item)
+    private void DrawTradingItemIcon(Rect rect, string itemId, string displayName,
+        Color color, bool showPrice = false)
     {
+        Rect area = new Rect(rect.x + 2f, rect.y + 2f, rect.width - 4f,
+            Mathf.Max(1f, rect.height - (showPrice ? 20f : 4f)));
+        if (TeamBag?.TryDrawItemIcon(area, itemId) == true) return;
+
         Color oldColor = GUI.color;
-        GUI.color = item.color;
+        GUI.color = color;
         GUI.DrawTexture(new Rect(rect.x + 7f, rect.y + 6f, rect.width - 14f, rect.height - 14f),
             TeamBag == null ? null : TeamBag.ItemTexture);
         GUI.color = oldColor;
         GUI.Label(new Rect(rect.x + 4f, rect.y + 3f, rect.width - 8f, rect.height - 6f),
-            item.displayName.Substring(0, Mathf.Min(3, item.displayName.Length)).ToUpperInvariant(),
-            smallStyle);
+            displayName.Substring(0, Mathf.Min(3, displayName.Length)).ToUpperInvariant(), smallStyle);
+    }
+
+    private void DrawTradingSlotItem(Rect rect, InventoryItem item)
+    {
+        DrawTradingItemIcon(rect, item.item?.definitionId, item.displayName, item.color);
         if (item.quantity > 1)
         {
             GUI.Label(new Rect(rect.xMax - 30f, rect.yMax - 21f, 26f, 18f),
@@ -8452,18 +8485,10 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             if (index < goods.Count)
             {
                 MarketGood good = goods[index];
-                Color oldColor = GUI.color;
-                GUI.color = good.isEquipment
+                Color color = good.isEquipment
                     ? new Color(0.80f, 0.70f, 0.45f)
                     : new Color(0.58f, 0.64f, 0.72f);
-                GUI.DrawTexture(new Rect(slotRect.x + 7f, slotRect.y + 6f,
-                    slotRect.width - 14f, slotRect.height - 14f),
-                    TeamBag == null ? null : TeamBag.ItemTexture);
-                GUI.color = oldColor;
-                GUI.Label(new Rect(slotRect.x + 4f, slotRect.y + 3f,
-                    slotRect.width - 8f, slotRect.height - 6f),
-                    good.displayName.Substring(0, Mathf.Min(3, good.displayName.Length)).ToUpperInvariant(),
-                    smallStyle);
+                DrawTradingItemIcon(slotRect, good.definitionId, good.displayName, color, showPrice: true);
                 GUI.Label(new Rect(slotRect.x + 2f, slotRect.yMax - 20f,
                     slotRect.width - 4f, 18f), $"{good.price}", smallStyle);
             }
@@ -10610,13 +10635,23 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         return icon;
     }
 
-    private Texture2D GetGemIcon(GemDefinition definition)
+    private Texture2D GetItemIcon(string itemId)
     {
-        if (definition == null) return null;
-        if (gemIconCache.TryGetValue(definition.id, out Texture2D cached) && cached != null)
-            return cached;
-        Texture2D icon = MakeGemIcon(definition.color);
-        gemIconCache[definition.id] = icon;
+        if (string.IsNullOrEmpty(itemId)) return null;
+        if (itemIconCache.TryGetValue(itemId, out Texture2D cached)) return cached;
+
+        bool rune = itemId.StartsWith("rune_", System.StringComparison.Ordinal);
+        if (!rune && !itemId.StartsWith("gem_", System.StringComparison.Ordinal) &&
+            !itemId.StartsWith("raw_gem_", System.StringComparison.Ordinal)) return null;
+
+        string folder = rune ? "Runes" : "Gems";
+        Texture2D icon = Resources.Load<Texture2D>($"{folder}/{itemId}");
+        if (!rune && icon == null && GemRegistry.Find(itemId) is GemDefinition definition)
+        {
+            icon = MakeGemIcon(definition.color);
+            generatedGemIcons.Add(icon);
+        }
+        itemIconCache[itemId] = icon;
         return icon;
     }
 

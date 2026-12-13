@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>宝石与原石图鉴</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0; color:#efebe0; background:#10131c; font:14px/1.5 "Microsoft YaHei",sans-serif}
+main {width:min(96%,1540px); margin:auto; padding:20px 0 48px}
+header, .links, .title {display:flex; justify-content:space-between; align-items:center; gap:12px}
+header {border-bottom:1px solid #514638; padding:0 6px 15px; margin-bottom:20px}
+h1,h2 {font:600 26px/1.45 "STSong","Songti SC",serif; letter-spacing:.08em; color:#ffe6b7; margin:0}
+header span, small, #type {color:#a4aec5}
+a {color:inherit; text-decoration:none}
+.layout {display:grid; grid-template-columns:minmax(0,1fr) clamp(345px,30vw,444px); gap:2vw}
+#collection {display:grid; grid-template-columns:38px repeat(8,minmax(0,1fr)); align-content:start; text-align:center}
+#collection > * {display:grid; place-content:center; padding:5px 1px; border-bottom:1px solid #262c3c}
+#collection > :nth-child(9n+5) {border-left:1px solid #514638}
+#collection > a {font-size:clamp(11px,.89vw,14px); border-radius:5px; align-content:start; justify-items:center; grid-template-columns:minmax(0,1fr)}
+#collection img {width:min(100%,9.2vh); min-width:56px; aspect-ratio:1; display:block}
+#collection > a span {min-height:2.8em; line-height:1.4; display:grid; align-items:center; text-wrap:balance}
+#collection > b {color:#d2b586; font-weight:400; padding-bottom:12px}
+#collection > strong {font-size:16px; padding-right:6px; writing-mode:vertical-rl; letter-spacing:4px; justify-self:stretch}
+#collection > a:hover,.links a:hover {background:#252e41}
+#collection > a[aria-current] {background:#332b25; box-shadow:inset 0 0 0 1px #cfa960; color:#ffe5b9}
+aside {position:sticky; top:16px; align-self:start; background:#191f2c; border-radius:12px; padding:22px; border:1px solid #323b50}
+.title {font-size:13px}
+#source {color:#f9d9a0; border-bottom:1px solid #6e593b}
+#large {display:block; width:min(100%,41vh); aspect-ratio:1; margin:6px auto; background:radial-gradient(closest-side,var(--shine),transparent)}
+h2 {text-align:center; font-size:24px}
+#code {display:block; text-align:center; margin:5px auto 16px; color:#98a6c2}
+h3 {font-size:14px; font-weight:400; color:#dec8a2; margin:14px 0 10px; border-top:1px solid #343e52; padding-top:12px}
+.links {flex-wrap:wrap; justify-content:flex-start; gap:5px}
+.links a {display:flex; align-items:center; gap:5px; padding:2px 6px 2px 2px; font-size:13px; border-radius:5px; background:#111723}
+.links img {width:40px; height:40px}
+.links b {color:#f7ce84}
+@media(max-width:1040px) {
+  .layout {display:flex; flex-direction:column-reverse; gap:20px}
+  #large {width:min(100%,280px)}
+  aside {width:100%; position:static}
+  #collection img {width:min(100%,92px); min-width:0}
+  #collection > a {font-size:13px}
+  #collection {grid-template-columns:32px repeat(8,minmax(0,1fr))}
+  #collection > strong {font-size:14px}
+  #collection > b {font-size:12px}
+  header {flex-wrap:wrap}
+}
+@media(max-width:600px) {
+  #collection {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #collection > b {display:none}
+  #collection > strong {grid-column:1/-1; writing-mode:horizontal-tb; padding-top:18px}
+  #collection > :nth-child(9n+5) {border-left:none}
+  #collection img {width:74px; max-width:100%}
+  #collection > a {font-size:12px}
+  aside {padding:16px}
+}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>宝石与原石图鉴</h1><span>7 个系列　·　21 种原石　·　35 种成品</span></header>
+  <div class="layout">
+    <section id="collection" aria-label="按系列和位阶浏览"></section>
+    <aside id="detail" aria-live="polite">
+      <div class="title"><span id="type"></span><a id="source">打开透明原图 ↗</a></div>
+      <img id="large" alt=""><h2 id="name"></h2><code id="code"></code>
+      <div id="recipes"></div>
+    </aside>
+  </div>
+</main>
+<script>
+// 依次记录原石一至三阶、成品一至五阶。配方只列直接投入。
+const families = ["炎心","霜蓝","森语","暮紫","曜金","月影","虚空"];
+const colors = ["#f48c83","#85cefa","#81dcac","#cdacff","#ffd079","#dfe6fa","#b4a9ec"];
+const ranks = ["原石Ⅰ","原石Ⅱ","原石Ⅲ","一阶","二阶","三阶","四阶","五阶"];
+const gems = [
+  ["raw_gem_1","赤榴石",[]],
+  ["raw_gem_8","龙血玛瑙",[]],
+  ["raw_gem_15","凤凰泪",[]],
+  ["gem_1","余烬",[["raw_gem_1",1]]],
+  ["gem_2","绯红之吻",[["raw_gem_8",1]]],
+  ["gem_3","玫瑰葬礼",[["raw_gem_15",1],["gem_2",1]]],
+  ["gem_4","落日加冕",[["gem_3",1],["gem_2",1]]],
+  ["gem_5","太阳的最后一滴血",[["gem_4",1],["gem_22",1],["gem_32",1]]],
+  ["raw_gem_2","蓝方石",[]],
+  ["raw_gem_9","极地海蓝宝",[]],
+  ["raw_gem_16","永冻之心",[]],
+  ["gem_6","初雪",[["raw_gem_2",1]]],
+  ["gem_7","冰川之泪",[["raw_gem_9",1]]],
+  ["gem_8","冬日回廊",[["raw_gem_16",1],["gem_6",1],["gem_27",1]]],
+  ["gem_9","寂静王庭",[["gem_8",1],["gem_7",1],["gem_6",1]]],
+  ["gem_10","永冬女王的叹息",[["gem_8",1],["gem_7",2],["gem_17",1]]],
+  ["raw_gem_3","孔雀石",[]],
+  ["raw_gem_10","精灵翡翠",[]],
+  ["raw_gem_17","生命琥珀",[]],
+  ["gem_11","新芽",[["raw_gem_3",1]]],
+  ["gem_12","林间晨露",[["raw_gem_10",1]]],
+  ["gem_13","翡翠摇篮",[["raw_gem_17",1],["gem_32",1]]],
+  ["gem_14","万物颂歌",[["gem_13",1],["gem_11",3],["gem_26",1]]],
+  ["gem_15","世界树的第一场梦",[["gem_12",3],["gem_27",2],["gem_11",1]]],
+  ["raw_gem_4","紫水晶",[]],
+  ["raw_gem_11","暮光萤石",[]],
+  ["raw_gem_18","幻梦紫珀",[]],
+  ["gem_16","薄暮",[["raw_gem_4",1]]],
+  ["gem_17","紫罗兰之夜",[["raw_gem_11",1]]],
+  ["gem_18","无声假面",[["raw_gem_18",1],["gem_17",1],["gem_27",1]]],
+  ["gem_19","黄昏舞会",[["gem_18",1],["gem_22",1],["gem_16",2]]],
+  ["gem_20","众神沉睡的黄昏",[["gem_18",1],["gem_2",1],["gem_22",1],["gem_32",1]]],
+  ["raw_gem_5","黄玉",[]],
+  ["raw_gem_12","太阳石",[]],
+  ["raw_gem_19","神血金刚石",[]],
+  ["gem_21","晨曦",[["raw_gem_5",1]]],
+  ["gem_22","金色誓言",[["raw_gem_12",1]]],
+  ["gem_23","黎明圣像",[["raw_gem_19",1],["gem_22",2]]],
+  ["gem_24","荣耀冠冕",[["gem_23",1],["gem_2",1],["gem_21",1]]],
+  ["gem_25","诸王失落的太阳",[["gem_23",2]]],
+  ["raw_gem_6","白欧泊",[]],
+  ["raw_gem_13","银月长石",[]],
+  ["raw_gem_20","星海珍珠",[]],
+  ["gem_26","银弦",[["raw_gem_6",1]]],
+  ["gem_27","月下独舞",[["raw_gem_13",1]]],
+  ["gem_28","镜湖倒影",[["raw_gem_20",1],["gem_26",1]]],
+  ["gem_29","白夜协奏曲",[["gem_28",1],["gem_27",1],["gem_6",1]]],
+  ["gem_30","月亮遗忘的海洋",[["gem_29",1],["gem_27",1]]],
+  ["raw_gem_7","黑曜石",[]],
+  ["raw_gem_14","深渊墨晶",[]],
+  ["raw_gem_21","虚空之瞳",[]],
+  ["gem_31","暗涌",[["raw_gem_7",1]]],
+  ["gem_32","深渊凝视",[["raw_gem_14",1]]],
+  ["gem_33","群星残响",[["raw_gem_21",1],["gem_32",2],["gem_2",1]]],
+  ["gem_34","寂灭轮回",[["gem_33",1],["gem_7",1],["gem_16",1]]],
+  ["gem_35","时间尽头的花园",[["gem_33",1],["gem_27",2]]],
+];
+const byId = new Map(gems.map(([id,name,parts],index)=>
+  [id,{name,parts,family:Math.floor(index/8),rank:index%8}]));
+const path = id => "../Assets/Resources/Gems/" + id + ".png";
+const el = id => document.getElementById(id);
+let grid = "<b></b>" + ranks.map(label=>"<b>"+label+"</b>").join("");
+for(const [id,{name,rank,family}] of byId) {
+  if(!rank) grid += '<strong style="color:'+colors[family]+'">'+families[family]+'</strong>';
+  grid += '<a id="tile-'+id+'" href="#'+id+'"><img alt="" src="'+path(id)+'"><span>'+name+'</span></a>';
+}
+el("collection").innerHTML = grid;
+function links(title,parts) {
+  if(!parts.length) return "";
+  return "<h3>"+title+'</h3><div class="links">'+parts.map(([id,n])=>
+    '<a href="#'+id+'"><img alt="" src="'+path(id)+'">'+byId.get(id).name+
+    (n ? ' <b>×'+n+'</b>' : '')+'</a>').join("")+"</div>";
+}
+function select() {
+  let id = location.hash.slice(1);
+  if(!byId.has(id)) id = "gem_15";
+  const {name,parts,rank,family} = byId.get(id);
+  document.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  el("tile-"+id).setAttribute("aria-current","true");
+  el("name").textContent = name;
+  el("code").textContent = id;
+  el("type").textContent = families[family]+"　/　"+ranks[rank]+(rank>=3?"宝石":"");
+  el("source").href = el("large").src = path(id);
+  el("large").alt = name;
+  el("large").style.setProperty("--shine",colors[family]+"35");
+  const next = gems.filter(([, ,list])=>list.some(([key])=>key===id)).map(([key])=>[key]);
+  el("recipes").innerHTML = links("直接用料",parts)+links("可用于合成",next);
+  if(matchMedia("(max-width:1040px)").matches) window.scrollTo(0,0);
+}
+addEventListener("hashchange",select);
+el("collection").addEventListener("click",event=>{
+  if(event.target.closest("a")?.hash === location.hash) window.scrollTo(0,0);
+});
+select();
+</script>
+</body>
+</html>

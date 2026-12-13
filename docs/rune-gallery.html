@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>符文图鉴</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#111520;color:#ebe5da;font:14px/1.5 "Microsoft YaHei",sans-serif}
+main {max-width:1620px;margin:auto;padding:18px 2vw 40px}
+header,nav,section,.meta {display:flex;align-items:center}
+header,.meta {justify-content:space-between}
+header {border-bottom:1px solid #554939;gap:12px;flex-wrap:wrap;padding:0 0 16px;margin-bottom:18px}
+h1,h2 {font:600 27px/1.4 "STSong","Songti SC",serif;letter-spacing:.08em;margin:0;color:#f9dfaf}
+h1 small {font:14px "Microsoft YaHei",sans-serif;letter-spacing:normal;margin-left:20px;color:#aeb6c7}
+nav {border:1px solid #665c48;border-radius:7px;overflow:hidden}
+button {font:inherit;cursor:pointer;border:0;color:#c4cad5;background:#171d2a;padding:7px 18px}
+button[aria-pressed=true] {background:#564330;color:#ffe2ae}
+button:focus-visible,a:focus-visible {outline:2px solid #ffcf78;outline-offset:-2px}
+.layout {display:grid;grid-template-columns:minmax(0,1fr) clamp(318px,30vw,440px);gap:2vw}
+section {border-bottom:1px solid #2c3241;min-height:110px;gap:3px;padding:4px 0}
+section:nth-child(odd) {background:#151b28}
+.label {min-width:74px;text-align:center;color:#e4c89c;font-size:17px}
+.label small {display:block;font-size:12px;color:#919bb0}
+a {text-decoration:none;color:inherit}
+section a {display:grid;justify-items:center;width:calc((100% - 98px)/8);padding:4px 0;border-radius:6px}
+section a:hover {background:#283346}
+section a[aria-current] {box-shadow:inset 0 0 0 1px #cba464;background:#382e29;color:#ffe4b5}
+section img {width:min(96%,9vh);min-width:0;max-width:100%;aspect-ratio:1}
+section span {font-size:13px;margin-top:3px}
+aside {align-self:start;position:sticky;top:16px;text-align:center;background:#1a202e;border:1px solid #323848;border-radius:12px;padding:20px}
+.meta {font-size:13px;color:#aab6c9}
+.meta a {color:#ecd4a6;border-bottom:1px solid #665339}
+#art {display:block;margin:14px auto 10px;width:min(95%,40vh);aspect-ratio:1}
+#id {display:block;font-size:12px;color:#9ca7bd;margin:6px auto 18px}
+#attrs {margin:0;padding:16px 0 0;border-top:1px solid #374050;display:grid;grid-template-columns:5em auto;row-gap:12px;text-align:left}
+dt {color:#a6b0c5}
+dd {margin:0}
+@media(max-width:940px){
+.layout {display:flex;flex-direction:column-reverse;gap:18px}
+aside {position:static;width:100%;padding:14px}
+#art {width:180px}
+#attrs {padding-top:10px;row-gap:5px}
+section {flex-wrap:wrap;align-items:flex-start}
+section a {width:calc((100% - 24px)/8)}
+.label {width:100%;padding:4px 10px;text-align:left}
+.label small {display:inline;margin-left:10px}
+}
+@media(max-width:620px){
+h1 small {display:none}
+nav button {padding:6px 10px}
+section a {width:calc((100% - 12px)/4)}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>符文图鉴<small>7 种类型　·　7 种起源　·　45 枚符文</small></h1>
+<nav aria-label="分组"><button data-col="2" aria-pressed="true">按类型</button><button data-col="3" aria-pressed="false">按起源</button></nav>
+</header>
+<div class="layout">
+<div id="grid"></div>
+<aside aria-live="polite">
+<div class="meta"><span id="category"></span><a id="open">查看透明原图 ↗</a></div>
+<img id="art" alt="">
+<h2 id="name"></h2><code id="id"></code>
+<dl id="attrs">
+<dt>魔力消耗</dt><dd id="mana"></dd>
+<dt>基础属性</dt><dd id="bonus"></dd>
+</dl>
+</aside>
+</div>
+</main>
+<script>
+// 顺序与 docs/rune.txt 一致。
+const runes = [
+  ["rune_battle_attack","渡鸦","战斗","创世",1,"攻击力+1"],
+  ["rune_battle_fang","龙牙","战斗","大地",1,"近战反击效率+3%"],
+  ["rune_battle_eff","双狼","战斗","创世",2,"攻击效率+2%"],
+  ["rune_battle_break","神驹","战斗","创世",2,"士气+3、攻击效率+1%"],
+  ["rune_battle_lionheart","狮心","战斗","大地",2,"攻击力+1、士气+3"],
+  ["rune_battle_counter","女武神","战斗","创世",3,"攻击力+2、近战反击效率+3%"],
+  ["rune_battle_thor","雷神","战斗","创世",4,"攻击力+3、攻击效率+1%"],
+  ["rune_battle_death_knight","死骑","战斗","冥界",4,"攻击力+2、近战反击效率+6%"],
+  ["rune_destruction_counter","龙息","毁灭","混沌",2,"暴击伤害+6%"],
+  ["rune_destruction_break","赤翼","毁灭","混沌",3,"攻击力+1、暴击率+2%"],
+  ["rune_destruction_hound","冥犬","毁灭","冥界",3,"攻击力+2、暴击伤害+3%"],
+  ["rune_destruction_eff","吞星","毁灭","虚空",3,"暴击率+1%、暴击伤害+6%"],
+  ["rune_destruction_doom","劫火","毁灭","混沌",4,"暴击率+2%、暴击伤害+6%"],
+  ["rune_destruction_attack","烈阳","毁灭","混沌",4,"攻击力+2、暴击伤害+6%"],
+  ["rune_guardian_guard","荆冠","守护","自然",1,"物防+1"],
+  ["rune_guardian_bridge","虹桥","守护","创世",2,"物防+1、魔防+1"],
+  ["rune_guardian_pdef","逆鳞","守护","大地",2,"物防+2"],
+  ["rune_guardian_shield","日盾","守护","大地",2,"护盾+8"],
+  ["rune_guardian_mdef","天幕","守护","星海",2,"魔防+2"],
+  ["rune_guardian_treant","树灵","守护","大地",3,"物防+2、生命力+6"],
+  ["rune_guardian_laurel","月桂","守护","星海",3,"魔防+2、护盾+4"],
+  ["rune_life_deer","白鹿","生命","自然",1,"生命力+6"],
+  ["rune_life_shield","金羽","生命","星海",1,"护盾+4"],
+  ["rune_life_morale","玉兔","生命","星海",1,"士气+3"],
+  ["rune_life_injury","甘露","生命","自然",2,"生命力+6、最大回复率+1%"],
+  ["rune_life_apple","金苹果","生命","创世",3,"生命力+12、士气+3"],
+  ["rune_life_health","神树","生命","自然",4,"生命力+12、最大回复率+2%"],
+  ["rune_curse_enemy_morale","鬼火","诅咒","冥界",1,"暴击伤害+3%"],
+  ["rune_curse_bell","丧钟","诅咒","冥界",2,"魔攻力+1、暴击伤害+3%"],
+  ["rune_curse_ranged","梦魇","诅咒","虚空",2,"魔攻力+1、暴击率+1%"],
+  ["rune_curse_death","死印","诅咒","冥界",3,"魔攻力+2、暴击伤害+3%"],
+  ["rune_curse_moon","血月","诅咒","虚空",4,"魔攻力+1、暴击伤害+9%"],
+  ["rune_curse_magic","永夜","诅咒","虚空",4,"魔攻力+2、暴击率+2%"],
+  ["rune_element_morale","流星","元素","星海",1,"魔攻力+1"],
+  ["rune_element_magic","霜龙","元素","虚空",3,"魔攻力+1、魔防+2"],
+  ["rune_element_storm","岚神","元素","自然",3,"魔攻力+1、攻击效率+2%"],
+  ["rune_element_mpower","金乌","元素","混沌",3,"魔攻力+3"],
+  ["rune_element_shield","寒露","元素","自然",3,"魔攻力+1、护盾+8"],
+  ["rune_element_orb","龙珠","元素","大地",4,"魔攻力+2、护盾+8"],
+  ["rune_element_river","天河","元素","星海",4,"魔攻力+3、魔法减伤+1%"],
+  ["rune_arcane_guard","摆渡人","诡秘","冥界",1,"魔防+1"],
+  ["rune_arcane_faceless","无面","诡秘","虚空",1,"远程反击效率+3%"],
+  ["rune_arcane_injury","月镜","诡秘","星海",2,"远程减伤+1%、护盾+4"],
+  ["rune_arcane_break","织命","诡秘","星海",3,"攻击效率+1%、远程减伤+2%"],
+  ["rune_arcane_eff","诡神","诡秘","混沌",4,"攻击效率+2%、暴击率+2%"],
+];
+const categories = ["战斗","毁灭","守护","生命","诅咒","元素","诡秘"];
+const palette = {"创世":"#EDCD88","自然":"#A6CF97","大地":"#DBAC7C","混沌":"#F39B7C","冥界":"#9BCAC5","虚空":"#C0A5DF","星海":"#9DB5EC"};
+const path = id => "../Assets/Resources/Runes/"+id+".png";
+const el = id => document.getElementById(id);
+function selectRune(){
+  const [id,name,type,origin,magic,bonus]=runes.find(r=>r[0]===location.hash.slice(1)) || runes.find(r=>r[1]==="霜龙");
+  document.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  el("tile-"+id).setAttribute("aria-current","true");
+  el("category").textContent=type+"符文　/　"+origin+"起源";
+  el("category").style.color=palette[origin];
+  el("name").textContent=name;
+  el("open").href=el("art").src=path(id);
+  el("art").alt=name;
+  el("id").textContent=id;
+  el("mana").textContent=magic;
+  el("bonus").textContent=bonus;
+}
+function group(column){
+  document.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.col===column)));
+  el("grid").innerHTML=(column===2?categories:Object.keys(palette)).map(label=>{
+    const items=runes.filter(row=>row[column]===label);
+    return '<section><div class="label" style="color:'+(palette[label]||'#e4c89c')+'">'+label+
+      '<small>'+items.length+' 枚</small></div>'+items.map(([id,name,type,origin])=>
+        '<a href="#'+id+'" id="tile-'+id+'" title="'+type+' · '+origin+'"><img src="'+path(id)+'" alt=""><span>'+name+'</span></a>'
+      ).join("")+'</section>';
+  }).join("");
+  selectRune();
+}
+document.querySelectorAll("button").forEach(b=>b.onclick=()=>group(+b.dataset.col));
+el("grid").addEventListener("click",event=>{
+  if(event.target.closest("a") && matchMedia("(max-width:940px)").matches) window.scrollTo(0,0);
+});
+addEventListener("hashchange",selectRune);
+group(2);
+</script>
+</body>
+</html>

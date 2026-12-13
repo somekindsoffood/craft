@@ -525,15 +525,26 @@ public sealed partial class GamePlaceholder
         }
         else if (GemBlueprintItemRules.TryGetGemDefinitionId(item.definitionId, out string gem))
         {
-            icon = GetGemIcon(GemRegistry.Find(gem));
+            icon = GetItemIcon(gem);
             info = "在背包中使用，解锁对应宝石的制作配方。";
         }
         else if (item.type == ItemType.Gem)
         {
-            icon = GetGemIcon(GemRegistry.Find(item.definitionId));
+            icon = GetItemIcon(item.definitionId);
             info = item.gemAttributes?.Format();
         }
-        else if (item.type == ItemType.RawGem) info = RawGemRules.AttributeText(item);
+        else if (item.type == ItemType.RawGem)
+        {
+            icon = GetItemIcon(item.definitionId);
+            info = RawGemRules.AttributeText(item);
+        }
+        else if (item.type == ItemType.Rune && item.runeAttributes != null)
+        {
+            icon = GetItemIcon(item.definitionId);
+            var lines = new List<string>();
+            item.runeAttributes.AppendTooltipLines(lines);
+            info = string.Join("\n", lines);
+        }
         else if (item.definitionId == EquipmentBlueprintItemRules.ScrollId) info = "与同名图纸一起用于图纸升级。";
         else info = $"背包中同品质数量  {TeamBag.GetQuantity(item.definitionId, item.quality)}";
         GUI.DrawTexture(new Rect(x, y + 8, 74, 74), icon ?? LocationIcon(visitedSite), ScaleMode.ScaleToFit, true);

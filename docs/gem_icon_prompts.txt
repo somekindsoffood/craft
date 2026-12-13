@@ -1,0 +1,228 @@
+宝石与原石图标 · ImageGen 提示词
+
+项目使用 21 张原石和 35 张成品图标。名称和直接用料见 gem.txt。
+打开 gem-gallery.html 可按合成路径查看大图，gem-icons.png 为整套静态图鉴。
+使用内置 ImageGen，transparent_background = true。图集按行从左至右读取。
+沿透明轮廓拆分，每件等比居中到 512 × 512 透明画布，存入 Assets/Resources/Gems/<ID>.png。
+
+一、炎心 · 风格参考
+
+原石图集 R1
+
+保留这张试稿第一行的前三张原石。其余位置的旧成品不使用。
+
+raw_gem_1  赤榴石
+raw_gem_8  龙血玛瑙
+raw_gem_15  凤凰泪
+
+装备参考
+Assets/Resources/equipments/enhancement_stone/dragonblood_stone.png
+Assets/Resources/equipments/enhancement_stone/abyss_crystal.png
+Assets/Resources/equipments/ring/gem_ring.png
+Assets/Resources/equipments/amulet/moonstone_charm.png
+Assets/Resources/equipments/amulet/wooden_charm.png
+
+Create ONE polished 2:1 wide transparent PNG sprite sheet, four columns by two rows, an art direction test of 8 unique RED fire-family item icons from the SAME game as the attached 5 reference equipment sprites. Use the five images for paint style, contour thickness and item scale only. Invent the 8 objects described below. Each looks like a humble hand-painted fantasy game inventory object. The reference sprites are the exact art direction: rich warm dark aubergine-brown ink around silhouette, fine interior painted seams, broad clean planes, slightly textured gouache / cel shaded 3D volume, warm light from upper left, small soft-edged cream or pink highlight patches, muted burgundy shadows, restrained worn brass metal. Very readable at 48px. Charm through bold forms, simplicity and expressive perspective. NO busy detail. All viewed individually from VARIED close-up 3/4 viewpoints, different tilts, showing THICK SIDES, undersides or top planes. Avoid straight-on flat symmetric emblems. Only 4 to 7 broad faces per jewel. No more than two small painted highlights on each. No photo realism, no star-shaped highlights, no glowing lights, no lens flare, no glitter or dust, no tiny refraction facets, no filigree, no decorative borders.
+Grid: Each icon is one separate coherent object in its own equal square cell. Exactly 4 objects across in each row. Centers at x 12.5%, 37.5%, 62.5%, 87.5%, y 25% and 75%. Equal visual weights. Fill about 78% of each cell. Generous TRANSPARENT space all around every icon, no overlap. Don't draw the grid. No shadows on ground. No text, no letters or numbers, no scenery, no background.
+Top row left to right:
+1. Raw garnet. A squat, irregular dull wine-red natural garnet nodule half embedded in just a little cracked dark charcoal host rock on the lower-left. 3 chunky chipped garnet planes seen from slightly ABOVE. Simple, rustic and unpolished.
+2. Dragon's blood agate. One low broad irregular brick-red agate wedge lying on its side, long axis down to right, sawn slanted top face showing two bold curving parallel terracotta and cream agate bands. Dark rough red rind along its thick side. Visibly different from #1.
+3. Phoenix tear. A honey-orange tapered shard of rough fire amber pointing to the upper right with a single flat curved feather-shaped pale yellow inclusion inside, a chipped reddish root at lower left. Simple silhouette like the teal crystal reference. No external flames.
+4. Ember. ONE small, expertly cut deep red loose cushion-cut gemstone lying on its SIDE. Dynamic off-axis low angle, upper flat table is a narrow sloped trapezoid facing upper left, prominent chunky triangular pavilion tip towards lower right, ember-orange reflection in one facet. No metal.
+Bottom row left to right:
+5. Crimson Kiss. A rounded, deep cherry-red heart cabochon in a plain thin brass bezel attached to one short folded loop of brown leather cord. A tilted pendant seen from a strong three quarter view with the heart tip pointing down-left, cord looping up-right, full closed cord fits within the tile. The large red heart dominates.
+6. Rose Funeral. A small sculpted garnet rose jewel viewed at a gently tilted three-quarter angle facing slightly up and to the right, in a plain shallow dark bronze cup setting. Just FOUR broad curved heart-shaped red gemstone petals around ONE clearly distinct small tangerine amber teardrop at its center. No leaves, no stem. A simple lapidary flower.
+7. Sunset Coronation. A low little crown-shaped golden jewel stand, three blunt points, viewed obliquely from above so the thick curved gold rim recedes in an ellipse to the left. A large rich scarlet heart gemstone projects from its front, a smaller red petal and orange drop crest above. Just these simple inlays. A short chunky silhouette, not a wearable ring.
+8. The Last Drop of the Sun. A small sculptural treasure, predominantly a round honey-gold sunstone held in a smooth black obsidian crescent cradle on a short flat dark foot. ONE distinct hanging ruby-red teardrop in front below the amber sun, a tiny brass crown cap with a red rose cut on top. Upright, turned slightly to the left with a visible side. Bold and dignified, the same sparse detail as the others. No rays or sparkles.
+Eight clean individual silhouettes on clear alpha. Absolutely no additional objects.
+
+成品图集 J1
+
+采用配色调整后的五张成品，第一行三件，第二行两件。
+
+gem_1  余烬  ←  赤榴石
+gem_2  绯红之吻  ←  龙血玛瑙
+gem_3  玫瑰葬礼  ←  凤凰泪、绯红之吻
+gem_4  落日加冕  ←  玫瑰葬礼、绯红之吻
+gem_5  太阳的最后一滴血  ←  落日加冕、金色誓言、深渊凝视
+
+装备参考
+Assets/Resources/equipments/ring/dragon_ring.png
+Assets/Resources/equipments/ring/soul_ring.png
+Assets/Resources/equipments/ring/gem_ring.png
+Assets/Resources/equipments/amulet/moonstone_charm.png
+
+Draw a single WIDE 3:2 TRANSPARENT GAME SPRITE SHEET, a coordinated art-direction study of FIVE different finished jewels in the FIREHEART collection. The attached game equipment sprites are the exact visual style reference for line quality, texture, proportions, perspective and shading. Invent five new designs, do not repeat the rings. Beautiful, imaginative handcrafted treasures, halfway between a basic polished item and an elaborate legendary artifact. Vary the palette dramatically from jewel to jewel. A little warm red or orange links all five. Do NOT give all five red and brown colors. Precious translucent cuts should look like they hold light. Each is an artwork with ONE distinguishing graphic motif and clear primary gem.
+
+LAYOUT: Exactly 5 large, separate game items. Three across the upper row (centers x=17%,50%,83%, y=25%); TWO across the lower row, at x=32%,68%, y=75%. Keep all five about the same scale, each fitting inside a square cell of about 40% of image HEIGHT. Clean, generous, transparent gaps between all silhouettes. Leave outer margins. Each complete, composed as a single connected object, nothing clips. No need to draw the grid.
+STYLE: Professional, richly hand-painted fantasy RPG inventory sprites. Bold, clean dark plum outer ink, thin internal linework, chunky appealing 3D volume at varied angles, warm key light from upper left, cool bounced light outlining shadow edges. Match the references. Medium simplification: decisive medium-size gemstone facets interrupted by flowing, organic metal shapes, juicy color gradients, distinctive triangular reflections, one crisp glint on a polished edge. Deep dark next to light, some visible brush shading, highly readable at 48 px. Restrained ornament, broad clean highlights. No tiny repetitive detail. No rhinestone pavé, no extra accent gems, no lace filigree, no particles, no external glow or light rays. No typography, labels, logos, borders, UI, cast shadows or backgrounds. Preserve color separation.
+
+1. TOP LEFT — EMBER. Brilliant molten ORANGE and persimmon PEACH. The first is a LOOSE angular garnet, a classic deep cushion cut seen tilted sideways with the pavilion point to the lower left and the flat top plane to the upper right. Deep oxblood rim. ONE clean flame-shaped golden internal reflection seen through its broad red-orange facets, like a hot coal with a soft yellow heart. No metal. Very tactile.
+2. TOP MIDDLE — CRIMSON KISS. Jewel color is vivid raspberry PINK to cherry red with lilac reflections, cool bright polished SILVER setting. Tilted heart-cut ruby pendant, point to bottom right. A strong three-quarter view of a thick faceted heart. Two graceful silver swan-like curves clasp one side of the heart leaving most gemstone exposed, a short loop of deep navy blue ribbon through its bail trails up-left. A playful, romantic silhouette, an asymmetrical design.
+3. TOP RIGHT — ROSE FUNERAL. Velvety WINE PURPLE / dark mulberry red, contrasting vivid honey gold and deep TEAL-green. A brooch made of garnet petals carved as an unmistakable half-open spiral rose with just five broad curling ruby-wine crystal petals, a single distinct orange-gold phoenix teardrop jewel nested prominently as the bright flower heart. Two short sweeping deep teal enamel leaves under the rose edged with fine antique gold. Viewed from a high three-quarter angle, bloom tipped to the right, leaves extending left. Absolutely no stem or bouquet.
+4. LOWER LEFT — SUNSET CORONATION. Sunlit CHAMPAGNE GOLD and vibrant sunset CORAL with blush-lavender shadows. A small open, delicate golden diadem in a dynamic oblique three-quarter perspective, showing the curved, receding open interior. A large brilliant ruby-pink HEART stone is the focal point. The heart is flanked by two upswept, broad stylized gold phoenix feather shapes with graduated peach-red enamel tips. A small distinct wine-red rose crest with amber drop center sits just above it. Make a striking silhouette like a setting sun, a low light crown, not a bulky band. Very clear color groups.
+5. LOWER RIGHT — THE LAST DROP OF THE SUN. Spectacular ECLIPSE jewel. Dominant MIDNIGHT INDIGO and obsidian blue, with a brilliant lemon GOLD sun and a single blood RED drop. A wide highly polished black obsidian crescent sculpted into a majestic angular cradle with cobalt-to-violet reflections on the bevels and slender gilt edges. In the middle a big round cut golden sunstone with sunny broad radial facets, partly eclipsed by the dark sweeping rim. A tiny gold coronet holding a red carved rose on top. One prominent, long, sharply faceted, vivid scarlet teardrop hangs below in the foreground from a small gold link. A dignified upright slightly off-axis masterpiece. Negative space, strong silhouette, no flat plinth, no bottle.
+
+Draw exactly three items above and two below. Jewel colors vary in hue, clear silhouettes, transparent alpha.
+
+二、其余六个系列 · 原石
+
+每次附上炎心 R1 中的赤榴石、龙血玛瑙、凤凰泪三张单图作风格参考。
+每张图集按两行三列排列。通用提示词和对应分组的英文内容之间保留一个空行。
+
+Create ONE wide 3:2 transparent PNG RPG inventory sprite atlas of SIX natural unworked mineral specimens. The three attached individual game sprites are the style references. Match their broad painted shapes, colored aubergine dark ink edges, subtle dappled watercolor / gouache brush texture and hand-shaded 3D volume exactly. Design six NEW different stones, not red versions of the references. Medium-low detail. Each a single isolated connected chunky natural specimen at an interesting tilted 3/4 angle, strong silhouette, large color planes with a darker rough side, a few broad chipped edges and one small creamy reflected light. Warm key light upper left. Gentle translucency in translucent minerals. Easily read at 48 pixels. All are natural raw fantasy materials: no jewelry, polished cuts, fancy mounts, emblems, chains or metal. Avoid excessive detail, glitter, particle effects, distracting sparkles or outer glow.
+Layout is a precise grid of 3 columns by 2 rows, centers at x=17%,50%,83% and y=25%,75%. Every icon complete and of similar visual size occupying about 76% of its own square cell. Leave generous transparent outer margin and wide transparent gutters between every icon. No grid lines, labels, text or UI. No background art, shadows on ground, or secondary objects. Each specimen MUST be completely separate from all the others.
+
+R23  ·  霜蓝、森语
+
+raw_gem_2  蓝方石
+raw_gem_9  极地海蓝宝
+raw_gem_16  永冻之心
+raw_gem_3  孔雀石
+raw_gem_10  精灵翡翠
+raw_gem_17  生命琥珀
+
+TOP ROW — Frost minerals:
+1. TOP LEFT. Raw haüyne. Squat, squat chunky intergrown dark COBALT BLUE many-faced lump protruding from a small wedge of gray and warm chalk-white matrix rock. Lapis-blue body and bright cornflower facet, lying to left.
+2. TOP CENTER. Polar aquamarine. Long upright twin hexagonal prisms growing from one chipped root, one long and one short, tilted slightly to right, clear TROPICAL TURQUOISE top, arctic silver-blue lower part. Visible broad flat tops.
+3. TOP RIGHT. Permafrost heart. A broad pale blue rough ice rock with a broken dark glacier edge; frozen inside is ONE large clean white six-armed snowflake suspended in a rich periwinkle heart-shaped blue inclusion. Chunky, tapered bottom, organic irregular asymmetry.
+BOTTOM ROW — Forest minerals:
+4. BOTTOM LEFT. Raw malachite. A deep pine green natural low domed broken mineral with broad cut surface facing the viewer at a slant; two distinctive nested swirling bands of spring green and rich dark forest green. Rock base with two small rounded bumps.
+5. BOTTOM CENTER. Elven emerald. A single short thick intense emerald-green beryl crystal leaning strongly to left with a little secondary growth and a bit of warm brown rock adhering to its base. Bright mint edge, shadowy teal lower facets.
+6. BOTTOM RIGHT. Amber of life. Organic irregular nugget of golden honey amber with a warm burnt orange chipped lower rim. A single distinct dark green fern frond trapped inside. Tilted to the right, translucent, not oval or polished.
+
+R45  ·  暮紫、曜金
+
+raw_gem_4  紫水晶
+raw_gem_11  暮光萤石
+raw_gem_18  幻梦紫珀
+raw_gem_5  黄玉
+raw_gem_12  太阳石
+raw_gem_19  神血金刚石
+
+TOP ROW — Dusk minerals:
+1. TOP LEFT. An amethyst cluster. THREE violet natural pointed quartz prisms with asymmetrical heights growing diagonally from a single small gray quartz matrix. Rich grape purple and lilac tips. One main prism and two small ones. Simple.
+2. TOP CENTER. Twilight fluorite. A low, chunky stepped specimen made of two interlocking natural CUBIC crystals. Clear broad flat faces with distinct banding from blue-green through periwinkle to lavender and plum. Seen from above and side, slightly rotated.
+3. TOP RIGHT. Violet dream amber. Organic raw plum-pink translucent resin nodule with jagged rind around its edges. Rose-gold light inside forming ONE sweeping, bright, curling wisp of dream mist caught in grape-violet amber. Asymmetrical and tapered, angled toward upper left.
+BOTTOM ROW — Sun minerals:
+4. BOTTOM LEFT. Yellow topaz. An upright chunky lemon-yellow to ochre short natural column crystal with broad sloped top and small pale taupe host rock, leaning slightly to the right; clearly angular. Lemon highlights.
+5. BOTTOM CENTER. Sunstone. A flattened wedge of rough tangerine and vermilion feldspar with two irregular diagonal ribbons of warm, metallic copper flakes hidden between natural fracture planes. Broken dark orange rough skin on the side. Broad and low.
+6. BOTTOM RIGHT. Godsblood diamond. A large rare natural distorted octahedral diamond with slightly rough chipped edges in pale champagne white, a distinctive single deep ruby red branching vein crosses the stone diagonally INSIDE the translucent mineral. Chunky irregular octahedron tilted in space, cool lilac shadows, pale gold light.
+
+R67  ·  月影、虚空
+
+raw_gem_6  白欧泊
+raw_gem_13  银月长石
+raw_gem_20  星海珍珠
+raw_gem_7  黑曜石
+raw_gem_14  深渊墨晶
+raw_gem_21  虚空之瞳
+
+TOP ROW — Moon minerals:
+1. TOP LEFT. White opal in rock. Rough snow-white opal nodule with a chipped beige sandstone matrix along its lower half. Milky white center with a few broad flat patches of iridescent peach, soft mint, and periwinkle fire. Tilted 3/4 view.
+2. TOP CENTER. Silver moonstone. A blocky, stepped broken slab of pale grey-blue natural feldspar, sloping down to the right. A distinctive sweeping electric sky blue chatoyant stripe across a silver-blue upper plane. Thick darker lavender and slate fractured sides.
+3. TOP RIGHT. Starsea pearl. A round smooth deep marine pearl nestled in a SINGLE half of a slightly ridged nacre oyster shell. Big round pearl filling most of the shell, navy and deep teal with ONE pale spiraling strand of distant stars and one reflected white light. Shell is pale lavender, cream and pink. View 3/4 from above. No ornaments.
+BOTTOM ROW — Void minerals:
+4. BOTTOM LEFT. Black obsidian. A squat broken volcanic glass wedge, glossy jet BLACK with broad characteristic curved shell-shaped conchoidal fractures, silver-blue edge reflection. Angular silhouette with low left shoulder, high on right. No purple.
+5. BOTTOM CENTER. Abyss ink crystal. One thick smoky black-violet hexagonal prismatic growth and a small side prism, tilted steeply toward the upper left. A thin vivid purple light visible through the translucent sides, rough rocky base, reflective pointed termination.
+6. BOTTOM RIGHT. Eye of the void. A cracked dark geode, roughly circular rocky broken edge and small angular basalt facets, revealing one bold bright magenta amethyst eye-shaped inclusion with a narrow vertical slit in a pool of deep indigo. Abstract mineral pattern embedded in rock. No eyelids, eyelashes, creature or face.
+
+三、其余六个系列 · 成品
+
+每次附上炎心成品图集 J1 作风格和排版参考。第一行三件，第二行两件。
+通用提示词和对应分组的英文内容之间保留一个空行。
+
+Create one NEW wide 3:2 PNG inventory sprite sheet on TRANSPARENT ALPHA. The attached image is the approved finished jewel set from our game for STYLE AND ARRANGEMENT REFERENCE ONLY. Paint five completely new matching inventory illustrations. Keep the exact hand-painted game icon look, level of detail, dark colored outer outlines, dimensional painterly metallic shading, translucent gem facets and dramatic lighting of the reference. Replace EVERY depicted object. No fire theme, no copying the reference shapes. Do NOT reproduce tinted background or halos. Vary the dominant hues, contours, angles, settings and materials from jewel to jewel, from a simple cut stone to a little sculptural masterpiece. Each has a unique distinguishing graphic motif and one clear focal point. When a jewel is composed of several stones, show every listed ingredient as separately readable large connected shapes of distinctly different colors. No extra stones.
+LAYOUT: Exactly 5 large, separate game items. Three across the upper row (centers x=17%,50%,83%, y=25%); TWO across the lower row, at x=32%,68%, y=75%. Keep all five about the same scale, each fitting inside a square cell of about 38% of image HEIGHT. Clean, generous, transparent gaps between all silhouettes. Leave outer margins. Each complete, composed as a single connected object, nothing clips. No need to draw the grid.
+STYLE: Professional, richly hand-painted fantasy RPG inventory sprites. Bold, clean dark plum outer ink, thin internal linework, chunky appealing 3D volume at varied angles, warm key light from upper left, cool bounced light outlining shadow edges. Match the references. Medium simplification: decisive medium-size gemstone facets interrupted by flowing, organic metal shapes, juicy color gradients, distinctive triangular reflections, one crisp glint on a polished edge. Deep dark next to light, some visible brush shading, highly readable at 48 px. Restrained ornament, broad clean highlights. No tiny repetitive detail. No rhinestone pavé, no extra accent gems, no lace filigree, no particles, no external glow or light rays. No typography, labels, logos, borders, UI, cast shadows or backgrounds. Preserve color separation.
+IMPORTANT: distinct silhouettes with BREATHING ROOM. Transparent space between the rows. Every single part, including all decorations, must be firmly joined to its own object. Keep the whole painted silhouette inside the cell. No text, letters or numbers. Three on top, two below.
+
+J2  ·  霜蓝
+
+gem_6  初雪  ←  蓝方石
+gem_7  冰川之泪  ←  极地海蓝宝
+gem_8  冬日回廊  ←  永冻之心、初雪、月下独舞
+gem_9  寂静王庭  ←  冬日回廊、冰川之泪、初雪
+gem_10  永冬女王的叹息  ←  冬日回廊、冰川之泪 ×2、紫罗兰之夜
+
+FROST BLUE series. Artistic ice carving, varied perspectives, cool silvers, luminous blues offset by warm trim. Five different objects.
+1. TOP LEFT — FIRST SNOW. One loose six-pointed faceted snow crystal cut from luminous cornflower blue haüyne. A boldly carved six-arm star with one tiny inward notch on each broad arm. White and pale icy blue center with cobalt bevels. Slightly tilted, showing a thick blue edge. No metal.
+2. TOP MIDDLE — GLACIER TEAR. One bold pear cut aquamarine of deep turquoise to lagoon mint, a shard of white light inside. A curling pale champagne gold mount shaped like a rolling wave clasps the drop at its narrow end with a small fitted loop. Pendant tilts diagonally to upper right, the gem fills most of the silhouette.
+3. TOP RIGHT — WINTER GALLERY. A deep periwinkle translucent frost HEART gem with a small contrasting white-blue snowflake inset, cradled by ONE broad rainbow white moonstone crescent rising on the left. An arched silver trim makes it a tiny cathedral-window brooch. Three-quarter angle, warm rose highlights on opal.
+4. LOWER LEFT — SILENT COURT. A miniature ice throne jewel with a deep blue heart window and opal crescent at the back. A large striking bright turquoise pear-cut gem in front. Two small pale blue snow-star details, one at top, one on base. Two tall swept-back carved silver spires like ice frame it, dark blue enamel foot. Tilted to reveal depth like a small sculpture. Strong angular silhouette.
+5. LOWER RIGHT — SIGH OF THE EVERWINTER QUEEN. An elegant winged collar jewel, a large rich PURPLE faceted five-petal violet at the center of a silvery frost-blue heart with snow star crest and a single pale opal crescent under it. EXACTLY TWO luminous bright cyan pear-cut drops, one on either side, point outward like folded wings. A couple flowing platinum ridges and small gold seams. Broad and airy, clean contour.
+
+J3  ·  森语
+
+gem_11  新芽  ←  孔雀石
+gem_12  林间晨露  ←  精灵翡翠
+gem_13  翡翠摇篮  ←  生命琥珀、深渊凝视
+gem_14  万物颂歌  ←  翡翠摇篮、新芽 ×3、银弦
+gem_15  世界树的第一场梦  ←  林间晨露 ×3、月下独舞 ×2、新芽
+
+FOREST WHISPER series. Nature-inspired carved gem sculptures. Varied silhouettes, contrasting fresh foliage greens, amber, ivory and elegant branching rose-gold trim.
+1. TOP LEFT — SPROUT. A single gloriously translucent lime, chartreuse and pine green leaf-shaped marquise gem lying at an angle toward upper right. A single pale curving leaf vein inside the jewel, bright cut facets on the edges, deeply shaded green thick visible side. No jewelry.
+2. TOP MIDDLE — MORNING DEW. A brilliant DEEP EMERALD and sea-green faceted pear-cut dew drop, mostly exposed, one sweeping spring of antique rose gold curling around the edge, like an elven vine with a tiny leaf. Seen obliquely, point tilts upper left.
+3. TOP RIGHT — EMERALD CRADLE. An egg-like chunk of luminous GOLDEN HONEY AMBER containing the distinct silhouette of a single green fern. Nested in a black obsidian carved eye-shaped cradle of two deep indigo-black pointed leaves with violet reflections and gold rims. Like a tiny reclining treasure in a dark boat; oblique view low from its side.
+4. LOWER LEFT — HYMN OF ALL THINGS. A sculptural brooch, a warm orange amber center with a single fern inside, dark black-violet cradle below. EXACTLY THREE separately countable spring-green marquise leaf jewels fanning out behind, left top and right. A broad polished pearly rainbow white opal ribbon swoops around the bottom, tiny bronze edging. Distinct and compact, diagonally angled flower bud silhouette.
+5. LOWER RIGHT — FIRST DREAM OF THE WORLD TREE. A distinctive miniature tree jewel. An elegant, thick, twisting copper-gold tree trunk forks into three branches. Its canopy has EXACTLY THREE large emerald green DEWDROP jewels forming the entire crown of the tree, one central upright and one tilted on either side. Beneath them EXACTLY TWO luminous pearl-white iridescent crescent moons face outward left and right at the waist, and ONE small bright lime leaf gemstone at the roots. No additional leaves or stones. Negative space within the branches. The six gem components are very clear; restrained iconic design.
+
+J4  ·  暮紫
+
+gem_16  薄暮  ←  紫水晶
+gem_17  紫罗兰之夜  ←  暮光萤石
+gem_18  无声假面  ←  幻梦紫珀、紫罗兰之夜、月下独舞
+gem_19  黄昏舞会  ←  无声假面、金色誓言、薄暮 ×2
+gem_20  众神沉睡的黄昏  ←  无声假面、绯红之吻、金色誓言、深渊凝视
+
+DUSK VIOLET series. A Venetian twilight masquerade seen through hand-carved gemstones, blues and purples, dramatic contrast with warm apricot gold. Vary the viewing angles and outlines, do not make all frontal. Keep a few bold planes in each part, not fussy.
+1. TOP LEFT — DUSK. One elegant loose faceted amethyst kite cut, with a long lower point. Diagonally reclining with a visible thick violet edge. An internal band of pink sunset fading into vivid indigo-purple. Bright lilac triangular flashes, no metal.
+2. TOP CENTER — VIOLET NIGHT. A single fluorite jewel carved into a beautiful five-petaled violet flower. Rich purple shifting to blue and turquoise facet tips, golden star-shaped metal center, one short silver leaf-shaped clasp projecting to the right. Turned oblique view from above like a blossom hair clip.
+3. TOP RIGHT — SILENT MASK. An expressive, sculptural purple and wine-pink Venetian half mask jewel in inclined three-quarter view. Two real eye openings, a single bright violet blossom above one temple and ONE distinct large iridescent white moonstone crescent rising from the other. Purple amber brow with a curling stroke of peach inside. Gold edging only. No face, body, ribbons or extra props.
+4. LOWER LEFT — TWILIGHT BALL. A small jewel-encrusted spread fan with 5 broad lilac and dark indigo folded panels. A curved dark purple eye mask and white crescent across the top, one bright round orange-gold sunstone at the fan pivot, and exactly TWO large pink-violet KITE-shaped cut amethyst drops hanging from the outer corners on short connected gold rings. Tilted, bold silhouette, no lace.
+5. LOWER RIGHT — TWILIGHT OF SLUMBERING GODS. Jewel sculpture in the shape of a gorgeous nocturnal MOTH. Broad lavender and ultramarine faceted wings, a dark purple arched eye mask with opal crescent at their center. One round bright golden sunstone above; one glossy jet black marquise with a violet slit as body; a distinct raspberry-red HEART jewel hangs directly beneath as the tail. Thin warm gold wing veins, no extra gems.
+
+J5  ·  曜金
+
+gem_21  晨曦  ←  黄玉
+gem_22  金色誓言  ←  太阳石
+gem_23  黎明圣像  ←  神血金刚石、金色誓言 ×2
+gem_24  荣耀冠冕  ←  黎明圣像、绯红之吻、晨曦
+gem_25  诸王失落的太阳  ←  黎明圣像 ×2
+
+SOLAR DYNASTY collection. Create five very different sculptures in yellows and peach, hints of sky blue enamel and deep teal accents, scarlet and ivory contrast. Vary the viewing angles, do not make all frontal. Respect exact gemstone counts on the final two.
+1. TOP LEFT — DAWN. A loose luminous warm lemon-yellow topaz, rectangular stepped emerald cut with clipped corners. Strong diagonal, thick and seen partly from its side. A streak of peach sunrise light across its wide top. Honey shadows, bright champagne highlights. No metal.
+2. TOP CENTER — GOLDEN OATH. One round intensely TANGERINE brilliant cut sunstone, prominent in a simple intertwined double ribbon of brushed champagne metal and blue-green enamel. Like an angled signet ring with a visible loop, 3/4 view tilted down to right. The round orange sun is the hero.
+3. TOP RIGHT — DAWN ICON. A sacred upright small winged statuette jewel viewed a little from one side. A LARGE white faceted lozenge-shaped diamond with a distinct fine red central vein, and EXACTLY TWO smaller round orange sunstones flanking the diamond one on each side. Short gold feathered wings curve upward behind them. Short dark turquoise enamel foot. Clear counted trio.
+4. LOWER LEFT — CROWN OF GLORY. A high, open, three-pointed royal crown with a receding elliptical back rim, in a dramatic three-quarter view. Rich deep teal enamel band and flaring champagne gold points. One big raspberry-red heart gem at front, ivory diamond above it between two orange round jewels. A single small rectangular lemon yellow jewel on the band at the side. Rich and bold, regal.
+5. LOWER RIGHT — THE LOST SUN OF KINGS. A circular solar relic with a carved old-gold sunray rim. TWO identical DAWN ICONS mirrored vertically, one above and one below. EXACTLY TWO large ivory white diamonds with red central veins pointing at each other on the vertical axis. Exactly FOUR orange round sunstones total: two on the left and two on the right, one at each diagonal corner around the diamonds. Deep navy enamel separates them. No additional gems. Sunburst silhouette of broad, simple tapered gold rays. Six distinct countable stones.
+
+J6  ·  月影
+
+gem_26  银弦  ←  白欧泊
+gem_27  月下独舞  ←  银月长石
+gem_28  镜湖倒影  ←  星海珍珠、银弦
+gem_29  白夜协奏曲  ←  镜湖倒影、月下独舞、初雪
+gem_30  月亮遗忘的海洋  ←  白夜协奏曲、月下独舞
+
+MOON TIDE series. A sequence of moonlit opal sculptures, from bright pearly white to rich marine turquoise. Fluid contours, rainbow spectral flashes and cool polished platinum. Each jewel has an individual shape and viewing angle. No ropes, small dangling beads or complicated detail.
+1. TOP LEFT — SILVER STRING. A single brilliant opal carved as a wide twisted elongated S-shaped satin ribbon. Large curling diagonal shape seen in three-quarter perspective, with a lustrous warm ivory-white body, blush peach and mint pink prismatic facets, a fine reflective silver ridge along its edge. One continuous sculpted stone. No other ornaments.
+2. TOP CENTER — SOLO MOON DANCE. One thick moonstone crescent opening to the upper right, inclined diagonally. Faceted milky silver-blue with an electric periwinkle flash and rose refractions. A short folded dark blue silk sash through a tiny yellow gold suspension fitting on one horn. Large crescent dominates.
+3. TOP RIGHT — MIRROR LAKE. One big round dark-blue iridescent star pearl with a distinct spiral of pale aqua light inside, nestled above a curving, polished, ribbon of white rainbow opal. The opal ribbon reflects its azure sheen like still water. A little platinum base with champagne edging, like a lovely small sculpture seen from above and to the side.
+4. LOWER LEFT — WHITE NIGHT CONCERTO. An asymmetric miniature LYRE jewel, tilted to the left, one arm of the lyre is a big silver-white iridescent crescent, opposite arm capped with one large six-pointed blue faceted snowflake. Just three fine gold strings. A prominent round deep blue spiral pearl and swooping white opal ribbon form the base of the lyre. Simple graphic silhouette, the stones are the focus.
+5. LOWER RIGHT — THE OCEAN FORGOTTEN BY THE MOON. A stunning spiral wave jewel inspired by a nautilus. Two clearly separated, pearlescent pale blue moonstone crescents with narrow gilded outlines curl toward one another around a prominent luminous dark turquoise blue stellar pearl. Rich ocean teal and ultramarine carved wave crests, a small white opal wave ribbon, one icy pale snow star at the top. Strong sense of motion, one compact connected sculpture, fresh seafoam highlights.
+
+J7  ·  虚空
+
+gem_31  暗涌  ←  黑曜石
+gem_32  深渊凝视  ←  深渊墨晶
+gem_33  群星残响  ←  虚空之瞳、深渊凝视 ×2、绯红之吻
+gem_34  寂灭轮回  ←  群星残响、冰川之泪、薄暮
+gem_35  时间尽头的花园  ←  群星残响、月下独舞 ×2
+
+VOID series. Dark glossy jewels, ghostly purple, hot pink, crisp cyan, ruby and opalescent white contrasts. Keep readable on dark backgrounds by bright cool edge reflections. Strong colored rims, no glow outside. Varied dramatic silhouettes, tilted 3/4 views, organic forms. Five different objects.
+1. TOP LEFT — UNDERCURRENT. One loose thick, round obsidian jet BLACK jewel tilted strongly to the right like a coin lying on its side. Broad curved facets twist inward to form a five-blade swirling whirlpool. Silver steel-blue and icy violet-blue reflections, midnight black depth. No metal.
+2. TOP CENTER — ABYSSAL GAZE. A long marquise-cut near-black purple crystal like an eye, tilted diagonally. A single bright vivid violet slit of light embedded in the center. Two sweeping antique gold eyelid ridges that hold it like a brooch, one small horn at each end. Graphic, no human eye, no eyelashes.
+3. TOP RIGHT — ECHO OF STARS. A little winged amulet. An exquisite round cosmic indigo stone with one magenta eye-like starburst inside. One large smooth black-violet marquise cut stone flanks it on EACH side, turned upward like two black wings. Suspended below is a PROMINENT deep red raspberry heart cut ruby, joined with short gold trim. Readable, minimal gold. Four main gems.
+4. LOWER LEFT — CYCLE OF EXTINCTION. A rotated vortex brooch, made from a dark cosmic indigo eye jewel and a small raspberry heart joined to two broad black curved wings. A bright distinct cyan aquamarine teardrop and a pink-violet kite-cut amethyst chase one another on opposite sides of the whirling silhouette. Bold curved gold lines bind the whole. Turquoise and fuchsia clearly distinct against black. Foreshortened ellipse, seen obliquely.
+5. LOWER RIGHT — THE GARDEN AT THE END OF TIME. A magnificent half-open dark LOTUS jewel seen in three-quarter view. Round, rich purple galaxy gem with a luminous star as the flower center. Two pointed black-violet faceted dark petals cradle it. Two large iridescent ivory crescent moonstones curling out left and right, one on each side, shaped like the two outer petals. A prominent ruby red heart stone on the front at the base. Thin rose-gold edging. Striking restrained clean flower silhouette, no stem.

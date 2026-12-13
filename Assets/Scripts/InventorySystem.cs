@@ -103,6 +103,7 @@ public sealed partial class InventorySystem
     public Func<InventoryItem, bool> BlueprintUseHandler { get; set; }
     public Func<string, bool> BlueprintIsUnlocked { get; set; }
     public Func<EquipmentDefinition, Texture2D> EquipmentIconProvider { get; set; }
+    public Func<string, Texture2D> ItemIconProvider { get; set; }
     public BlacksmithCounter Counter { get; private set; }
     private bool markingSales;
     // 选中只用于批量操作。顾客只能看到柜台中已经明确标记的实例。
@@ -1175,6 +1176,25 @@ public sealed partial class InventorySystem
         }
     }
 
+    public bool TryDrawItemIcon(Rect area, string itemId)
+    {
+        if (ItemIconProvider == null || string.IsNullOrEmpty(itemId)) return false;
+
+        bool blueprint = GemBlueprintItemRules.TryGetGemDefinitionId(itemId, out string gemId);
+        Texture2D icon = ItemIconProvider(blueprint ? gemId : itemId);
+        if (icon == null) return false;
+        GUI.DrawTexture(area, icon, ScaleMode.ScaleToFit, true);
+        if (blueprint)
+        {
+            if (itemStyle == null) EnsureStyles();
+            Rect badge = new Rect(area.x, area.y, 18f, 17f);
+            GUI.DrawTexture(badge, itemTexture, ScaleMode.StretchToFill, true, 0f,
+                new Color32(120, 77, 28, 250), 0f, 3f);
+            GUI.Label(badge, "图", itemStyle);
+        }
+        return true;
+    }
+
     private void DrawItem(Rect rect, InventoryItem item)
     {
         if (Event.current.type != EventType.Repaint) return;
@@ -1187,7 +1207,8 @@ public sealed partial class InventorySystem
         {
             GUI.DrawTexture(iconRect, icon, ScaleMode.ScaleToFit, true);
         }
-        else
+        else if (!TryDrawItemIcon(new Rect(rect.x + 3f, rect.y + 3f, rect.width - 6f,
+            rect.height - (showCaption ? 27f : 6f)), item.item?.definitionId))
         {
             Color oldColor = GUI.color;
             GUI.color = item.color;

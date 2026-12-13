@@ -1,0 +1,223 @@
+符文图标 · 内置 ImageGen
+
+45 枚符文按类型制作，每张图集按从左到右、先上后下的顺序拆分。所有图集都使用 transparent_background = true。
+按透明轮廓裁切，等比居中到 512 × 512 透明 PNG，以 RuneSystem.cs 中的物品 ID 命名，保存在 Assets/Resources/Runes 目录。
+符文名称、魔力消耗和基础属性来自 rune.txt，静态图鉴见 rune-icons.png，交互图鉴见 rune-gallery.html。
+
+轮廓用于区分类型。战斗采用切角方印，毁灭采用倒三角，守护用盾形，生命用圆形，诅咒用棺形，元素用六角形，诡秘用菱形。
+石材和边饰对应起源。创世用蓝灰石与日芒，自然用翠绿玉石与铜叶，大地用赭色砂岩与铜角，混沌用暗红石与裂隙，冥界用青黑石与银钩，虚空用紫黑石与晶片，星海用青金石与星轨。
+
+参考图
+元素组以第二版刻字试稿为编辑底图，以第一版为图案参考。战斗与毁灭使用修改后的元素组作为风格参考，其他四组同时参考元素组和战斗组。
+发布包的 Sheets 文件夹包含七张最终图集，References 文件夹包含两张元素试稿。
+
+
+元素　·　Sheets/Element.png
+
+使用 References/Element-Script.png、References/Element-Pictogram.png
+
+rune_element_morale    流星    星海    魔力 1
+rune_element_river    天河    星海    魔力 4
+rune_element_storm    岚神    自然    魔力 3
+rune_element_shield    寒露    自然    魔力 3
+rune_element_magic    霜龙    虚空    魔力 3
+rune_element_mpower    金乌    混沌    魔力 3
+rune_element_orb    龙珠    大地    魔力 4
+
+Edit reference image ONE: the atlas with SEVEN subdued antique stone hexagons. Keep EXACTLY its dim, restrained, non-luminous colors, stone shapes, soft paint texture, tiny bevels and fittings, layout and order. Replace ONLY the inner inscription on each tablet. Image TWO is ONLY the clue for the seven original PICTOGRAM silhouettes to restore, NEVER use the second image's bright light or neon colors. The client's chosen treatment is image ONE'S MUTED TONES with slightly simpler versions of image TWO'S RECOGNIZABLE PICTURES. No formal written characters. This is a 2:1 wide transparent sprite sheet. Upper row four separate items, lower row three.
+Draw a single centrally set elegantly simplified iconic engraving per item. A bold, semi-pictorial carved rune. Confident, gently tapered calligraphic silhouettes, deliberate negative cuts, an ancient hand-tooled quality, legible at tiny sizes. It must be a recognizable object like image TWO, yet with FEWER small details, 2-5 broad elements. Each sign takes up ~60% of the stone height. Shallow, inset, weathered solid mineral/metal inlay, darker cut edge, subdued shaded surface, one thin lit edge. Emphasize its quiet color and texture like the first image. NO emitted light, bloom, glare, yellow-white highlights, glitter, or glow. Keep original dark stone faces visible.
+TOP ROW left to right:
+1. Muted aged GOLD shooting star: one four-pointed falling star with two tapering curved tails to upper right. On indigo lapis with gold orbits.
+2. Dusty steel BLUE flowing river: two broad parallel fluid curved S currents with one small four-point star. Indigo with gold orbits.
+3. Sage GREEN wind: three broad curling gusts tucked into a single round vortex like the second reference's wind symbol. Deep forest jade with little copper leaves.
+4. Quiet silvery turquoise dew: One big liquid drop with a small four-pointed star HOLE cut through the center. Jade and copper leaves.
+LOWER ROW left to right:
+5. Steel icy BLUE: minimalist horned dragon head profile facing left, curling neck in ONE hooked silhouette, two horns, just a single eye cut-out. Violet-edged black obsidian.
+6. Subdued warm OLD GOLD: a simple three-legged SUN CROW silhouette with raised wings, beak and small half sun arc behind head. Just one notch in each wing. Deep burgundy basalt with faint rust-red fissures.
+7. Soft pale BRASS: elegant stylized coiling dragon encircling a simple solid round dot pearl, tiny head above, no scales. Rust sandstone with geometric bronze corners.
+All seven individual objects fully visible with transparent margin and transparent gaps. Preserve the original 4 + 3 arrangement, equal scale, NO text or labels anywhere.
+
+
+战斗　·　Sheets/Battle.png
+
+使用 Sheets/Element.png
+
+rune_battle_attack    渡鸦    创世    魔力 1
+rune_battle_fang    龙牙    大地    魔力 1
+rune_battle_eff    双狼    创世    魔力 2
+rune_battle_break    神驹    创世    魔力 2
+rune_battle_lionheart    狮心    大地    魔力 2
+rune_battle_counter    女武神    创世    魔力 3
+rune_battle_thor    雷神    创世    魔力 4
+rune_battle_death_knight    死骑    冥界    魔力 4
+
+Make a NEW 2:1 WIDE transparent sprite sheet of exactly 8 different BATTLE runestones for this game's inventory. The attached atlas is the approved ART STYLE AND MATERIAL reference only. Replace the silhouettes, count and all central pictograms as specified here. Match the reference's gently muted, dim antique metals, paint texture, crisp dark colored outline, stone bevels, size of symbols and quality of work exactly.
+IMPORTANT NEW LAYOUT: Exactly 4 separate objects on the TOP row (centers x=12.5%,37.5%,62.5%,87.5% at y=25%) and 4 separate objects on the BOTTOM row (centers x=12.5%,37.5%,62.5%,87.5% at y=75%). 8 items total. All equally large, each complete icon fills about 79% of an individual square cell. Each centered inside its own cell. Wide clear transparent gutters, ALL icons fully inside canvas with ample transparent margins, no touching, no clipping. No visible grid, shadows on ground, ambient glows, extra objects, labels, letters or numbers. Transparent alpha.
+ONE common SHAPE across ALL 8 icons: A thick upright SQUARE stone stamp with four chamfered corners and a little triangular nick centered on the upper and lower edges. Very broad flat face, essentially square. Not the point-up hexagon from the reference. All are solid stone tablets of the same size seen nearly face-on, showing a little physical depth along one side. Hand-painted sculpted gouache fantasy game art, broad chiseled facets, gentle mottling, small edge nicks, upper left light. One big centered figurative pictogram of shallow matte mineral or metal inlay, only about 60% icon height, dark contact edges and fine lit bevel on one side. Confident graphic silhouette with 2-5 bold tapered strokes, clean negative spaces. Archetypal, lightly simplified pictorial glyphs clear even at 48 pixels. No other markings or writing. No portraits, no 3D figures, no detailed scenes. Absolutely NO neon, bloom, blinding whites or luminous cores. Subdued but legible.
+STONE MATERIALS and SMALL edge ornaments must follow origin exactly. Keep each repeated material consistent:
+CREATION = warm smoke-gray blue marble, small antique gold rising-sun crest of three rays on the TOP rim.
+EARTH = warm rust-brown ochre sandstone, small stepped bronze geometric caps at upper corners and bottom center.
+UNDERWORLD = dark petroleum teal slate, small pale pewter bone-like inward curved hooks on the lower sides.
+DRAW IN THIS EXACT ORDER from left to right:
+TOP ROW
+1. CREATION. A muted ivory raven head in profile facing right with a heavy curved beak, one eye cut-out and just two neck feather points.
+2. EARTH. A single long ivory dragon fang, an asymmetrically curved tooth with a root notch, pointing diagonally down-left and a single scored groove.
+3. CREATION. Two separate mirrored pale steel wolf head profiles back-to-back, triangular ears up and muzzles pointing away from each other. Clear notch separating the two heads.
+4. CREATION. Side profile of a gallant horse head with a flowing two-strand mane, in pale antique gold.
+LOWER ROW
+5. EARTH. A pale brass frontal lion face inside a single heart-shaped mane. Strong simple heart outer silhouette and compact lion features.
+6. CREATION. A silvery stylized Valkyrie emblem, a simple T-opening helmet with two white feather wings sweeping upward on its sides. No human face.
+7. CREATION. One large golden lightning bolt crossing diagonally through one broken thunder ring. Strong angular zigzag.
+8. UNDERWORLD. A single weathered pale greenish silver spectral knight helm with a pair of small upturned horns and skull-like eyes, no body. Dark negative space.
+Check count: 4 above, 4 below. Same shared BATTLE silhouette for all. Transparent background.
+
+
+毁灭　·　Sheets/Destruction.png
+
+使用 Sheets/Element.png
+
+rune_destruction_counter    龙息    混沌    魔力 2
+rune_destruction_break    赤翼    混沌    魔力 3
+rune_destruction_hound    冥犬    冥界    魔力 3
+rune_destruction_eff    吞星    虚空    魔力 3
+rune_destruction_doom    劫火    混沌    魔力 4
+rune_destruction_attack    烈阳    混沌    魔力 4
+
+Make a NEW 3:2 WIDE transparent sprite sheet of exactly 6 different DESTRUCTION runestones for this game's inventory. The attached atlas is the approved ART STYLE AND MATERIAL reference only. Replace the silhouettes, count and all central pictograms as specified here. Match the reference's gently muted, dim antique metals, paint texture, crisp dark colored outline, stone bevels, size of symbols and quality of work exactly.
+IMPORTANT NEW LAYOUT: Exactly 3 separate objects on the TOP row (centers x=17%,50%,83% at y=25%) and 3 separate objects on the BOTTOM row (centers x=17%,50%,83% at y=75%). 6 items total. All equally large, each complete icon fills about 79% of an individual square cell. Each centered inside its own cell. Wide clear transparent gutters, ALL icons fully inside canvas with ample transparent margins, no touching, no clipping. No visible grid, shadows on ground, ambient glows, extra objects, labels, letters or numbers. Transparent alpha.
+ONE common SHAPE across ALL 6 icons: A chunky INVERTED TRIANGLE of stone. Wide flat top, two sloping sides taper down to one blunt point below. Three softened, chipped corners. Broad enough to carry the carving. Must be a downward triangular stone, NOT hexagonal. All are solid stone tablets of the same size seen nearly face-on, showing a little physical depth along one side. Hand-painted sculpted gouache fantasy game art, broad chiseled facets, gentle mottling, small edge nicks, upper left light. One big centered figurative pictogram of shallow matte mineral or metal inlay, only about 60% icon height, dark contact edges and fine lit bevel on one side. Confident graphic silhouette with 2-5 bold tapered strokes, clean negative spaces. Archetypal, lightly simplified pictorial glyphs clear even at 48 pixels. No other markings or writing. No portraits, no 3D figures, no detailed scenes. Absolutely NO neon, bloom, blinding whites or luminous cores. Subdued but legible.
+STONE MATERIALS and SMALL edge ornaments must follow origin exactly. Keep each repeated material consistent:
+CHAOS = burgundy volcanic basalt with two faint rust-orange fissures along its outer bevels.
+UNDERWORLD = dark petroleum teal slate, small pale pewter bone-like inward curved hooks on the lower sides.
+VOID = black plum obsidian with two violet mineral slivers on opposite outer edges.
+DRAW IN THIS EXACT ORDER from left to right:
+TOP ROW
+1. CHAOS. Sideways stylized dragon head breathing out one long tongue of flame, a single simplified sweeping pale copper-gold glyph facing right.
+2. CHAOS. A single rust-coral red wing flaring diagonally upward with three simple tapered feather blades, no bird body.
+3. UNDERWORLD. A pale weathered silver-green howling hound head in side view, muzzle raised, one tall pointed ear, open jaw.
+LOWER ROW
+4. VOID. A muted lavender four-point star being engulfed between two angular jaws of a curved dark crescent. A graphic eclipse, negative space.
+5. CHAOS. A strong orange-bronze three-lobed roaring flame with a small hollow angular flame cutout at its center.
+6. CHAOS. A single aged golden full sun disk with eight short triangular rays in a tight ring, simple and bold.
+Check count: 3 above, 3 below. Same shared DESTRUCTION silhouette for all. Transparent background.
+
+
+守护　·　Sheets/Guardian.png
+
+使用 Sheets/Element.png、Sheets/Battle.png
+
+rune_guardian_guard    荆冠    自然    魔力 1
+rune_guardian_bridge    虹桥    创世    魔力 2
+rune_guardian_pdef    逆鳞    大地    魔力 2
+rune_guardian_shield    日盾    大地    魔力 2
+rune_guardian_mdef    天幕    星海    魔力 2
+rune_guardian_treant    树灵    大地    魔力 3
+rune_guardian_laurel    月桂    星海    魔力 3
+
+Make a NEW 2:1 WIDE transparent sprite sheet of exactly 7 different GUARDIAN runestones for this game's inventory. The two attached atlases (first elemental, second battle) are the approved ART STYLE AND MATERIAL reference only. Replace the silhouettes, count and all central pictograms as specified here. Match the reference's gently muted, dim antique metals, paint texture, crisp dark colored outline, stone bevels, size of symbols and quality of work exactly.
+IMPORTANT NEW LAYOUT: Exactly 4 separate objects on the TOP row (centers x=12.5%,37.5%,62.5%,87.5% at y=25%) and 3 separate objects on the BOTTOM row (centers x=17%,50%,83% at y=75%). 7 items total. All equally large, each complete icon fills about 79% of an individual square cell. Each centered inside its own cell. Wide clear transparent gutters, ALL icons fully inside canvas with ample transparent margins, no touching, no clipping. No visible grid, shadows on ground, ambient glows, extra objects, labels, letters or numbers. Transparent alpha.
+ONE common SHAPE across ALL 7 icons: A broad classic heater SHIELD made of stone, gently arched top edge, high shoulders, straight upper sides and a curved taper to one point at the bottom. Substantial chiseled shield silhouette, NOT hexagonal. All are solid stone tablets of the same size seen nearly face-on, showing a little physical depth along one side. Hand-painted sculpted gouache fantasy game art, broad chiseled facets, gentle mottling, small edge nicks, upper left light. One big centered figurative pictogram of shallow matte mineral or metal inlay, only about 60% icon height, dark contact edges and fine lit bevel on one side. Confident graphic silhouette with 2-5 bold tapered strokes, clean negative spaces. Archetypal, lightly simplified pictorial glyphs clear even at 48 pixels. No other markings or writing. No portraits, no 3D figures, no detailed scenes. Absolutely NO neon, bloom, blinding whites or luminous cores. Subdued but legible.
+Refer to the second image specifically for Creation and Underworld materials. STONE MATERIALS and SMALL edge ornaments must follow origin exactly. Keep each repeated material consistent:
+NATURE = deep moss-green jade with a little pair of bronze leaves clasping the BOTTOM edge.
+CREATION = warm smoke-gray blue marble, small antique gold rising-sun crest of three rays on the TOP rim.
+EARTH = warm rust-brown ochre sandstone, small stepped bronze geometric caps at upper corners and bottom center.
+STARSEA = deep indigo lapis, fine curved gold orbit edging with tiny gold diamond star on top.
+DRAW IN THIS EXACT ORDER from left to right:
+TOP ROW
+1. NATURE. An open pale sage and brass circular crown of thorns, asymmetric entwined arch with a few clear spikes reaching outward, strong circular void inside.
+2. CREATION. An elegant arched rainbow bridge. Two wide nested arches, muted dusty blue and pale old gold, with two square feet. Open under the arch.
+3. EARTH. Three overlapping warm brass dragon scales with the large central scale pointing UP against the two downward side scales. Clear inverted scale motif.
+4. EARTH. A classical pale-gold sun with short rays, its lower half hidden behind one small solid round bronze shield with a central boss.
+LOWER ROW
+5. STARSEA. A wide softly scalloped pale silver-blue celestial canopy dome above a small four-point star. A simple sweeping arc, open beneath.
+6. EARTH. A pale ocher tree-spirit mask, a broad angular tree trunk with two eye cutouts and two stylized branches rising like antlers, short root beard.
+7. STARSEA. One ivory crescent moon held in a simple semicircle of antique gold laurel leaves. A few broad leaves only.
+Check count: 4 above, 3 below. Same shared GUARDIAN silhouette for all. Transparent background.
+
+
+生命　·　Sheets/Life.png
+
+使用 Sheets/Element.png、Sheets/Battle.png
+
+rune_life_deer    白鹿    自然    魔力 1
+rune_life_shield    金羽    星海    魔力 1
+rune_life_morale    玉兔    星海    魔力 1
+rune_life_injury    甘露    自然    魔力 2
+rune_life_apple    金苹果    创世    魔力 3
+rune_life_health    神树    自然    魔力 4
+
+Make a NEW 3:2 WIDE transparent sprite sheet of exactly 6 different LIFE runestones for this game's inventory. The two attached atlases (first elemental, second battle) are the approved ART STYLE AND MATERIAL reference only. Replace the silhouettes, count and all central pictograms as specified here. Match the reference's gently muted, dim antique metals, paint texture, crisp dark colored outline, stone bevels, size of symbols and quality of work exactly.
+IMPORTANT NEW LAYOUT: Exactly 3 separate objects on the TOP row (centers x=17%,50%,83% at y=25%) and 3 separate objects on the BOTTOM row (centers x=17%,50%,83% at y=75%). 6 items total. All equally large, each complete icon fills about 79% of an individual square cell. Each centered inside its own cell. Wide clear transparent gutters, ALL icons fully inside canvas with ample transparent margins, no touching, no clipping. No visible grid, shadows on ground, ambient glows, extra objects, labels, letters or numbers. Transparent alpha.
+ONE common SHAPE across ALL 6 icons: A round, gently domed CIRCULAR stone medallion with a smooth unbroken circular outer contour, a hand-carved concentric stone bevel. A true round disk, NOT a polygon. All are solid stone tablets of the same size seen nearly face-on, showing a little physical depth along one side. Hand-painted sculpted gouache fantasy game art, broad chiseled facets, gentle mottling, small edge nicks, upper left light. One big centered figurative pictogram of shallow matte mineral or metal inlay, only about 60% icon height, dark contact edges and fine lit bevel on one side. Confident graphic silhouette with 2-5 bold tapered strokes, clean negative spaces. Archetypal, lightly simplified pictorial glyphs clear even at 48 pixels. No other markings or writing. No portraits, no 3D figures, no detailed scenes. Absolutely NO neon, bloom, blinding whites or luminous cores. Subdued but legible.
+Refer to the second image specifically for Creation and Underworld materials. STONE MATERIALS and SMALL edge ornaments must follow origin exactly. Keep each repeated material consistent:
+NATURE = deep moss-green jade with a little pair of bronze leaves clasping the BOTTOM edge.
+STARSEA = deep indigo lapis, fine curved gold orbit edging with tiny gold diamond star on top.
+CREATION = warm smoke-gray blue marble, small antique gold rising-sun crest of three rays on the TOP rim.
+DRAW IN THIS EXACT ORDER from left to right:
+TOP ROW
+1. NATURE. A quiet ivory-white deer head in frontal silhouette with a pair of graceful branching antlers. Only two short tines per side and long ears.
+2. STARSEA. A single sweeping aged GOLD feather tilted diagonally up to the right. One clean shaft with two simple notches on the vane.
+3. STARSEA. A pale mint-jade seated rabbit in profile, folded front feet, long ears, round tail. Compact single silhouette.
+LOWER ROW
+4. NATURE. A warm blue-green drop descending into a cupped sage LEAF. One negative vein cut. A very simple dew-on-leaf design.
+5. CREATION. A matte antique golden apple in a plump round silhouette with a curved stem and single small leaf. One tapered highlight cut on the side.
+6. NATURE. A stylized sacred tree, ivory sage green, strong trunk with open fork, three broad leafy lobes in a round crown and small flared roots. Simple and bold.
+Check count: 3 above, 3 below. Same shared LIFE silhouette for all. Transparent background.
+
+
+诅咒　·　Sheets/Curse.png
+
+使用 Sheets/Element.png、Sheets/Battle.png
+
+rune_curse_enemy_morale    鬼火    冥界    魔力 1
+rune_curse_bell    丧钟    冥界    魔力 2
+rune_curse_ranged    梦魇    虚空    魔力 2
+rune_curse_death    死印    冥界    魔力 3
+rune_curse_moon    血月    虚空    魔力 4
+rune_curse_magic    永夜    虚空    魔力 4
+
+Make a NEW 3:2 WIDE transparent sprite sheet of exactly 6 different CURSE runestones for this game's inventory. The two attached atlases (first elemental, second battle) are the approved ART STYLE AND MATERIAL reference only. Replace the silhouettes, count and all central pictograms as specified here. Match the reference's gently muted, dim antique metals, paint texture, crisp dark colored outline, stone bevels, size of symbols and quality of work exactly.
+IMPORTANT NEW LAYOUT: Exactly 3 separate objects on the TOP row (centers x=17%,50%,83% at y=25%) and 3 separate objects on the BOTTOM row (centers x=17%,50%,83% at y=75%). 6 items total. All equally large, each complete icon fills about 79% of an individual square cell. Each centered inside its own cell. Wide clear transparent gutters, ALL icons fully inside canvas with ample transparent margins, no touching, no clipping. No visible grid, shadows on ground, ambient glows, extra objects, labels, letters or numbers. Transparent alpha.
+ONE common SHAPE across ALL 6 icons: A short broad COFFIN silhouette cut from stone, a narrow FLAT top, two straight slopes flare outward into high shoulders, then long sides taper inward to a narrow FLAT bottom. Distinct broad coffin outline. No point at top or bottom. All are solid stone tablets of the same size seen nearly face-on, showing a little physical depth along one side. Hand-painted sculpted gouache fantasy game art, broad chiseled facets, gentle mottling, small edge nicks, upper left light. One big centered figurative pictogram of shallow matte mineral or metal inlay, only about 60% icon height, dark contact edges and fine lit bevel on one side. Confident graphic silhouette with 2-5 bold tapered strokes, clean negative spaces. Archetypal, lightly simplified pictorial glyphs clear even at 48 pixels. No other markings or writing. No portraits, no 3D figures, no detailed scenes. Absolutely NO neon, bloom, blinding whites or luminous cores. Subdued but legible.
+Refer to the second image specifically for Creation and Underworld materials. STONE MATERIALS and SMALL edge ornaments must follow origin exactly. Keep each repeated material consistent:
+UNDERWORLD = dark petroleum teal slate, small pale pewter bone-like inward curved hooks on the lower sides.
+VOID = black plum obsidian with two violet mineral slivers on opposite outer edges.
+DRAW IN THIS EXACT ORDER from left to right:
+TOP ROW
+1. UNDERWORLD. A ghostly pale mint blue will-o-wisp: floating curled flame with two small dark hollow eyes and a pointed wispy tail.
+2. UNDERWORLD. A single old bronze funeral bell hanging at a tilt with a loop at its top and one round clapper below a wide flared lip.
+3. VOID. Nightmare: stylized light lavender spectral horse head profile with mane trailing away as a single crescent flame and one narrow eye.
+LOWER ROW
+4. UNDERWORLD. A pale old bone colored simplified skull seal with two angular dark eye holes, inside a broken circular seal. No jaw details.
+5. VOID. A dull crimson-red full moon with a sweeping dark curved cut across it and one red suspended teardrop directly beneath it. Bold oxidized rose metal.
+6. VOID. An eclipse glyph: black circular void surrounded by a wide silvery amethyst crescent with three long tapered rays pointing down like falling night.
+Check count: 3 above, 3 below. Same shared CURSE silhouette for all. Transparent background.
+
+
+诡秘　·　Sheets/Arcane.png
+
+使用 Sheets/Element.png、Sheets/Battle.png
+
+rune_arcane_guard    摆渡人    冥界    魔力 1
+rune_arcane_faceless    无面    虚空    魔力 1
+rune_arcane_injury    月镜    星海    魔力 2
+rune_arcane_break    织命    星海    魔力 3
+rune_arcane_eff    诡神    混沌    魔力 4
+
+Make a NEW 3:2 WIDE transparent sprite sheet of exactly 5 different ARCANE runestones for this game's inventory. The two attached atlases (first elemental, second battle) are the approved ART STYLE AND MATERIAL reference only. Replace the silhouettes, count and all central pictograms as specified here. Match the reference's gently muted, dim antique metals, paint texture, crisp dark colored outline, stone bevels, size of symbols and quality of work exactly.
+IMPORTANT NEW LAYOUT: Exactly 3 separate objects on the TOP row (centers x=17%,50%,83% at y=25%) and 2 separate objects on the BOTTOM row (centers x=32%,68% at y=75%). 5 items total. All equally large, each complete icon fills about 79% of an individual square cell. Each centered inside its own cell. Wide clear transparent gutters, ALL icons fully inside canvas with ample transparent margins, no touching, no clipping. No visible grid, shadows on ground, ambient glows, extra objects, labels, letters or numbers. Transparent alpha.
+ONE common SHAPE across ALL 5 icons: A tilted-square DIAMOND or rhombus stone, four distinct corners pointing up, right, down and left, broad smooth bevels and very slightly clipped tips. A clear four-sided lozenge with sloping sides, NOT hexagonal. All are solid stone tablets of the same size seen nearly face-on, showing a little physical depth along one side. Hand-painted sculpted gouache fantasy game art, broad chiseled facets, gentle mottling, small edge nicks, upper left light. One big centered figurative pictogram of shallow matte mineral or metal inlay, only about 60% icon height, dark contact edges and fine lit bevel on one side. Confident graphic silhouette with 2-5 bold tapered strokes, clean negative spaces. Archetypal, lightly simplified pictorial glyphs clear even at 48 pixels. No other markings or writing. No portraits, no 3D figures, no detailed scenes. Absolutely NO neon, bloom, blinding whites or luminous cores. Subdued but legible.
+Refer to the second image specifically for Creation and Underworld materials. STONE MATERIALS and SMALL edge ornaments must follow origin exactly. Keep each repeated material consistent:
+UNDERWORLD = dark petroleum teal slate, small pale pewter bone-like inward curved hooks on the lower sides.
+VOID = black plum obsidian with two violet mineral slivers on opposite outer edges.
+STARSEA = deep indigo lapis, fine curved gold orbit edging with tiny gold diamond star on top.
+CHAOS = burgundy volcanic basalt with two faint rust-orange fissures along its outer bevels.
+DRAW IN THIS EXACT ORDER from left to right:
+TOP ROW
+1. UNDERWORLD. The ferryman: a tiny faceless hooded figure in a shallow crescent boat, holding a single long diagonal pole. A single pale pewter green pictogram with broad simple shapes, no background.
+2. VOID. Faceless: a simple mysterious pale violet silver oval MASK, smooth absolutely featureless face, no eyes or mouth, a dark slim crescent shadow carved into just one side, framed by a single hood arch. No boat.
+3. STARSEA. One hand mirror with a short angled gold handle. The round steel-blue looking glass has a small crescent moon cut out. Simple and readable.
+LOWER ROW
+4. STARSEA. Weaving destiny: an elegant gold and pale blue woven knot, two interlaced infinity loops crossing with over-under negative spaces. Simple four-lobed knot with no extra threads.
+5. CHAOS. Trickster deity: a single old-gold eye with a vertical pupil, two short asymmetrical flame horns curling upward and a cunning crooked smile below, bold theatrical mark.
+Check count: 3 above, 2 below. Same shared ARCANE silhouette for all. Transparent background.
