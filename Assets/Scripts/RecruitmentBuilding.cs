@@ -131,19 +131,19 @@ public sealed class RecruitmentBuildingSystem
 
     public bool CanBuild(RecruitmentBuildingDefinition definition)
     {
-        return CanBuild(definition, null, null);
+        return definition != null && definition.race == CityRace && !IsBuilt(definition.id);
     }
 
-    private bool CanBuild(RecruitmentBuildingDefinition definition, InventorySystem inventory,
+    public bool CanBuild(RecruitmentBuildingDefinition definition, InventorySystem inventory,
         GameCharacter character)
     {
-        if (definition == null || definition.race != CityRace || IsBuilt(definition.id))
+        if (!CanBuild(definition) || inventory == null || character == null || !character.CanWork)
         {
             return false;
         }
 
         // 检查建造技能等级
-        if (character != null && definition.buildSkillLevel > 0)
+        if (definition.buildSkillLevel > 0)
         {
             string buildSkillId = BuildSkillId(definition.buildSkillLevel);
             if (character.GetSkillLevel(buildSkillId, SkillType.Production) <= 0)
@@ -153,14 +153,11 @@ public sealed class RecruitmentBuildingSystem
         }
 
         // 检查建材
-        if (inventory != null)
+        foreach (BuildingMaterialRequirement material in definition.materials)
         {
-            foreach (BuildingMaterialRequirement material in definition.materials)
+            if (!inventory.HasConsumableItem(material.materialId, material.amount))
             {
-                if (!inventory.HasConsumableItem(material.materialId, material.amount))
-                {
-                    return false;
-                }
+                return false;
             }
         }
 

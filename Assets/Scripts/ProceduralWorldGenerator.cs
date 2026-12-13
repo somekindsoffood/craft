@@ -26,7 +26,8 @@ public enum WorldLocationType
     Ruins,
     Fortress,
     AncientSite,
-    Gathering
+    Gathering,
+    Adventure
 }
 
 public enum SettlementRace
@@ -57,6 +58,7 @@ public sealed class WorldLocation
 
     // 采集点运行状态；非采集 Location 保持为空。
     public GatheringLocationState gathering;
+    [NonSerialized] public AdventureSite site;
     // NPC 巡逻队采集所得进入所属城市库存。
     public List<CityResourceStack> resourceStockpile = new();
 
@@ -94,6 +96,8 @@ public sealed class MarketGood
     public string definitionId;
     public string displayName;
     public bool isEquipment;
+    // 玩家卖出的成品保留图纸加成与实例属性，回购时无需重新生成。
+    public EquipmentItem soldEquipment;
     public int rank;
     // 装备：0=破损 1=劣质 2=合格 3=优质 4=精良 5=史诗 6=传说 7=神话 8=圣灵；材料使用 ItemQuality。
     public int quality;
@@ -117,6 +121,11 @@ public sealed class GeneratedWorld
     public List<WorldLocation> locations;
     public List<WorldRoad> roads;
     public Texture2D texture;
+    // 地点替换格子的绘制内容。保留原地形的共享缩略图，用于限时地点迁走后的局部重绘。
+    internal readonly Dictionary<int, WorldLocation> siteTiles = new();
+    internal ProceduralWorldGenerator.TerrainTextureData[] terrainAtlas;
+    internal readonly Dictionary<SiteKind, ProceduralWorldGenerator.TerrainTextureData> siteAtlas = new();
+    internal Texture2D atlasPatch;
     public Texture2D[] grassTileTextures;
     public Texture2D[] hillTileTextures;
     public Texture2D[] forestTileTextures;
@@ -175,7 +184,7 @@ public static class ProceduralWorldGenerator
     private const float OverlayHexVerticalRadius = HexVerticalRadius * OverlayScale;
     private const float OverlayHexVerticalStep = HexVerticalStep * OverlayScale;
 
-    private sealed class TerrainTextureData
+    internal sealed class TerrainTextureData
     {
         public Color32[] pixels;
         public int width;
@@ -297,13 +306,25 @@ public static class ProceduralWorldGenerator
         }
         if (settings.testScenario == WorldGenerationSettings.ForgingTest ||
             settings.testScenario == WorldGenerationSettings.ForgingProcessingTest ||
-            settings.testScenario == WorldGenerationSettings.BlueprintTest)
+            settings.testScenario == WorldGenerationSettings.BlueprintTest ||
+            settings.testScenario == WorldGenerationSettings.SaleTest ||
+            settings.testScenario == WorldGenerationSettings.SiteTest ||
+            settings.testScenario == WorldGenerationSettings.TeamTest ||
+            settings.testScenario == WorldGenerationSettings.HeroEquipmentTest)
         {
             return GenerateForgingTest(settings);
         }
         if (settings.testScenario == WorldGenerationSettings.GemTest)
         {
             return GenerateGemTest(settings);
+        }
+        if (settings.testScenario == WorldGenerationSettings.EnchantTest)
+        {
+            return GenerateEnchantTest(settings);
+        }
+        if (settings.testScenario == WorldGenerationSettings.DecorationTest)
+        {
+            return GenerateDecorationTest(settings);
         }
 
         int width = settings.Width;
@@ -488,13 +509,27 @@ public static class ProceduralWorldGenerator
     {
         var spawn = new Vector2Int(12, 12);
         GeneratedWorld world = CreateTestWorld(settings, spawn);
+        bool saleTest = settings.testScenario == WorldGenerationSettings.SaleTest;
+        if (saleTest)
+        {
+            world.locations.Add(new WorldLocation
+            {
+                name = "出售测试镇", type = WorldLocationType.City, tile = spawn,
+                race = SettlementRace.Human, prosperity = 1000, stability = 100
+            });
+        }
         world.locations.Add(new WorldLocation
         {
-            name = settings.testScenario == WorldGenerationSettings.ForgingProcessingTest
-                ? "加工测试镇"
-                : settings.testScenario == WorldGenerationSettings.BlueprintTest
-                    ? "图纸测试镇"
-                : "锻造测试镇",
+            name = settings.testScenario switch
+            {
+                WorldGenerationSettings.SiteTest => "行旅测试镇",
+                WorldGenerationSettings.TeamTest => "队伍测试基地",
+                WorldGenerationSettings.SaleTest => "搬迁测试镇",
+                WorldGenerationSettings.ForgingProcessingTest => "加工测试镇",
+                WorldGenerationSettings.BlueprintTest => "图纸测试镇",
+                WorldGenerationSettings.HeroEquipmentTest => "英雄装备测试镇",
+                _ => "锻造测试镇"
+            },
             type = WorldLocationType.City,
             tile = new Vector2Int(13, 12),
             race = SettlementRace.Human,
@@ -525,6 +560,60 @@ public static class ProceduralWorldGenerator
             tile = new Vector2Int(13, 12),
             race = SettlementRace.Human,
             prosperity = 1000,
+            militaryTradition = 50,
+            craftsmanship = 100,
+            mineralDiscovery = 100,
+            ecologyRichness = 50,
+            magicDensity = 100,
+            stability = 100
+        });
+
+        AssignRegions(world);
+        world.texture = Render(world);
+        world.regionTexture = RenderRegions(world);
+        world.regionMaskTextures = RenderRegionMasks(world);
+        return world;
+    }
+
+    private static GeneratedWorld GenerateEnchantTest(WorldGenerationSettings settings)
+    {
+        // 附魔/刻印测试：出生点直接落在城市地块上，进入游戏即可使用城中铁匠铺的加工工艺。
+        var spawn = new Vector2Int(12, 12);
+        GeneratedWorld world = CreateTestWorld(settings, spawn);
+        world.locations.Add(new WorldLocation
+        {
+            name = "附魔测试城",
+            type = WorldLocationType.City,
+            tile = spawn,
+            race = SettlementRace.Human,
+            prosperity = 3000,
+            militaryTradition = 50,
+            craftsmanship = 100,
+            mineralDiscovery = 100,
+            ecologyRichness = 50,
+            magicDensity = 100,
+            stability = 100
+        });
+
+        AssignRegions(world);
+        world.texture = Render(world);
+        world.regionTexture = RenderRegions(world);
+        world.regionMaskTextures = RenderRegionMasks(world);
+        return world;
+    }
+
+    private static GeneratedWorld GenerateDecorationTest(WorldGenerationSettings settings)
+    {
+        // 装饰测试：出生点直接落在城市地块上，进入游戏即可使用城中铁匠铺的装饰工艺。
+        var spawn = new Vector2Int(12, 12);
+        GeneratedWorld world = CreateTestWorld(settings, spawn);
+        world.locations.Add(new WorldLocation
+        {
+            name = "装饰测试城",
+            type = WorldLocationType.City,
+            tile = spawn,
+            race = SettlementRace.Human,
+            prosperity = 3000,
             militaryTradition = 50,
             craftsmanship = 100,
             mineralDiscovery = 100,
@@ -1671,6 +1760,7 @@ public static class ProceduralWorldGenerator
         world.seaTileTextures = seaSet.textures;
         TerrainTextureData[] atlasRoadTiles = CreateRoadTileTextures(world);
 
+        world.terrainAtlas = new TerrainTextureData[world.width * world.height];
         // Paint a continuous projected-hex base first. It closes sub-pixel gaps
         // around transparent illustrated silhouettes and keeps adjacent terrain
         // types continuous beneath their overlapping artwork.
@@ -1678,14 +1768,7 @@ public static class ProceduralWorldGenerator
         {
             for (int x = 0; x < world.width; x++)
             {
-                TerrainType terrain = world.terrain[y * world.width + x];
-                Color color = TerrainColors[(int)terrain];
-                float variation = Mathf.PerlinNoise(x * 0.31f, y * 0.31f) * 0.12f - 0.06f;
-                color = new Color(
-                    Mathf.Clamp01(color.r + variation),
-                    Mathf.Clamp01(color.g + variation),
-                    Mathf.Clamp01(color.b + variation), color.a);
-                FillHex(pixels, textureWidth, textureHeight, x, y, (Color32)color, 0f);
+                FillHex(pixels, textureWidth, textureHeight, x, y, GroundColor(world, x, y), 0f);
             }
         }
 
@@ -1726,6 +1809,7 @@ public static class ProceduralWorldGenerator
                         atlasTile = atlasRoadTiles[roadVariant];
                     }
                 }
+                world.terrainAtlas[index] = atlasTile;
                 if (atlasTile != null)
                 {
                     DrawTileTexture(pixels, textureWidth, textureHeight, x, y, atlasTile);
@@ -1739,6 +1823,72 @@ public static class ProceduralWorldGenerator
         // an individual terrain source.
         texture.Apply(false, true);
         return texture;
+    }
+
+    private static Color32 GroundColor(GeneratedWorld world, int x, int y)
+    {
+        Color color = TerrainColors[(int)world.terrain[y * world.width + x]];
+        float variation = Mathf.PerlinNoise(x * 0.31f, y * 0.31f) * 0.12f - 0.06f;
+        return new Color(Mathf.Clamp01(color.r + variation), Mathf.Clamp01(color.g + variation),
+            Mathf.Clamp01(color.b + variation), color.a);
+    }
+
+    internal static string SiteResource(SiteKind kind) => $"Images/plot/Sites/{kind}";
+
+    // 与近景共用地点索引。地图纹理已释放 CPU 副本，只更新发生变化的 64×64 区域。
+    internal static void SetSiteTile(GeneratedWorld world, Vector2Int tile, WorldLocation location)
+    {
+        int index = tile.y * world.width + tile.x;
+        world.siteTiles.TryGetValue(index, out var old);
+        if (location == null) world.siteTiles.Remove(index);
+        else world.siteTiles[index] = location;
+        if (world.terrainAtlas == null || old?.site.kind == location?.site.kind) return;
+
+        if (location != null && !world.siteAtlas.ContainsKey(location.site.kind))
+        {
+            var kind = location.site.kind;
+            var data = LoadTerrainTexture(SiteResource(kind), BaseTileFootprint, BaseTileFootprint,
+                BaseTileFootprint, BaseTileFootprint, preserveAlpha: true);
+            world.siteAtlas.Add(kind, data);
+        }
+
+        const int size = BaseTileFootprint;
+        int left = Mathf.RoundToInt(tile.x * HexHorizontalStep);
+        int bottom = Mathf.RoundToInt((tile.y + (tile.x & 1) * 0.5f) * HexVerticalStep);
+        var pixels = BuildTilePatch(world, tile, left, bottom);
+        world.atlasPatch ??= new Texture2D(size, size, TextureFormat.RGBA32, false);
+        world.atlasPatch.SetPixels32(pixels);
+        world.atlasPatch.Apply(false, false);
+        Graphics.CopyTexture(world.atlasPatch, 0, 0, 0, 0, size, size, world.texture, 0, 0, left, bottom);
+    }
+
+    // 同原图的底色和纵深顺序，重绘所有与此画布相交的格子。迁移时同时恢复道路和邻格轮廓。
+    private static Color32[] BuildTilePatch(GeneratedWorld world, Vector2Int tile, int left, int bottom)
+    {
+        const int size = BaseTileFootprint;
+        var pixels = new Color32[size * size];
+        Array.Fill(pixels, (Color32)TerrainColors[(int)TerrainType.DeepWater]);
+        int minX = Mathf.Max(0, tile.x - 1), maxX = Mathf.Min(world.width - 1, tile.x + 1);
+        int minY = Mathf.Max(0, tile.y - 2), maxY = Mathf.Min(world.height - 1, tile.y + 2);
+        for (int y = minY; y <= maxY; y++)
+            for (int x = minX; x <= maxX; x++)
+                FillHex(pixels, size, size, x, y, GroundColor(world, x, y), 0f, left, bottom);
+
+        for (int depth = maxY * 2 + 1; depth >= minY * 2; depth--)
+        {
+            for (int x = minX; x <= maxX; x++)
+            {
+                if ((depth & 1) != (x & 1)) continue;
+                int y = depth / 2;
+                int index = y * world.width + x;
+                var source = world.terrainAtlas[index];
+                if (world.siteTiles.TryGetValue(index, out var loc))
+                    source = world.siteAtlas[loc.site.kind] ?? source;
+                if (source != null)
+                    DrawTileTexture(pixels, size, size, x, y, source, left, bottom);
+            }
+        }
+        return pixels;
     }
 
     public static int GetGrassVariant(GeneratedWorld world, int tileIndex)
@@ -2260,11 +2410,11 @@ public static class ProceduralWorldGenerator
     }
 
     private static void FillHex(Color32[] pixels, int pixelWidth, int pixelHeight, int tileX, int tileY,
-        Color32 color, float inset)
+        Color32 color, float inset, int left = 0, int bottom = 0)
     {
-        float centerX = HexRadius + tileX * HexHorizontalStep;
+        float centerX = HexRadius + tileX * HexHorizontalStep - left;
         float centerY = HexRadius +
-                        (tileY + ((tileX & 1) == 1 ? 0.5f : 0f)) * HexVerticalStep;
+                        (tileY + ((tileX & 1) == 1 ? 0.5f : 0f)) * HexVerticalStep - bottom;
         float radiusX = HexRadius + 0.18f - inset;
         float radiusY = HexVerticalRadius + 0.18f - inset;
         int minX = Mathf.Max(0, Mathf.FloorToInt(centerX - radiusX));
@@ -2289,7 +2439,7 @@ public static class ProceduralWorldGenerator
 
     private static TerrainTextureData LoadTerrainTexture(string resourcePath,
         int processingWidth, int processingHeight, int outputWidth, int outputHeight,
-        bool allowNavyBackdrop = true)
+        bool allowNavyBackdrop = true, bool preserveAlpha = false)
     {
         Texture2D source = Resources.Load<Texture2D>(resourcePath);
         if (source == null) return null;
@@ -2303,7 +2453,7 @@ public static class ProceduralWorldGenerator
         readable.ReadPixels(new Rect(0f, 0f, processingWidth, processingHeight), 0, 0);
         readable.Apply(false, false);
         Color32[] sourcePixels = readable.GetPixels32();
-        RemoveConnectedBackdrop(sourcePixels, processingWidth, processingHeight, allowNavyBackdrop);
+        if (!preserveAlpha) RemoveConnectedBackdrop(sourcePixels, processingWidth, processingHeight, allowNavyBackdrop);
         UnityEngine.Object.Destroy(readable);
         RenderTexture.active = previous;
         RenderTexture.ReleaseTemporary(target);
@@ -2370,13 +2520,13 @@ public static class ProceduralWorldGenerator
     }
 
     private static void DrawTileTexture(Color32[] destination, int destinationWidth,
-        int destinationHeight, int tileX, int tileY, TerrainTextureData source)
+        int destinationHeight, int tileX, int tileY, TerrainTextureData source, int left = 0, int bottom = 0)
     {
         float centerX = HexRadius + tileX * HexHorizontalStep;
         float centerY = HexRadius +
                         (tileY + ((tileX & 1) == 1 ? 0.5f : 0f)) * HexVerticalStep;
-        int originX = Mathf.RoundToInt(centerX - source.width * 0.5f);
-        int originY = Mathf.RoundToInt(centerY - source.height * 0.5f);
+        int originX = Mathf.RoundToInt(centerX - source.width * 0.5f) - left;
+        int originY = Mathf.RoundToInt(centerY - source.height * 0.5f) - bottom;
 
         for (int sourceY = 0; sourceY < source.height; sourceY++)
         {

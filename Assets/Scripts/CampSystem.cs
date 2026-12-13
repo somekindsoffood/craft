@@ -131,8 +131,8 @@ public static class CampRegistry
 
     private static void RegisterRace(UnitRace race, string idPrefix, string[] names)
     {
-        int[] minimumTeams = { 5, 7, 10, 13, 16, 19, 22 };
-        int[] maximumTeams = { 6, 9, 12, 15, 18, 21, 24 };
+        int[] minimumTeams = { 5, 7, 10, 13, 16, 19, WarbandLimits.Combat };
+        int[] maximumTeams = { 6, 9, 12, 15, 18, WarbandLimits.Combat, WarbandLimits.Combat };
         float[] fillRatios = { 0.45f, 0.55f, 0.65f, 0.72f, 0.80f, 0.88f, 0.95f };
         float[] eliteChances = { 0.05f, 0.08f, 0.12f, 0.18f, 0.25f, 0.35f, 0.50f };
 
@@ -341,12 +341,12 @@ public sealed class CampManager
     {
         if (camp?.warband == null) return;
 
-        for (int index = camp.warband.members.Count - 1; index >= 0; index--)
+        for (int index = camp.warband.Members.Count - 1; index >= 0; index--)
         {
-            GameUnit unit = camp.warband.members[index];
+            GameUnit unit = camp.warband.Members[index];
             if (unit == null)
             {
-                camp.warband.members.RemoveAt(index);
+                camp.warband.RemoveUnitAt(index);
                 continue;
             }
 
@@ -356,18 +356,18 @@ public sealed class CampManager
                 if (unit.formationCount <= 0)
                 {
                     if (unit.rank == camp.definition.rank) camp.highestRankDefeatedDay = currentDay;
-                    camp.warband.members.RemoveAt(index);
+                    camp.warband.RemoveUnitAt(index);
                 }
             }
         }
 
-        for (int index = camp.warband.characters.Count - 1; index >= 0; index--)
+        for (int index = camp.warband.Characters.Count - 1; index >= 0; index--)
         {
-            GameCharacter character = camp.warband.characters[index];
+            GameCharacter character = camp.warband.Characters[index];
             if (character == null || (casualties != null &&
                 casualties.TryGetValue(character.id, out var casualty) && casualty.remaining <= 0))
             {
-                camp.warband.characters.RemoveAt(index);
+                camp.warband.RemoveCharacterAt(index);
             }
         }
 
@@ -543,8 +543,8 @@ public sealed class CampManager
         warband.camp = camp;
         camps.Add(camp);
         mapWarbands.Add(warband);
-        EnsureGarrison(camp, currentDay, true);
         if (elite) AddEliteHeroes(camp);
+        EnsureGarrison(camp, currentDay, true);
         return true;
     }
 
@@ -557,12 +557,12 @@ public sealed class CampManager
     {
         if (camp?.warband == null || camp.definition == null) return;
         int age = camp.AgeAt(currentDay);
-        int targetTeams = GetTargetTeamCount(camp.definition, age);
+        int targetTeams = Mathf.Min(GetTargetTeamCount(camp.definition, age),
+            WarbandLimits.Combat - camp.warband.HeroCount);
         float targetFill = GetTargetFillRatio(camp.definition, age, camp.isElite);
 
-        camp.warband.members.Sort((left, right) =>
-            (left?.rank ?? 0).CompareTo(right?.rank ?? 0));
-        foreach (GameUnit unit in camp.warband.members)
+        camp.warband.SortUnitsByRank();
+        foreach (GameUnit unit in camp.warband.Members)
         {
             if (unit == null) continue;
             int targetCount = Mathf.Max(1, Mathf.RoundToInt(unit.maxFormationCount * targetFill));
@@ -571,7 +571,7 @@ public sealed class CampManager
                 unit.formationCount + Mathf.Max(1, Mathf.CeilToInt(unit.maxFormationCount * 0.20f)));
         }
 
-        List<int> desiredRanks = BuildDesiredRanks(camp.definition.rank, targetTeams, camp.isElite);
+        List<int> desiredRanks = BuildDesiredRanks(camp.definition.rank, targetTeams, camp.isElite, age);
         desiredRanks.Sort();
         var desiredByRank = new Dictionary<int, int>();
         foreach (int rank in desiredRanks)
@@ -581,26 +581,26 @@ public sealed class CampManager
 
         // 升阶后淘汰超出新编成的低阶队伍，避免旧守军与整套新守军叠加突破上限。
         var retainedByRank = new Dictionary<int, int>();
-        for (int index = camp.warband.members.Count - 1; index >= 0; index--)
+        for (int index = camp.warband.Members.Count - 1; index >= 0; index--)
         {
-            GameUnit unit = camp.warband.members[index];
+            GameUnit unit = camp.warband.Members[index];
             if (unit == null)
             {
-                camp.warband.members.RemoveAt(index);
+                camp.warband.RemoveUnitAt(index);
                 continue;
             }
             int retained = retainedByRank.TryGetValue(unit.rank, out int count) ? count : 0;
             int wanted = desiredByRank.TryGetValue(unit.rank, out int target) ? target : 0;
             if (retained >= wanted)
             {
-                camp.warband.members.RemoveAt(index);
+                camp.warband.RemoveUnitAt(index);
                 continue;
             }
             retainedByRank[unit.rank] = retained + 1;
         }
 
         var existingByRank = new Dictionary<int, int>();
-        foreach (GameUnit unit in camp.warband.members)
+        foreach (GameUnit unit in camp.warband.Members)
         {
             if (unit == null) continue;
             existingByRank[unit.rank] = existingByRank.TryGetValue(unit.rank, out int count) ? count + 1 : 1;
@@ -622,7 +622,7 @@ public sealed class CampManager
             existingByRank[desiredRank] = existing + 1;
         }
 
-        while (camp.warband.members.Count < targetTeams)
+        while (camp.warband.Members.Count < targetTeams)
         {
             int fallbackRank = Mathf.Max(1, camp.definition.rank - 2);
             if (!AddUnitTeam(camp, fallbackRank, targetFill)) break;
@@ -641,8 +641,7 @@ public sealed class CampManager
         member.id = $"{member.id}@{camp.id}_{formationSerial++}";
         member.formationCount = Mathf.Max(1, Mathf.RoundToInt(member.maxFormationCount * fillRatio));
         member.injuredCount = 0;
-        camp.warband.members.Add(member);
-        return true;
+        return camp.warband.TryAddUnit(member);
     }
 
     private void AddEliteHeroes(CampInstance camp)
@@ -656,14 +655,26 @@ public sealed class CampManager
             _ => 4
         };
         GameCharacter hero = CreateCampHero(camp, heroTier, 0);
-        if (hero != null) camp.warband.characters.Add(hero);
+        AddEliteHero(camp.warband, hero);
 
         double secondChance = camp.definition.rank == 6 ? 0.20 : camp.definition.rank == 7 ? 0.30 : 0;
         if (secondChance > 0 && random.NextDouble() < secondChance)
         {
             GameCharacter second = CreateCampHero(camp, 3, 1);
-            if (second != null) camp.warband.characters.Add(second);
+            AddEliteHero(camp.warband, second);
         }
+    }
+
+    private static void AddEliteHero(MapWarband warband, GameCharacter hero)
+    {
+        if (hero?.Role != CharacterRole.Hero || warband.HeroCount >= WarbandLimits.Heroes) return;
+        // 满编营地升为精英时，由最低阶的普通编队让出战斗名额。
+        if (warband.FreeCombatSlots == 0)
+        {
+            warband.SortUnitsByRank();
+            warband.RemoveUnitAt(0);
+        }
+        warband.TryAddCharacter(hero);
     }
 
     private GameCharacter CreateCampHero(CampInstance camp, int tier, int index)
@@ -770,6 +781,12 @@ public sealed class CampManager
 
     private int RollCampRank(int day, int stability)
     {
+        if (Strength != null)
+        {
+            int roll = random.Next(100);
+            int delta = roll < 25 ? -1 : roll < (stability < 20 ? 75 : 90) ? 0 : 1;
+            return Mathf.Clamp(Strength() + delta, 1, 7);
+        }
         float[] weights = GetRankWeights(day);
         int maximumUnlockedRank = GetMaximumUnlockedRank(day);
         for (int index = maximumUnlockedRank; index < weights.Length; index++)
@@ -846,8 +863,11 @@ public sealed class CampManager
         return result;
     }
 
-    private static int GetMaximumUnlockedRank(int day)
+    public System.Func<int> Strength { get; set; }
+
+    private int GetMaximumUnlockedRank(int day)
     {
+        if (Strength != null) return Mathf.Clamp(Strength() + 1, 1, 7);
         if (day < 30) return 3;
         if (day < 60) return 4;
         if (day < 90) return 5;
@@ -855,7 +875,7 @@ public sealed class CampManager
         return 7;
     }
 
-    private static List<int> BuildDesiredRanks(int rank, int count, bool elite)
+    private static List<int> BuildDesiredRanks(int rank, int count, bool elite, int age)
     {
         var result = new List<int>();
         if (rank <= 1)
@@ -872,10 +892,11 @@ public sealed class CampManager
             return result;
         }
 
-        int maximumTeams = 3 * rank + 3;
-        int highCount = rank == 7 && elite && count >= maximumTeams ? 3 : 2;
+        // 高阶营地即使提前占满战斗名额，也按原有发展天数提升兵种阶位。
+        bool mature = age >= 90;
+        int highCount = rank == 7 && elite && mature ? 3 : 2;
         int maximumMiddle = rank == 7 ? 8 : rank + 1;
-        int middleCount = count >= maximumTeams ? maximumMiddle : maximumMiddle - 1;
+        int middleCount = mature ? maximumMiddle : maximumMiddle - 1;
         for (int i = 0; i < highCount && result.Count < count; i++) result.Add(rank);
         for (int i = 0; i < middleCount && result.Count < count; i++) result.Add(rank - 1);
         while (result.Count < count) result.Add(rank - 2);

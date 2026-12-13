@@ -13,6 +13,7 @@ public sealed class BattleScreen : MonoBehaviour
 
     private BattleEncounter encounter;
     private BattleSystem battle;
+    private BattleActor hoveredActor;
     private string leftName = "我方";
     private string rightName = "敌方";
 
@@ -35,6 +36,7 @@ public sealed class BattleScreen : MonoBehaviour
     private GUIStyle iconStyle;
 
     private Vector2 logScroll;
+    private readonly Vector2[] formationScroll = new Vector2[6];
     private Action onClosed;
 
     /// <summary>
@@ -155,9 +157,26 @@ public sealed class BattleScreen : MonoBehaviour
         GUI.DrawTexture(new Rect(0f, 0f, width, height), panelTexture);
 
         DrawHeader(width);
+        hoveredActor = null;
         DrawBattlefield(width, height);
         DrawLog(width, height);
         DrawControls(width, height);
+        if (hoveredActor != null)
+        {
+            var a = hoveredActor;
+            var mouse = Event.current.mousePosition;
+            Rect tip = new Rect(Mathf.Clamp(mouse.x + 14, 0, width - 300),
+                Mathf.Clamp(mouse.y + 14, 56, height - 130), 296, 122);
+            GUI.DrawTexture(tip, panelTexture);
+            string recovery = a.isCharacter
+                ? $"本场已回复 {a.RecoveredHealth} / {(long)a.maxHealth * a.maxRecoveryRate / 100}    入场 {a.StartingHealth}"
+                : $"参战 {a.RemainingStackCount}    负伤 {a.WoundedCount}    阵亡 {a.DeadCount}";
+            GUI.Label(new Rect(tip.x + 10, tip.y + 6, tip.width - 20, tip.height - 12),
+                $"{a.displayName}    士气 {a.morale}\n生命 {a.health}/{a.maxHealth}    最大回复率 {a.maxRecoveryRate}%\n" +
+                $"暴击率 {a.criticalChance}%    暴击伤害 {a.criticalDamage}%\n{recovery}\n当前可治疗 {a.RecoverableHealth}", smallStyle);
+        }
+        if (GUI.Button(new Rect(width - 108f, 10f, 92f, 34f), "关闭", buttonStyle))
+            ExitBattle();
         GUI.EndGroup();
 
         // BattleScreen is a separate OnGUI owner while an encounter is open;
@@ -171,7 +190,7 @@ public sealed class BattleScreen : MonoBehaviour
         GUI.DrawTexture(new Rect(0f, 0f, width, headerHeight), panelLightTexture);
         GUI.DrawTexture(new Rect(0f, headerHeight - 3f, width, 3f), accentTexture);
         string roundText = battle == null ? "战斗未开始"
-            : encounter != null && encounter.finished ? GetResultText()
+            : encounter != null && encounter.finished ? (encounter.DungeonResult ?? GetResultText())
             : $"第 {battle.Round} 回合";
         GUI.Label(new Rect(0f, 4f, width, 30f), "战斗", headingStyle);
         GUI.Label(new Rect(0f, 32f, width, 20f), roundText, statusStyle);
@@ -206,8 +225,9 @@ public sealed class BattleScreen : MonoBehaviour
         GUI.Label(new Rect(halfX + 8f, field.y + 10f, field.xMax - halfX - 16f, 26f),
             rightName, labelStyle);
 
-        DrawFieldSide(field, BattleTeam.Left);
-        DrawFieldSide(field, BattleTeam.Right);
+        Rect formations = new Rect(field.x, field.y + 38f, field.width, field.height - 46f);
+        DrawFieldSide(formations, BattleTeam.Left);
+        DrawFieldSide(formations, BattleTeam.Right);
     }
 
     private void DrawFieldSide(Rect field, BattleTeam team)
@@ -251,6 +271,18 @@ public sealed class BattleScreen : MonoBehaviour
         float cellHeight = 82f;
         float cellGapY = 4f;
         float startY = sideArea.y + 26f;
+        float height = actors.Count * (cellHeight + cellGapY);
+        Rect viewport = new Rect(x, startY, columnWidth, sideArea.yMax - startY);
+        bool scroll = height > viewport.height;
+        if (scroll)
+        {
+            int slot = (isLeft ? 0 : 3) + columnIndex;
+            cellWidth -= 18f;
+            formationScroll[slot] = GUI.BeginScrollView(viewport, formationScroll[slot],
+                new Rect(0, 0, cellWidth + 6f, height));
+            x = 0f;
+            startY = 0f;
+        }
 
         for (int index = 0; index < actors.Count; index++)
         {
@@ -264,6 +296,7 @@ public sealed class BattleScreen : MonoBehaviour
             DrawActorCell(cellRect, actor, isLeft);
         }
 
+        if (scroll) GUI.EndScrollView();
         if (actors.Count == 0)
         {
             GUI.Label(new Rect(x + 3f, startY, cellWidth, 20f), "无", smallStyle);
@@ -308,6 +341,7 @@ public sealed class BattleScreen : MonoBehaviour
 
     private void DrawActorCell(Rect rect, BattleActor actor, bool isLeft)
     {
+        if (rect.Contains(Event.current.mousePosition)) hoveredActor = actor;
         bool dead = !actor.IsAlive;
         bool routed = actor.IsRouted;
         Color old = GUI.color;
@@ -326,7 +360,8 @@ public sealed class BattleScreen : MonoBehaviour
         GUI.Label(new Rect(rect.x + 2f, rect.y + 42f, rect.width - 4f, 18f),
             actor.displayName, smallStyle);
         GUI.Label(new Rect(rect.x + 2f, rect.y + 58f, rect.width - 4f, 16f),
-            $"{actor.RemainingStackCount}/{actor.stackCount}", smallStyle);
+            actor.isCharacter ? $"生命 {actor.health}/{actor.maxHealth}" :
+                $"{actor.RemainingStackCount}/{actor.stackCount}  伤 {actor.WoundedCount}", smallStyle);
         GUI.color = old;
 
         // 当前行动单位高亮

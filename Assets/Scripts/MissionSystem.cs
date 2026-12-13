@@ -7,7 +7,9 @@ public enum MissionType
     ClearCamp,
     ClearTeam,
     GarrisonEquipment,
-    HeroEquipment
+    HeroEquipment,
+    CraftOrder,
+    SiteVisit
 }
 
 public enum MissionSettlementMode
@@ -79,6 +81,9 @@ public sealed class MissionInstance
     public int targetSlotIndex = -1;
     public CampInstance targetCamp;
     public MapWarband targetWarband;
+    public WorldLocation targetLocation;
+    public string recipeId;
+    public bool IsDelivery => type is MissionType.GarrisonEquipment or MissionType.HeroEquipment or MissionType.CraftOrder;
     public MissionReward reward = new();
     public int failureGoldPenalty;
     public int abandonGoldPenalty;
@@ -95,14 +100,16 @@ public sealed class MissionInstance
 
     public string TypeLabel => type switch
     {
-        MissionType.ClearCamp => "清理 Camp",
-        MissionType.ClearTeam => "清理野外 Team",
+        MissionType.SiteVisit => "领主使者 · 地点委托",
+        MissionType.CraftOrder => "军需官 · 打造订单",
+        MissionType.ClearCamp => "守备官 · 清理营地",
+        MissionType.ClearTeam => "守备官 · 清理野外战队",
         MissionType.GarrisonEquipment => "交付驻军装备",
         MissionType.HeroEquipment => "交付英雄装备",
         _ => "任务"
     };
 
-    public string ProgressLabel => type == MissionType.GarrisonEquipment || type == MissionType.HeroEquipment
+    public string ProgressLabel => IsDelivery
         ? $"进度：{submittedQuantity}/{requestedQuantity}"
         : IsComplete ? "目标已完成" : "目标未完成";
 
@@ -110,7 +117,9 @@ public sealed class MissionInstance
     {
         get
         {
-            if (type == MissionType.GarrisonEquipment || type == MissionType.HeroEquipment)
+            if (type == MissionType.CraftOrder)
+                return $"亲手打造 {requestedRank}阶「{targetName}」×{requestedQuantity}，至少{EquipmentQualityRules.Label(minimumQuality)}品质";
+            if (IsDelivery)
             {
                 string quality = EquipmentQualityRules.Label(minimumQuality);
                 string requested = EquipmentQualityRules.Label(requestedQuality);
@@ -144,7 +153,7 @@ public sealed class MissionInstance
 /// </summary>
 public sealed class MissionManager
 {
-    public const int ClearCampWeight = 10;
+    public const int ClearCampWeight = 45;
     public const int ClearTeamWeight = 15;
     public const int GarrisonEquipmentWeight = 35;
     public const int HeroEquipmentWeight = 15;
@@ -159,13 +168,17 @@ public sealed class MissionManager
     private readonly HashSet<CampInstance> playerEngagedCamps = new();
     private readonly HashSet<MapWarband> playerEngagedWarbands = new();
     private int lastProcessedDay = -1;
+    private readonly Func<WorldLocation, int> localTier;
+    private int Tier(WorldLocation city) => Mathf.Clamp(localTier?.Invoke(city) ?? 1, 1, 7);
     private int nextRefreshDay;
     private int serial;
     private int pendingGoldPenalty;
 
     public MissionManager(GeneratedWorld generatedWorld, List<MapWarband> mapWarbands,
-        CampManager camps, int seed, int currentDay = 0)
+        CampManager camps, int seed, int currentDay = 0,
+        Func<WorldLocation, int> cityTier = null)
     {
+        localTier = cityTier;
         world = generatedWorld;
         warbands = mapWarbands;
         campManager = camps;
@@ -251,6 +264,15 @@ public sealed class MissionManager
     public bool IsTargetValid(MissionInstance mission)
     {
         if (mission == null) return false;
+        if (mission.type == MissionType.CraftOrder) return EquipmentRegistry.Find(mission.recipeId) != null;
+        if (mission.type == MissionType.SiteVisit)
+        {
+            var site = mission.targetLocation?.site;
+            if (site == null || !world.locations.Contains(mission.targetLocation)) return false;
+            if (site.kind == SiteKind.Dungeon) return site.CurrentStage != null;
+            if (site.IsRecruitment) return site.AvailableRecruits > 0;
+            return site.Permanent || site.BuysItems || site.offers.Exists(offer => !offer.sold);
+        }
         if (mission.type == MissionType.ClearCamp)
         {
             if (mission.targetCamp == null || mission.targetCamp.warband == null) return false;
@@ -266,7 +288,7 @@ public sealed class MissionManager
             if (playerEngagedCamps.Contains(mission.targetCamp)) return true;
             if (campManager?.Camps == null || !ContainsCamp(mission.targetCamp)) return false;
             if (warbands == null || !warbands.Contains(mission.targetCamp.warband)) return false;
-            return HasLivingWarband(mission.targetCamp.warband);
+            return mission.targetCamp.warband.CanFight;
         }
 
         if (mission.type == MissionType.ClearTeam)
@@ -277,7 +299,7 @@ public sealed class MissionManager
             if (playerEngagedWarbands.Contains(mission.targetWarband)) return true;
             if (warbands == null || !warbands.Contains(mission.targetWarband)) return false;
             mission.targetTile = mission.targetWarband.tile;
-            return HasLivingWarband(mission.targetWarband);
+            return mission.targetWarband.CanFight;
         }
 
         if (mission.type == MissionType.GarrisonEquipment)
@@ -302,29 +324,6 @@ public sealed class MissionManager
         return false;
     }
 
-    private static bool HasLivingWarband(MapWarband warband)
-    {
-        if (warband == null) return false;
-
-        if (warband.members != null)
-        {
-            foreach (GameUnit unit in warband.members)
-            {
-                if (unit != null && unit.formationCount > 0) return true;
-            }
-        }
-
-        if (warband.characters != null)
-        {
-            foreach (GameCharacter hero in warband.characters)
-            {
-                if (hero != null && hero.IsAlive) return true;
-            }
-        }
-
-        return false;
-    }
-
     public void MarkPlayerEngagement(MapWarband warband)
     {
         if (warband == null) return;
@@ -342,7 +341,9 @@ public sealed class MissionManager
     public bool Accept(MissionInstance mission)
     {
         if (mission == null || mission.state != MissionState.Available) return false;
-        if (accepted.Count >= 8) return false;
+        if (accepted.Count >= 8 || !IsTargetValid(mission)) return false;
+        if (mission.targetLocation != null && accepted.Exists(m => m.targetLocation == mission.targetLocation))
+            return false;
         int cityCount = 0;
         foreach (MissionInstance active in accepted)
         {
@@ -353,6 +354,8 @@ public sealed class MissionManager
         if (!list.Remove(mission)) return false;
         mission.state = MissionState.Accepted;
         accepted.Add(mission);
+        if (mission.targetLocation != null)
+            foreach (var other in available.Values) other.RemoveAll(m => m.targetLocation == mission.targetLocation);
         return true;
     }
 
@@ -368,7 +371,7 @@ public sealed class MissionManager
         InventorySystem inventory, out string message)
     {
         message = string.Empty;
-        if (mission == null || equipment == null || inventory == null ||
+        if (mission == null || !mission.IsDelivery || equipment == null || inventory == null ||
             !accepted.Contains(mission) || mission.state == MissionState.ReadyToTurnIn)
         {
             message = "任务当前不能提交装备。";
@@ -382,10 +385,14 @@ public sealed class MissionManager
             return false;
         }
 
+        if (mission.type == MissionType.CraftOrder && (!equipment.playerCrafted || equipment.definitionId != mission.recipeId))
+        {
+            message = "请交付由玩家工坊打造的指定装备。";
+            return false;
+        }
         if (equipment.type != mission.equipmentType ||
             (!string.IsNullOrWhiteSpace(mission.equipmentCategory) &&
-             equipment.category != mission.equipmentCategory &&
-             !equipment.displayName.Contains(mission.equipmentCategory)) ||
+             equipment.category != mission.equipmentCategory) ||
             equipment.rank != mission.requestedRank ||
             equipment.quality < mission.minimumQuality)
         {
@@ -404,6 +411,35 @@ public sealed class MissionManager
             return false;
         }
 
+        equipment = inventoryItem.equipment;
+        if (mission.type == MissionType.CraftOrder && !equipment.playerCrafted)
+        {
+            message = "该装备并非玩家制造。";
+            return false;
+        }
+        if (!IsTargetValid(mission))
+        {
+            message = "任务目标已经失效。";
+            return false;
+        }
+        if (mission.targetUnit != null)
+        {
+            var slot = mission.targetUnit.equipmentSlots[mission.targetSlotIndex];
+            if (!slot.Accepts(equipment) || slot.Remaining(mission.targetUnit.formationCount) < quantity)
+            {
+                message = "驻军栏位无法接收这批装备。";
+                return false;
+            }
+        }
+        if (mission.targetHero != null)
+        {
+            var slot = mission.targetHero.equipmentSlots[mission.targetSlotIndex];
+            if (!slot.Accepts(equipment) || slot.equippedQuantity > 0)
+            {
+                message = "英雄栏位无法接收该装备。";
+                return false;
+            }
+        }
         if (!inventory.TryRemoveItemQuantity(inventoryItem, quantity))
         {
             message = "无法从背包扣除装备。";
@@ -418,7 +454,7 @@ public sealed class MissionManager
         {
             ApplyHeroEquipment(mission.targetHero, mission.targetSlotIndex, equipment);
         }
-        else
+        else if (mission.type != MissionType.CraftOrder)
         {
             message = "任务目标已经失效，装备已退回。";
             inventory.AddItemToEnd(new InventoryItem(
@@ -562,6 +598,34 @@ public sealed class MissionManager
 
         // 刷新只替换仍未接受的任务；已接受任务不受大厅刷新影响。
         missions.RemoveAll(mission => mission == null || mission.state == MissionState.Available);
+        if (localTier != null)
+        {
+            int tier = Tier(city);
+            var recipe = EconomyRules.OrderRecipe(tier);
+            if (recipe != null && !accepted.Exists(m => m.publisher == city && m.type == MissionType.CraftOrder))
+            {
+                EquipmentQuality quality = tier <= 2 ? EquipmentQuality.Poor : tier <= 5 ? EquipmentQuality.Qualified : EquipmentQuality.Fine;
+                missions.Add(new MissionInstance
+                {
+                    id = NextId(), publisher = city, type = MissionType.CraftOrder, rank = tier,
+                    title = $"军需官征订「{recipe.displayName}」", targetName = recipe.displayName,
+                    recipeId = recipe.id, equipmentType = recipe.type, equipmentCategory = recipe.category,
+                    requestedRank = tier, minimumQuality = quality, requestedQuality = quality,
+                    requestedQuantity = 1, settlementMode = MissionSettlementMode.AllRequired,
+                    createdDay = currentDay, expiresDay = currentDay + 10 + tier * 2,
+                    reward = new MissionReward { gold = Mathf.Max(EconomyRules.RewardValue(tier),
+                        Mathf.RoundToInt(recipe.value * 1.35f)), reputation = 8 * tier, experience = 16 * tier }
+                });
+            }
+            AddSiteOrders(city, currentDay, missions);
+        }
+        // 附近存在适级营地时保留一个清剿任务，其余位置按权重补齐。
+        if (localTier != null)
+        {
+            var camps = new List<MissionCandidate>();
+            AddCampCandidates(city, currentDay, missions, camps);
+            if (camps.Count > 0) missions.Add(camps[random.Next(camps.Count)].factory());
+        }
         int attempts = 0;
         while (missions.Count < MissionsPerCity && attempts++ < MissionsPerCity * 8)
         {
@@ -570,6 +634,60 @@ public sealed class MissionManager
             missions.Add(mission);
         }
     }
+
+    private void AddSiteOrders(WorldLocation city, int day, List<MissionInstance> missions)
+    {
+        var options = new List<WorldLocation>();
+        foreach (var location in world.locations)
+        {
+            var site = location?.site;
+            if (site == null || site.kind == SiteKind.Auction || HexDistance(city.tile, location.tile) > 16 ||
+                site.Expires <= day + 1 || site.ReadyAt > day + 5 && site.Permanent && !site.IsRecruitment ||
+                site.IsRecruitment && site.AvailableRecruits == 0 ||
+                site.kind == SiteKind.Dungeon && site.CurrentStage == null ||
+                accepted.Exists(m => m.targetLocation == location)) continue;
+            if (!site.Permanent && !site.IsRecruitment && site.kind != SiteKind.Dungeon &&
+                !site.BuysItems && !site.offers.Exists(offer => !offer.sold)) continue;
+            options.Add(location);
+        }
+
+        int tier = Tier(city);
+        for (int n = 0; n < 2 && options.Count > 0; n++)
+        {
+            int index = random.Next(options.Count);
+            var location = options[index];
+            options.RemoveAt(index);
+            var site = location.site;
+            bool dungeon = site.kind == SiteKind.Dungeon;
+            string action = dungeon ? "攻克一层" : site.IsRecruitment ? "招募一队" :
+                site.Permanent ? "领取产出" : "完成一次交易";
+            int rank = dungeon ? site.DungeonRank : tier;
+            missions.Add(new MissionInstance
+            {
+                id = NextId(), publisher = city, type = MissionType.SiteVisit,
+                targetLocation = location, targetTile = location.tile, targetName = location.name,
+                title = $"{site.Name} · {action}", rank = rank, requestedQuantity = 1,
+                settlementMode = MissionSettlementMode.AllRequired, createdDay = day,
+                expiresDay = Mathf.Min(day + 10, site.Expires - 1),
+                reward = new MissionReward { gold = EconomyRules.RewardValue(rank) * (dungeon ? 2 : 1),
+                    reputation = rank * (dungeon ? 12 : 4), experience = rank * (dungeon ? 24 : 8) }
+            });
+        }
+    }
+
+    public void NotifySiteAction(AdventureSite site)
+    {
+        if (site == null) return;
+        foreach (var mission in accepted)
+        {
+            if (mission.state != MissionState.Accepted || mission.targetLocation?.site != site) continue;
+            mission.submittedQuantity = 1;
+            mission.state = MissionState.ReadyToTurnIn;
+            mission.expiresDay = Mathf.Max(mission.expiresDay, lastProcessedDay + 5);
+        }
+    }
+
+    public bool HasOrder(GameUnit unit) => accepted.Exists(m => m.targetUnit == unit);
 
     private MissionInstance CreateWeightedMission(WorldLocation city, int currentDay,
         List<MissionInstance> existing)
@@ -614,11 +732,13 @@ public sealed class MissionManager
         List<MissionCandidate> candidates)
     {
         if (campManager?.Camps == null || warbands == null) return;
+        int tier = Tier(city);
         foreach (CampInstance camp in campManager.Camps)
         {
-            if (camp?.warband == null || !HasLivingWarband(camp.warband) ||
+            if (camp?.warband == null || !camp.warband.CanFight ||
                 !warbands.Contains(camp.warband) || IsDuplicateTarget(existing, camp) || IsCampReserved(camp)) continue;
             if (HexDistance(city.tile, camp.warband.tile) > 16) continue;
+            if (localTier != null && Mathf.Abs(camp.definition.rank - tier) > 1) continue;
             CampInstance captured = camp;
             candidates.Add(new MissionCandidate(MissionType.ClearCamp,
                 () => CreateCampMission(city, captured, day)));
@@ -629,12 +749,19 @@ public sealed class MissionManager
         List<MissionCandidate> candidates)
     {
         if (warbands == null) return;
+        int tier = Tier(city);
         foreach (MapWarband warband in warbands)
         {
             if (warband == null || warband.isCamp || warband.isPatrolSquad || warband.isGarrison ||
                 warband.faction == null || warband.faction.isPlayer || IsDuplicateTarget(existing, warband) ||
-                IsWarbandReserved(warband) || !HasLivingWarband(warband)) continue;
+                IsWarbandReserved(warband) || !warband.CanFight) continue;
             if (HexDistance(city.tile, warband.tile) > 16) continue;
+            if (localTier != null && warband.Members.Count > 0)
+            {
+                int peak = 1;
+                foreach (var member in warband.Members) peak = Mathf.Max(peak, member.rank);
+                if (Mathf.Abs(peak - tier) > 1) continue;
+            }
             MapWarband captured = warband;
             candidates.Add(new MissionCandidate(MissionType.ClearTeam,
                 () => CreateTeamMission(city, captured, day)));
@@ -646,19 +773,23 @@ public sealed class MissionManager
     {
         Faction owner = FactionRegistry.Find(city.ownerFactionId);
         if (owner == null || warbands == null) return;
+        int tier = Tier(city);
         foreach (MapWarband warband in warbands)
         {
             if (warband == null || warband.faction != owner || warband.tile != city.tile ||
                 warband.isPatrolSquad || warband.isCamp) continue;
-            foreach (GameUnit unit in warband.members)
+            foreach (GameUnit unit in warband.Members)
             {
                 if (unit?.equipmentSlots == null || unit.formationCount <= 0) continue;
                 for (int slotIndex = 0; slotIndex < unit.equipmentSlots.Count; slotIndex++)
                 {
                     UnitEquipmentSlot slot = unit.equipmentSlots[slotIndex];
                     if (slot == null || slot.type == EquipmentType.Unassigned) continue;
+                    if (localTier != null && (slot.rank > tier || slot.rank < tier - 1)) continue;
                     int missing = Mathf.Max(0, unit.formationCount - slot.equippedQuantity);
-                    if (missing <= 0 || IsDuplicateTarget(existing, unit, slotIndex)) continue;
+                    if (localTier != null) missing = Mathf.Min(missing, 1 + tier / 3);
+                    if (missing <= 0 || IsDuplicateTarget(existing, unit, slotIndex) ||
+                        IsDuplicateTarget(accepted, unit, slotIndex)) continue;
                     GameUnit capturedUnit = unit;
                     int capturedSlot = slotIndex;
                     candidates.Add(new MissionCandidate(MissionType.GarrisonEquipment,
@@ -673,18 +804,20 @@ public sealed class MissionManager
     {
         Faction owner = FactionRegistry.Find(city.ownerFactionId);
         if (owner == null || warbands == null) return;
+        int tier = Tier(city);
         foreach (MapWarband warband in warbands)
         {
             if (warband == null || warband.faction != owner || warband.tile != city.tile ||
-                warband.isPatrolSquad || warband.isCamp || warband.characters == null) continue;
-            foreach (GameCharacter hero in warband.characters)
+                warband.isPatrolSquad || warband.isCamp) continue;
+            foreach (GameCharacter hero in warband.Characters)
             {
-                if (hero?.equipmentSlots == null) continue;
+                if (hero?.Role != CharacterRole.Hero || hero.equipmentSlots == null) continue;
                 for (int slotIndex = 0; slotIndex < hero.equipmentSlots.Count; slotIndex++)
                 {
                     UnitEquipmentSlot slot = hero.equipmentSlots[slotIndex];
                     if (slot == null || slot.type == EquipmentType.Unassigned || slot.equippedQuantity > 0 ||
-                        IsDuplicateTarget(existing, hero, slotIndex)) continue;
+                        IsDuplicateTarget(existing, hero, slotIndex) || IsDuplicateTarget(accepted, hero, slotIndex)) continue;
+                    if (localTier != null && (slot.rank > tier || slot.rank < tier - 1)) continue;
                     GameCharacter capturedHero = hero;
                     int capturedSlot = slotIndex;
                     candidates.Add(new MissionCandidate(MissionType.HeroEquipment,
@@ -707,7 +840,7 @@ public sealed class MissionManager
             expiresDay = day + 9 + Mathf.Clamp(HexDistance(city.tile, camp.warband.tile) / 3, 0, 5),
             reward = new MissionReward
             {
-                gold = Mathf.Max(40, rank * 100 + (camp.isElite ? rank * 60 : 0)),
+                gold = EconomyRules.RewardValue(rank) * (camp.isElite ? 3 : 2),
                 reputation = rank * (camp.isElite ? 15 : 10), experience = rank * 20
             }
         };
@@ -716,7 +849,7 @@ public sealed class MissionManager
     private MissionInstance CreateTeamMission(WorldLocation city, MapWarband warband, int day)
     {
         int rank = 1;
-        foreach (GameUnit unit in warband.members) rank = Mathf.Max(rank, unit?.rank ?? 1);
+        foreach (GameUnit unit in warband.Members) rank = Mathf.Max(rank, unit?.rank ?? 1);
         return new MissionInstance
         {
             id = NextId(), publisher = city, type = MissionType.ClearTeam,
@@ -726,7 +859,7 @@ public sealed class MissionManager
             createdDay = day, expiresDay = day + 7 + Mathf.Clamp(HexDistance(city.tile, warband.tile) / 3, 0, 5),
             reward = new MissionReward
             {
-                gold = Mathf.Max(30, rank * 90), reputation = rank * 8, experience = rank * 16
+                gold = EconomyRules.RewardValue(rank) * 2, reputation = rank * 8, experience = rank * 16
             }
         };
     }
@@ -741,6 +874,9 @@ public sealed class MissionManager
             (int)slot.minimumQuality, (int)slot.fullArmamentQuality);
         EquipmentQuality requiredQuality = EquipmentQualityRules.ClampQuality(
             (EquipmentQuality)((int)baseQuality + random.Next(0, 3)));
+        if (localTier != null)
+            requiredQuality = (EquipmentQuality)Mathf.Max((int)slot.minimumQuality,
+                Mathf.Min((int)requiredQuality, 1 + Tier(city) / 2));
         return new MissionInstance
         {
             id = NextId(), publisher = city, type = MissionType.GarrisonEquipment,
@@ -753,7 +889,7 @@ public sealed class MissionManager
             requestedQuality = requiredQuality, createdDay = day, expiresDay = day + 7,
             reward = new MissionReward
             {
-                gold = Mathf.Max(10, Mathf.RoundToInt(value * quantity * 0.25f)),
+                gold = Mathf.Max(10, Mathf.RoundToInt(value * quantity * 1.1f)),
                 reputation = Mathf.Max(1, Mathf.RoundToInt(value * quantity / 50f)),
                 experience = Mathf.Max(1, unit.rank * 10)
             }
@@ -763,7 +899,8 @@ public sealed class MissionManager
     private MissionInstance CreateHeroMission(WorldLocation city, GameCharacter hero, int slotIndex, int day)
     {
         UnitEquipmentSlot slot = hero.equipmentSlots[slotIndex];
-        EquipmentQuality requested = RollHeroQuality();
+        EquipmentQuality requested = localTier == null ? RollHeroQuality() :
+            (EquipmentQuality)Mathf.Max((int)slot.minimumQuality, 1 + Tier(city) / 2);
         EquipmentDefinition definition = FindEquipment(slot.type, slot.rank, slot.allowedNames);
         int value = definition?.value ?? 100;
         return new MissionInstance
@@ -779,7 +916,7 @@ public sealed class MissionManager
             createdDay = day, expiresDay = day + 10,
             reward = new MissionReward
             {
-                gold = Mathf.Max(50, Mathf.RoundToInt(value * EquipmentQualityRules.PriceMultiplier(requested) * 0.35f)),
+                gold = Mathf.Max(50, Mathf.RoundToInt(value * EquipmentQualityRules.PriceMultiplier(requested) * 1.15f)),
                 reputation = Mathf.Max(5, hero.rank * 15), experience = hero.rank * 30
             }
         };
@@ -809,7 +946,7 @@ public sealed class MissionManager
             foreach (string name in allowedNames)
             {
                 if (string.IsNullOrWhiteSpace(name)) continue;
-                if (definition.category == name || definition.displayName.Contains(name)) return definition;
+                if (definition.category == name) return definition;
             }
         }
         return fallback;
@@ -833,8 +970,8 @@ public sealed class MissionManager
         foreach (InventoryItem item in inventory.GetItems())
         {
             if (item?.equipment == null) continue;
-            if (item.equipment.instanceId == equipment.instanceId ||
-                (item.equipment.definitionId == equipment.definitionId && item.equipment.quality == equipment.quality))
+            if (ReferenceEquals(item.equipment, equipment) ||
+                (!string.IsNullOrEmpty(equipment.instanceId) && item.equipment.instanceId == equipment.instanceId))
             {
                 return item;
             }
@@ -846,7 +983,7 @@ public sealed class MissionManager
     {
         if (unit?.equipmentSlots == null || slotIndex < 0 || slotIndex >= unit.equipmentSlots.Count) return;
         UnitEquipmentSlot slot = unit.equipmentSlots[slotIndex];
-        slot?.AddEquipmentStack(equipment.Copy(), quantity, unit.formationCount);
+        slot?.AddEquipmentStack(equipment, quantity, unit.formationCount);
     }
 
     private static void ApplyHeroEquipment(GameCharacter hero, int slotIndex, EquipmentItem equipment)

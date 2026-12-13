@@ -17,11 +17,12 @@ public enum EquipmentCombatStatType
     RangedCounterEfficiency,
     BreakthroughEfficiency,
     GuardEfficiency,
-    InjuryRate,
+    MaxRecoveryRate,
     PhysicalDamageReduction,
     MagicDamageReduction,
     MeleeDamageReduction,
-    RangedDamageReduction
+    RangedDamageReduction,
+    EnemyMorale
 }
 
 [Serializable]
@@ -58,19 +59,24 @@ public sealed class EquipmentCombatStats
     public int rangedCounterEfficiency;
     public int breakthroughEfficiency;
     public int guardEfficiency;
-    public int injuryRate;
+    // 保留已配发装备的旧存档字段名。存储值为最大回复率加成（百分点）。
+    [SerializeField] private int injuryRate;
+    public int maxRecoveryRate { get => injuryRate; set => injuryRate = value; }
     public int physicalDamageReduction;
     public int magicDamageReduction;
     public int meleeDamageReduction;
     public int rangedDamageReduction;
+    // 负值表示开战时压制敌方士气，与符文 RuneBonusStat.EnemyMorale 同号。
+    public int enemyMorale;
 
     public bool IsEmpty =>
         health == 0 && morale == 0 && attackPower == 0 && magicPower == 0 &&
         physicalDefense == 0 && magicDefense == 0 && shield == 0 && speed == 0 &&
         attackEfficiency == 0 && meleeCounterEfficiency == 0 &&
         rangedCounterEfficiency == 0 && breakthroughEfficiency == 0 &&
-        guardEfficiency == 0 && injuryRate == 0 && physicalDamageReduction == 0 &&
-        magicDamageReduction == 0 && meleeDamageReduction == 0 && rangedDamageReduction == 0;
+        guardEfficiency == 0 && maxRecoveryRate == 0 && physicalDamageReduction == 0 &&
+        magicDamageReduction == 0 && meleeDamageReduction == 0 &&
+        rangedDamageReduction == 0 && enemyMorale == 0;
 
     public EquipmentCombatStats Copy()
     {
@@ -93,11 +99,12 @@ public sealed class EquipmentCombatStats
         rangedCounterEfficiency += other.rangedCounterEfficiency * multiplier;
         breakthroughEfficiency += other.breakthroughEfficiency * multiplier;
         guardEfficiency += other.guardEfficiency * multiplier;
-        injuryRate += other.injuryRate * multiplier;
+        maxRecoveryRate += other.maxRecoveryRate * multiplier;
         physicalDamageReduction += other.physicalDamageReduction * multiplier;
         magicDamageReduction += other.magicDamageReduction * multiplier;
         meleeDamageReduction += other.meleeDamageReduction * multiplier;
         rangedDamageReduction += other.rangedDamageReduction * multiplier;
+        enemyMorale += other.enemyMorale * multiplier;
     }
 
     public void Add(EquipmentCombatStatType type, int value)
@@ -117,11 +124,12 @@ public sealed class EquipmentCombatStats
             case EquipmentCombatStatType.RangedCounterEfficiency: rangedCounterEfficiency += value; break;
             case EquipmentCombatStatType.BreakthroughEfficiency: breakthroughEfficiency += value; break;
             case EquipmentCombatStatType.GuardEfficiency: guardEfficiency += value; break;
-            case EquipmentCombatStatType.InjuryRate: injuryRate += value; break;
+            case EquipmentCombatStatType.MaxRecoveryRate: maxRecoveryRate += value; break;
             case EquipmentCombatStatType.PhysicalDamageReduction: physicalDamageReduction += value; break;
             case EquipmentCombatStatType.MagicDamageReduction: magicDamageReduction += value; break;
             case EquipmentCombatStatType.MeleeDamageReduction: meleeDamageReduction += value; break;
             case EquipmentCombatStatType.RangedDamageReduction: rangedDamageReduction += value; break;
+            case EquipmentCombatStatType.EnemyMorale: enemyMorale += value; break;
         }
     }
 
@@ -142,11 +150,12 @@ public sealed class EquipmentCombatStats
             rangedCounterEfficiency = ScaleValue(rangedCounterEfficiency, multiplier),
             breakthroughEfficiency = ScaleValue(breakthroughEfficiency, multiplier),
             guardEfficiency = ScaleValue(guardEfficiency, multiplier),
-            injuryRate = ScaleValue(injuryRate, multiplier),
+            maxRecoveryRate = ScaleValue(maxRecoveryRate, multiplier),
             physicalDamageReduction = ScaleValue(physicalDamageReduction, multiplier),
             magicDamageReduction = ScaleValue(magicDamageReduction, multiplier),
             meleeDamageReduction = ScaleValue(meleeDamageReduction, multiplier),
-            rangedDamageReduction = ScaleValue(rangedDamageReduction, multiplier)
+            rangedDamageReduction = ScaleValue(rangedDamageReduction, multiplier),
+            enemyMorale = ScaleValue(enemyMorale, multiplier)
         };
     }
 
@@ -171,11 +180,12 @@ public sealed class EquipmentCombatStats
         AddPart(parts, "远程反击效率", rangedCounterEfficiency);
         AddPart(parts, "突破效率", breakthroughEfficiency);
         AddPart(parts, "守护效率", guardEfficiency);
-        AddPart(parts, "负伤率", injuryRate);
+        AddPart(parts, "最大回复率", maxRecoveryRate);
         AddPart(parts, "物理减伤", physicalDamageReduction);
         AddPart(parts, "魔法减伤", magicDamageReduction);
         AddPart(parts, "近战减伤", meleeDamageReduction);
         AddPart(parts, "远程减伤", rangedDamageReduction);
+        AddPart(parts, "敌方士气", enemyMorale);
         return parts;
     }
 
@@ -193,7 +203,8 @@ public sealed class EquipmentCombatStats
 
     private static void AddPart(List<string> parts, string label, int value)
     {
-        if (value != 0) parts.Add($"{label}+{value}");
+        if (value == 0) return;
+        parts.Add(value > 0 ? $"{label}+{value}" : $"{label}{value}");
     }
 }
 
@@ -245,7 +256,7 @@ public static class EquipmentCombatStatsCatalog
                 rangedCounterEfficiency = Parse(columns[13]),
                 breakthroughEfficiency = Parse(columns[14]),
                 guardEfficiency = Parse(columns[15]),
-                injuryRate = Parse(columns[16]),
+                maxRecoveryRate = Parse(columns[16]),
                 physicalDamageReduction = Parse(columns[17]),
                 magicDamageReduction = Parse(columns[18]),
                 meleeDamageReduction = Parse(columns[19]),
@@ -281,22 +292,22 @@ public static class EquipmentRandomAttributeRules
         { "大炮", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Morale, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.AttackEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) },
         { "法杖", Pool(EquipmentCombatStatType.Shield, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.AttackEfficiency, EquipmentCombatStatType.MagicDamageReduction) },
         { "战兽爪牙", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Speed, EquipmentCombatStatType.Morale, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.PhysicalDefense) },
-        { "帽子", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.InjuryRate, EquipmentCombatStatType.MagicDamageReduction) },
-        { "头盔", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.InjuryRate, EquipmentCombatStatType.PhysicalDamageReduction) },
+        { "帽子", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.MagicDamageReduction) },
+        { "头盔", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.PhysicalDamageReduction) },
         { "法袍", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.MagicPower, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MagicDamageReduction) },
-        { "皮甲", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.InjuryRate, EquipmentCombatStatType.RangedDamageReduction) },
+        { "皮甲", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.RangedDamageReduction) },
         { "铠甲", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.MeleeDamageReduction) },
         { "装甲", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Shield, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) },
-        { "鞋子", Pool(EquipmentCombatStatType.Shield, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.InjuryRate, EquipmentCombatStatType.RangedDamageReduction) },
+        { "鞋子", Pool(EquipmentCombatStatType.Shield, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.RangedDamageReduction) },
         { "战靴", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Speed, EquipmentCombatStatType.Morale, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.MeleeDamageReduction) },
         { "手套", Pool(EquipmentCombatStatType.AttackPower, EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.AttackEfficiency) },
         { "护手", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Speed, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) },
-        { "战兽护甲", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.InjuryRate, EquipmentCombatStatType.MeleeDamageReduction) },
+        { "战兽护甲", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.MeleeDamageReduction) },
         { "盾牌", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.MagicDefense, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) },
         { "强化石", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Speed, EquipmentCombatStatType.Morale, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.AttackEfficiency) },
-        { "护身符", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.MagicDefense, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.InjuryRate, EquipmentCombatStatType.MagicDamageReduction) },
+        { "护身符", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.MagicDefense, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.MagicDamageReduction) },
         { "技能卷轴", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.MagicDefense, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MagicDamageReduction) },
-        { "药剂", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.InjuryRate, EquipmentCombatStatType.MeleeDamageReduction) },
+        { "药剂", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.MeleeDamageReduction) },
         { "科学部件", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Shield, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) }
     };
 
@@ -395,7 +406,7 @@ public static class EquipmentRandomAttributeRules
             case EquipmentCombatStatType.RangedCounterEfficiency:
             case EquipmentCombatStatType.BreakthroughEfficiency:
             case EquipmentCombatStatType.GuardEfficiency:
-            case EquipmentCombatStatType.InjuryRate:
+            case EquipmentCombatStatType.MaxRecoveryRate:
                 return 60;
             default:
                 return 100;

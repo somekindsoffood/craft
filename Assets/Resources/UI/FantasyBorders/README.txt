@@ -2,17 +2,12 @@ Fantasy UI Borders by Kenney, version 1.0
 Source: https://kenney.nl/assets/fantasy-ui-borders
 License: CC0 1.0; see the original License.txt in this directory.
 
-The 140 Kenney PNG files retain the original Default variant filenames and folders.
-magic_border_0.png through magic_border_8.png are additional custom border
-assets. FantasyUITheme now uses magic_border_8.png as the full-screen game
-frame. It is already 1920x1080, so the original pixels are drawn at native size
-without a runtime resize. The game content avoids the frame's inner rim and
-center ornaments (x=78..1842, y=72..1037 at 1920x1080); an opaque outside mask
-prevents map and UI from appearing beyond the frame. City, workshop, picker,
-and battle overlays use the same safe opening rather than the full screen.
-Other display sizes center the frame without scaling, so they may crop it or
-leave space but will not blur it. Magic borders 1-4 are comparison variants on
-the bottom navigation.
+The shared theme uses the matching Border and Panel masks 006, 021 and 022
+and Divider Fade/divider-fade-002.png. The masks retain Kenney's filenames.
+
+The battle screen uses the custom magic_border_8.png at its native size of
+1920x1080. DrawMagicSelection resolves magic_border_1.png through
+magic_border_4.png by index.
 
 FantasyUIAssetImporter keeps these small masks readable and uncompressed,
 disables mipmaps and resizing, and clamps texture edges.
@@ -39,8 +34,6 @@ magic_botton_0.png is the main-menu button source. Its generated white canvas
 is removed at runtime, then the cropped artwork is downsampled into normal,
 hover, pressed, and selected nine-slice textures. It is not used by in-game
 buttons.
-
-magic_botton_2.png is retained as an unused alternate in-game button source.
 
 magic_botton_3.png is the primary in-game navigation-button source. Its
 parchment surface uses dark brown text, and its four metal corner guards are

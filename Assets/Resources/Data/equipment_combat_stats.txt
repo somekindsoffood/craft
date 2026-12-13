@@ -1,4 +1,4 @@
-category	displayName	rank	health	morale	attackPower	magicPower	physicalDefense	magicDefense	shield	speed	attackEfficiency	meleeCounterEfficiency	rangedCounterEfficiency	breakthroughEfficiency	guardEfficiency	injuryRate	physicalDamageReduction	magicDamageReduction	meleeDamageReduction	rangedDamageReduction
+category	displayName	rank	health	morale	attackPower	magicPower	physicalDefense	magicDefense	shield	speed	attackEfficiency	meleeCounterEfficiency	rangedCounterEfficiency	breakthroughEfficiency	guardEfficiency	maxRecoveryRate	physicalDamageReduction	magicDamageReduction	meleeDamageReduction	rangedDamageReduction
 匕首	锈刃小刀	1	0	0	5	0	0	0	0	1	0	1	0	0	0	0	0	0	0	0
 匕首	兽骨短匕	1	0	0	4	0	0	0	0	1	0	0	0	1	0	0	0	0	0	0
 匕首	猎鹿匕首	2	0	0	6	0	0	0	0	1	0	1	0	0	0	0	0	0	0	0

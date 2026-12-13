@@ -39,9 +39,15 @@ public enum BattleSkillEffect
     RangedAttackCount,         // 远程攻击次数 +effectValue
     BreakthroughEfficiency,    // 突破效率 +effectValue
     GuardEfficiency,           // 守护效率 +effectValue
-    InjuryRateBonus,           // 负伤率 +effectValue
+    MaxRecoveryRateBonus,           // 最大回复率 +effectValue
     MoraleDamageOnAttack,      // 攻击时额外削减目标士气 effectValue
-    SkillDamage                // 技能伤害（伤害系数 damageCoefficient）
+    SkillDamage,               // 技能伤害（伤害系数 damageCoefficient）
+    FieldMedicine,
+    GroupRecovery,
+    Healing,
+    CriticalChance,
+    CriticalDamage,
+    MagicPercent
 }
 
 public enum ProductionSkillTreeType
@@ -392,6 +398,8 @@ public sealed class GameSkill
     public int effectDuration;   // 0 = 永久被动
     public bool preventsCounter;
     public bool preventsAttack;
+    [System.Runtime.Serialization.OptionalField] public int armamentSlot; // 0 为总武装度，其余从 1 开始。
+    [System.Runtime.Serialization.OptionalField] public int armamentThreshold;
     public string unlockDescription;   // 武装度前置说明，如"装备1武装度达到40%"
 
     public string TypeLabel => type == SkillType.Combat ? "战斗技能" : "生产技能";
@@ -430,6 +438,8 @@ public sealed class GameSkill
             effectDuration = effectDuration,
             preventsCounter = preventsCounter,
             preventsAttack = preventsAttack,
+            armamentSlot = armamentSlot,
+            armamentThreshold = armamentThreshold,
             unlockDescription = unlockDescription
         };
     }
@@ -531,8 +541,8 @@ public static class SkillRegistry
         RegisterCombat("survival_2", "生存2", BattleSkillEffect.MaxHealthPercent, 10);
         RegisterCombat("trample_1", "践踏1");
         RegisterCombat("trample_2", "践踏2");
-        RegisterCombat("revive_1", "群体复活1");
-        RegisterCombat("revive_2", "群体复活2");
+        RegisterCombat("revive_1", "群体复活1", BattleSkillEffect.GroupRecovery, 20, BattleSkillTriggerTiming.RoundEnd);
+        RegisterCombat("revive_2", "群体复活2", BattleSkillEffect.GroupRecovery, 30, BattleSkillTriggerTiming.RoundEnd);
 
         // 士气
         RegisterCombat("morale_boost_1", "士气高昂1", BattleSkillEffect.MoraleBonus, 4);
@@ -604,13 +614,13 @@ public static class SkillRegistry
         RegisterCombat("ally_guard_2", "友军援护2", BattleSkillEffect.GuardEfficiency, 40);
         RegisterCombat("ally_guard_3", "友军援护3", BattleSkillEffect.GuardEfficiency, 60);
 
-        // 负伤率
-        RegisterCombat("escape_1", "逃脱1", BattleSkillEffect.InjuryRateBonus, 10);
-        RegisterCombat("escape_2", "逃脱2", BattleSkillEffect.InjuryRateBonus, 20);
-        RegisterCombat("battlefield_aid_1", "战场急救1");
-        RegisterCombat("battlefield_aid_2", "战场急救2");
-        RegisterCombat("battlefield_aid_3", "战场急救3");
-        RegisterCombat("battlefield_aid_4", "战场急救4");
+        // 最大回复率
+        RegisterCombat("escape_1", "逃脱1", BattleSkillEffect.MaxRecoveryRateBonus, 10);
+        RegisterCombat("escape_2", "逃脱2", BattleSkillEffect.MaxRecoveryRateBonus, 20);
+        RegisterCombat("battlefield_aid_1", "战场急救1", BattleSkillEffect.FieldMedicine, 5);
+        RegisterCombat("battlefield_aid_2", "战场急救2", BattleSkillEffect.FieldMedicine, 10);
+        RegisterCombat("battlefield_aid_3", "战场急救3", BattleSkillEffect.FieldMedicine, 15);
+        RegisterCombat("battlefield_aid_4", "战场急救4", BattleSkillEffect.FieldMedicine, 20);
 
         // 特殊
         RegisterCombat("ranged_first_strike", "远程先攻");

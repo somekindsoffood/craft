@@ -64,8 +64,10 @@ public sealed class MapWarband
     public Faction faction;
     public Vector2Int tile;
     public string displayName;
-    public List<GameUnit> members = new();
-    public List<GameCharacter> characters = new();
+    [SerializeField] private List<GameUnit> members = new();
+    [SerializeField] private List<GameCharacter> characters = new();
+    public IReadOnlyList<GameUnit> Members => members;
+    public IReadOnlyList<GameCharacter> Characters => characters;
     public bool isCamp;
     [NonSerialized] public CampInstance camp;
 
@@ -86,7 +88,56 @@ public sealed class MapWarband
 
     public bool IsPlayer => faction != null && faction.isPlayer;
     public int FormationCount => members.Count;
-    public int CharacterCount => characters?.Count ?? 0;
+    public int HeroCount
+    {
+        get
+        {
+            int count = 0;
+            foreach (GameCharacter member in characters)
+                if (member.Role == CharacterRole.Hero) count++;
+            return count;
+        }
+    }
+    public int CraftsmanCount => characters.Count - HeroCount;
+    public int CombatCount => FormationCount + HeroCount;
+    public int FreeCombatSlots => Mathf.Max(0, WarbandLimits.Combat - CombatCount);
+
+    public bool CanFight
+    {
+        get
+        {
+            foreach (GameUnit unit in members)
+                if (unit.formationCount > 0 && unit.IsAlive && !unit.IsInjured) return true;
+            foreach (GameCharacter character in characters)
+                if (character.CanFight) return true;
+            return false;
+        }
+    }
+
+    public bool TryAddUnit(GameUnit unit)
+    {
+        if (unit == null || FreeCombatSlots == 0 || members.Contains(unit)) return false;
+        members.Add(unit);
+        return true;
+    }
+
+    public bool TryAddCharacter(GameCharacter character)
+    {
+        if (character == null || characters.Contains(character)) return false;
+        if (character.Role == CharacterRole.Hero)
+        {
+            if (HeroCount >= WarbandLimits.Heroes || FreeCombatSlots == 0) return false;
+        }
+        else if (CraftsmanCount >= WarbandLimits.Craftsmen) return false;
+
+        characters.Add(character);
+        return true;
+    }
+
+    internal void RemoveUnitAt(int index) => members.RemoveAt(index);
+    internal void RemoveCharacterAt(int index) => characters.RemoveAt(index);
+    internal void SortUnitsByRank() => members.Sort((left, right) =>
+        (left?.rank ?? 0).CompareTo(right?.rank ?? 0));
 
     public int TotalUnits
     {

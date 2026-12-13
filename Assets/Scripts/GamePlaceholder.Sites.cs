@@ -1,0 +1,530 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+public sealed partial class GamePlaceholder
+{
+    private readonly List<WorldLocation> adventureSites = new();
+    private readonly Dictionary<SiteKind, Texture2D> siteIcons = new();
+    private readonly List<InventoryItem> siteSales = new();
+    private System.Random siteRandom;
+    private int siteCityIndex;
+    private WorldLocation visitedSite;
+    private int siteChoice;
+    private bool sellingAtSite;
+    private Vector2 siteScroll;
+    private string siteNotice;
+    private float SiteTime => worldTimeSeconds / CityEconomy.GameDayDurationSeconds;
+    private bool SiteTest => settings.testScenario == WorldGenerationSettings.SiteTest;
+
+    private void InitializeSites()
+    {
+        if (settings.IsTestScenario && !SiteTest) return;
+        siteRandom = new System.Random(settings.seed ^ 0x31d78fa);
+        if (SiteTest)
+        {
+            gold = 1000000;
+            var origin = world.playerSpawnTile ?? activeTeam.currentTile;
+            using var tiles = SiteTiles(origin, int.MaxValue).GetEnumerator();
+            foreach (var kind in AdventureSite.Kinds)
+            {
+                if (!tiles.MoveNext())
+                    throw new System.InvalidOperationException($"地点测试地图没有空地可放置 {kind}。");
+                var site = AddSite(kind, 0, tiles.Current.tile).site;
+                if (site.kind == SiteKind.Exchange)
+                    foreach (var offer in site.offers)
+                        inventory.AddItem(offer.payment.CreateInstance().ToInventoryItem(3));
+                if (site.kind == SiteKind.Caravan)
+                    foreach (string category in site.wanted)
+                        foreach (var d in EquipmentRegistry.Definitions)
+                            if (d.category == category)
+                            {
+                                inventory.AddItem(d.CreateInstance().ToInventoryItem());
+                                break;
+                            }
+            }
+            return;
+        }
+
+        int cities = world.regionCities.Count;
+        if (cities == 0) return;
+        siteCityIndex = siteRandom.Next(cities);
+        var permanent = new List<SiteKind>();
+        foreach (var kind in AdventureSite.Kinds)
+            if (AdventureSite.IsPermanent(kind)) permanent.Add(kind);
+        for (int i = 0; permanent.Count > 0 && i < Mathf.Max(permanent.Count, cities); i++)
+            SpawnSite(permanent[i % permanent.Count], 0);
+        foreach (var kind in AdventureSite.Kinds)
+            if (!AdventureSite.IsPermanent(kind)) SpawnSite(kind, 0);
+    }
+
+    private void SpawnSite(SiteKind kind, int day, Vector2Int? previous = null)
+    {
+        for (int attempt = 0; attempt < world.regionCities.Count; attempt++)
+        {
+            var city = world.regionCities[siteCityIndex++ % world.regionCities.Count];
+            var tile = FindSiteTile(city.tile, kind, previous);
+            if (!tile.HasValue) continue;
+            AddSite(kind, day, tile.Value);
+            return;
+        }
+    }
+
+    // 开局已赠送 1–7 阶普通兵种，不能用玩家的最高兵种位阶衡量进度。
+    private static int SiteProfessionRank(GameCharacter person)
+    {
+        int tier = person.HasProductionProfession ? person.ProductionProfessionTier : person.rank;
+        return EquipmentQualityRules.ClampRank(2 * tier - 1);
+    }
+
+    private float SiteEquipmentProgress()
+    {
+        // 四类队伍科技每增加一个名额计一次研究。
+        int researched = playerTeams.TeamCapacity - 1 + playerTeams.CombatCapacity - 5
+            + playerTeams.HeroCapacity - 1 + playerTeams.CraftsmanCapacity - 1;
+        int total = PlayerTeamSystem.Limit(TeamTechnology.Teams) - 1
+            + PlayerTeamSystem.Limit(TeamTechnology.Combat) - 5
+            + PlayerTeamSystem.Limit(TeamTechnology.Heroes) - 1
+            + PlayerTeamSystem.Limit(TeamTechnology.Craftsmen) - 1;
+        float player = Mathf.Lerp(1f, 7f, researched / (float)total);
+        foreach (var team in playerTeams.Teams)
+            foreach (var person in team.Characters.Members)
+                player = Mathf.Max(player, SiteProfessionRank(person));
+
+        float npc = AverageCityStrength(player);
+        return player + Mathf.Clamp((npc - player) / 3f, -1f, 1f);
+    }
+
+    private float EnemyStrength() => campaign == null ? SiteEquipmentProgress() :
+        campaign.NpcStrength(AverageCityStrength(campaign.ReferenceStrength));
+
+    private float AverageCityStrength(float fallback)
+    {
+        // 每座 NPC 城市只计一次，排除野怪营地、开局掠夺团和重复的巡逻队。
+        int sum = 0, cities = 0;
+        foreach (var city in world.regionCities)
+        {
+            var owner = FactionRegistry.Find(city.ownerFactionId);
+            if (owner == null || owner.isPlayer || owner.isEvil) continue;
+            int rank = GetCityLevel(city);
+            var garrison = FindCityGarrison(owner, city);
+            if (garrison != null)
+            {
+                foreach (var unit in garrison.Members)
+                    if (unit.formationCount > 0) rank = Mathf.Max(rank, unit.rank);
+                foreach (var person in garrison.Characters)
+                    rank = Mathf.Max(rank, SiteProfessionRank(person));
+            }
+            sum += EquipmentQualityRules.ClampRank(rank);
+            cities++;
+        }
+        return cities == 0 ? fallback : sum / (float)cities;
+    }
+
+    private WorldLocation AddSite(SiteKind kind, int day, Vector2Int tile)
+    {
+        var site = new AdventureSite(kind, day, siteRandom.Next(), SiteEquipmentProgress, EnemyStrength);
+        var location = new WorldLocation { name = site.Name, type = WorldLocationType.Adventure,
+            tile = tile, site = site };
+        adventureSites.Add(location);
+        ProceduralWorldGenerator.SetSiteTile(world, tile, location);
+        world.locations.Add(location);
+        return location;
+    }
+
+    // 从第二圈起按可通行距离由近到远枚举，每个空地仅返回一次。
+    private IEnumerable<(Vector2Int tile, bool water, bool mountain)> SiteTiles(
+        Vector2Int origin, int maxDistance, Vector2Int? previous = null)
+    {
+        var blocked = new HashSet<Vector2Int>();
+        if (previous.HasValue) blocked.Add(previous.Value);
+        foreach (var loc in world.locations) blocked.Add(loc.tile);
+        foreach (var team in playerTeams.Teams) blocked.Add(team.currentTile);
+        foreach (var band in mapWarbands) blocked.Add(band.tile);
+        var visited = new HashSet<Vector2Int> { origin };
+        var queue = new Queue<(Vector2Int tile, int distance)>();
+        queue.Enqueue((origin, 0));
+        while (queue.Count > 0)
+        {
+            var (tile, distance) = queue.Dequeue();
+            bool water = false, mountain = false;
+            foreach (var dir in GetNeighborDirections(tile.x))
+            {
+                Vector2Int next = tile + dir;
+                if (next.x < 0 || next.y < 0 || next.x >= world.width || next.y >= world.height) continue;
+                var terrain = world.terrain[next.y * world.width + next.x];
+                if (ProceduralWorldGenerator.IsWater(terrain)) { water = true; continue; }
+                if (ProceduralWorldGenerator.IsMountain(terrain)) { mountain = true; continue; }
+                if (distance < maxDistance && visited.Add(next)) queue.Enqueue((next, distance + 1));
+            }
+            if (distance >= 2 && !blocked.Contains(tile)) yield return (tile, water, mountain);
+        }
+    }
+
+    private Vector2Int? FindSiteTile(Vector2Int origin, SiteKind kind, Vector2Int? previous)
+    {
+        float bestScore = -1f;
+        Vector2Int? best = null;
+        foreach (var (tile, water, mountain) in SiteTiles(origin, 10, previous))
+        {
+            int index = tile.y * world.width + tile.x;
+            TerrainType ground = world.terrain[index];
+            bool preferred = kind switch
+            {
+                SiteKind.Watermill => water,
+                SiteKind.Windmill => ground is TerrainType.Plains or TerrainType.Garden,
+                SiteKind.Mine => mountain || ground is TerrainType.Hills or TerrainType.SnowHills or TerrainType.DesertHills,
+                _ => world.roadConnections != null && world.roadConnections[index] != 0
+            };
+            float score = (preferred ? 1f : 0f) + (float)siteRandom.NextDouble();
+            if (score <= bestScore) continue;
+            best = tile;
+            bestScore = score;
+        }
+        return best;
+    }
+
+    private void TickSites()
+    {
+        float now = SiteTime;
+        for (int i = adventureSites.Count - 1; i >= 0; i--)
+        {
+            WorldLocation loc = adventureSites[i];
+            AdventureSite site = loc.site;
+            if (site.kind == SiteKind.MercenaryCamp && now >= site.ReadyAt)
+            {
+                site.RefreshMercenaries(now);
+                if (visitedSite == loc) siteNotice = "新一批雇佣兵已抵达。";
+            }
+            // 允许已开始的地下城战斗完成结算，到期后禁止新挑战。
+            if (site.DungeonBattle != null) continue;
+            bool finalBid = site.Leading && now >= site.Expires;
+            if (site.kind == SiteKind.Auction)
+            {
+                if (now >= site.AuctionEnd && visitedSite == loc) siteNotice = "新一轮竞拍已开始。";
+                site.TickAuction(now, inventory, ref gold, ReportAuction);
+            }
+            if (now < site.Expires) continue;
+            if (visitedSite == loc)
+            {
+                CloseSite();
+                if (!finalBid) notice = $"{loc.name} 已离场。";
+            }
+            if (selectedLocation == loc) ClearMapSelection();
+            pendingSelectionOptions.RemoveAll(option => option.location == loc);
+            contextActionOptions.RemoveAll(option => option.location == loc);
+            foreach (PlayerTeam team in playerTeams.Teams)
+            {
+                if (team.pendingLocationInteraction != loc) continue;
+                team.ClearOrder();
+                notice = $"{loc.name} 已离场，{team.Name} 仍将抵达原地块。";
+            }
+            adventureSites.RemoveAt(i);
+            world.locations.Remove(loc);
+            int day = Mathf.FloorToInt(now);
+            if (SiteTest) AddSite(site.kind, day, loc.tile);
+            else
+            {
+                ProceduralWorldGenerator.SetSiteTile(world, loc.tile, null);
+                SpawnSite(site.kind, day, loc.tile);
+            }
+        }
+        if (visitedSite != null && (!CanVisit(visitedSite) || Input.GetKeyDown(KeyCode.Escape))) CloseSite();
+    }
+
+    private void ReportAuction(string message)
+    {
+        notice = message;
+        if (visitedSite?.site.kind == SiteKind.Auction) siteNotice = message;
+    }
+
+    private bool CanVisit(WorldLocation loc) => loc?.site != null && SiteTime < loc.site.Expires &&
+        world.locations.Contains(loc) && IsPlayerAtLocation(loc) && !activeTeam.isMoving &&
+        activeTeam.displayPos == TileCenter(loc.tile);
+
+    private void VisitSite(WorldLocation loc, PlayerTeam team)
+    {
+        if (team != activeTeam || activeBottomTab >= 0 || battleViewOpen || cityInterfaceOpen ||
+            gameSettingsOpen || !CanVisit(loc))
+        {
+            notice = $"{team.Name} 需在此地停留并被选中后才能访问。";
+            return;
+        }
+        if (loc.site.kind == SiteKind.Dungeon && !HasDungeonHeroes(team))
+        {
+            notice = "地下城仅限英雄进入，队伍中没有可出战的英雄。";
+            return;
+        }
+        ClearMapSelection();
+        contextActionOptions.Clear();
+        dragging = false;
+        visitedSite = loc;
+        siteNotice = null;
+        SetSiteMode(loc.site.kind == SiteKind.Caravan);
+    }
+
+    private void SetSiteMode(bool selling)
+    {
+        sellingAtSite = selling;
+        siteChoice = -1;
+        siteScroll = Vector2.zero;
+        siteSales.Clear();
+        if (selling)
+            foreach (var item in inventory.GetItems())
+                if (visitedSite.site.Quote(item) > 0) siteSales.Add(item);
+    }
+
+    private void CloseSite()
+    {
+        visitedSite = null;
+        siteSales.Clear();
+    }
+
+    private Texture2D LocationIcon(WorldLocation loc)
+    {
+        if (loc.site == null) return loc.IsSettlement ? cityTexture :
+            loc.type == WorldLocationType.Gathering ? gatheringTexture : landmarkTexture;
+        SiteKind kind = loc.site.kind;
+        if (!siteIcons.TryGetValue(kind, out Texture2D texture))
+        {
+            texture = Resources.Load<Texture2D>(ProceduralWorldGenerator.SiteResource(kind));
+            siteIcons.Add(kind, texture);
+        }
+        return texture != null ? texture : landmarkTexture;
+    }
+
+    private bool InsideSiteTile(Vector2 delta, Rect mapRect)
+    {
+        float x = Mathf.Abs(delta.x) * world.texture.width / mapRect.width;
+        float y = Mathf.Abs(delta.y) * world.texture.height / mapRect.height;
+        float v = y / ProceduralWorldGenerator.HexVerticalRadius;
+        return v <= 1f && x <= ProceduralWorldGenerator.HexHorizontalStep * (2f - v) / 3f;
+    }
+
+    private string SiteCountdown(float deadline)
+    {
+        int seconds = Mathf.CeilToInt(Mathf.Max(0, deadline - SiteTime) * CityEconomy.GameDayDurationSeconds);
+        return $"{seconds / 60:00}:{seconds % 60:00}";
+    }
+
+    private string SiteStatus(AdventureSite site) =>
+        site.kind == SiteKind.MercenaryCamp ? $"永久  ·  {SiteCountdown(site.ReadyAt)} 后补充" :
+        site.DungeonBattle != null ? "地下城  ·  交战中" :
+        !site.Permanent ? $"限时  ·  剩余 {SiteCountdown(site.Expires)}" :
+        SiteTime >= site.ReadyAt ? "永久  ·  可领取" : $"永久  ·  {SiteCountdown(site.ReadyAt)} 后可领取";
+    private GUIStyle siteTitle, siteText, siteCaption, sitePrice;
+
+    private void DrawSiteWindow(Rect viewport)
+    {
+        if (!CanVisit(visitedSite)) { CloseSite(); return; }
+        var location = visitedSite;
+        AdventureSite site = location.site;
+        siteTitle ??= new GUIStyle(headingStyle) { fontSize = 22, alignment = TextAnchor.MiddleLeft };
+        siteText ??= new GUIStyle(labelStyle) { fontSize = 16, wordWrap = true, alignment = TextAnchor.MiddleLeft };
+        siteCaption ??= new GUIStyle(smallStyle) { fontSize = 14, wordWrap = true, alignment = TextAnchor.MiddleLeft };
+        sitePrice ??= new GUIStyle(siteText) { alignment = TextAnchor.MiddleRight,
+            normal = { textColor = new Color32(250, 209, 120, 255) } };
+        GUI.DrawTexture(viewport, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f,
+            new Color(0.02f, 0.04f, 0.05f, 0.55f), 0f, 0f);
+        bool small = site.Permanent && !site.IsRecruitment;
+        float w = small ? 550 : 790;
+        float h = small ? 354 : 514;
+        float scale = Mathf.Min(1f, viewport.width / (w + 20f), viewport.height / (h + 20f));
+        Matrix4x4 previous = GUI.matrix;
+        GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), viewport.center);
+        GUI.BeginGroup(new Rect(viewport.center - new Vector2(w, h) * 0.5f, new Vector2(w, h)));
+        try
+        {
+            Rect panel = new Rect(0, 0, w, h);
+            FantasyUITheme.DrawPanel(panel);
+            FantasyUITheme.DrawPageBackground(panel);
+            GUI.DrawTexture(new Rect(22, 14, 68, 68), LocationIcon(location));
+            GUI.Label(new Rect(102, 15, 200, 32), site.Name, siteTitle);
+            GUI.Label(new Rect(103, 47, w - 138, 25), site.Description, siteCaption);
+            GUI.Label(new Rect(w - 315, 16, 207, 30), $"金币  {gold:N0}", sitePrice);
+            if (GUI.Button(new Rect(w - 88, 15, 68, 32), "关闭", mapInfoButtonStyle))
+            {
+                CloseSite();
+                return;
+            }
+            GUI.DrawTexture(new Rect(22, 88, w - 44, 1), navigationDividerTexture);
+            GUI.Label(new Rect(26, 95, 280, 32), SiteStatus(site), siteText);
+            if (site.IsRecruitment) DrawSiteRecruits(site);
+            else if (site.kind == SiteKind.Dungeon) DrawDungeon(site);
+            else if (site.Permanent) DrawReward(site);
+            else if (site.kind == SiteKind.Auction) DrawSiteAuction(site);
+            else DrawSiteMarket(site);
+            GUI.Label(new Rect(26, h - 50, w - 52, 36),
+                siteNotice ?? $"{activeTeam.Name}  ·  {location.tile.x}, {location.tile.y}", siteCaption);
+        }
+        finally
+        {
+            GUI.EndGroup();
+            GUI.matrix = previous;
+        }
+    }
+
+    private void DrawReward(AdventureSite site)
+    {
+        bool ready = SiteTime >= site.ReadyAt;
+        GUI.Label(new Rect(295, 95, 228, 32), $"每 {site.Period} 天补充", sitePrice);
+        FantasyUITheme.DrawPanel(new Rect(24, 137, 502, 90), true);
+        string reward = site.Reward == null ? $"{site.GoldReward} 金币" :
+            $"{site.Reward.displayName} ×{site.Reward.quantity}   ·   {site.Reward.item.rank} 阶";
+        GUI.Label(new Rect(48, 146, 430, 28), ready ? "本次可领取" : "下次补充", siteCaption);
+        GUI.Label(new Rect(48, 174, 430, 36), reward, siteTitle);
+        DrawProgressBar(new Rect(26, 234, 498, 5), Mathf.Clamp01(1f - (site.ReadyAt - SiteTime) / site.Period));
+        bool enabled = GUI.enabled;
+        GUI.enabled = enabled && ready;
+        string action = site.kind == SiteKind.Watermill ? "领取金币" : site.kind == SiteKind.Mine ? "取走矿物" : "领取材料";
+        if (GUI.Button(new Rect(150, 256, 250, 42), ready ? action : "等待补充", buttonStyle))
+            if (site.Claim(SiteTime, inventory, ref gold, out siteNotice)) missionManager?.NotifySiteAction(site);
+        GUI.enabled = enabled;
+    }
+
+    private void DrawSiteAuction(AdventureSite site)
+    {
+        GUI.Label(new Rect(390, 95, 374, 32), $"本轮倒计时  {SiteCountdown(site.AuctionEnd)}", sitePrice);
+        DrawProgressBar(new Rect(26, 135, 738, 5), Mathf.Clamp01(site.AuctionEnd - SiteTime));
+        FantasyUITheme.DrawPanel(new Rect(24, 154, 354, 300), true);
+        DrawSiteItem(site.offers[0].item, 44, 168, 314);
+        GUI.Label(new Rect(402, 163, 350, 32), site.Bid == 0 ? "起拍价" :
+            site.Leading ? "当前出价  ·  你暂时领先" : "当前出价  ·  其他买家领先", siteText);
+        GUI.Label(new Rect(402, 199, 350, 48), $"{(site.Bid == 0 ? site.NextBid : site.Bid):N0} 金币", siteTitle);
+        GUI.Label(new Rect(402, 249, 344, 103),
+            "出价后暂扣金币，其他买家出价更高时全额退回。\n离开后竞拍继续，得标物品自动送入背包。", siteCaption);
+        bool enabled = GUI.enabled;
+        GUI.enabled = enabled && !site.Leading && gold >= site.NextBid;
+        string action = site.Leading ? "当前领先" : gold < site.NextBid ? $"金币不足 · 需 {site.NextBid:N0}" :
+            $"出价  {site.NextBid:N0} 金币";
+        if (GUI.Button(new Rect(402, 382, 350, 49), action, buttonStyle))
+            site.PlaceBid(SiteTime, ref gold, out siteNotice);
+        GUI.enabled = enabled;
+    }
+
+    private void DrawSiteMarket(AdventureSite site)
+    {
+        if (site.kind == SiteKind.Caravan)
+            GUI.Label(new Rect(256, 94, 504, 36),
+                $"收购 {string.Join("、", site.wanted)}   ·   剩余 {site.RemainingOrders} 件", sitePrice);
+        else if (site.BuysItems)
+        {
+            if (DrawCatalogSelection(new Rect(540, 95, 106, 32), "购买", !sellingAtSite)) SetSiteMode(false);
+            if (DrawCatalogSelection(new Rect(654, 95, 106, 32), "出售", sellingAtSite)) SetSiteMode(true);
+        }
+        else GUI.Label(new Rect(360, 95, 400, 32),
+            site.kind == SiteKind.Exchange ? "普通品质  ·  3 份换 2 份" : "本次停留期间限量供应", sitePrice);
+
+        Rect list = new Rect(24, 140, 382, 318);
+        int count = sellingAtSite ? siteSales.Count : site.offers.Count;
+        if (count == 0)
+            GUI.Label(list, site.kind == SiteKind.Caravan && site.RemainingOrders == 0 ? "本次收购已完成" :
+                "背包中暂无符合条件的商品", tabStyle);
+        const float step = 53;
+        float width = list.width - (count * step > list.height ? 18 : 0);
+        siteScroll = GUI.BeginScrollView(list, siteScroll, new Rect(0, 0, width, count * step));
+        for (int i = 0; i < count; i++)
+        {
+            float y = i * step;
+            if (y + step < siteScroll.y || y > siteScroll.y + list.height) continue;
+            AdventureSite.Offer offer = sellingAtSite ? null : site.offers[i];
+            InventoryItem item = sellingAtSite ? siteSales[i] : offer.item;
+            Rect row = new Rect(0, y, width, step - 3);
+            if (DrawCatalogSelection(row, "", i == siteChoice))
+            {
+                siteChoice = i;
+                siteNotice = null;
+            }
+            string price = sellingAtSite ? $"{site.Quote(item):N0} 金币" : offer.sold ? "已成交" :
+                offer.payment != null ? $"{offer.payment.displayName} ×3" : $"{offer.price:N0} 金币";
+            string title = item.displayName + (item.quantity > 1 ? $" ×{item.quantity}" : "");
+            GUI.Label(new Rect(13, y + 1, width - 26, 25), title, siteText);
+            GUI.Label(new Rect(13, y + 24, width - 169, 23), SiteItemType(item), siteCaption);
+            GUI.Label(new Rect(width - 183, y + 23, 170, 24), price, sitePrice);
+        }
+        GUI.EndScrollView();
+
+        FantasyUITheme.DrawPanel(new Rect(418, 140, 348, 318), true);
+        if (siteChoice < 0 || siteChoice >= count)
+        {
+            GUI.DrawTexture(new Rect(532, 192, 120, 120), LocationIcon(visitedSite));
+            GUI.Label(new Rect(430, 332, 324, 48), sellingAtSite ? "选择背包中的物品查看报价" :
+                site.kind == SiteKind.Exchange ? "选择材料查看兑换条件" : "选择商品查看详情", tabStyle);
+            return;
+        }
+        AdventureSite.Offer chosen = sellingAtSite ? null : site.offers[siteChoice];
+        InventoryItem current = sellingAtSite ? siteSales[siteChoice] : chosen.item;
+        DrawSiteItem(current, 435, 148, 314);
+        bool paid = chosen?.payment != null;
+        string detail = sellingAtSite ? (inventory.Counter?.IsListed(current) == true ? "出售后将撤销铁匠铺待售标记" : "确认后交付所选整组物品") :
+            paid ? $"需普通{chosen.payment.displayName} ×3   持有 {inventory.GetQuantity(chosen.payment.id, ItemQuality.Normal)}" :
+            $"购买数量  ×{current.quantity}";
+        GUI.Label(new Rect(435, 350, 314, 36), detail, siteCaption);
+        string action = sellingAtSite ? $"确认出售   +{site.Quote(current):N0} 金币" :
+            chosen.sold ? "已成交" : paid ? "确认兑换" : $"购买   {chosen.price:N0} 金币";
+        bool enabled = GUI.enabled;
+        GUI.enabled = enabled && (sellingAtSite || !chosen.sold);
+        if (GUI.Button(new Rect(435, 396, 314, 44), action, buttonStyle))
+        {
+            if (sellingAtSite)
+            {
+                if (site.Sell(current, SiteTime, inventory, ref gold, out siteNotice))
+                {
+                    missionManager?.NotifySiteAction(site);
+                    SetSiteMode(true);
+                }
+            }
+            else if (site.Buy(chosen, SiteTime, inventory, ref gold, out siteNotice))
+            {
+                missionManager?.NotifySiteAction(site);
+                siteChoice = -1;
+            }
+        }
+        GUI.enabled = enabled;
+    }
+
+    private static string SiteItemType(InventoryItem entry)
+    {
+        if (entry.equipment != null) return $"{entry.equipment.rank} 阶  ·  {entry.equipment.QualityLabel}";
+        GameItem item = entry.item;
+        if (item.type == ItemType.RawGem) return "原石";
+        if (EquipmentBlueprintItemRules.IsBlueprintItem(item.definitionId)) return $"{item.rank} 阶  ·  装备图纸";
+        if (GemBlueprintItemRules.IsBlueprintItem(item.definitionId)) return "宝石图纸";
+        return $"{item.rank} 阶  ·  {item.QualityLabel}  ·  {item.TypeLabel}";
+    }
+
+    private void DrawSiteItem(InventoryItem entry, float x, float y, float width)
+    {
+        EquipmentItem gear = entry.equipment;
+        GameItem item = entry.item;
+        Texture2D icon = null;
+        string info = "";
+        if (gear != null)
+        {
+            icon = GetEquipmentIcon(EquipmentRegistry.Find(gear.definitionId));
+            info = $"{gear.category}   强化点 {gear.processingPoints}   凹槽 {gear.socketCount}\n{gear.CombatStats.Format()}";
+        }
+        else if (EquipmentBlueprintItemRules.TryGetEquipmentDefinitionId(item.definitionId, out string id))
+        {
+            icon = GetEquipmentIcon(EquipmentRegistry.Find(id));
+            info = "在背包中使用，学习对应装备的制造图纸。重复图纸可用于升级。";
+        }
+        else if (GemBlueprintItemRules.TryGetGemDefinitionId(item.definitionId, out string gem))
+        {
+            icon = GetGemIcon(GemRegistry.Find(gem));
+            info = "在背包中使用，解锁对应宝石的制作配方。";
+        }
+        else if (item.type == ItemType.Gem)
+        {
+            icon = GetGemIcon(GemRegistry.Find(item.definitionId));
+            info = item.gemAttributes?.Format();
+        }
+        else if (item.type == ItemType.RawGem) info = RawGemRules.AttributeText(item);
+        else if (item.definitionId == EquipmentBlueprintItemRules.ScrollId) info = "与同名图纸一起用于图纸升级。";
+        else info = $"背包中同品质数量  {inventory.GetQuantity(item.definitionId, item.quality)}";
+        GUI.DrawTexture(new Rect(x, y + 8, 74, 74), icon ?? LocationIcon(visitedSite), ScaleMode.ScaleToFit, true);
+        GUI.Label(new Rect(x + 85, y + 5, width - 85, 50), entry.displayName, siteText);
+        GUI.Label(new Rect(x + 85, y + 53, width - 85, 34), SiteItemType(entry), siteCaption);
+        GUI.DrawTexture(new Rect(x, y + 94, width, 1), navigationDividerTexture);
+        GUI.Label(new Rect(x, y + 101, width, 98), info, siteCaption);
+    }
+}

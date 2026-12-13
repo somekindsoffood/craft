@@ -96,7 +96,7 @@ public sealed class CityResourceStack
 
 public static class GatheringLocationSystem
 {
-    public const float GatheringCycleSeconds = 40f;
+    public static int CycleSeconds(int rank) => EconomyRules.MiningSeconds(rank);
 
     private static readonly List<GatheringLocationDefinition> definitions = new();
     private static readonly Dictionary<string, GatheringLocationDefinition> byId = new();

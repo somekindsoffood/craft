@@ -2,22 +2,15 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>酒馆招募类型：英雄侧重战斗，工匠制造类技能较强。</summary>
-public enum RecruitKind
-{
-    Hero,
-    Craftsman
-}
-
 /// <summary>酒馆中的一个可招募候选人。</summary>
 [Serializable]
 public sealed class TavernRecruit
 {
-    public RecruitKind kind;
+    public CharacterRole kind => character.Role;
     public GameCharacter character;
     public int cost;
 
-    public string TypeLabel => kind == RecruitKind.Hero ? "英雄" : "工匠";
+    public string TypeLabel => kind == CharacterRole.Hero ? "英雄" : "工匠";
 
     /// <summary>主要技能摘要：英雄显示战斗技能，工匠显示制造技能（含等级）。</summary>
     public string SkillSummary
@@ -25,7 +18,7 @@ public sealed class TavernRecruit
         get
         {
             if (character == null) return "无";
-            return kind == RecruitKind.Craftsman
+            return kind == CharacterRole.Craftsman
                 ? character.ProductionSkillText
                 : character.CombatSkillText;
         }
@@ -34,14 +27,11 @@ public sealed class TavernRecruit
 
 /// <summary>
 /// 酒馆招募系统：为某座城市生成并管理可招募的英雄与工匠。
-/// 英雄使用城市种族 1-3 阶战斗职业；工匠以基础战斗模板为底，附加较强的制造类技能。
+/// 英雄使用城市种族 1-3 阶战斗职业；工匠从制作学徒起步，只学习生产技能。
 /// </summary>
 public sealed class TavernRecruitmentSystem
 {
-    private static int idCounter;
-
     private readonly List<TavernRecruit> recruits = new();
-    private readonly HashSet<string> usedIds = new();
     private readonly System.Random rng = new();
 
     public SettlementRace CityRace { get; private set; }
@@ -80,17 +70,13 @@ public sealed class TavernRecruitmentSystem
         GameCharacter character = CreateBaseCharacter(profession.id, profession.name, profession.tier, level);
         if (character == null) return;
         int cost = 200 + profession.tier * 300 + (level - 1) * 120;
-        recruits.Add(new TavernRecruit { kind = RecruitKind.Hero, character = character, cost = cost });
+        recruits.Add(new TavernRecruit { character = character, cost = cost });
     }
 
     private void AddCraftsman()
     {
-        UnitRace race = ToUnitRace(CityRace);
-        string baseId = ProfessionRegistry.NomadId(race);
-        if (string.IsNullOrWhiteSpace(baseId)) return;
-        GameCharacter character = CreateBaseCharacter(baseId, "游民", 0, 1 + rng.Next(3));
+        GameCharacter character = CharacterRegistry.CreateCraftsman(NextId(), ToUnitRace(CityRace), rng);
         if (character == null) return;
-        character.AssignProductionProfession("production_apprentice");
 
         int cost = 300;
         var branches = new List<ProductionSkillTreeBranch>();
@@ -121,7 +107,7 @@ public sealed class TavernRecruitmentSystem
             added++;
         }
 
-        recruits.Add(new TavernRecruit { kind = RecruitKind.Craftsman, character = character, cost = cost });
+        recruits.Add(new TavernRecruit { character = character, cost = cost });
     }
 
     private static bool AddProductionSkillWithPrerequisites(GameCharacter character,
@@ -177,31 +163,14 @@ public sealed class TavernRecruitmentSystem
                 0.35f + (float)rng.NextDouble() * 0.5f)
         };
         CharacterRegistry.ApplyProfessionEquipment(character, professionId);
-        if (character.equipmentSlots.Count == 0)
-        {
-            int equipmentRank = Mathf.Max(0, tier);
-            character.equipmentSlots = new List<UnitEquipmentSlot>
-            {
-                new(EquipmentType.Weapon, equipmentRank),
-                new(EquipmentType.Armor, equipmentRank)
-            };
-        }
         CharacterRegistry.ApplyProfessionStats(character, professionId);
         character.level = Mathf.Max(1, level);
         character.Normalize();
         return character;
     }
 
-    private string NextId()
-    {
-        string id;
-        do
-        {
-            id = "tavern_" + (++idCounter);
-        } while (usedIds.Contains(id));
-        usedIds.Add(id);
-        return id;
-    }
+    // 读档后新招募的英雄也需要唯一的战损标识。
+    private static string NextId() => "tavern_" + Guid.NewGuid().ToString("N");
 
     private string NextName()
     {

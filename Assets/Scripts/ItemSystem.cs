@@ -84,7 +84,9 @@ public enum ItemType
     Miscellaneous,
     ProcessingSupply,
     RawGem,
-    Gem
+    Gem,
+    Rune,
+    Decoration
 }
 
 [Serializable]
@@ -128,6 +130,716 @@ public sealed class GemAttributes
     }
 
     public string Format() => $"质量：{quality}，光泽：{luster}，花纹：{pattern}，占用凹槽：{sourceStoneCount}";
+}
+
+public enum RuneType
+{
+    Battle,
+    Destruction,
+    Guardian,
+    Life,
+    Curse,
+    Element,
+    Arcane
+}
+
+public enum RuneOrigin
+{
+    Creation,
+    Nature,
+    Earth,
+    Chaos,
+    Underworld,
+    Void,
+    StarSea
+}
+
+/// <summary>符文加成可作用的属性。EnemyMorale 表示压制敌方士气。</summary>
+public enum RuneBonusStat
+{
+    AttackPower,
+    MagicPower,
+    PhysicalDefense,
+    MagicDefense,
+    Shield,
+    Morale,
+    Health,
+    AttackEfficiency,
+    MeleeCounterEfficiency,
+    BreakthroughEfficiency,
+    GuardEfficiency,
+    MaxRecoveryRate,
+    MagicDamageReduction,
+    RangedDamageReduction,
+    EnemyMorale
+}
+
+[Serializable]
+public sealed class RuneAttributes
+{
+    public RuneType runeType;
+    public RuneOrigin origin;
+    public int magic;
+    public RuneBonusStat bonusStat;
+    public int bonusValue;
+
+    public RuneAttributes Copy()
+    {
+        return new RuneAttributes
+        {
+            runeType = runeType,
+            origin = origin,
+            magic = magic,
+            bonusStat = bonusStat,
+            bonusValue = bonusValue
+        };
+    }
+
+    public void AppendTooltipLines(List<string> lines)
+    {
+        lines.Add($"类型：{RuneRules.TypeLabel(runeType)}");
+        lines.Add($"起源：{RuneRules.OriginLabel(origin)}");
+        lines.Add($"魔力消耗：{magic}");
+        lines.Add($"加成：{RuneRules.BonusText(bonusStat, bonusValue)}");
+    }
+}
+
+public static class RuneRules
+{
+    public static string TypeLabel(RuneType type) => type switch
+    {
+        RuneType.Battle => "战斗",
+        RuneType.Destruction => "毁灭",
+        RuneType.Guardian => "守护",
+        RuneType.Life => "生命",
+        RuneType.Curse => "诅咒",
+        RuneType.Element => "元素",
+        RuneType.Arcane => "诡秘",
+        _ => "未知"
+    };
+
+    public static string OriginLabel(RuneOrigin origin) => origin switch
+    {
+        RuneOrigin.Creation => "创世",
+        RuneOrigin.Nature => "自然",
+        RuneOrigin.Earth => "大地",
+        RuneOrigin.Chaos => "混沌",
+        RuneOrigin.Underworld => "冥界",
+        RuneOrigin.Void => "虚空",
+        RuneOrigin.StarSea => "星海",
+        _ => "未知"
+    };
+
+    public static string BonusStatLabel(RuneBonusStat stat) => stat switch
+    {
+        RuneBonusStat.AttackPower => "攻击力",
+        RuneBonusStat.MagicPower => "魔攻力",
+        RuneBonusStat.PhysicalDefense => "物防",
+        RuneBonusStat.MagicDefense => "魔防",
+        RuneBonusStat.Shield => "护盾",
+        RuneBonusStat.Morale => "士气",
+        RuneBonusStat.Health => "生命力",
+        RuneBonusStat.AttackEfficiency => "攻击效率",
+        RuneBonusStat.MeleeCounterEfficiency => "近战反击效率",
+        RuneBonusStat.BreakthroughEfficiency => "突破效率",
+        RuneBonusStat.GuardEfficiency => "守护效率",
+        RuneBonusStat.MaxRecoveryRate => "最大回复率",
+        RuneBonusStat.MagicDamageReduction => "魔法减伤",
+        RuneBonusStat.RangedDamageReduction => "远程减伤",
+        RuneBonusStat.EnemyMorale => "敌方士气",
+        _ => "未知"
+    };
+
+    public static string BonusText(RuneBonusStat stat, int value)
+    {
+        string sign = value >= 0 ? "+" : string.Empty;
+        return $"{BonusStatLabel(stat)}{sign}{value}";
+    }
+
+    /// <summary>符文字段与装备战斗属性一一对应，符文加成与共鸣都通过该映射写入装备属性。</summary>
+    public static EquipmentCombatStatType ToCombatStatType(RuneBonusStat stat) => stat switch
+    {
+        RuneBonusStat.AttackPower => EquipmentCombatStatType.AttackPower,
+        RuneBonusStat.MagicPower => EquipmentCombatStatType.MagicPower,
+        RuneBonusStat.PhysicalDefense => EquipmentCombatStatType.PhysicalDefense,
+        RuneBonusStat.MagicDefense => EquipmentCombatStatType.MagicDefense,
+        RuneBonusStat.Shield => EquipmentCombatStatType.Shield,
+        RuneBonusStat.Morale => EquipmentCombatStatType.Morale,
+        RuneBonusStat.Health => EquipmentCombatStatType.Health,
+        RuneBonusStat.AttackEfficiency => EquipmentCombatStatType.AttackEfficiency,
+        RuneBonusStat.MeleeCounterEfficiency => EquipmentCombatStatType.MeleeCounterEfficiency,
+        RuneBonusStat.BreakthroughEfficiency => EquipmentCombatStatType.BreakthroughEfficiency,
+        RuneBonusStat.GuardEfficiency => EquipmentCombatStatType.GuardEfficiency,
+        RuneBonusStat.MaxRecoveryRate => EquipmentCombatStatType.MaxRecoveryRate,
+        RuneBonusStat.MagicDamageReduction => EquipmentCombatStatType.MagicDamageReduction,
+        RuneBonusStat.RangedDamageReduction => EquipmentCombatStatType.RangedDamageReduction,
+        RuneBonusStat.EnemyMorale => EquipmentCombatStatType.EnemyMorale,
+        _ => EquipmentCombatStatType.AttackPower
+    };
+}
+
+[Serializable]
+public sealed class RuneDefinition
+{
+    public string id;
+    public string displayName;
+    public RuneType runeType;
+    public RuneOrigin origin;
+    public int magic;
+    public RuneBonusStat bonusStat;
+    public int bonusValue;
+    public int value;
+    public int rank = 1;
+
+    public GameItem CreateInstance()
+    {
+        var item = new GameItem(new ItemDefinition
+        {
+            id = id,
+            displayName = displayName,
+            type = ItemType.Rune,
+            rank = rank,
+            quality = ItemQuality.Normal,
+            value = value,
+            isConsumable = false,
+            canStack = false
+        });
+        item.runeAttributes = new RuneAttributes
+        {
+            runeType = runeType,
+            origin = origin,
+            magic = magic,
+            bonusStat = bonusStat,
+            bonusValue = bonusValue
+        };
+        return item;
+    }
+}
+
+public static class RuneRegistry
+{
+    private static readonly List<RuneDefinition> definitions = new();
+
+    static RuneRegistry()
+    {
+        Add("rune_battle_attack", "锋锐", RuneType.Battle, RuneOrigin.Creation,
+            3, RuneBonusStat.AttackPower, 3);
+        Add("rune_battle_eff", "迅击", RuneType.Battle, RuneOrigin.Nature,
+            2, RuneBonusStat.AttackEfficiency, 2);
+        Add("rune_battle_counter", "反制", RuneType.Battle, RuneOrigin.Earth,
+            4, RuneBonusStat.MeleeCounterEfficiency, 4);
+        Add("rune_battle_break", "破阵", RuneType.Battle, RuneOrigin.Chaos,
+            5, RuneBonusStat.BreakthroughEfficiency, 5);
+
+        Add("rune_destruction_counter", "屠戮", RuneType.Destruction, RuneOrigin.StarSea,
+            2, RuneBonusStat.MeleeCounterEfficiency, 2);
+        Add("rune_destruction_break", "灾厄", RuneType.Destruction, RuneOrigin.Earth,
+            3, RuneBonusStat.BreakthroughEfficiency, 3);
+        Add("rune_destruction_eff", "碎骨", RuneType.Destruction, RuneOrigin.Underworld,
+            4, RuneBonusStat.AttackEfficiency, 4);
+        Add("rune_destruction_attack", "血怒", RuneType.Destruction, RuneOrigin.Chaos,
+            5, RuneBonusStat.AttackPower, 5);
+
+        Add("rune_guardian_guard", "守望", RuneType.Guardian, RuneOrigin.Nature,
+            2, RuneBonusStat.GuardEfficiency, 2);
+        Add("rune_guardian_mdef", "魔障", RuneType.Guardian, RuneOrigin.Void,
+            3, RuneBonusStat.MagicDefense, 3);
+        Add("rune_guardian_pdef", "铁壁", RuneType.Guardian, RuneOrigin.Earth,
+            4, RuneBonusStat.PhysicalDefense, 4);
+        Add("rune_guardian_shield", "圣盾", RuneType.Guardian, RuneOrigin.Creation,
+            5, RuneBonusStat.Shield, 5);
+
+        Add("rune_life_morale", "静心", RuneType.Life, RuneOrigin.StarSea,
+            2, RuneBonusStat.Morale, 2);
+        Add("rune_life_shield", "韧皮", RuneType.Life, RuneOrigin.Earth,
+            3, RuneBonusStat.Shield, 3);
+        Add("rune_life_injury", "愈骨", RuneType.Life, RuneOrigin.Creation,
+            4, RuneBonusStat.MaxRecoveryRate, 4);
+        Add("rune_life_health", "生息", RuneType.Life, RuneOrigin.Nature,
+            5, RuneBonusStat.Health, 5);
+
+        Add("rune_curse_ranged", "隔远", RuneType.Curse, RuneOrigin.Void,
+            2, RuneBonusStat.RangedDamageReduction, 2);
+        Add("rune_curse_enemy_morale", "喑声", RuneType.Curse, RuneOrigin.Underworld,
+            3, RuneBonusStat.EnemyMorale, -3);
+        Add("rune_curse_magic", "蚀甲", RuneType.Curse, RuneOrigin.Void,
+            4, RuneBonusStat.MagicDamageReduction, 4);
+        Add("rune_curse_death", "凋零", RuneType.Curse, RuneOrigin.Underworld,
+            5, RuneBonusStat.EnemyMorale, -5);
+
+        Add("rune_element_morale", "风语", RuneType.Element, RuneOrigin.Nature,
+            2, RuneBonusStat.Morale, 2);
+        Add("rune_element_shield", "雷鸣", RuneType.Element, RuneOrigin.Creation,
+            3, RuneBonusStat.Shield, 3);
+        Add("rune_element_magic", "霜蚀", RuneType.Element, RuneOrigin.StarSea,
+            4, RuneBonusStat.MagicDamageReduction, 4);
+        Add("rune_element_mpower", "炽焰", RuneType.Element, RuneOrigin.Chaos,
+            5, RuneBonusStat.MagicPower, 5);
+
+        Add("rune_arcane_injury", "裂隙", RuneType.Arcane, RuneOrigin.Chaos,
+            2, RuneBonusStat.MaxRecoveryRate, 2);
+        Add("rune_arcane_guard", "谎面", RuneType.Arcane, RuneOrigin.Underworld,
+            3, RuneBonusStat.GuardEfficiency, 3);
+        Add("rune_arcane_break", "虚影", RuneType.Arcane, RuneOrigin.StarSea,
+            4, RuneBonusStat.BreakthroughEfficiency, 4);
+        Add("rune_arcane_eff", "低语", RuneType.Arcane, RuneOrigin.Void,
+            5, RuneBonusStat.AttackEfficiency, 5);
+    }
+
+    private static void Add(string id, string name, RuneType type, RuneOrigin origin,
+        int magic, RuneBonusStat stat, int bonusValue)
+    {
+        definitions.Add(new RuneDefinition
+        {
+            id = id,
+            displayName = name,
+            runeType = type,
+            origin = origin,
+            magic = magic,
+            bonusStat = stat,
+            bonusValue = bonusValue,
+            // 价值随魔力线性增长，便于市场定价与拆解回收。
+            value = magic * 40,
+            rank = 1
+        });
+    }
+
+    public static IReadOnlyList<RuneDefinition> Definitions => definitions;
+
+    public static RuneDefinition Find(string id)
+    {
+        foreach (RuneDefinition definition in definitions)
+        {
+            if (definition.id == id) return definition;
+        }
+        return null;
+    }
+}
+
+/// <summary>共鸣中的单条属性加成。</summary>
+[Serializable]
+public sealed class RuneResonanceBonus
+{
+    public RuneBonusStat stat;
+    public int value;
+
+    public RuneResonanceBonus(RuneBonusStat bonusStat, int bonusValue)
+    {
+        stat = bonusStat;
+        value = bonusValue;
+    }
+}
+
+/// <summary>某一层级（2/3/4 种）的符文共鸣效果。</summary>
+[Serializable]
+public sealed class RuneResonanceLevel
+{
+    public string id;
+    public string name;
+    public bool byType;
+    public RuneType runeType;
+    public RuneOrigin origin;
+    public int requiredCount;
+    public List<RuneResonanceBonus> bonuses = new();
+
+    public string GroupLabel => byType ? RuneRules.TypeLabel(runeType) : RuneRules.OriginLabel(origin);
+
+    public string EffectText
+    {
+        get
+        {
+            var parts = new List<string>();
+            foreach (RuneResonanceBonus bonus in bonuses)
+            {
+                parts.Add(RuneRules.BonusText(bonus.stat, bonus.value));
+            }
+            return string.Join("，", parts);
+        }
+    }
+
+    public string DisplayText => $"{GroupLabel}·{name}（{requiredCount}）  {EffectText}";
+
+    public void ApplyTo(EquipmentCombatStats stats)
+    {
+        if (stats == null) return;
+        foreach (RuneResonanceBonus bonus in bonuses)
+        {
+            stats.Add(RuneRules.ToCombatStatType(bonus.stat), bonus.value);
+        }
+    }
+}
+
+/// <summary>
+/// 符文共鸣规则：同一件装备上同类型或同起源的不同符文达到 2/3/4 种时触发对应层级，
+/// 每个分组只结算达到的最高层级，类型共鸣与起源共鸣相互独立。
+/// </summary>
+public static class RuneResonanceRules
+{
+    public const int MinRequiredCount = 2;
+    public const int MaxRequiredCount = 4;
+
+    private static readonly List<RuneResonanceLevel> levels = new();
+
+    private static readonly RuneType[] allTypes =
+    {
+        RuneType.Battle, RuneType.Destruction, RuneType.Guardian, RuneType.Life,
+        RuneType.Curse, RuneType.Element, RuneType.Arcane
+    };
+
+    private static readonly RuneOrigin[] allOrigins =
+    {
+        RuneOrigin.Creation, RuneOrigin.Nature, RuneOrigin.Earth, RuneOrigin.Chaos,
+        RuneOrigin.Underworld, RuneOrigin.Void, RuneOrigin.StarSea
+    };
+
+    static RuneResonanceRules()
+    {
+        AddType(RuneType.Battle,
+            Tier(2, "锋锐共鸣", (RuneBonusStat.AttackPower, 2)),
+            Tier(3, "破阵共鸣", (RuneBonusStat.AttackPower, 3), (RuneBonusStat.AttackEfficiency, 2)),
+            Tier(4, "战潮共鸣", (RuneBonusStat.AttackPower, 5), (RuneBonusStat.AttackEfficiency, 3),
+                (RuneBonusStat.MeleeCounterEfficiency, 2)));
+
+        AddType(RuneType.Destruction,
+            Tier(2, "裂痕共鸣", (RuneBonusStat.AttackPower, 2)),
+            Tier(3, "崩解共鸣", (RuneBonusStat.AttackPower, 4), (RuneBonusStat.BreakthroughEfficiency, 2)),
+            Tier(4, "终末共鸣", (RuneBonusStat.AttackPower, 7), (RuneBonusStat.BreakthroughEfficiency, 4),
+                (RuneBonusStat.EnemyMorale, -2)));
+
+        AddType(RuneType.Guardian,
+            Tier(2, "壁垒共鸣", (RuneBonusStat.PhysicalDefense, 2)),
+            Tier(3, "坚壁共鸣", (RuneBonusStat.PhysicalDefense, 3), (RuneBonusStat.MagicDefense, 3)),
+            Tier(4, "不朽共鸣", (RuneBonusStat.PhysicalDefense, 5), (RuneBonusStat.MagicDefense, 5),
+                (RuneBonusStat.Shield, 4)));
+
+        AddType(RuneType.Life,
+            Tier(2, "萌发共鸣", (RuneBonusStat.Health, 2)),
+            Tier(3, "繁茂共鸣", (RuneBonusStat.Health, 4), (RuneBonusStat.Shield, 3)),
+            Tier(4, "回生共鸣", (RuneBonusStat.Health, 8), (RuneBonusStat.Shield, 5),
+                (RuneBonusStat.MaxRecoveryRate, 3)));
+
+        AddType(RuneType.Curse,
+            Tier(2, "低语共鸣", (RuneBonusStat.EnemyMorale, -2)),
+            Tier(3, "衰颓共鸣", (RuneBonusStat.EnemyMorale, -4), (RuneBonusStat.MagicDamageReduction, 2)),
+            Tier(4, "凋蔽共鸣", (RuneBonusStat.EnemyMorale, -7), (RuneBonusStat.MagicDamageReduction, 4),
+                (RuneBonusStat.RangedDamageReduction, 3)));
+
+        AddType(RuneType.Element,
+            Tier(2, "涌动共鸣", (RuneBonusStat.MagicPower, 2)),
+            Tier(3, "激荡共鸣", (RuneBonusStat.MagicPower, 4), (RuneBonusStat.Shield, 2)),
+            Tier(4, "天灾共鸣", (RuneBonusStat.MagicPower, 7), (RuneBonusStat.Shield, 4),
+                (RuneBonusStat.MagicDamageReduction, 3)));
+
+        AddType(RuneType.Arcane,
+            Tier(2, "暗影共鸣", (RuneBonusStat.AttackEfficiency, 2)),
+            Tier(3, "幻象共鸣", (RuneBonusStat.AttackEfficiency, 3), (RuneBonusStat.GuardEfficiency, 2)),
+            Tier(4, "无相共鸣", (RuneBonusStat.AttackEfficiency, 6), (RuneBonusStat.BreakthroughEfficiency, 3),
+                (RuneBonusStat.MaxRecoveryRate, 2)));
+
+        AddOrigin(RuneOrigin.Creation,
+            Tier(2, "初火共鸣", (RuneBonusStat.AttackPower, 1), (RuneBonusStat.Health, 1)),
+            Tier(3, "秩序共鸣", (RuneBonusStat.AttackPower, 2), (RuneBonusStat.MagicDefense, 2),
+                (RuneBonusStat.Health, 2)),
+            Tier(4, "太初共鸣", (RuneBonusStat.AttackPower, 4), (RuneBonusStat.MagicDefense, 4),
+                (RuneBonusStat.Health, 5), (RuneBonusStat.Shield, 3)));
+
+        AddOrigin(RuneOrigin.Nature,
+            Tier(2, "生长共鸣", (RuneBonusStat.Health, 2)),
+            Tier(3, "林语共鸣", (RuneBonusStat.Health, 3), (RuneBonusStat.Shield, 3)),
+            Tier(4, "万物共鸣", (RuneBonusStat.Health, 6), (RuneBonusStat.Shield, 5),
+                (RuneBonusStat.MaxRecoveryRate, 3)));
+
+        AddOrigin(RuneOrigin.Earth,
+            Tier(2, "磐石共鸣", (RuneBonusStat.PhysicalDefense, 2)),
+            Tier(3, "山脊共鸣", (RuneBonusStat.PhysicalDefense, 4), (RuneBonusStat.Shield, 2)),
+            Tier(4, "地脉共鸣", (RuneBonusStat.PhysicalDefense, 6), (RuneBonusStat.Shield, 4),
+                (RuneBonusStat.MagicDamageReduction, 2)));
+
+        AddOrigin(RuneOrigin.Chaos,
+            Tier(2, "躁动共鸣", (RuneBonusStat.BreakthroughEfficiency, 2)),
+            Tier(3, "涡流共鸣", (RuneBonusStat.BreakthroughEfficiency, 4), (RuneBonusStat.AttackPower, 2)),
+            Tier(4, "湮灭共鸣", (RuneBonusStat.BreakthroughEfficiency, 6), (RuneBonusStat.AttackPower, 4),
+                (RuneBonusStat.MeleeCounterEfficiency, 2)));
+
+        AddOrigin(RuneOrigin.Underworld,
+            Tier(2, "阴霾共鸣", (RuneBonusStat.EnemyMorale, -2)),
+            Tier(3, "引魂共鸣", (RuneBonusStat.EnemyMorale, -4), (RuneBonusStat.MagicDamageReduction, 2)),
+            Tier(4, "冥河共鸣", (RuneBonusStat.EnemyMorale, -6), (RuneBonusStat.MagicDamageReduction, 4),
+                (RuneBonusStat.RangedDamageReduction, 3)));
+
+        AddOrigin(RuneOrigin.Void,
+            Tier(2, "吞噬共鸣", (RuneBonusStat.MagicDamageReduction, 2)),
+            Tier(3, "寂灭共鸣", (RuneBonusStat.MagicDamageReduction, 4), (RuneBonusStat.MagicDefense, 2)),
+            Tier(4, "无垠共鸣", (RuneBonusStat.MagicDamageReduction, 6), (RuneBonusStat.MagicDefense, 4),
+                (RuneBonusStat.RangedDamageReduction, 3)));
+
+        AddOrigin(RuneOrigin.StarSea,
+            Tier(2, "微光共鸣", (RuneBonusStat.Morale, 2)),
+            Tier(3, "星光共鸣", (RuneBonusStat.Morale, 3), (RuneBonusStat.MagicPower, 2)),
+            Tier(4, "银河共鸣", (RuneBonusStat.Morale, 5), (RuneBonusStat.MagicPower, 5),
+                (RuneBonusStat.Shield, 3)));
+    }
+
+    public static IReadOnlyList<RuneResonanceLevel> Levels => levels;
+
+    /// <summary>按符文种类去重后统计类型/起源数量，返回每个分组达到的最高层级。</summary>
+    public static List<RuneResonanceLevel> Evaluate(IReadOnlyList<GameItem> socketedRunes)
+    {
+        var result = new List<RuneResonanceLevel>();
+        if (socketedRunes == null || socketedRunes.Count == 0) return result;
+
+        var typeKinds = new Dictionary<RuneType, HashSet<string>>();
+        var originKinds = new Dictionary<RuneOrigin, HashSet<string>>();
+        foreach (GameItem rune in socketedRunes)
+        {
+            if (rune?.runeAttributes == null) continue;
+            string key = string.IsNullOrEmpty(rune.definitionId)
+                ? rune.displayName
+                : rune.definitionId;
+            if (string.IsNullOrEmpty(key)) continue;
+
+            if (!typeKinds.TryGetValue(rune.runeAttributes.runeType, out HashSet<string> typeKeys))
+            {
+                typeKinds[rune.runeAttributes.runeType] = typeKeys = new HashSet<string>();
+            }
+            typeKeys.Add(key);
+
+            if (!originKinds.TryGetValue(rune.runeAttributes.origin, out HashSet<string> originKeys))
+            {
+                originKinds[rune.runeAttributes.origin] = originKeys = new HashSet<string>();
+            }
+            originKeys.Add(key);
+        }
+
+        foreach (RuneType type in allTypes)
+        {
+            typeKinds.TryGetValue(type, out HashSet<string> keys);
+            RuneResonanceLevel level = BestLevel(true, type, default, keys?.Count ?? 0);
+            if (level != null) result.Add(level);
+        }
+        foreach (RuneOrigin origin in allOrigins)
+        {
+            originKinds.TryGetValue(origin, out HashSet<string> keys);
+            RuneResonanceLevel level = BestLevel(false, default, origin, keys?.Count ?? 0);
+            if (level != null) result.Add(level);
+        }
+        return result;
+    }
+
+    /// <summary>把所有已触发共鸣的加成汇总为装备属性。</summary>
+    public static EquipmentCombatStats SumBonuses(IReadOnlyList<RuneResonanceLevel> active)
+    {
+        var stats = new EquipmentCombatStats();
+        if (active == null) return stats;
+        foreach (RuneResonanceLevel level in active)
+        {
+            level?.ApplyTo(stats);
+        }
+        return stats;
+    }
+
+    private static RuneResonanceLevel BestLevel(bool byType, RuneType type, RuneOrigin origin,
+        int kindCount)
+    {
+        if (kindCount < MinRequiredCount) return null;
+        RuneResonanceLevel best = null;
+        foreach (RuneResonanceLevel level in levels)
+        {
+            if (level.byType != byType) continue;
+            if (byType ? level.runeType != type : level.origin != origin) continue;
+            if (level.requiredCount > kindCount) continue;
+            // 只结算达到的最高层级，低层不再叠加。
+            if (best == null || level.requiredCount > best.requiredCount) best = level;
+        }
+        return best;
+    }
+
+    private static (int count, string name, (RuneBonusStat stat, int value)[] bonuses) Tier(
+        int count, string name, params (RuneBonusStat stat, int value)[] bonuses)
+    {
+        return (count, name, bonuses);
+    }
+
+    private static void AddType(RuneType type,
+        (int count, string name, (RuneBonusStat stat, int value)[] bonuses) tier2,
+        (int count, string name, (RuneBonusStat stat, int value)[] bonuses) tier3,
+        (int count, string name, (RuneBonusStat stat, int value)[] bonuses) tier4)
+    {
+        Add(true, type, default, tier2);
+        Add(true, type, default, tier3);
+        Add(true, type, default, tier4);
+    }
+
+    private static void AddOrigin(RuneOrigin origin,
+        (int count, string name, (RuneBonusStat stat, int value)[] bonuses) tier2,
+        (int count, string name, (RuneBonusStat stat, int value)[] bonuses) tier3,
+        (int count, string name, (RuneBonusStat stat, int value)[] bonuses) tier4)
+    {
+        Add(false, default, origin, tier2);
+        Add(false, default, origin, tier3);
+        Add(false, default, origin, tier4);
+    }
+
+    private static void Add(bool byType, RuneType type, RuneOrigin origin,
+        (int count, string name, (RuneBonusStat stat, int value)[] bonuses) tier)
+    {
+        var level = new RuneResonanceLevel
+        {
+            id = byType
+                ? $"resonance_type_{(int)type}_{tier.count}"
+                : $"resonance_origin_{(int)origin}_{tier.count}",
+            name = tier.name,
+            byType = byType,
+            runeType = type,
+            origin = origin,
+            requiredCount = tier.count
+        };
+        foreach ((RuneBonusStat stat, int value) bonus in tier.bonuses)
+        {
+            level.bonuses.Add(new RuneResonanceBonus(bonus.stat, bonus.value));
+        }
+        levels.Add(level);
+    }
+}
+
+/// <summary>符文镶嵌规则：占据 1 个符文槽并消耗等量的已使用魔力。</summary>
+public static class RuneSocketSystem
+{
+    public static bool CanSocketRune(EquipmentItem equipment, GameItem rune, out string message)
+    {
+        message = string.Empty;
+        if (equipment == null || rune == null || rune.runeAttributes == null)
+        {
+            message = "请选择装备和符文。";
+            return false;
+        }
+        if (equipment.runeSlotUsed >= equipment.runeSlotCount)
+        {
+            message = $"符文槽不足：{equipment.runeSlotUsed}/{equipment.runeSlotCount}。";
+            return false;
+        }
+        int cost = Mathf.Max(1, rune.runeAttributes.magic);
+        if (equipment.magicValue + cost > equipment.magicCapacity)
+        {
+            message = $"可用魔力不足：需要{cost}点，剩余" +
+                $"{Mathf.Max(0, equipment.magicCapacity - equipment.magicValue)}点。";
+            return false;
+        }
+        return true;
+    }
+
+    public static bool TrySocketRune(EquipmentItem equipment, InventoryItem runeItem,
+        InventorySystem inventory, out string message)
+    {
+        if (runeItem?.item == null || runeItem.item.type != ItemType.Rune || inventory == null)
+        {
+            message = "请选择装备和符文。";
+            return false;
+        }
+        if (!CanSocketRune(equipment, runeItem.item, out message)) return false;
+        if (!inventory.TryRemoveItemQuantity(runeItem, 1))
+        {
+            message = "符文已经不在背包中。";
+            return false;
+        }
+
+        if (!TrySocketRuneDirect(equipment, runeItem.item, out message)) return false;
+        message = $"已将{runeItem.item.displayName}镶嵌到{equipment.displayName}。";
+        return true;
+    }
+
+    /// <summary>批量校验：符文非空、符文槽够用、可使用魔力够用。</summary>
+    public static bool CanSocketRunes(EquipmentItem equipment, IReadOnlyList<GameItem> runes,
+        out string message)
+    {
+        message = string.Empty;
+        if (equipment == null)
+        {
+            message = "没有选择装备。";
+            return false;
+        }
+        int count = 0;
+        int totalMagic = 0;
+        if (runes != null)
+        {
+            foreach (GameItem rune in runes)
+            {
+                if (rune?.runeAttributes == null) continue;
+                count++;
+                totalMagic += Mathf.Max(1, rune.runeAttributes.magic);
+            }
+        }
+        if (count == 0)
+        {
+            message = "请至少选择1枚符文。";
+            return false;
+        }
+        if (equipment.runeSlotCount - equipment.runeSlotUsed < count)
+        {
+            message = $"符文槽不足：需要{count}个，剩余" +
+                $"{Mathf.Max(0, equipment.runeSlotCount - equipment.runeSlotUsed)}个。";
+            return false;
+        }
+        if (equipment.FreeMagicCapacity < totalMagic)
+        {
+            message = $"可用魔力不足：需要{totalMagic}点，剩余{equipment.FreeMagicCapacity}点。";
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>批量把符文镶嵌到装备（不经背包），供附魔结算与测试数据复用。</summary>
+    public static bool TrySocketRunesDirect(EquipmentItem equipment, IReadOnlyList<GameItem> runes,
+        out string message)
+    {
+        if (!CanSocketRunes(equipment, runes, out message)) return false;
+        foreach (GameItem rune in runes)
+        {
+            if (rune?.runeAttributes == null) continue;
+            TrySocketRuneDirect(equipment, rune, out _);
+        }
+        return true;
+    }
+
+    /// <summary>直接把一枚符文镶嵌到装备（不经过背包），供测试数据与脚本初始化复用。</summary>
+    public static bool TrySocketRuneDirect(EquipmentItem equipment, GameItem rune, out string message)
+    {
+        if (!CanSocketRune(equipment, rune, out message)) return false;
+
+        equipment.socketedRunes ??= new List<GameItem>();
+        equipment.socketedRunes.Add(rune.Copy());
+        equipment.runeSlotUsed = Mathf.Clamp(equipment.socketedRunes.Count, 0,
+            equipment.runeSlotCount);
+        equipment.magicValue = Mathf.Clamp(
+            equipment.magicValue + Mathf.Max(1, rune.runeAttributes.magic), 0,
+            equipment.magicCapacity);
+        return true;
+    }
+
+    public static bool TryUnsocketRune(EquipmentItem equipment, GameItem rune, out string message)
+    {
+        message = string.Empty;
+        if (equipment?.socketedRunes == null || rune == null)
+        {
+            message = "没有可拆除的符文。";
+            return false;
+        }
+        int index = equipment.socketedRunes.IndexOf(rune);
+        if (index < 0)
+        {
+            message = "该符文不在此装备上。";
+            return false;
+        }
+
+        equipment.socketedRunes.RemoveAt(index);
+        equipment.runeSlotUsed = Mathf.Clamp(equipment.socketedRunes.Count, 0,
+            equipment.runeSlotCount);
+        equipment.magicValue = Mathf.Clamp(
+            equipment.magicValue - Mathf.Max(1, rune.runeAttributes?.magic ?? 1), 0,
+            equipment.magicCapacity);
+        message = $"已从{equipment.displayName}拆除{rune.displayName}。";
+        return true;
+    }
 }
 
 /// <summary>原石的公共规则与展示文本，供后续切割、镶嵌系统复用。</summary>
@@ -562,6 +1274,8 @@ public static class ProcessingSupplyRules
 public static class EquipmentBlueprintItemRules
 {
     public const string ItemIdPrefix = "blueprint_";
+    public const string ScrollId = "star_upgrade_scroll";
+    public static int ScrollCost(int rank) => 5 * EquipmentQualityRules.ClampRank(rank);
 
     public static string GetItemId(string equipmentDefinitionId)
     {
@@ -619,6 +1333,8 @@ public sealed class ItemDefinition
     public ToolCapability toolCapabilities = ToolCapability.None;
     public ProcessingSupplyKind processingSupplyKind = ProcessingSupplyKind.None;
     public RawGemAttributes rawGemAttributes;
+    public int maxStack = 0;
+    public DecorationItemAttributes decorationAttributes;
 
     public bool IsTool => type == ItemType.Tool;
     public bool IsConsumableItem => !IsTool && isConsumable;
@@ -670,6 +1386,8 @@ public sealed class ItemDefinition
         ItemType.ProcessingSupply => "加工道具",
         ItemType.RawGem => "原石",
         ItemType.Gem => "宝石",
+        ItemType.Rune => "符文",
+        ItemType.Decoration => "装饰品",
         _ => type.ToString()
     };
 
@@ -704,7 +1422,10 @@ public sealed class GameItem
     public ToolCapability toolCapabilities;
     public ProcessingSupplyKind processingSupplyKind;
     public RawGemAttributes rawGemAttributes;
+    public int maxStack;
+    public DecorationItemAttributes decorationAttributes;
     public GemAttributes gemAttributes;
+    public RuneAttributes runeAttributes;
 
     public string TypeLabel => type switch
     {
@@ -726,6 +1447,8 @@ public sealed class GameItem
         ItemType.ProcessingSupply => "加工道具",
         ItemType.RawGem => "原石",
         ItemType.Gem => "宝石",
+        ItemType.Rune => "符文",
+        ItemType.Decoration => "装饰品",
         _ => type.ToString()
     };
 
@@ -787,6 +1510,8 @@ public sealed class GameItem
         rawGemAttributes = definition.type == ItemType.RawGem
             ? RawGemRules.CreateRandomAttributes()
             : null;
+        maxStack = definition.maxStack;
+        decorationAttributes = definition.decorationAttributes?.Copy();
         gemAttributes = null;
     }
 
@@ -794,7 +1519,9 @@ public sealed class GameItem
     {
         GameItem copy = (GameItem)MemberwiseClone();
         copy.rawGemAttributes = rawGemAttributes?.Copy();
+        copy.decorationAttributes = decorationAttributes?.Copy();
         copy.gemAttributes = gemAttributes?.Copy();
+        copy.runeAttributes = runeAttributes?.Copy();
         return copy;
     }
 
@@ -860,6 +1587,7 @@ public sealed class GameItem
             ItemType.ProcessingSupply => new Color(0.60f, 0.55f, 0.38f),
             ItemType.RawGem => new Color(0.48f, 0.70f, 0.78f),
             ItemType.Gem => new Color(0.72f, 0.42f, 0.78f),
+            ItemType.Decoration => new Color(0.86f, 0.72f, 0.38f),
             _ => new Color(0.65f, 0.65f, 0.60f)
         };
     }
@@ -871,6 +1599,15 @@ public static class ItemRegistry
 
     static ItemRegistry()
     {
+        Register(new ItemDefinition
+        {
+            id = EquipmentBlueprintItemRules.ScrollId,
+            displayName = "升星卷轴",
+            type = ItemType.Miscellaneous,
+            rank = 1,
+            quality = ItemQuality.Normal,
+            value = 20
+        });
         Register(CreateHardwood());
         Register(CreateLeather());
         Register(CreateAnvil());
@@ -878,8 +1615,10 @@ public static class ItemRegistry
         Register(CreateConstructionTools());
         RegisterBlacksmithTools();
         RegisterCampMaterials();
+        TreasureChest.RegisterAll();
         RegisterRawGems();
         RegisterProcessingSupplies();
+        DecorationItemRegistry.EnsureRegistered();
     }
 
     private static void RegisterCampMaterials()

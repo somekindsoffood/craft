@@ -32,15 +32,19 @@ public sealed class BattleEncounter : IDisposable
     public readonly Dictionary<string, (int remaining, int injured)> RightCasualties = new();
     public CampInstance SourceCamp { get; }
     public MapWarband SourceWarband { get; }
+    public AdventureSite Dungeon { get; }
+    public string DungeonResult { get; internal set; }
 
     public BattleEncounter(GameWarband left, GameWarband right, BattleRules rules, int randomSeed,
-        Vector2Int encounterTile, CampInstance sourceCamp = null, MapWarband sourceWarband = null)
+        Vector2Int encounterTile, CampInstance sourceCamp = null, MapWarband sourceWarband = null,
+        AdventureSite dungeon = null)
     {
         leftName = left.displayName;
         rightName = right.displayName;
         tile = encounterTile;
         SourceCamp = sourceCamp;
         SourceWarband = sourceWarband;
+        Dungeon = dungeon;
 
         Battle = new BattleSystem(left, right, rules, randomSeed);
         Battle.EventRaised += OnBattleEvent;
@@ -125,47 +129,20 @@ public sealed class BattleEncounter : IDisposable
         logLines.Add($"== {resultText} ==");
         ResolvePlayerCasualties();
         SaveReport(resultText);
+        // 地下城临时战队持有各自的背包纹理。战报和战斗画面仍保留参战者数据。
+        ReleaseDungeonWarbands();
     }
 
-    /// <summary>
-    /// 战斗结束后结算玩家方战损：战斗中损失的单位按负伤率分摊，
-    /// 一部分永久损失，另一部分进入负伤状态。
-    /// 例如损失20个单位、负伤率60%：12个永久损失（无法回复），
-    /// 剩余8个进入负伤状态（在城市休息后可回复）。
-    /// </summary>
+    // 每名士兵倒下时已做一次独立判定，只结算战斗结束时仍未被救回的伤员。
     private void ResolvePlayerCasualties()
     {
         PlayerCasualties.Clear();
         RightCasualties.Clear();
-        if (Battle == null) return;
-
         foreach (BattleActor actor in Battle.Actors)
         {
-            if (actor.isCharacter) continue;
             if (string.IsNullOrEmpty(actor.sourceId)) continue;
-
-            int initialCount = Mathf.Max(1, actor.stackCount);
-            int remainingCount = actor.IsAlive ? actor.RemainingStackCount : 0;
-            int lostCount = Mathf.Clamp(initialCount - remainingCount, 0, initialCount);
-
-            // 负伤率：injuryRate 表示损失单位中进入负伤状态的比例
-            int injuryRate = Mathf.Clamp(actor.injuryRate, 0, 100);
-            int injured = Mathf.RoundToInt(lostCount * injuryRate / 100f);
-
-            // 可继续战斗 = 未损失的单位；负伤 = 损失单位中可回复的部分
-            Dictionary<string, (int remaining, int injured)> target =
-                actor.team == BattleTeam.Left ? PlayerCasualties : RightCasualties;
-            target[actor.sourceId] = (remainingCount, injured);
-        }
-
-        // Heroes are single actors and use the same source-id contract as units.
-        foreach (BattleActor actor in Battle.Actors)
-        {
-            if (!actor.isCharacter || string.IsNullOrEmpty(actor.sourceId)) continue;
-            int remaining = actor.IsAlive ? 1 : 0;
-            Dictionary<string, (int remaining, int injured)> target =
-                actor.team == BattleTeam.Left ? PlayerCasualties : RightCasualties;
-            target[actor.sourceId] = (remaining, 0);
+            var target = actor.team == BattleTeam.Left ? PlayerCasualties : RightCasualties;
+            target[actor.sourceId] = (actor.RemainingStackCount, actor.WoundedCount);
         }
     }
 
@@ -178,8 +155,16 @@ public sealed class BattleEncounter : IDisposable
         }
     }
 
+    private void ReleaseDungeonWarbands()
+    {
+        if (Dungeon == null) return;
+        LeftWarband?.Dispose();
+        RightWarband?.Dispose();
+    }
+
     public void Dispose()
     {
+        if (!finished) ReleaseDungeonWarbands();
         if (Battle != null)
         {
             Battle.EventRaised -= OnBattleEvent;

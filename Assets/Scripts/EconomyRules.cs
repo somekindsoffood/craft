@@ -1,0 +1,27 @@
+using UnityEngine;
+
+// 固定的经济参数，与 NPC 的相对强度无关。
+public static class EconomyRules
+{
+    private static readonly int[] forgeSeconds = { 25, 45, 75, 120, 195, 300, 480 };
+    private static readonly int[] miningSeconds = { 20, 25, 30, 40, 50, 60, 75 };
+
+    public static int MiningSeconds(int rank) => miningSeconds[Mathf.Clamp(rank, 1, 7) - 1];
+    public static int ForgeSeconds(int rank) => forgeSeconds[Mathf.Clamp(rank, 1, 7) - 1];
+    public static int RewardValue(int rank) => 100 << (Mathf.Clamp(rank, 1, 7) - 1);
+
+    public static EquipmentDefinition OrderRecipe(int rank)
+    {
+        foreach (var recipe in EquipmentRegistry.Definitions)
+            if (recipe.rank == rank && recipe.type == EquipmentType.Weapon &&
+                BlacksmithFunctionRules.TryGetBlueprintFunction(recipe, out var function) &&
+                function == BlacksmithFunction.Forging) return recipe;
+        return null;
+    }
+
+    public static void Give(InventorySystem bag, InventoryItem item)
+    {
+        bag.EnsureCapacityFor(item);
+        bag.AddItem(item);
+    }
+}

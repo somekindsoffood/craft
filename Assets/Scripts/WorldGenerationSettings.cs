@@ -10,6 +10,12 @@ public sealed class WorldGenerationSettings
     public const int ForgingProcessingTest = 3;
     public const int GemTest = 4;
     public const int BlueprintTest = 5;
+    public const int EnchantTest = 6;
+    public const int DecorationTest = 7;
+    public const int HeroEquipmentTest = 8;
+    public const int SaleTest = 9;
+    public const int TeamTest = 10;
+    public const int SiteTest = 11;
 
     public int seed = 12345;
     public int mapSize = 1;

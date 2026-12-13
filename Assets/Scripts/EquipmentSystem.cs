@@ -21,7 +21,8 @@ public enum EquipmentProcessingOption
     Polish = 1,
     Socket = 2,
     Engrave = 3,
-    GemCraft = 4
+    GemCraft = 4,
+    Enchant = 5
 }
 
 public static class EquipmentProcessingRules
@@ -31,6 +32,14 @@ public static class EquipmentProcessingRules
     public const float InitialSocketChance = 0.25f;
     public const float SocketingDurationSeconds = 10f;
     public const int MaxSocketCount = 5;
+    // 符文槽上限为7；魔力值上限为20。
+    public const int MaxRuneSlotCount = 7;
+    public const int MaxMagicValue = 20;
+    // 刻印随机收益区间（含端点）。
+    public const int EngraveMinMagic = 1;
+    public const int EngraveMaxMagic = 5;
+    public const int EngraveMinRuneSlots = 1;
+    public const int EngraveMaxRuneSlots = 2;
 
     public static int RollInitialSocketCount()
     {
@@ -52,6 +61,7 @@ public static class EquipmentProcessingRules
             EquipmentProcessingOption.Socket => "开槽",
             EquipmentProcessingOption.Engrave => "刻印",
             EquipmentProcessingOption.GemCraft => "宝石加工",
+            EquipmentProcessingOption.Enchant => "附魔",
             _ => "加工"
         };
     }
@@ -226,6 +236,15 @@ public static class EquipmentQualityRules
         0.70f, 0.85f, 1.00f, 1.20f, 1.40f, 1.60f, 1.80f, 2.10f, 2.50f
     };
 
+    // 从破损到圣灵，合格为普通基准档。
+    private static readonly float[] breakageRates =
+    {
+        0.10f, 0.08f, 0.06f, 0.05f, 0.04f, 0.03f, 0.02f, 0.01f, 0.005f
+    };
+
+    public static float BreakageRate(EquipmentQuality quality) =>
+        breakageRates[(int)ClampQuality(quality)];
+
     public static EquipmentQuality ClampQuality(EquipmentQuality quality)
     {
         return (EquipmentQuality)Mathf.Clamp((int)quality, 0, labels.Length - 1);
@@ -279,14 +298,84 @@ public static class EquipmentQualityRules
     }
 }
 
-/// <summary>玩家已解锁的装备图纸及每张图纸独立累计的熟练度点数。</summary>
+public enum BlueprintTrack { Material, Quality, Commerce }
+
+/// <summary>每次制造保留入队时的升级等级，后续升级不会影响在制装备。</summary>
+[Serializable]
+public struct BlueprintUpgrades
+{
+    public int material;
+    public int quality;
+    public int commerce;
+
+    public BlueprintUpgrades(int material, int quality, int commerce)
+    {
+        this.material = Mathf.Clamp(material, 0, 3);
+        this.quality = Mathf.Clamp(quality, 0, 3);
+        this.commerce = Mathf.Clamp(commerce, 0, 3);
+    }
+
+    public int Level(BlueprintTrack track) => track switch
+    {
+        BlueprintTrack.Material => material,
+        BlueprintTrack.Quality => quality,
+        BlueprintTrack.Commerce => commerce,
+        _ => -1
+    };
+
+    public float DurationFactor => material >= 1 ? 0.8f : 1f;
+    public int RequiredAmount(int amount) => material >= 2 && amount > 0
+        ? Mathf.Max(1, Mathf.RoundToInt(amount * 0.8f)) : amount;
+    public float ScoreBonus => quality >= 3 ? 0.5f : 0f;
+    public bool PromoteLowGrades => commerce >= 2;
+
+    public void ApplyTo(EquipmentItem item, float pointRoll)
+    {
+        item.reducedBreakage = material >= 3;
+        if (quality >= 1 && pointRoll < 0.25f) item.processingPoints++;
+        if (quality >= 2) item.attributeBonus = 0.1f;
+        if (commerce >= 1) item.saleBonus = 0.15f;
+    }
+
+    public bool DoubleOutput(float roll) => commerce >= 3 && roll < 0.1f;
+}
+
+/// <summary>已学习的图纸及每张图纸独立累计的熟练度和升级进度。</summary>
 public sealed class BlueprintProficiencyTracker
 {
     public const string SaveKey = "Craft.BlueprintProficiency";
 
     private readonly HashSet<string> unlockedBlueprints = new();
     private readonly Dictionary<string, float> masteryPoints = new();
+    private readonly Dictionary<string, BlueprintUpgrades> upgrades = new();
     private readonly bool persistChanges;
+
+    public BlueprintUpgrades GetUpgrades(string id) =>
+        id != null && upgrades.TryGetValue(id, out var levels) ? levels : default;
+
+    public bool TryUpgrade(string id, BlueprintTrack track, int level, InventorySystem inventory)
+    {
+        EquipmentDefinition definition = EquipmentRegistry.Find(id);
+        if (definition == null || !IsUnlocked(id)) return false;
+        BlueprintUpgrades current = GetUpgrades(id);
+        if (level < 1 || level > 3 || level != current.Level(track) + 1) return false;
+        string paper = EquipmentBlueprintItemRules.GetItemId(id);
+        int cost = EquipmentBlueprintItemRules.ScrollCost(definition.rank);
+        if (inventory == null || !inventory.HasConsumableItem(EquipmentBlueprintItemRules.ScrollId, cost) ||
+            !inventory.TryConsumeItem(paper, 1, out var consumed)) return false;
+        if (!inventory.TryConsumeItem(EquipmentBlueprintItemRules.ScrollId, cost))
+        {
+            foreach (var item in consumed) inventory.AddItem(item);
+            return false;
+        }
+
+        upgrades[id] = new BlueprintUpgrades(
+            track == BlueprintTrack.Material ? level : current.material,
+            track == BlueprintTrack.Quality ? level : current.quality,
+            track == BlueprintTrack.Commerce ? level : current.commerce);
+        Save();
+        return true;
+    }
 
     public BlueprintProficiencyTracker(bool persist = true)
     {
@@ -389,7 +478,11 @@ public sealed class BlueprintProficiencyTracker
 
     private void Load()
     {
-        string json = PlayerPrefs.GetString(SaveKey, string.Empty);
+        Deserialize(PlayerPrefs.GetString(SaveKey, string.Empty));
+    }
+
+    private void Deserialize(string json)
+    {
         if (string.IsNullOrWhiteSpace(json)) return;
         foreach (string record in json.Split(';'))
         {
@@ -402,6 +495,11 @@ public sealed class BlueprintProficiencyTracker
             string blueprintId = fields[0];
             if (!IsKnownBlueprint(blueprintId)) continue;
             if (unlocked) unlockedBlueprints.Add(blueprintId);
+            // 老存档只有前三列，默认三条线均未升级。
+            if (unlocked && fields.Length >= 6 && EquipmentRegistry.Find(blueprintId) != null &&
+                int.TryParse(fields[3], out int material) && int.TryParse(fields[4], out int quality) &&
+                int.TryParse(fields[5], out int commerce))
+                upgrades[blueprintId] = new BlueprintUpgrades(material, quality, commerce);
             if (points > 0f) masteryPoints[blueprintId] = Mathf.Max(0f, points);
         }
     }
@@ -409,12 +507,18 @@ public sealed class BlueprintProficiencyTracker
     private void Save()
     {
         if (!persistChanges) return;
+        WriteSave(Serialize());
+    }
+
+    private string Serialize()
+    {
         var records = new List<string>();
         foreach (string blueprintId in unlockedBlueprints)
         {
             string points = GetMasteryPoints(blueprintId).ToString(
                 System.Globalization.CultureInfo.InvariantCulture);
-            records.Add($"{blueprintId}|1|{points}");
+            BlueprintUpgrades levels = GetUpgrades(blueprintId);
+            records.Add($"{blueprintId}|1|{points}|{levels.material}|{levels.quality}|{levels.commerce}");
         }
         foreach (KeyValuePair<string, float> entry in masteryPoints)
         {
@@ -423,7 +527,12 @@ public sealed class BlueprintProficiencyTracker
                 System.Globalization.CultureInfo.InvariantCulture);
             records.Add($"{entry.Key}|0|{points}");
         }
-        PlayerPrefs.SetString(SaveKey, string.Join(";", records));
+        return string.Join(";", records);
+    }
+
+    private static void WriteSave(string data)
+    {
+        PlayerPrefs.SetString(SaveKey, data);
         PlayerPrefs.Save();
     }
 
@@ -449,7 +558,7 @@ public static class EquipmentCraftQualityRules
 {
     public const int MinScore = -1;
     public const int MaxScore = 10;
-    private static readonly int[] masteryTargetsByRank = { 160, 144, 128, 112, 92, 72, 48 };
+    private static readonly int[] masteryTargetsByRank = { 8, 12, 16, 20, 24, 26, 28 };
 
     // 行对应评分 -1..10，列对应破损..圣灵，所有数值均为百分比。
     private static readonly float[][] probabilityRows =
@@ -608,7 +717,7 @@ public static class EquipmentCraftQualityRules
     }
 
     public static float[] GetEffectiveProbabilities(float score, float materialScore,
-        float proficiencyScore)
+        float proficiencyScore, bool promoteLowGrades = false)
     {
         float clampedScore = Mathf.Clamp(score, MinScore, MaxScore);
         int lowerScore = Mathf.FloorToInt(clampedScore);
@@ -628,6 +737,18 @@ public static class EquipmentCraftQualityRules
             }
             probabilities[allowedIndex] += probability;
         }
+        if (promoteLowGrades)
+        {
+            // 门槛处理后的有效档位连续。倒序转移原概率，保证每件最多晋升一次。
+            int low = Array.FindIndex(probabilities, p => p > 0f);
+            int high = Array.FindLastIndex(probabilities, p => p > 0f);
+            for (int i = Mathf.Min(low + 2, high - 1); i >= low && low >= 0; i--)
+            {
+                float moved = probabilities[i] * (i == low ? 1f : i == low + 1 ? 0.5f : 0.25f);
+                probabilities[i] -= moved;
+                probabilities[i + 1] += moved;
+            }
+        }
         return probabilities;
     }
 
@@ -638,9 +759,10 @@ public static class EquipmentCraftQualityRules
     }
 
     public static EquipmentQuality RollQuality(float score, float materialScore,
-        float proficiencyScore, float roll01)
+        float proficiencyScore, float roll01, bool promoteLowGrades = false)
     {
-        float[] probabilities = GetEffectiveProbabilities(score, materialScore, proficiencyScore);
+        float[] probabilities = GetEffectiveProbabilities(score, materialScore, proficiencyScore,
+            promoteLowGrades);
         float roll = Mathf.Clamp01(roll01) * 100f;
         float cumulative = 0f;
         int lastAvailableQuality = (int)EquipmentQuality.Damaged;
@@ -824,9 +946,11 @@ public sealed class EquipmentDefinition
     public int value = 0;
     public int socketCount = 0;
     public int magicValue = 0;
+    public int magicCapacity = 0;
+    public int runeSlotCount = 0;
+    public int runeSlotUsed = 0;
     public int runeFragments = 0;
     public int decorationPart = 0;
-    public int enhancementPart = 0;
     public int craftTimeSeconds = 0;
     public Color color;
     public EquipmentCombatStats baseCombatStats = new();
@@ -856,6 +980,7 @@ public sealed class EquipmentItem
 {
     public const int DefaultProcessingPoints = EquipmentProcessingRules.DefaultProcessingPoints;
 
+    [System.Runtime.Serialization.OptionalField] public bool playerCrafted;
     public string instanceId;
     public string definitionId;
     public string displayName;
@@ -867,22 +992,36 @@ public sealed class EquipmentItem
     public int socketCount;
     public int socketedCount;
     public int processingPoints = DefaultProcessingPoints;
+    public bool reducedBreakage;
+    public float BreakageRate => EquipmentQualityRules.BreakageRate(quality) *
+        (reducedBreakage ? 0.8f : 1f);
+    public float attributeBonus;
+    public float saleBonus;
+    public float AttributeMultiplier => EquipmentQualityRules.AttributeMultiplier(quality) + attributeBonus;
+    public int SalePrice => Mathf.Max(1, Mathf.RoundToInt(
+        value * EquipmentQualityRules.PriceMultiplier(quality) * (1f + saleBonus)));
     public int magicValue;
+    public int magicCapacity;
+    public int runeSlotCount;
+    public int runeSlotUsed;
     public int runeFragments;
     public int decorationPart;
-    public int enhancementPart;
     public int craftTimeSeconds;
     public int forgingLevel;
     public int craftingLevel;
     public int processingLevel;
     public int enchantmentLevel;
     public int decorationLevel;
+    public string decorationStyleId = string.Empty;
+    public int decorationStyleRank = 0;
     public Color color;
     public EquipmentCombatStats baseCombatStats = new();
     public List<EquipmentCombatStatRoll> randomCombatStats = new();
     // A gem can consume more than one socket; keep the actual gem instances
     // so socket usage remains correct after copying or saving equipment.
     public List<GameItem> socketedGems = new();
+    // 已镶嵌的符文实例；符文槽占用与已使用魔力都由它推导。
+    public List<GameItem> socketedRunes = new();
 
     public int GetUsedSocketCount()
     {
@@ -898,12 +1037,27 @@ public sealed class EquipmentItem
     }
 
     public string QualityLabel => EquipmentQualityRules.Label(quality);
+    public DecorationStyle DecorationStyle => DecorationRegistry.Find(decorationStyleId);
+    public string DecorationStyleLabel => DecorationStyle?.displayName ?? "无";
+    public void SetDecorationStyle(DecorationStyle style)
+    {
+        if (style == null)
+        {
+            decorationStyleId = string.Empty;
+            decorationStyleRank = 0;
+            return;
+        }
+        decorationStyleId = style.id;
+        decorationStyleRank = style.rank;
+        decorationLevel = Mathf.Max(decorationLevel, style.rank);
+    }
+
     public EquipmentCombatStats CombatStats
     {
         get
         {
             EquipmentCombatStats result = (baseCombatStats ?? new EquipmentCombatStats())
-                .Scaled(EquipmentQualityRules.AttributeMultiplier(quality));
+                .Scaled(AttributeMultiplier);
             if (randomCombatStats != null)
             {
                 foreach (EquipmentCombatStatRoll roll in randomCombatStats)
@@ -911,9 +1065,54 @@ public sealed class EquipmentItem
                     if (roll != null) result.Add(roll.type, roll.value);
                 }
             }
+            result.Add(RuneCombatStats);
+            result.Add(ResonanceCombatStats);
             return result;
         }
     }
+
+    /// <summary>已镶嵌符文自身的加成（不含共鸣）。</summary>
+    public EquipmentCombatStats RuneCombatStats
+    {
+        get
+        {
+            var result = new EquipmentCombatStats();
+            if (socketedRunes == null) return result;
+            foreach (GameItem rune in socketedRunes)
+            {
+                if (rune?.runeAttributes == null) continue;
+                result.Add(RuneRules.ToCombatStatType(rune.runeAttributes.bonusStat),
+                    rune.runeAttributes.bonusValue);
+            }
+            return result;
+        }
+    }
+
+    /// <summary>符文已占用的已使用魔力总和。</summary>
+    public int RuneMagicCost
+    {
+        get
+        {
+            if (socketedRunes == null || socketedRunes.Count == 0) return 0;
+            int cost = 0;
+            foreach (GameItem rune in socketedRunes)
+            {
+                cost += Mathf.Max(1, rune?.runeAttributes?.magic ?? 1);
+            }
+            return cost;
+        }
+    }
+
+    /// <summary>剩余可镶嵌符文的可使用魔力。</summary>
+    public int FreeMagicCapacity => Mathf.Max(0, magicCapacity - magicValue);
+
+    /// <summary>当前已触发的最高层级符文共鸣。</summary>
+    public List<RuneResonanceLevel> ActiveResonances =>
+        RuneResonanceRules.Evaluate(socketedRunes);
+
+    /// <summary>共鸣提供的加成（不含符文自身加成）。</summary>
+    public EquipmentCombatStats ResonanceCombatStats =>
+        RuneResonanceRules.SumBonuses(ActiveResonances);
 
     public EquipmentItem(EquipmentDefinition definition)
     {
@@ -931,10 +1130,14 @@ public sealed class EquipmentItem
             EquipmentProcessingRules.MaxSocketCount);
         socketedCount = 0;
         processingPoints = EquipmentProcessingRules.RollInitialProcessingPoints();
-        magicValue = Mathf.Max(0, definition.magicValue);
+        magicValue = Mathf.Clamp(Mathf.Max(0, definition.magicValue), 0,
+            EquipmentProcessingRules.MaxMagicValue);
+        magicCapacity = Mathf.Max(0, definition.magicCapacity);
+        runeSlotCount = Mathf.Clamp(Mathf.Max(0, definition.runeSlotCount), 0,
+            EquipmentProcessingRules.MaxRuneSlotCount);
+        runeSlotUsed = Mathf.Clamp(Mathf.Max(0, definition.runeSlotUsed), 0, runeSlotCount);
         runeFragments = definition.runeFragments;
         decorationPart = definition.decorationPart;
-        enhancementPart = definition.enhancementPart;
         craftTimeSeconds = definition.craftTimeSeconds > 0
             ? definition.craftTimeSeconds
             : Mathf.Max(1, definition.value / 10);
@@ -944,6 +1147,7 @@ public sealed class EquipmentItem
             : definition.baseCombatStats.Copy();
         randomCombatStats = new List<EquipmentCombatStatRoll>();
         socketedGems = new List<GameItem>();
+        socketedRunes = new List<GameItem>();
         EquipmentRandomAttributeRules.EnsureRolls(this);
     }
 
@@ -962,6 +1166,9 @@ public sealed class EquipmentItem
         copy.socketedGems = new List<GameItem>();
         copy.socketCount = Mathf.Clamp(copy.socketCount, 0,
             EquipmentProcessingRules.MaxSocketCount);
+        copy.runeSlotCount = Mathf.Clamp(copy.runeSlotCount, 0,
+            EquipmentProcessingRules.MaxRuneSlotCount);
+        copy.runeSlotUsed = Mathf.Clamp(copy.runeSlotUsed, 0, copy.runeSlotCount);
         if (socketedGems != null)
         {
             foreach (GameItem gem in socketedGems)
@@ -970,6 +1177,21 @@ public sealed class EquipmentItem
             }
         }
         copy.socketedCount = copy.GetUsedSocketCount();
+        copy.socketedRunes = new List<GameItem>();
+        if (socketedRunes != null)
+        {
+            foreach (GameItem rune in socketedRunes)
+            {
+                if (rune != null) copy.socketedRunes.Add(rune.Copy());
+            }
+        }
+        return copy;
+    }
+
+    public EquipmentItem Duplicate()
+    {
+        EquipmentItem copy = Copy();
+        copy.instanceId = Guid.NewGuid().ToString("N");
         return copy;
     }
 
@@ -1016,7 +1238,9 @@ public static class EquipmentRegistry
         definition.rank = EquipmentQualityRules.ClampRank(definition.rank);
         definition.quality = EquipmentQualityRules.ClampQuality(definition.quality);
         definition.value = Mathf.Max(0, definition.value);
-        definition.magicValue = Mathf.Max(0, definition.magicValue);
+        definition.magicValue = Mathf.Clamp(Mathf.Max(0, definition.magicValue), 0,
+            EquipmentProcessingRules.MaxMagicValue);
+        definition.magicCapacity = Mathf.Max(0, definition.magicCapacity);
         if (definition.baseCombatStats == null || definition.baseCombatStats.IsEmpty)
         {
             definition.baseCombatStats = EquipmentCombatStatsCatalog.Find(
@@ -1024,22 +1248,7 @@ public static class EquipmentRegistry
         }
         EquipmentCraftRequirementCatalog.Apply(definition);
 
-        // 若未显式设置制造时间，则按材料总价值 ÷ 10 计算
-        if (definition.craftTimeSeconds <= 0)
-        {
-            int totalMaterialValue = 0;
-            foreach (EquipmentMaterialRequirement material in definition.materialRequirements)
-            {
-                ItemDefinition item = ItemRegistry.Find(material.id);
-                if (item != null)
-                {
-                    totalMaterialValue += item.value * material.amount;
-                }
-            }
-            definition.craftTimeSeconds = totalMaterialValue > 0
-                ? Mathf.Max(1, totalMaterialValue / 10)
-                : 0;
-        }
+        definition.craftTimeSeconds = EconomyRules.ForgeSeconds(definition.rank);
 
         definitions.Add(definition);
         return true;
@@ -1279,6 +1488,7 @@ public static class EquipmentRegistry
             Material("万象回响", 1), Material("古龙之梦", 1)));
         RegisterDocumentedArmorCoverage();
         RegisterDocumentedSpecialWeaponCoverage();
+        RegisterDocumentedAccessories(accessory);
     }
 
     /// <summary>Registers the armor categories documented in docs/equipments.txt so their blueprints and icons are usable in-game.</summary>
@@ -1588,10 +1798,179 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_beast_dragon", "巨龙獠牙", "战兽爪牙", EquipmentType.Weapon, 7, 5760, beastColor, Material("贝希摩斯之骨", 7), Material("泰坦之血", 1), Material("万象回响", 1)));
         Register(DocumentedEquipment("doc_beast_behemoth", "贝希摩斯之颚", "战兽爪牙", EquipmentType.Weapon, 7, 4160, beastColor, Material("利维坦骸骨", 1), Material("泰坦之血", 5), Material("万象回响", 1)));
     }
+
+    private static void RegisterDocumentedAccessories(Color accessory)
+    {
+        Register(DocumentedEquipment("doc_accessory_323", "粗砾石", "强化石", EquipmentType.Accessory, 1, 90, accessory,
+            Material("魔晶碎片", 7), Material("荧火残灵", 1), Material("铜矿", 1)));
+        Register(DocumentedEquipment("doc_accessory_324", "磨刀石", "强化石", EquipmentType.Accessory, 1, 90, accessory,
+            Material("魔晶碎片", 7), Material("荧火残灵", 1), Material("铁矿", 1)));
+        Register(DocumentedEquipment("doc_accessory_325", "坚硬石", "强化石", EquipmentType.Accessory, 2, 170, accessory,
+            Material("元素石", 7), Material("林间低语", 1), Material("荧火残灵", 1)));
+        Register(DocumentedEquipment("doc_accessory_326", "淬火石", "强化石", EquipmentType.Accessory, 2, 140, accessory,
+            Material("魔晶碎片", 2), Material("林间低语", 5), Material("锡矿", 1)));
+        Register(DocumentedEquipment("doc_accessory_327", "精炼石", "强化石", EquipmentType.Accessory, 3, 380, accessory,
+            Material("魔力结晶", 8), Material("幽蓝冷焰", 1), Material("林间低语", 1)));
+        Register(DocumentedEquipment("doc_accessory_328", "磨心石", "强化石", EquipmentType.Accessory, 3, 280, accessory,
+            Material("元素石", 2), Material("幽蓝冷焰", 5), Material("林间低语", 1), Material("青铜矿", 1)));
+        Register(DocumentedEquipment("doc_accessory_329", "元素结晶", "强化石", EquipmentType.Accessory, 4, 740, accessory,
+            Material("星辉魔石", 7), Material("誓约余烬", 1), Material("幽蓝冷焰", 2), Material("林间低语", 1)));
+        Register(DocumentedEquipment("doc_accessory_330", "魔纹石", "强化石", EquipmentType.Accessory, 4, 520, accessory,
+            Material("魔力结晶", 2), Material("誓约余烬", 5), Material("幽蓝冷焰", 1)));
+        Register(DocumentedEquipment("doc_accessory_331", "星屑石", "强化石", EquipmentType.Accessory, 5, 1520, accessory,
+            Material("龙息魔石", 8), Material("星坠之忆", 1), Material("誓约余烬", 1)));
+        Register(DocumentedEquipment("doc_accessory_332", "龙血石", "强化石", EquipmentType.Accessory, 5, 1640, accessory,
+            Material("星辉魔石", 3), Material("星坠之忆", 8), Material("誓约余烬", 1), Material("幽蓝冷焰", 1)));
+        Register(DocumentedEquipment("doc_accessory_333", "深渊结晶", "强化石", EquipmentType.Accessory, 6, 2880, accessory,
+            Material("深渊魔石", 7), Material("古龙之梦", 1), Material("星坠之忆", 2)));
+        Register(DocumentedEquipment("doc_accessory_334", "时空碎片", "强化石", EquipmentType.Accessory, 6, 2880, accessory,
+            Material("龙息魔石", 1), Material("古龙之梦", 8), Material("星坠之忆", 1)));
+        Register(DocumentedEquipment("doc_accessory_335", "世界碎片", "强化石", EquipmentType.Accessory, 7, 5120, accessory,
+            Material("混沌魔石", 5), Material("万象回响", 1), Material("永恒精金", 1), Material("坍缩之核", 1)));
+        Register(DocumentedEquipment("doc_accessory_336", "混沌核心", "强化石", EquipmentType.Accessory, 7, 6080, accessory,
+            Material("深渊魔石", 1), Material("万象回响", 7), Material("永恒精金", 2)));
+        Register(DocumentedEquipment("doc_accessory_337", "木符", "护身符", EquipmentType.Accessory, 1, 80, accessory,
+            Material("魔晶碎片", 6), Material("荧火残灵", 1), Material("兽血", 1)));
+        Register(DocumentedEquipment("doc_accessory_338", "骨符", "护身符", EquipmentType.Accessory, 1, 60, accessory,
+            Material("魔晶碎片", 4), Material("荧火残灵", 1), Material("兽血", 1)));
+        Register(DocumentedEquipment("doc_accessory_339", "铜符", "护身符", EquipmentType.Accessory, 2, 200, accessory,
+            Material("元素石", 8), Material("林间低语", 1), Material("狼心血", 1)));
+        Register(DocumentedEquipment("doc_accessory_340", "护身铜牌", "护身符", EquipmentType.Accessory, 2, 160, accessory,
+            Material("魔晶碎片", 1), Material("荧火残灵", 1), Material("狼心血", 7)));
+        Register(DocumentedEquipment("doc_accessory_341", "银符", "护身符", EquipmentType.Accessory, 3, 380, accessory,
+            Material("魔力结晶", 7), Material("幽蓝冷焰", 1), Material("狮王之血", 1), Material("狼心血", 1)));
+        Register(DocumentedEquipment("doc_accessory_342", "月长石符", "护身符", EquipmentType.Accessory, 3, 280, accessory,
+            Material("元素石", 2), Material("林间低语", 1), Material("狮王之血", 5), Material("兽血", 2)));
+        Register(DocumentedEquipment("doc_accessory_343", "星辉符", "护身符", EquipmentType.Accessory, 4, 560, accessory,
+            Material("星辉魔石", 4), Material("誓约余烬", 1), Material("龙血", 1), Material("狮王之血", 1), Material("狼心血", 2)));
+        Register(DocumentedEquipment("doc_accessory_344", "蛇形符", "护身符", EquipmentType.Accessory, 4, 460, accessory,
+            Material("魔力结晶", 2), Material("幽蓝冷焰", 1), Material("龙血", 4), Material("狼心血", 1)));
+        Register(DocumentedEquipment("doc_accessory_345", "龙鳞符", "护身符", EquipmentType.Accessory, 5, 1080, accessory,
+            Material("龙息魔石", 4), Material("星坠之忆", 1), Material("狮鹫之血", 1), Material("龙血", 1), Material("狮王之血", 1)));
+        Register(DocumentedEquipment("doc_accessory_346", "梦魇符", "护身符", EquipmentType.Accessory, 5, 1440, accessory,
+            Material("星辉魔石", 2), Material("誓约余烬", 1), Material("狮鹫之血", 7), Material("龙血", 1)));
+        Register(DocumentedEquipment("doc_accessory_347", "命运之符", "护身符", EquipmentType.Accessory, 6, 3040, accessory,
+            Material("深渊魔石", 7), Material("古龙之梦", 1), Material("海德拉之血", 1), Material("狮鹫之血", 1)));
+        Register(DocumentedEquipment("doc_accessory_348", "渡鸦符", "护身符", EquipmentType.Accessory, 6, 3200, accessory,
+            Material("龙息魔石", 2), Material("星坠之忆", 1), Material("海德拉之血", 8), Material("狮鹫之血", 1)));
+        Register(DocumentedEquipment("doc_accessory_349", "无面符", "护身符", EquipmentType.Accessory, 7, 4640, accessory,
+            Material("混沌魔石", 4), Material("万象回响", 1), Material("泰坦之血", 1), Material("海德拉之血", 2), Material("狮鹫之血", 1)));
+        Register(DocumentedEquipment("doc_accessory_350", "世界之符", "护身符", EquipmentType.Accessory, 7, 6080, accessory,
+            Material("深渊魔石", 1), Material("古龙之梦", 1), Material("泰坦之血", 7), Material("海德拉之血", 1), Material("不死鸟羽", 1)));
+        Register(DocumentedEquipment("doc_accessory_365", "入门卷", "技能卷轴", EquipmentType.Accessory, 1, 60, accessory,
+            Material("野鼬绒", 4), Material("兽血", 1), Material("荧火残灵", 1)));
+        Register(DocumentedEquipment("doc_accessory_366", "基础卷", "技能卷轴", EquipmentType.Accessory, 1, 100, accessory,
+            Material("野鼬绒", 8), Material("兽血", 1), Material("荧火残灵", 1)));
+        Register(DocumentedEquipment("doc_accessory_367", "进阶卷", "技能卷轴", EquipmentType.Accessory, 2, 120, accessory,
+            Material("银狐绒", 4), Material("狼心血", 1), Material("尖狼牙", 1)));
+        Register(DocumentedEquipment("doc_accessory_368", "速成卷", "技能卷轴", EquipmentType.Accessory, 2, 200, accessory,
+            Material("野鼬绒", 3), Material("兽血", 1), Material("尖狼牙", 8)));
+        Register(DocumentedEquipment("doc_accessory_369", "专家卷", "技能卷轴", EquipmentType.Accessory, 3, 400, accessory,
+            Material("霜隼羽", 7), Material("狮王之血", 1), Material("幽蓝冷焰", 1), Material("魔力结晶", 1)));
+        Register(DocumentedEquipment("doc_accessory_370", "秘术卷", "技能卷轴", EquipmentType.Accessory, 3, 300, accessory,
+            Material("银狐绒", 1), Material("狼心血", 1), Material("林间低语", 1), Material("幽蓝冷焰", 5), Material("盘羊角", 1)));
+        Register(DocumentedEquipment("doc_accessory_371", "大师卷", "技能卷轴", EquipmentType.Accessory, 4, 760, accessory,
+            Material("雪狮鬃", 6), Material("龙血", 1), Material("誓约余烬", 1), Material("元素石", 2), Material("星辉魔石", 1)));
+        Register(DocumentedEquipment("doc_accessory_372", "禁咒卷", "技能卷轴", EquipmentType.Accessory, 4, 560, accessory,
+            Material("霜隼羽", 2), Material("狮王之血", 1), Material("誓约余烬", 4), Material("龙鳞骨", 1), Material("魔力结晶", 1)));
+        Register(DocumentedEquipment("doc_accessory_373", "宗师卷", "技能卷轴", EquipmentType.Accessory, 5, 1600, accessory,
+            Material("狮鹫羽", 7), Material("狮鹫之血", 1), Material("星坠之忆", 1), Material("猛犸巨骨", 1)));
+        Register(DocumentedEquipment("doc_accessory_374", "上古卷", "技能卷轴", EquipmentType.Accessory, 5, 1600, accessory,
+            Material("雪狮鬃", 1), Material("龙血", 1), Material("星坠之忆", 8), Material("龙息魔石", 1)));
+        Register(DocumentedEquipment("doc_accessory_375", "传说卷", "技能卷轴", EquipmentType.Accessory, 6, 2560, accessory,
+            Material("梦魇鬃", 5), Material("海德拉之血", 1), Material("古龙之梦", 1), Material("利维坦骸骨", 1)));
+        Register(DocumentedEquipment("doc_accessory_376", "失落卷", "技能卷轴", EquipmentType.Accessory, 6, 2400, accessory,
+            Material("狮鹫羽", 2), Material("狮鹫之血", 1), Material("古龙之梦", 4), Material("利维坦骸骨", 1), Material("深渊魔石", 1)));
+        Register(DocumentedEquipment("doc_accessory_377", "禁典残页", "技能卷轴", EquipmentType.Accessory, 7, 5760, accessory,
+            Material("不死鸟羽", 6), Material("泰坦之血", 1), Material("万象回响", 1), Material("混沌魔石", 1)));
+        Register(DocumentedEquipment("doc_accessory_378", "世界卷轴", "技能卷轴", EquipmentType.Accessory, 7, 5120, accessory,
+            Material("梦魇鬃", 1), Material("海德拉之血", 1), Material("万象回响", 5), Material("混沌魔石", 1), Material("贝希摩斯之骨", 1)));
+        Register(DocumentedEquipment("doc_accessory_379", "治疗剂", "药剂", EquipmentType.Accessory, 1, 60, accessory,
+            Material("兽血", 4), Material("野鼬绒", 1), Material("荧火残灵", 1)));
+        Register(DocumentedEquipment("doc_accessory_380", "提神剂", "药剂", EquipmentType.Accessory, 1, 100, accessory,
+            Material("兽血", 8), Material("野鼬绒", 1), Material("荧火残灵", 1)));
+        Register(DocumentedEquipment("doc_accessory_381", "强效治疗", "药剂", EquipmentType.Accessory, 2, 200, accessory,
+            Material("狼心血", 8), Material("银狐绒", 1), Material("林间低语", 1)));
+        Register(DocumentedEquipment("doc_accessory_382", "熊力剂", "药剂", EquipmentType.Accessory, 2, 120, accessory,
+            Material("兽血", 1), Material("银狐绒", 5), Material("野鼬绒", 1)));
+        Register(DocumentedEquipment("doc_accessory_383", "疾风剂", "药剂", EquipmentType.Accessory, 3, 400, accessory,
+            Material("狮王之血", 8), Material("霜隼羽", 1), Material("银狐绒", 2)));
+        Register(DocumentedEquipment("doc_accessory_384", "铁肤剂", "药剂", EquipmentType.Accessory, 3, 300, accessory,
+            Material("狼心血", 2), Material("霜隼羽", 6), Material("银狐绒", 1)));
+        Register(DocumentedEquipment("doc_accessory_385", "龙血剂", "药剂", EquipmentType.Accessory, 4, 780, accessory,
+            Material("龙血", 8), Material("雪狮鬃", 1), Material("霜隼羽", 1), Material("银狐绒", 1)));
+        Register(DocumentedEquipment("doc_accessory_386", "暗影剂", "药剂", EquipmentType.Accessory, 4, 800, accessory,
+            Material("狮王之血", 3), Material("雪狮鬃", 8), Material("霜隼羽", 1)));
+        Register(DocumentedEquipment("doc_accessory_387", "不死鸟之泪", "药剂", EquipmentType.Accessory, 5, 1520, accessory,
+            Material("狮鹫之血", 7), Material("狮鹫羽", 2), Material("雪狮鬃", 1)));
+        Register(DocumentedEquipment("doc_accessory_388", "梦魇露", "药剂", EquipmentType.Accessory, 5, 1600, accessory,
+            Material("龙血", 3), Material("狮鹫羽", 8), Material("雪狮鬃", 1)));
+        Register(DocumentedEquipment("doc_accessory_389", "不死之泉", "药剂", EquipmentType.Accessory, 6, 1920, accessory,
+            Material("海德拉之血", 4), Material("梦魇鬃", 1), Material("古龙之梦", 1)));
+        Register(DocumentedEquipment("doc_accessory_390", "星尘剂", "药剂", EquipmentType.Accessory, 6, 3200, accessory,
+            Material("狮鹫之血", 1), Material("梦魇鬃", 8), Material("狮鹫羽", 1), Material("古龙之梦", 1)));
+        Register(DocumentedEquipment("doc_accessory_391", "世界树之露", "药剂", EquipmentType.Accessory, 7, 5760, accessory,
+            Material("泰坦之血", 7), Material("不死鸟羽", 1), Material("万象回响", 1)));
+        Register(DocumentedEquipment("doc_accessory_392", "混沌药剂", "药剂", EquipmentType.Accessory, 7, 4480, accessory,
+            Material("海德拉之血", 2), Material("不死鸟羽", 5), Material("万象回响", 1)));
+        Register(DocumentedEquipment("doc_accessory_393", "木齿轮", "科学部件", EquipmentType.Accessory, 1, 80, accessory,
+            Material("铁矿", 6), Material("魔晶碎片", 1), Material("荧火残灵", 1)));
+        Register(DocumentedEquipment("doc_accessory_394", "简易发条", "科学部件", EquipmentType.Accessory, 1, 70, accessory,
+            Material("铁矿", 5), Material("魔晶碎片", 1), Material("荧火残灵", 1)));
+        Register(DocumentedEquipment("doc_accessory_395", "铜齿轮", "科学部件", EquipmentType.Accessory, 2, 160, accessory,
+            Material("青铜矿", 6), Material("元素石", 1), Material("林间低语", 1)));
+        Register(DocumentedEquipment("doc_accessory_396", "铁连杆", "科学部件", EquipmentType.Accessory, 2, 130, accessory,
+            Material("铜矿", 8), Material("魔晶碎片", 4), Material("荧火残灵", 1)));
+        Register(DocumentedEquipment("doc_accessory_397", "精钢齿轮", "科学部件", EquipmentType.Accessory, 3, 320, accessory,
+            Material("黑铁矿", 4), Material("魔力结晶", 1), Material("幽蓝冷焰", 1), Material("紫杉木", 1), Material("白蜡木", 1)));
+        Register(DocumentedEquipment("doc_accessory_398", "蒸汽阀", "科学部件", EquipmentType.Accessory, 3, 280, accessory,
+            Material("锡矿", 8), Material("元素石", 3), Material("林间低语", 1), Material("山毛榉木", 1), Material("桦木", 1)));
+        Register(DocumentedEquipment("doc_accessory_399", "魔能核心", "科学部件", EquipmentType.Accessory, 4, 640, accessory,
+            Material("月银矿", 4), Material("星辉魔石", 1), Material("誓约余烬", 1), Material("黑檀木", 1), Material("铁木", 1)));
+        Register(DocumentedEquipment("doc_accessory_400", "差分机", "科学部件", EquipmentType.Accessory, 4, 560, accessory,
+            Material("秘银矿", 1), Material("魔力结晶", 1), Material("幽蓝冷焰", 1), Material("白蜡木", 1), Material("铁木", 4), Material("黑檀木", 1)));
+        Register(DocumentedEquipment("doc_accessory_401", "星能装置", "科学部件", EquipmentType.Accessory, 5, 1600, accessory,
+            Material("龙血铁", 6), Material("龙息魔石", 1), Material("星坠之忆", 1), Material("月桂木", 1), Material("龙骨木", 1)));
+        Register(DocumentedEquipment("doc_accessory_402", "永动轴", "科学部件", EquipmentType.Accessory, 5, 1240, accessory,
+            Material("精金矿", 1), Material("星辉魔石", 1), Material("誓约余烬", 1), Material("龙骨木", 6), Material("紫杉木", 1)));
+        Register(DocumentedEquipment("doc_accessory_403", "虚空引擎", "科学部件", EquipmentType.Accessory, 6, 2560, accessory,
+            Material("寒霜精铁", 4), Material("深渊魔石", 1), Material("古龙之梦", 1), Material("寒霜白木", 1), Material("精灵古木", 1)));
+        Register(DocumentedEquipment("doc_accessory_404", "时空曲轴", "科学部件", EquipmentType.Accessory, 6, 2400, accessory,
+            Material("星陨铁", 2), Material("龙息魔石", 1), Material("星坠之忆", 1), Material("寒霜白木", 4), Material("精灵古木", 1), Material("月桂木", 1)));
+        Register(DocumentedEquipment("doc_accessory_405", "世界核心", "科学部件", EquipmentType.Accessory, 7, 5120, accessory,
+            Material("永恒精金", 4), Material("混沌魔石", 1), Material("万象回响", 1), Material("不朽古木", 1), Material("时光古木", 1)));
+        Register(DocumentedEquipment("doc_accessory_406", "混沌引擎", "科学部件", EquipmentType.Accessory, 7, 4960, accessory,
+            Material("山之心", 1), Material("深渊魔石", 1), Material("古龙之梦", 1), Material("时光古木", 5), Material("不朽古木", 1), Material("月桂木", 1)));
+    }
 }
 
 public static class EquipmentCraftingSystem
 {
+    internal static EquipmentItem CreateOutput(EquipmentDefinition definition,
+        BlueprintUpgrades upgrades, float score, float materialScore, float proficiencyScore,
+        out bool doubleOutput, bool guaranteedHoly = false)
+    {
+        EquipmentItem result = definition.CreateInstance();
+        result.playerCrafted = true;
+        result.SetQuality(guaranteedHoly ? EquipmentQuality.Holy : EquipmentCraftQualityRules.RollQuality(score, materialScore,
+            proficiencyScore, UnityEngine.Random.value, upgrades.PromoteLowGrades));
+        upgrades.ApplyTo(result, upgrades.quality >= 1 ? UnityEngine.Random.value : 1f);
+        doubleOutput = upgrades.commerce >= 3 && upgrades.DoubleOutput(UnityEngine.Random.value);
+        return result;
+    }
+
+    internal static bool StoreOutput(InventorySystem inventory, EquipmentItem result, bool doubleOutput)
+    {
+        inventory.EnsureFreeSlots(doubleOutput ? 2 : 1);
+        InventoryItem first = result.ToInventoryItem();
+        if (!inventory.AddItemToEnd(first) && !inventory.AddItem(first)) return false;
+        if (!doubleOutput) return true;
+        InventoryItem second = result.Duplicate().ToInventoryItem();
+        if (inventory.AddItemToEnd(second) || inventory.AddItem(second)) return true;
+        inventory.RemoveItem(first);
+        return false;
+    }
+
     public static bool TryCraft(string definitionId, InventorySystem inventory,
         out EquipmentItem equipment, out string message)
     {
@@ -1627,6 +2006,12 @@ public static class EquipmentCraftingSystem
             return false;
         }
 
+        if (crafter == null || !crafter.CanWork)
+        {
+            message = "需要一名存活的工匠才能打造装备。";
+            return false;
+        }
+
         foreach (EquipmentCraftRequirement requirement in definition.craftRequirements)
         {
             if (requirement == null) continue;
@@ -1645,26 +2030,22 @@ public static class EquipmentCraftingSystem
                 continue;
             }
 
-            if (crafter == null)
-            {
-                message = $"需要人物技能：{requirement.displayName} Lv.{requirement.level}。";
-                return false;
-            }
-
             int skillLevel = crafter.GetSkillLevel(requirement.id, SkillType.Production);
             if (skillLevel < requirement.level)
             {
-                message = $"人物缺少技能：{requirement.displayName} Lv.{requirement.level}。";
+                message = $"工匠缺少技能：{requirement.displayName} Lv.{requirement.level}。";
                 return false;
             }
         }
 
+        BlueprintUpgrades upgrades = proficiency.GetUpgrades(definition.id);
         foreach (EquipmentMaterialRequirement material in definition.materialRequirements)
         {
             if (material == null) continue;
-            if (!inventory.HasConsumableItem(material.id, material.amount))
+            int amount = upgrades.RequiredAmount(material.amount);
+            if (!inventory.HasConsumableItem(material.id, amount))
             {
-                message = $"原材料不足：{material.displayName}（需要 {material.amount}）。";
+                message = $"原材料不足：{material.displayName}（需要 {amount}）。";
                 return false;
             }
         }
@@ -1679,7 +2060,7 @@ public static class EquipmentCraftingSystem
         foreach (EquipmentMaterialRequirement material in definition.materialRequirements)
         {
             if (material == null) continue;
-            if (!inventory.TryConsumeItem(material.id, material.amount,
+            if (!inventory.TryConsumeItem(material.id, upgrades.RequiredAmount(material.amount),
                 ItemQualityRules.AllMask, false, out List<InventoryItem> consumed))
             {
                 RefundConsumedMaterials(consumedMaterials, inventory);
@@ -1696,11 +2077,10 @@ public static class EquipmentCraftingSystem
             masteryPoints, definition);
         float specializationScore = EquipmentSpecializationRules.CalculateScore(crafter, definition);
         float qualityScore = EquipmentCraftQualityRules.CalculateScore(
-            materialScore, skillScore, proficiencyScore, specializationScore);
-        equipment = definition.CreateInstance();
-        equipment.SetQuality(EquipmentCraftQualityRules.RollQuality(
-            qualityScore, materialScore, proficiencyScore));
-        if (!inventory.AddItem(equipment.ToInventoryItem()))
+            materialScore, skillScore, proficiencyScore, specializationScore, upgrades.ScoreBonus);
+        equipment = CreateOutput(definition, upgrades, qualityScore, materialScore,
+            proficiencyScore, out bool doubleOutput);
+        if (!StoreOutput(inventory, equipment, doubleOutput))
         {
             RefundConsumedMaterials(consumedMaterials, inventory);
             equipment = null;
@@ -1709,7 +2089,7 @@ public static class EquipmentCraftingSystem
         }
 
         proficiency?.RegisterCraft(definition.id, equipment.quality);
-        message = $"已打造：{definition.displayName}（{equipment.QualityLabel}品质，" +
+        message = $"已打造：{definition.displayName}{(doubleOutput ? " ×2" : "")}（{equipment.QualityLabel}品质，" +
             $"评分 {EquipmentCraftQualityRules.FormatScore(qualityScore)}）。工具保留，原材料已消耗。";
         return true;
     }

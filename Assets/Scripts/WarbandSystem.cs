@@ -2,6 +2,14 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
+// NPC 直接使用这些上限，玩家通过队伍科技逐步解锁。
+public static class WarbandLimits
+{
+    public const int Combat = 20;
+    public const int Heroes = 3;
+    public const int Craftsmen = 3;
+}
+
 public enum WarbandFormationType
 {
     Combat,
@@ -24,7 +32,7 @@ public sealed class WarbandEntry
         : unit != null ? unit.position : UnitPosition.Middle;
     public bool IsAlive => character != null ? character.IsAlive : unit != null && unit.IsAlive;
     public bool IsInjured => character != null ? character.IsInjured : unit != null && unit.IsInjured;
-    public bool IsCombatReady => IsAlive && !IsInjured;
+    public bool IsCombatReady => character != null ? character.CanFight : IsAlive && !IsInjured;
     public int CombatPower
     {
         get
@@ -85,7 +93,7 @@ public sealed class GameWarband : IDisposable
 {
     public string id;
     public string displayName;
-    public int maxCombatFormationCount = 10;
+    public int maxCombatFormationCount = WarbandLimits.Combat;
 
     // These values are intentionally configurable until movement balance is defined.
     public float baseMovementSpeed = 1f;
@@ -101,6 +109,16 @@ public sealed class GameWarband : IDisposable
     public IReadOnlyList<WarbandEntry> NonCombatFormations => nonCombatFormations;
     public InventorySystem Backpack => backpack;
     public int CombatFormationCount => combatFormations.Count;
+    public int HeroCount
+    {
+        get
+        {
+            int count = 0;
+            foreach (WarbandEntry entry in combatFormations)
+                if (entry.IsCharacter) count++;
+            return count;
+        }
+    }
     public int NonCombatFormationCount => nonCombatFormations.Count;
     public int TotalFormationCount => CombatFormationCount + NonCombatFormationCount;
     public int TotalMemberCount => CountMembers(combatFormations) + CountMembers(nonCombatFormations);
@@ -113,7 +131,6 @@ public sealed class GameWarband : IDisposable
     {
         id = string.IsNullOrWhiteSpace(warbandId) ? Guid.NewGuid().ToString("N") : warbandId;
         displayName = string.IsNullOrWhiteSpace(name) ? "未命名战队" : name;
-        maxCombatFormationCount = Mathf.Max(0, maxCombatFormationCount);
         backpack = new InventorySystem(backpackPageCount, false);
     }
 
@@ -137,18 +154,19 @@ public sealed class GameWarband : IDisposable
             return false;
         }
 
-        if (formationType == WarbandFormationType.NonCombat && entry.IsUnit)
+        if (entry.character?.Role == CharacterRole.Craftsman)
+        {
+            if (formationType != WarbandFormationType.NonCombat ||
+                NonCombatFormationCount >= WarbandLimits.Craftsmen) return false;
+        }
+        else if (formationType != WarbandFormationType.Combat ||
+                 CombatFormationCount >= Mathf.Min(maxCombatFormationCount, WarbandLimits.Combat) ||
+                 (entry.IsCharacter && HeroCount >= WarbandLimits.Heroes))
         {
             return false;
         }
 
         if (ContainsMember(entry.character, entry.unit))
-        {
-            return false;
-        }
-
-        if (formationType == WarbandFormationType.Combat &&
-            combatFormations.Count >= maxCombatFormationCount)
         {
             return false;
         }
