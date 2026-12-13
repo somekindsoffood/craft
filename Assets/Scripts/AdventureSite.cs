@@ -110,6 +110,7 @@ public sealed partial class AdventureSite
     public int Bid { get; private set; }
     public bool Leading { get; private set; }
     public int NextBid => Bid == 0 ? offers[0].price : Bid + Mathf.Max(1, offers[0].price / 10);
+    private InventorySystem bidderBag;
     private float nextRival;
     private int rivalLimit;
 
@@ -162,7 +163,7 @@ public sealed partial class AdventureSite
     {
         int stage = Mathf.Clamp(Mathf.RoundToInt(equipmentProgress?.Invoke() ?? 1f), 1, 7);
         if (kind == SiteKind.Watermill)
-            GoldReward = random.Next(250, 501) + EconomyRules.RewardValue(stage);
+            GoldReward = EconomyRules.WatermillGold(stage, random);
         else Reward = Material(Mathf.Max(1, stage - random.Next(2)), kind == SiteKind.Mine)
             .CreateInstance().ToInventoryItem(random.Next(4, 9));
     }
@@ -220,7 +221,7 @@ public sealed partial class AdventureSite
                     Add(GemRegistry.CreateInstance(d.id, new GemAttributes
                     {
                         quality = random.Next(60, 301), luster = random.Next(60, 301),
-                        pattern = random.Next(60, 301), sourceStoneCount = d.SourceStoneCount
+                        pattern = random.Next(60, 301), sourceStoneCount = d.SocketCost
                     }).ToInventoryItem(), 1.2f);
                 }
                 break;
@@ -282,7 +283,7 @@ public sealed partial class AdventureSite
 
     public int Quote(InventoryItem item)
     {
-        if (item == null || item.quantity <= 0) return 0;
+        if (item == null || item.quantity <= 0 || TreasureChest.IsChest(item.item?.definitionId)) return 0;
         if (kind == SiteKind.Caravan)
             return RemainingOrders > 0 && item.equipment != null && wanted.Contains(item.equipment.category)
                 ? Mathf.RoundToInt(item.equipment.SalePrice * 1.5f) : 0;
@@ -315,7 +316,7 @@ public sealed partial class AdventureSite
         rivalLimit = offers[0].price * random.Next(11, 16) / 10;
     }
 
-    public bool PlaceBid(float now, ref int gold, out string message)
+    public bool PlaceBid(float now, ref int gold, out string message, InventorySystem bidder = null)
     {
         if (kind != SiteKind.Auction || now >= AuctionEnd || Leading)
         { message = "本轮已结束或你已领先。"; return false; }
@@ -324,6 +325,7 @@ public sealed partial class AdventureSite
         gold -= cost;
         Bid = cost;
         Leading = true;
+        bidderBag = bidder;
         message = $"出价 {Bid} 金币，当前领先。";
         return true;
     }
@@ -350,8 +352,8 @@ public sealed partial class AdventureSite
             if (Leading)
             {
                 InventoryItem prize = offers[0].item;
-                bag.EnsureCapacityFor(prize);
-                bag.AddItem(prize);
+                (bidderBag ?? bag).Receive(prize);
+                bidderBag = null;
                 announce($"竞拍成功，{prize.displayName} 已送入背包。");
                 Leading = false;
             }

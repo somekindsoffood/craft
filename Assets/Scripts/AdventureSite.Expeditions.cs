@@ -112,8 +112,9 @@ public sealed partial class AdventureSite
             {
                 guard = guard,
                 gold = (i + 1) * EconomyRules.RewardValue(rank),
-                chest = TreasureChest.Create(i == count - 1 ? ChestType.Dungeon : (ChestType)random.Next(4),
-                    i == count - 1 ? ChestSize.Large : i == 0 ? ChestSize.Small : ChestSize.Medium, rank),
+                chest = TreasureChest.Create(random.Next(3),
+                    i == count - 1 ? (random.Next(100) < 20 ? ChestSize.Huge : ChestSize.Large) :
+                    i == 0 ? ChestSize.Small : ChestSize.Medium, rank, random),
                 reward = i == count - 1
                     ? ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId).ToInventoryItem(5)
                     : Material(rank).CreateInstance().ToInventoryItem(i + 2)
@@ -158,9 +159,8 @@ public sealed partial class AdventureSite
         var stage = CurrentStage;
         // 背包会拆分堆叠，独立交付，已通关层的奖励记录保持原数量。
         var prize = stage.reward.item.Copy().ToInventoryItem(stage.reward.quantity);
-        bag.EnsureCapacityFor(prize);
-        bag.AddItem(prize);
-        EconomyRules.Give(bag, stage.chest.item.Copy().ToInventoryItem());
+        bag.Receive(prize);
+        bag.Receive(stage.chest);
         gold += stage.gold;
         ClearedStages++;
         return $"第 {ClearedStages} 层胜利，获得{stage.RewardLabel}。" + (CurrentStage == null ? "地下城已通关。" : "");

@@ -32,12 +32,13 @@ public sealed class BattleEncounter : IDisposable
     public readonly Dictionary<string, (int remaining, int injured)> RightCasualties = new();
     public CampInstance SourceCamp { get; }
     public MapWarband SourceWarband { get; }
+    public WorldLocation EventLocation { get; }
     public AdventureSite Dungeon { get; }
     public string DungeonResult { get; internal set; }
 
     public BattleEncounter(GameWarband left, GameWarband right, BattleRules rules, int randomSeed,
         Vector2Int encounterTile, CampInstance sourceCamp = null, MapWarband sourceWarband = null,
-        AdventureSite dungeon = null)
+        AdventureSite dungeon = null, WorldLocation eventLocation = null)
     {
         leftName = left.displayName;
         rightName = right.displayName;
@@ -45,6 +46,7 @@ public sealed class BattleEncounter : IDisposable
         SourceCamp = sourceCamp;
         SourceWarband = sourceWarband;
         Dungeon = dungeon;
+        EventLocation = eventLocation;
 
         Battle = new BattleSystem(left, right, rules, randomSeed);
         Battle.EventRaised += OnBattleEvent;
@@ -129,8 +131,8 @@ public sealed class BattleEncounter : IDisposable
         logLines.Add($"== {resultText} ==");
         ResolvePlayerCasualties();
         SaveReport(resultText);
-        // 地下城临时战队持有各自的背包纹理。战报和战斗画面仍保留参战者数据。
-        ReleaseDungeonWarbands();
+        // 地下城和地点事件临时战队持有各自的背包纹理。战报和战斗画面仍保留参战者数据。
+        ReleaseTemporaryWarbands();
     }
 
     // 每名士兵倒下时已做一次独立判定，只结算战斗结束时仍未被救回的伤员。
@@ -155,16 +157,16 @@ public sealed class BattleEncounter : IDisposable
         }
     }
 
-    private void ReleaseDungeonWarbands()
+    private void ReleaseTemporaryWarbands()
     {
-        if (Dungeon == null) return;
+        if (Dungeon == null && EventLocation == null) return;
         LeftWarband?.Dispose();
         RightWarband?.Dispose();
     }
 
     public void Dispose()
     {
-        if (!finished) ReleaseDungeonWarbands();
+        if (!finished) ReleaseTemporaryWarbands();
         if (Battle != null)
         {
             Battle.EventRaised -= OnBattleEvent;

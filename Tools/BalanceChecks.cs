@@ -134,22 +134,302 @@ public static class BalanceChecks
         }
     }
 
+    private static InventoryItem KeyFor(InventoryItem chest)
+    {
+        foreach (var recipe in EquipmentRegistry.Definitions)
+            if (recipe.category == chest.key.category && recipe.rank == chest.key.rank)
+            {
+                var gear = recipe.CreateInstance();
+                gear.SetQuality(chest.key.quality);
+                return gear.ToInventoryItem();
+            }
+        throw new Exception("invalid key");
+    }
+
+    private static void Gems()
+    {
+        GemBlueprintItemRules.EnsureRegistered();
+        const BlacksmithFunction station = BlacksmithFunction.Processing;
+        var shop = new BlacksmithWorkshopSystem(false);
+        var bag = new InventorySystem(1, false);
+        bag.SetWarehouse();
+        var worker = CharacterRegistry.CreateInstance("character_004");
+        for (int i = 1; i <= 5; i++)
+        {
+            var skill = SkillRegistry.CreateInstance("production_processing_gem_" + i);
+            skill.level = i;
+            worker.AddSkill(skill);
+            bag.Receive(ItemRegistry.CreateInstance(BlacksmithFunctionRules.ToolId(station,i)).ToInventoryItem());
+        }
+        Check(shop.AssignWorker(station,worker,out var msg), msg);
+        Check(GemRegistry.Definitions.Count == 35, "gem count");
+        int[] rawCounts = new int[4];
+        foreach (var d in ItemRegistry.Definitions)
+        {
+            if (d.type != ItemType.RawGem) continue;
+            var item = d.CreateInstance();
+            item.SetQuality(ItemQuality.Perfect);
+            Check(item.quality == ItemQuality.None && item.QualityLabel == "" && !item.IsStackable &&
+                item.value == d.value && item.rawGemAttributes.quality >= 10 && item.rawGemAttributes.quality <= 300,
+                "raw gem quality " + d.id);
+            rawCounts[d.rank]++;
+        }
+        Check(rawCounts[1] == 7 && rawCounts[2] == 7 && rawCounts[3] == 7, "raw gem tiers");
+
+        // 每行按炎心、霜蓝、森语、暮紫、曜金、月影、虚空排列。
+        int[,] costs = { {70,65,75,55,60,80,50}, {350,325,375,275,300,400,250},
+            {2100,2090,2125,2050,2100,2080,2100}, {2450,2480,2430,2460,2510,2545,2480},
+            {3000,3015,2000,2950,4200,2945,2900} };
+        int[,] seconds = { {45,45,45,45,45,45,45}, {60,60,60,60,60,60,60},
+            {135,180,135,195,195,120,255}, {285,375,405,435,390,315,450},
+            {540,465,570,525,480,450,555} };
+        int elapsed = 0, steps = 0;
+        void Craft(GemDefinition d)
+        {
+            foreach (var part in d.materialRequirements)
+            {
+                var sub = GemRegistry.Find(part.definitionId);
+                if (sub == null) continue;
+                Check(sub.rank < d.rank, "recipe cycle");
+                for (int i = 0; i < part.amount; i++) Craft(sub);
+            }
+            string tool = BlacksmithFunctionRules.ToolId(station,d.rank);
+            Check(shop.SelectTool(station,tool,bag,out string reason), reason);
+            Check(shop.TryEnqueueGemBlueprint(d,bag,out reason), d.displayName + reason);
+            var job = shop.GetQueue(station)[0];
+            Check(job.durationSeconds == d.craftTimeSeconds, "same-tier duration");
+            var consumed = new List<InventoryItem>(job.consumedMaterials);
+            Check(shop.TryCancelJob(station,job.id,bag,out reason), reason);
+            foreach (var entry in consumed) Check(bag.GetItems().Contains(entry), "refund instance");
+            Check(shop.TryEnqueueGemBlueprint(d,bag,out reason), reason);
+            elapsed += d.craftTimeSeconds;
+            steps++;
+            shop.Tick(d.craftTimeSeconds,bag);
+            Check(shop.GetQueue(station).Count == 0 && bag.HasItem(d.id), "missing gem " + d.id);
+        }
+
+        foreach (var d in GemRegistry.Definitions) shop.BlueprintProficiency.Unlock(d.id);
+        foreach (var d in GemRegistry.Definitions)
+        {
+            elapsed = steps = 0;
+            int series = (int.Parse(d.id.Substring(4)) - 1) / 5;
+            int cost = 0, count = 0;
+            Check(!shop.TryEnqueueGemBlueprint(d,bag,out _), "free gem");
+            foreach (var part in d.rawMaterials)
+            for (int i = 0; i < part.Value; i++)
+            {
+                var raw = ItemRegistry.CreateInstance(part.Key);
+                cost += raw.value;
+                count++;
+                raw.rawGemAttributes.quality = 221;
+                raw.rawGemAttributes.luster = 122;
+                raw.rawGemAttributes.pattern = 100;
+                bag.Receive(raw.ToInventoryItem());
+            }
+            Craft(d);
+            var result = bag.FindItem(d.id);
+            var attrs = result.item.gemAttributes;
+            Check(attrs.quality == 221 && attrs.luster == 122 && attrs.pattern == 100 &&
+                attrs.sourceStoneCount == d.rank, "inheritance or sockets " + d.id);
+            Check(steps == d.totalOperations && steps <= 7 && count <= 6 &&
+                cost == costs[d.rank-1,series] && cost == d.totalMaterialValue &&
+                elapsed == seconds[d.rank-1,series] && elapsed == d.totalSeconds, "budget " + d.id);
+            Check(bag.RemoveItem(result) && bag.Used == 5, "ingredients left over");
+        }
+        var building = ItemRegistry.CreateInstance(ItemRegistry.GetMaterialId("黑曜石")).ToInventoryItem();
+        bag.Receive(building);
+        Check(!bag.TryTakeGemMaterials(GemRegistry.Find("gem_31"), out _) &&
+            bag.GetItems().Contains(building), "same-name building material");
+        var first = GemRegistry.CreateInstance("gem_23",null).ToInventoryItem();
+        bag.Receive(first);
+        Check(!bag.TryTakeGemMaterials(GemRegistry.Find("gem_25"), out _) &&
+            bag.GetItems().Contains(first), "only one of two gems available");
+        Check(!GemCraftingSystem.TryCreate(GemRegistry.Find("gem_25"), new[] { first, first },
+            null, out _,out _), "reused gem");
+        var rawInput = ItemRegistry.CreateInstance("raw_gem_15");
+        rawInput.rawGemAttributes = new RawGemAttributes { quality = 70, luster = 80, pattern = 210 };
+        var cut = GemRegistry.CreateInstance("gem_2",
+            new GemAttributes { quality = 190, luster = 260, pattern = 180 });
+        Check(GemCraftingSystem.TryCreate(GemRegistry.Find("gem_3"),
+            new[] { rawInput.ToInventoryItem(), cut.ToInventoryItem() }, null, out var resultGem, out _) &&
+            resultGem.gemAttributes.quality == 130 && resultGem.gemAttributes.luster == 170 &&
+            resultGem.gemAttributes.pattern == 195, "mixed gem attributes");
+        var legacy = ItemRegistry.CreateInstance("raw_gem_1").ToInventoryItem();
+        legacy.displayName = legacy.item.displayName = "炎心原石";
+        legacy.item.quality = ItemQuality.Perfect;
+        var oldGem = GemRegistry.CreateInstance("gem_5",null).ToInventoryItem();
+        oldGem.displayName = oldGem.item.displayName = "炎界耀晶";
+        var oldPlan = ItemRegistry.CreateInstance("gem_blueprint_gem_5").ToInventoryItem();
+        oldPlan.displayName = oldPlan.item.displayName = "图纸：炎界耀晶";
+        var save = new PlayerTeamSystem.Snapshot {bag = new List<InventoryItem>{legacy,oldGem,oldPlan}};
+        var restored = PlayerTeamSystem.Snapshot.Deserialize(save.Serialize()).bag;
+        Check(restored[0].displayName == "赤榴石" && restored[0].item.quality == ItemQuality.None &&
+            restored[0].item.instanceId == legacy.item.instanceId && restored[1].displayName == "太阳的最后一滴血" &&
+            restored[2].displayName == "图纸：太阳的最后一滴血", "legacy gem names");
+        Console.WriteLine("21 stones, 35 recipes, full workshop chains and saved gem migration");
+    }
+
     private static void Chests()
     {
         var random = new System.Random(84);
-        for (int i=1;i<=7;i++)
-        foreach (ChestType type in Enum.GetValues(typeof(ChestType)))
+        var field = InventorySystem.FieldBag();
+        var warehouse = new InventorySystem(2, false);
+        warehouse.SetWarehouse();
+        warehouse.EnableBlacksmithCounter();
+        int[] min = {3,4,8,12}, max = {3,7,11,16};
+        for (int i = 1; i <= 7; i++)
+        for (int theme = 0; theme < 3; theme++)
         foreach (ChestSize size in Enum.GetValues(typeof(ChestSize)))
         {
-            var bag = new InventorySystem(1,false);
-            var chest=TreasureChest.Create(type,size,i);
-            Check(bag.AddItem(chest),"give");
-            var stored=bag.GetItems()[0];
-            Check(TreasureChest.Open(bag,stored,random,out var result),result);
-            Check(result.Split('、').Length==TreasureChest.Draws(size) && bag.GetItems().Count>0,result);
-            Check(!TreasureChest.Open(bag,stored,random,out _),"duplicate");
+            var chest = TreasureChest.Create(theme, size, i, random);
+            var key = KeyFor(chest);
+            Check(field.AddItem(chest) && field.AddItem(key), "give");
+            Check(!TreasureChest.Open(field, chest, key, random, out _), "field open");
+            Check(field.TransferTo(warehouse, chest), "deposit");
+            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "wrong bag");
+            Check(field.TransferTo(warehouse, key), "deposit equipment");
+            key.equipment.SetQuality(EquipmentQuality.Damaged);
+            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "bad key");
+            key.equipment.SetQuality(chest.key.quality);
+            warehouse.Counter.SetListed(key, true);
+            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "listed key");
+            warehouse.Counter.SetListed(key, false);
+            key.equipment.rank--;
+            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "too low rank");
+            key.equipment.rank++;
+            key.equipment.category = "unmatched";
+            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "wrong category");
+            key.equipment.category = chest.key.category;
+            if (theme == 1) key.equipment.rank++;
+            if (theme == 2) key.equipment.SetQuality(EquipmentQuality.Legendary);
+            Check(TreasureChest.Open(warehouse, chest, key, random, out var result), result);
+            int n = result.Split('、').Length;
+            Check(n >= min[(int)size] && n <= max[(int)size] && !warehouse.GetItems().Contains(key), result);
+            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "duplicate");
         }
-        Console.WriteLine("105 chest variants");
+        int legendary = 0, six = 0;
+        for (int i = 1; i <= 7; i++)
+        for (int j = 0; j < 500; j++)
+        {
+            var req = TreasureChest.RollKey(i, (ChestSize)(j % 4), random);
+            Check(req.rank >= 1 && req.rank <= (i == 7 ? 6 : 5) &&
+                req.quality >= EquipmentQuality.Qualified && req.quality <=
+                (i == 7 ? EquipmentQuality.Legendary : EquipmentQuality.Epic), "key bounds");
+            if (req.rank == 6) six++;
+            if (req.quality == EquipmentQuality.Legendary) legendary++;
+        }
+        Check(six > 0 && legendary > 0, "missing rare keys");
+        var legacy = ItemRegistry.CreateInstance("chest_Dungeon_Large_7").ToInventoryItem(3);
+        field.Receive(legacy);
+        Check(field.Used == 3 && field.GetItems().TrueForAll(x => x.key != null), "legacy chest");
+        for (int i = field.Used; i < field.Capacity; i++)
+            field.Receive(TreasureChest.Create(0, ChestSize.Small, 1, random));
+        field.Receive(TreasureChest.Create(0, ChestSize.Large, 3, random));
+        Check(field.Pending.Count == 1 && field.Capacity == 10 && field.Used == 10 &&
+            !field.HasFreeSlot && !field.AddItemToEnd(TreasureChest.Create(0, ChestSize.Small, 1, random)), "overflow");
+        int cash = 99;
+        Check(!field.Expand(ref cash) && cash == 99, "upgrade without funds");
+        cash = 5000;
+        for (int step = 1; step <= 9; step++)
+        {
+            Check(field.ExpansionCost == step * 100 && field.Expand(ref cash) &&
+                field.Capacity == (step + 1) * 10 && field.Pending.Count == 0, "expand");
+            while (field.Used < field.Capacity)
+                Check(field.AddItem(TreasureChest.Create(0, ChestSize.Small, 1, random)), "expanded slots");
+        }
+        Check(cash == 500 && !field.Expand(ref cash) && cash == 500 && !warehouse.Expand(ref cash), "max capacity");
+        field.DepositAll(warehouse);
+        Check(field.Pending.Count == 0 && field.Used == 0, "deposit all");
+        var teamSystem = PlayerTeamSystem.CreateTeamTest(new Vector2Int(),new Vector2());
+        var home = new WorldLocation {type = WorldLocationType.City, name = "home"};
+        teamSystem.SetBaseCity(home, new Vector2());
+        var second = teamSystem.CreateTeam(teamSystem.FirstTeam);
+        Check(second != null && second.Bag != teamSystem.FirstTeam.Bag, "independent");
+        var special = TreasureChest.Create(1, ChestSize.Huge, 7, random);
+        Check(second.Bag.Expand(ref cash) && second.Bag.Capacity == 20 && teamSystem.FirstTeam.Bag.Capacity == 10,
+            "independent capacity");
+        second.Bag.Receive(special);
+        var save = PlayerTeamSystem.Snapshot.Deserialize(teamSystem.Capture(1,0).Serialize());
+        Check(teamSystem.Restore(save, _ => new Vector2(), new List<WorldLocation>{home}) &&
+            teamSystem.FirstTeam.Bag.Used == 0 && teamSystem.FirstTeam.Bag.Capacity == 10 &&
+            teamSystem.Teams[2].Bag.Capacity == 20 && teamSystem.Teams[2].Bag.GetItems()[0].key.Label == special.key.Label,
+            "restored key");
+        Console.WriteLine($"84 chests, 3500 key rolls, T7 legendary={legendary} rank6={six}");
+    }
+
+    private static void Locations()
+    {
+        var random = new System.Random(88);
+        for (int rank = 1; rank <= 7; rank++)
+        {
+            int sum = 0, n = 0;
+            foreach (var unit in UnitRegistry.Units)
+                if (unit.rank == rank) { sum += unit.maxFormationCount * unit.RecruitmentCost; n++; }
+            Check(n == 9, "units");
+            int gold = EconomyRules.WatermillGold(rank, random);
+            Check(gold >= sum * 0.135 / n - 1 && gold <= sum * 0.165 / n + 1, "watermill");
+        }
+        int[] counts = new int[5];
+        var bag = InventorySystem.FieldBag();
+        for (int seed = 0; seed < 300; seed++)
+        {
+            var state = GatheringLocationSystem.CreateState(GatheringLocationSystem.Definitions[seed % 56],
+                GatheringRichness.Treasure, random);
+            var ev = new LocationEventState(seed, state, state.Definition.rank);
+            var seen = new HashSet<LocationEventKind>();
+            int rounds = 0;
+            while (!state.IsDepleted && ++rounds < 90)
+            {
+                GatheringLocationSystem.CompleteGatheringCycle(state, random);
+                ev.Check(state);
+                if (ev.Pending == LocationEventKind.None) continue;
+                Check(seen.Add(ev.Pending) && !state.inExtraSeam && !state.IsDepleted, "repeated event");
+                counts[(int)ev.Pending]++;
+                if (ev.Pending == LocationEventKind.Attack)
+                {
+                    using var attackers = ev.BuildGuards();
+                    Check(attackers.CombatFormations.Count > 0, "empty raid");
+                    ev.Fighting = true;
+                    ev.Resolve(true, state, bag);
+                }
+                else
+                {
+                    var choice = ev.Pending;
+                    ev.Check(state);
+                    Check(choice == ev.Pending && !ev.Fighting, "wait");
+                    ev.Decide(state,bag,true);
+                }
+            }
+            Check(rounds < 90 && state.IsDepleted, "seam depletion");
+        }
+        for (int k = 1; k <= 3; k++) Check(counts[k] > 0, "event");
+        for (int rank = 1; rank <= 7; rank++)
+        {
+            var ev = new LocationEventState(0, null, rank);
+            for (int seed = 1; seed < 100 && ev.Pending != LocationEventKind.GuardedCache; seed++)
+                ev = new LocationEventState(seed, null, rank);
+            var loot = InventorySystem.FieldBag();
+            ev.Decide(null, loot, true);
+            Check(ev.Pending == LocationEventKind.GuardedCache && !ev.Fighting && loot.Used == 0,
+                "guarded cache waits for a challenge");
+            using var enemy = ev.BuildGuards();
+            foreach (var entry in enemy.CombatFormations)
+                Check(entry.unit.rank <= rank && UnitRegistry.CreateInstance(entry.unit.id) != null,
+                    "guard must be from units");
+            ev.Fighting = true;
+            ev.Resolve(false, null, loot);
+            Check(!ev.Fighting && !ev.Finished && loot.Used == 0, "lost challenge");
+            using var team = new GameWarband("p", "P");
+            team.AddCharacter(new GameCharacter { id = "p", displayName = "英雄", maxHealth = 10000000,
+                health = 10000000, attackPower = 10000000, attackRange = 3, attackEfficiency = 100 });
+            using var battle = new BattleSystem(team,enemy,null,rank);
+            ev.Fighting = true;
+            var status = battle.RunToCompletion();
+            ev.Resolve(status == BattleStatus.LeftVictory, null, loot);
+            Check(ev.Finished && loot.Used == 1 && ev.Resolve(true,null,loot) == "" && loot.Used == 1,
+                "guarded cache must pay once after victory: " + status);
+        }
+        Console.WriteLine($"300 sites: raids {counts[1]}, seams {counts[2]}, caches {counts[3]}");
     }
 
     private static void Orders()
@@ -333,7 +613,9 @@ public static class BalanceChecks
         Fight();
         RecoveryEdges();
         ProgressEdges();
+        Gems();
         Chests();
+        Locations();
         Orders();
         Economy();
         Simulate();

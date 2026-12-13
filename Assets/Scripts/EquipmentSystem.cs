@@ -462,8 +462,7 @@ public sealed class BlueprintProficiencyTracker
     public float RegisterCraft(string blueprintId, ItemQuality resultQuality)
     {
         if (!IsUnlocked(blueprintId)) return 0f;
-        // Gem quality follows the five raw-material grades; keep its mastery
-        // gain modest so high-quality stones reward practice without skipping it.
+        // 宝石熟练度以成品计算，原石没有通用品质。
         float gained = 1f + Mathf.Max(0, (int)resultQuality) * 0.5f;
         masteryPoints[blueprintId] = GetMasteryPoints(blueprintId) + gained;
         Save();

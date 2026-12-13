@@ -15,7 +15,8 @@ public enum InventorySortMode
 public enum InventoryCategory
 {
     Equipment,
-    Materials
+    Materials,
+    Chests
 }
 
 [Serializable]
@@ -26,7 +27,15 @@ public sealed class InventoryItem
     public int quantity;
     public Color color;
     public EquipmentItem equipment;
+    [System.Runtime.Serialization.OptionalField] public ChestKey key;
     public GameItem item;
+
+    [System.Runtime.Serialization.OnDeserialized]
+    private void RestoreGemName(System.Runtime.Serialization.StreamingContext context)
+    {
+        if (item != null && (item.type is ItemType.Gem or ItemType.RawGem ||
+            GemBlueprintItemRules.IsBlueprintItem(item.definitionId))) displayName = item.displayName;
+    }
 
     public InventoryItem(string itemId, string name, int amount, Color itemColor)
     {
@@ -49,7 +58,7 @@ public sealed class InventoryItem
     }
 }
 
-public sealed class InventorySystem
+public sealed partial class InventorySystem
 {
     public const int Columns = 10;
     public const int Rows = 5;
@@ -128,30 +137,20 @@ public sealed class InventorySystem
         CloseDrag();
         ClearSaleSelection();
         markingSales = false;
+        transferFailed = false;
+        showingRewards = false;
+        openingChest = null;
         currentPage = 0;
         activeCategory = InventoryCategory.Equipment;
         categoryPage = 0;
     }
 
-    public bool HasFreeSlot
-    {
-        get
-        {
-            for (int page = 0; page < pages.Length; page++)
-            {
-                for (int slot = 0; slot < SlotsPerPage; slot++)
-                {
-                    if (pages[page][slot] == null) return true;
-                }
-            }
-
-            return false;
-        }
-    }
+    public bool HasFreeSlot => CountFreeSlots() > 0;
 
     /// <summary>为奖励或批量结算预留空格；背包页面按需增加，不移动现有物品。</summary>
     public void EnsureFreeSlots(int requiredFreeSlots)
     {
+        if (Limited) return;
         requiredFreeSlots = Mathf.Max(0, requiredFreeSlots);
         int freeSlots = 0;
         for (int page = 0; page < pages.Length; page++)
@@ -202,6 +201,7 @@ public sealed class InventorySystem
     public bool AddItem(InventoryItem item)
     {
         if (item == null || item.quantity <= 0) return false;
+        TreasureChest.EnsureKey(item);
         int requiredSlots = GetAdditionalSlotsRequired(item);
         if (CountFreeSlots() < requiredSlots) return false;
 
@@ -256,8 +256,9 @@ public sealed class InventorySystem
             }
         }
 
+        TreasureChest.EnsureKey(item);
         int requiredSlots = GetAdditionalSlotsRequired(item);
-        if (pages.Length * SlotsPerPage - lastIndex - 1 < requiredSlots) return false;
+        if (Capacity - lastIndex - 1 < requiredSlots) return false;
 
         if (!CanStack(item))
         {
@@ -297,13 +298,13 @@ public sealed class InventorySystem
 
     public static int GetMaxStackSize(InventoryItem item)
     {
-        if (item?.item == null || !item.item.IsStackable) return 1;
+        if (!CanStack(item)) return 1;
         return item.item.maxStack > 0 ? item.item.maxStack : int.MaxValue;
     }
 
     private static bool CanStack(InventoryItem item)
     {
-        return item?.item != null && item.item.IsStackable;
+        return item?.item != null && item.item.IsStackable && !TreasureChest.IsChest(item.item.definitionId);
     }
 
     private static bool CanMerge(InventoryItem existing, InventoryItem incoming)
@@ -318,17 +319,17 @@ public sealed class InventorySystem
         return type == ItemType.Mineral || type == ItemType.Wood || type == ItemType.Metal ||
             type == ItemType.Leather || type == ItemType.Bone || type == ItemType.MagicStone ||
             type == ItemType.Fur || type == ItemType.Blood || type == ItemType.Soul ||
-            type == ItemType.Cloth || type == ItemType.RawGem;
+            type == ItemType.Cloth;
     }
 
     private int CountFreeSlots()
     {
-        int count = 0;
+        int count = Capacity;
         for (int page = 0; page < pages.Length; page++)
         {
             for (int slot = 0; slot < SlotsPerPage; slot++)
             {
-                if (pages[page][slot] == null) count++;
+                if (pages[page][slot] != null) count--;
             }
         }
         return count;
@@ -357,6 +358,7 @@ public sealed class InventorySystem
         {
             for (int slot = 0; slot < SlotsPerPage; slot++)
             {
+                if (page * SlotsPerPage + slot >= Capacity) return false;
                 if (pages[page][slot] != null) continue;
                 pages[page][slot] = item;
                 currentPage = page;
@@ -377,8 +379,10 @@ public sealed class InventorySystem
 
         GameItem itemCopy = source.item.Copy();
         itemCopy.instanceId = Guid.NewGuid().ToString("N");
-        return new InventoryItem($"item_{itemCopy.instanceId}", source.displayName, quantity,
+        var split = new InventoryItem($"item_{itemCopy.instanceId}", source.displayName, quantity,
             source.color, itemCopy);
+        TreasureChest.EnsureKey(split);
+        return split;
     }
 
     public InventoryItem FindItem(string definitionId)
@@ -589,7 +593,8 @@ public sealed class InventorySystem
                 InventoryItem inventoryItem = pages[page][slot];
                 if (inventoryItem?.item != null && inventoryItem.item.definitionId == definitionId &&
                     inventoryItem.item.IsConsumableItem &&
-                    ItemQualityRules.Includes(qualityMask, inventoryItem.item.quality))
+                    (inventoryItem.item.type == ItemType.RawGem ? qualityMask == ItemQualityRules.AllMask :
+                        ItemQualityRules.Includes(qualityMask, inventoryItem.item.quality)))
                 {
                     quantity += Mathf.Max(0, inventoryItem.quantity);
                 }
@@ -597,6 +602,38 @@ public sealed class InventorySystem
         }
 
         return quantity;
+    }
+
+    // 宝石与原石按独立实例取出。全配方校验通过后再统一扣除，避免缺料时丢失实例。
+    public bool TryTakeGemMaterials(GemDefinition recipe, out List<InventoryItem> consumed)
+    {
+        consumed = new List<InventoryItem>();
+        if (recipe == null || recipe.materialRequirements.Count == 0) return false;
+        var selected = new List<(int page, int slot)>();
+        foreach (var part in recipe.materialRequirements)
+        {
+            int remaining = part.amount;
+            for (int p = 0; p < pages.Length && remaining > 0; p++)
+            for (int i = 0; i < SlotsPerPage && remaining > 0; i++)
+            {
+                var entry = pages[p][i];
+                var item = entry?.item;
+                if (item == null || entry.quantity != 1 || item.definitionId != part.definitionId) continue;
+                if (!(item.type == ItemType.RawGem && item.rawGemAttributes != null ||
+                    item.type == ItemType.Gem && item.gemAttributes != null)) continue;
+                selected.Add((p, i));
+                remaining--;
+            }
+            if (remaining != 0) return false;
+        }
+        CloseDrag();
+        foreach (var (page, slot) in selected)
+        {
+            consumed.Add(pages[page][slot]);
+            ClearOccupiedSlot(page, slot);
+        }
+        SortItems();
+        return true;
     }
 
     public bool HasConsumableItem(string definitionId, int requiredAmount = 1)
@@ -664,6 +701,8 @@ public sealed class InventorySystem
     {
         consumedItems = new List<InventoryItem>();
         if (amount <= 0) return true;
+        if (qualityMask == ItemQualityRules.AllMask && ItemRegistry.Find(definitionId)?.type == ItemType.RawGem)
+            return TryConsumeItem(definitionId, amount, out consumedItems);
         if (GetConsumableQuantity(definitionId, qualityMask) < amount) return false;
 
         int remaining = amount;
@@ -853,10 +892,11 @@ public sealed class InventorySystem
     }
 
     // 宿主统一绘制页面背景和标题，网格与鼠标判定共用同一套格子坐标。
-    public bool Draw(Rect panel, bool salePicker = false)
+    public bool Draw(Rect panel, bool salePicker = false, InventorySystem transferTarget = null)
     {
         EnsureStyles();
         lastBounds = panel;
+        if (!salePicker && (openingChest != null || showingRewards)) return DrawChestPanel(panel);
         Event current = Event.current;
         bool enabled = GUI.enabled;
         if (saleMenuPosition.HasValue && enabled)
@@ -884,11 +924,14 @@ public sealed class InventorySystem
         }
 
         float tabTop = panel.y + 70f;
-        float tabWidth = Mathf.Min(130f, (panel.width - 80f) * 0.2f);
+        float tabWidth = Mathf.Min(110f, (panel.width - 80f) * 0.14f);
         DrawCategoryButton(new Rect(left, tabTop, tabWidth, 30f), "装备", InventoryCategory.Equipment);
         if (!salePicker)
             DrawCategoryButton(new Rect(left + tabWidth + 8f, tabTop, tabWidth, 30f),
                 "材料", InventoryCategory.Materials);
+        if (!salePicker)
+            DrawCategoryButton(new Rect(left + 2 * (tabWidth + 8f), tabTop, tabWidth, 30f),
+                "宝箱", InventoryCategory.Chests);
         bool canMark = Counter != null && activeCategory == InventoryCategory.Equipment;
         if (canMark && !salePicker && GUI.Button(new Rect(right - 230f, panel.y + 12f, 128f, 32f),
             markingSales ? "退出标记" : "标记待售", pageStyle))
@@ -899,19 +942,24 @@ public sealed class InventorySystem
         }
         bool selectingSales = canMark && (salePicker || markingSales);
 
-        float step = Mathf.Min(100f, (right - left - 2f * tabWidth - 20f) / 4f);
+        float step = Mathf.Min(100f, (right - left - 3f * tabWidth - 26f) / 4f);
         DrawSortButton(new Rect(right - step * 4f, tabTop, step - 6f, 30f), "类型", InventorySortMode.Type);
         DrawSortButton(new Rect(right - step * 3f, tabTop, step - 6f, 30f), "价值", InventorySortMode.Value);
         DrawSortButton(new Rect(right - step * 2f, tabTop, step - 6f, 30f), "位阶", InventorySortMode.Rank);
         DrawSortButton(new Rect(right - step, tabTop, step, 30f), "品质", InventorySortMode.Quality);
 
         List<InventorySlotRef> categorySlots = GetCategorySlots(activeCategory);
+        int visibleSlots = Limited ? categorySlots.Count + CountFreeSlots() : int.MaxValue;
         int categoryPageCount = Mathf.Max(1,
             Mathf.CeilToInt(categorySlots.Count / (float)SlotsPerPage));
         categoryPage = Mathf.Clamp(categoryPage, 0, categoryPageCount - 1);
         GUI.Label(new Rect(left, panel.y + 44f, panel.width - 40f, 22f),
             selectingSales ? "左键选中    Shift 连选    Ctrl + 左键切换待售    右键待售菜单" :
-            $"当前分类  {categorySlots.Count} 组    /    每页 {SlotsPerPage} 格", tooltipStyle);
+            (transferFailed ? "存取失败，请检查目标背包空间。  " : "") +
+            $"已用 {Used}/{(Limited ? Capacity.ToString() : "不限")} 格   " +
+            (transferTarget != null ? "按住 Alt 点击整组存取   " : Limited ? "回基地后可存取   " : "") +
+            (pending.Count > 0 ? $"待领取 {pending.Count} 组，清出空间后自动领取   " : "") +
+            (activeCategory == InventoryCategory.Chests ? "双击查看钥匙 / 开箱" : ""), tooltipStyle);
 
         Rect grid = new Rect(panel.x + 16f, panel.y + 112f, panel.width - 32f, panel.height - 174f);
         if (selectingSales)
@@ -924,12 +972,6 @@ public sealed class InventorySystem
                 DrawSaleToolbar(new Rect(left, tabTop + 36f, right - left, 30f));
                 grid.yMin += 36f;
             }
-        }
-        if (!salePicker && activeCategory == InventoryCategory.Materials && !string.IsNullOrEmpty(chestResult))
-        {
-            GUI.Label(new Rect(left, grid.y, grid.width - 56f, 48f), "开箱获得  " + chestResult, GUI.skin.label);
-            if (GUI.Button(new Rect(right - 50f, grid.y, 50f, 34f), "关闭", pageStyle)) chestResult = null;
-            grid.yMin += 52f;
         }
         FantasyUITheme.DrawPanel(grid, true);
         hoveredItem = null;
@@ -948,6 +990,7 @@ public sealed class InventorySystem
                 int slot = row * Columns + column;
                 Rect slotRect = GetSlotRect(grid, row, column);
                 int categoryIndex = categoryPage * SlotsPerPage + slot;
+                if (categoryIndex >= visibleSlots) continue;
                 InventorySlotRef slotRef = categoryIndex < categorySlots.Count
                     ? categorySlots[categoryIndex]
                     : null;
@@ -959,6 +1002,16 @@ public sealed class InventorySystem
                     hoveredItem = slotRef.item;
                 }
 
+                if (!selectingSales && transferTarget != null && GUI.enabled && slotRef != null && current.alt &&
+                    current.type == EventType.MouseDown && current.button == 0 &&
+                    slotRect.Contains(current.mousePosition))
+                {
+                    CloseDrag();
+                    transferFailed = !TransferTo(transferTarget, slotRef.item);
+                    current.Use();
+                    hoveredItem = null;
+                    return false;
+                }
                 if (canMark && slotRef != null && draggedItem == null && GUI.enabled &&
                     current.type == EventType.MouseDown && current.button == 1 && slotRect.Contains(current.mousePosition))
                 {
@@ -993,7 +1046,7 @@ public sealed class InventorySystem
                         if (current.clickCount >= 2)
                         {
                             CloseDrag();
-                            TreasureChest.Open(this, slotItem, chestRandom, out chestResult);
+                            ShowChest(slotItem);
                         }
                     }
                     else if (isUnlearnedBlueprint)
@@ -1140,7 +1193,9 @@ public sealed class InventorySystem
             GUI.color = item.color;
             GUI.DrawTexture(iconRect, itemTexture);
             GUI.color = oldColor;
-            string label = showCaption && item.item != null
+            string label = TreasureChest.IsChest(item.item?.definitionId) ? $"{item.item.rank}阶箱" :
+                item.item?.type is ItemType.RawGem or ItemType.Gem ? $"{item.item.rank}阶{item.item.TypeLabel}" :
+                showCaption && item.item != null
                 ? item.item.TypeLabel : item.displayName.Substring(0, Mathf.Min(3, item.displayName.Length));
             GUI.Label(iconRect, label, itemStyle);
         }
@@ -1266,7 +1321,7 @@ public sealed class InventorySystem
             draggedSlot >= 0 && draggedSlot < SlotsPerPage &&
             ReferenceEquals(pages[draggedPage][draggedSlot], draggedItem);
         bool targetIsValid = targetPage >= 0 && targetPage < pages.Length &&
-            targetSlot >= 0 && targetSlot < SlotsPerPage;
+            targetSlot >= 0 && targetSlot < SlotsPerPage && targetPage * SlotsPerPage + targetSlot < Capacity;
         if (sourceIsValid && targetIsValid &&
             (draggedPage != targetPage || draggedSlot != targetSlot))
         {
@@ -1286,8 +1341,8 @@ public sealed class InventorySystem
             for (int slot = 0; slot < SlotsPerPage; slot++)
             {
                 InventoryItem item = pages[page][slot];
-                if (item == null || (category == InventoryCategory.Equipment) !=
-                    (item.equipment != null))
+                if (item == null || category != (item.equipment != null ? InventoryCategory.Equipment :
+                    TreasureChest.IsChest(item.item?.definitionId) ? InventoryCategory.Chests : InventoryCategory.Materials))
                 {
                     continue;
                 }
@@ -1545,16 +1600,14 @@ public sealed class InventorySystem
                 gameItem.type == ItemType.Rune
                     ? "类别：符文"
                     : $"类型：{gameItem.TypeLabel}",
-                gameItem.type == ItemType.RawGem
-                    ? "类别：并列原石类型"
-                    : gameItem.type == ItemType.ProcessingSupply
+                gameItem.type == ItemType.ProcessingSupply
                     ? $"等级：{gameItem.rank}"
                     : $"位阶：{gameItem.rank}",
-                $"品质：{gameItem.QualityLabel}",
                 $"价值：{gameItem.value}",
                 $"数量：{quantityLabel}"
             };
-            TreasureChest.Describe(gameItem.definitionId, lines);
+            if (gameItem.type != ItemType.RawGem) lines.Insert(2, $"品质：{gameItem.QualityLabel}");
+            TreasureChest.Describe(item, lines);
             if (gameItem.type == ItemType.Gem && gameItem.gemAttributes != null)
             {
                 lines.Add(gameItem.gemAttributes.Format());

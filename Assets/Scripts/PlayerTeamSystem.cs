@@ -67,6 +67,7 @@ public enum ContextActionType
 /// <summary>基地和每支队伍独立持有成员。行军、到达指令和遭遇只属于下达指令的队伍。</summary>
 public sealed class PlayerTeam
 {
+    public InventorySystem Bag { get; internal set; }
     public int Number { get; }
     public bool IsBase => Number == 0;
     public string Name => IsBase ? "基地" : $"队伍{Number}";
@@ -106,6 +107,7 @@ public sealed class PlayerTeam
 
     internal PlayerTeam(int number, Vector2Int tile, Vector2 position)
     {
+        if (number > 0) Bag = InventorySystem.FieldBag();
         Number = number;
         currentTile = tile;
         displayPos = position;
@@ -254,6 +256,8 @@ public sealed class PlayerTeamSystem
         public Vector2Int tile;
         public List<GameCharacter> people;
         public List<GameUnit> units;
+        [System.Runtime.Serialization.OptionalField] public List<InventoryItem> supplies;
+        [System.Runtime.Serialization.OptionalField] public int bagCapacity;
     }
 
     public Snapshot Capture(int activeNumber, int gold)
@@ -268,9 +272,12 @@ public sealed class PlayerTeamSystem
             save.rosters.Add(new Roster
             {
                 tile = team.currentTile,
+                bagCapacity = team.IsBase ? 0 : team.Bag.Capacity,
+                supplies = team.IsBase ? null : team.Bag.GetItems(),
                 people = new List<GameCharacter>(team.Characters.Members),
                 units = new List<GameUnit>(team.Units.Members)
             });
+            if (!team.IsBase) save.rosters[save.rosters.Count - 1].supplies.AddRange(team.Bag.Pending);
         }
         return save;
     }
@@ -286,12 +293,16 @@ public sealed class PlayerTeamSystem
         CraftsmanCapacity = Mathf.Clamp(save.craftsmen, 1, Limit(TeamTechnology.Craftsmen));
         TeamCapacity = Mathf.Clamp(save.teamCapacity, save.rosters.Count - 1, Limit(TeamTechnology.Teams));
         BaseCity = null;
+        foreach (var old in teams) if (!old.IsBase) old.Bag?.Dispose();
         teams.Clear();
         foreach (Roster roster in save.rosters)
         {
             Vector2Int tile = teams.Count == 0 ? spawnTile : roster.tile;
             var team = new PlayerTeam(teams.Count, tile, center(tile));
             teams.Add(team);
+            if (!team.IsBase) team.Bag.RestoreCapacity(roster.bagCapacity);
+            if (!team.IsBase && roster.supplies != null)
+                foreach (var entry in roster.supplies) team.Bag.Receive(entry);
             foreach (GameCharacter person in roster.people)
             {
                 if (person == null) continue;

@@ -79,6 +79,7 @@ public sealed partial class GamePlaceholder
     {
         bool firstBase = playerTeams.Base == null;
         if (!playerTeams.SetBaseCity(cityInterfaceLocation, TileCenter(cityInterfaceLocation.tile))) return;
+        playerTeams.Base.Bag = inventory;
         if (firstBase && lowerTeam == null) lowerTeam = playerTeams.Base;
         SavePlayerTeams();
         shopNotice = $"基地已设在{cityInterfaceLocation.name}";

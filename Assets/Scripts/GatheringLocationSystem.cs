@@ -43,6 +43,11 @@ public sealed class GatheringLocationState
     public GatheringRichness richness;
     public int maxReserve;
     public int remainingReserve;
+    public int extraReserve;
+    public int extraQuality;
+    public float extraSpeed = 1f;
+    public bool inExtraSeam;
+    public float ProgressPerCycle => GatheringLocationSystem.MiningProgressPerCycle(richness, extraSpeed);
     public bool occupied;
     public float miningProgress;
     public float cycleElapsedSeconds;
@@ -228,7 +233,7 @@ public static class GatheringLocationSystem
         }
 
         random ??= new System.Random();
-        float progressGain = Mathf.Min(MiningProgressPerCycle(state.richness, modifier),
+        float progressGain = Mathf.Min(MiningProgressPerCycle(state.richness, modifier * state.extraSpeed),
             1f - state.miningProgress);
         if (progressGain <= 0f)
         {
@@ -261,7 +266,7 @@ public static class GatheringLocationSystem
             {
                 GatheringResourceType type = RollResourceType(definition.resourceType, random);
                 hasPrimary |= type == definition.resourceType;
-                rolled.Add((type, RollMaterialRank(definition.rank, random), RollQuality(random)));
+                rolled.Add((type, RollMaterialRank(definition.rank, random), RollQuality(random, state.inExtraSeam ? state.extraQuality : 0)));
             }
 
             if (!hasPrimary && rolled.Count > 0)
@@ -301,6 +306,15 @@ public static class GatheringLocationSystem
         result.message = result.success
             ? $"采集周期完成：开采进度 {state.miningProgress:P0}，获得 {result.totalQuantity} 件材料。"
             : $"采集周期完成：开采进度 {state.miningProgress:P0}，本周期未满1个基础采集单位。";
+        if (state.remainingReserve == 0 && state.extraReserve > 0)
+        {
+            state.extraSpeed = state.maxReserve / (float)state.extraReserve;
+            state.maxReserve = state.remainingReserve = state.extraReserve;
+            state.extraReserve = 0;
+            state.miningProgress = 0f;
+            state.inExtraSeam = true;
+            result.message += " 已开始采集隐藏资源。";
+        }
         return result;
     }
 
@@ -313,8 +327,7 @@ public static class GatheringLocationSystem
             if (item == null) continue;
             item.SetQuality(stack.quality);
             InventoryItem inventoryItem = item.ToInventoryItem(stack.quantity);
-            inventory.EnsureCapacityFor(inventoryItem);
-            inventory.AddItem(inventoryItem);
+            inventory.Receive(inventoryItem);
         }
     }
 
@@ -433,9 +446,12 @@ public static class GatheringLocationSystem
             roll < 90 ? locationRank : locationRank + 1;
     }
 
-    private static ItemQuality RollQuality(System.Random random)
+    private static ItemQuality RollQuality(System.Random random, int bonus)
     {
         int roll = random.Next(100);
+        // 将杂质概率移至对应品质，保留其余概率。
+        if (roll < bonus) return bonus == 15 ? ItemQuality.Perfect :
+            bonus == 10 ? ItemQuality.Pure : ItemQuality.Fine;
         if (roll < 33) return ItemQuality.Impure;
         if (roll < 63) return ItemQuality.Normal;
         if (roll < 83) return ItemQuality.Fine;
@@ -443,7 +459,7 @@ public static class GatheringLocationSystem
         return ItemQuality.Perfect;
     }
 
-    private static ItemDefinition PickMaterial(GatheringResourceType type, int rank,
+    internal static ItemDefinition PickMaterial(GatheringResourceType type, int rank,
         System.Random random)
     {
         ItemType itemType = ToItemType(type);

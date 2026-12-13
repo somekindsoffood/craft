@@ -195,7 +195,7 @@ public sealed class MainMenuController : MonoBehaviour
         (WorldGenerationSettings.ForgingProcessingTest, "加工1",
             "单人角色，锻造技能全部解锁；拥有全套工具、全部加工道具各100件，以及1-7阶剑和盾各2件。"),
         (WorldGenerationSettings.GemTest, "宝石1",
-            "七种原石各10个；拥有全部35张宝石图纸、3件装备、加工开槽工具和科学工具。"),
+            "21种原石各10块、35张宝石图纸、1–5阶加工工具、科学工具和3件装备。"),
         (WorldGenerationSettings.EnchantTest, "附魔1",
             "出生在城市地块上，可在附魔工艺中刻印；拥有全套工具、5件1阶装备及1-7阶剑/盾各2件。"),
         (WorldGenerationSettings.DecorationTest, "装饰1",

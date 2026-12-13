@@ -10,6 +10,19 @@ public static class EconomyRules
     public static int ForgeSeconds(int rank) => forgeSeconds[Mathf.Clamp(rank, 1, 7) - 1];
     public static int RewardValue(int rank) => 100 << (Mathf.Clamp(rank, 1, 7) - 1);
 
+    public static int WatermillGold(int rank, System.Random random)
+    {
+        long total = 0;
+        int count = 0;
+        foreach (var unit in UnitRegistry.Units)
+        {
+            if (unit.rank != rank) continue;
+            total += (long)unit.RecruitmentCost * unit.maxFormationCount;
+            count++;
+        }
+        return count == 0 ? 0 : Mathf.RoundToInt(total / (float)count * 0.15f * random.Next(90, 111) / 100f);
+    }
+
     public static EquipmentDefinition OrderRecipe(int rank)
     {
         foreach (var recipe in EquipmentRegistry.Definitions)
@@ -21,7 +34,6 @@ public static class EconomyRules
 
     public static void Give(InventorySystem bag, InventoryItem item)
     {
-        bag.EnsureCapacityFor(item);
-        bag.AddItem(item);
+        bag.Receive(item);
     }
 }

@@ -19,6 +19,7 @@ public enum ToolCapability
 
 public enum ItemQuality
 {
+    None = -2, // 原石不参加通用品质判定。
     Impure = -1,
     Normal = 0,
     Fine = 1,
@@ -55,6 +56,7 @@ public static class ItemQualityRules
     {
         return quality switch
         {
+            ItemQuality.None => string.Empty,
             ItemQuality.Impure => "杂质",
             ItemQuality.Normal => "普通",
             ItemQuality.Fine => "优良",
@@ -116,6 +118,7 @@ public sealed class GemAttributes
     public int quality;
     public int luster;
     public int pattern;
+    // 为兼容存档保留字段名。此数值为成品的凹槽占用，与原石总数无关。
     public int sourceStoneCount;
 
     public GemAttributes Copy()
@@ -845,7 +848,8 @@ public static class RuneSocketSystem
 /// <summary>原石的公共规则与展示文本，供后续切割、镶嵌系统复用。</summary>
 public static class RawGemRules
 {
-    public const int Count = 7;
+    public const int SeriesCount = 7;
+    public const int Count = SeriesCount * 3;
     public const int MinAttributeValue = 10;
     public const int MaxAttributeValue = 300;
 
@@ -871,14 +875,17 @@ public static class RawGemRules
 [Serializable]
 public sealed class GemMaterialRequirement
 {
-    public string rawGemDefinitionId;
+    public string definitionId;
     public string displayName;
     public int amount;
 
-    public GemMaterialRequirement(string definitionId, string name, int requiredAmount)
+    public readonly string label;
+
+    public GemMaterialRequirement(string definitionId, string name, int requiredAmount, int rank, bool raw)
     {
-        rawGemDefinitionId = definitionId;
+        this.definitionId = definitionId;
         displayName = name;
+        label = $"{rank}阶{(raw ? "原石" : "宝石")} · {name}";
         amount = Mathf.Max(1, requiredAmount);
     }
 }
@@ -910,18 +917,11 @@ public sealed class GemDefinition
     public List<GemMaterialRequirement> materialRequirements = new();
     public List<GemSkillRequirement> skillRequirements = new();
 
-    public int SourceStoneCount
-    {
-        get
-        {
-            int total = 0;
-            foreach (GemMaterialRequirement requirement in materialRequirements)
-            {
-                if (requirement != null) total += Mathf.Max(1, requirement.amount);
-            }
-            return Mathf.Max(1, total);
-        }
-    }
+    public int SocketCost => rank;
+    public int totalSeconds;
+    public int totalMaterialValue;
+    public int totalOperations;
+    public readonly Dictionary<string, int> rawMaterials = new();
 }
 
 public static class GemRegistry
@@ -930,46 +930,106 @@ public static class GemRegistry
 
     static GemRegistry()
     {
-        string[][] names =
-        {
-            new[] { "赤焰晶砂", "炎脉晶核", "烬心红玉", "熔火棱晶", "炎界耀晶" },
-            new[] { "冰纹蓝晶", "寒潮晶核", "霜月蓝玉", "冻原棱晶", "永霜天晶" },
-            new[] { "青芽翠晶", "林歌晶核", "古木翡翠", "森罗棱晶", "世界树心晶" },
-            new[] { "暮辉紫晶", "夜幕晶核", "影月紫玉", "深暮棱晶", "虚夜星晶" },
-            new[] { "金曦晶砂", "曜脉晶核", "日铸金玉", "星铸棱晶", "天穹曜晶" },
-            new[] { "月纹银晶", "月隐晶核", "寒月银玉", "幻月棱晶", "永夜月晶" },
-            new[] { "黯空晶砂", "虚蚀晶核", "渊界紫玉", "终寂棱晶", "混沌虚晶" }
-        };
+        // 旧版 gem_1…gem_35 按系列连续编号，保留已学图纸、熟练度和存档引用。
         string[] colors = { "#d15a3f", "#5e9fd1", "#5fa66b", "#9767b7", "#d1a34f", "#7794d1", "#765c9e" };
-        string[] rawNames = { "炎心原石", "霜蓝原石", "森语原石", "暮紫原石", "曜金原石", "月影原石", "虚空原石" };
-        for (int rawIndex = 0; rawIndex < names.Length; rawIndex++)
+        var stones = new Dictionary<string, ItemDefinition>();
+        foreach (var item in ItemRegistry.Definitions)
+            if (item.type == ItemType.RawGem) stones.Add(item.displayName, item);
+        var gems = new Dictionary<string, GemDefinition>();
+
+        // 按阶录入。配方名称仅在注册时解析，背包和队列均按物品 ID 匹配。
+        void Add(int number, string name, int seconds, params (string name, int count)[] inputs)
         {
+            int rawIndex = (number - 1) / 5, rank = (number - 1) % 5 + 1;
             ColorUtility.TryParseHtmlString(colors[rawIndex], out Color baseColor);
-            for (int amount = 1; amount <= 5; amount++)
+            var gem = new GemDefinition
             {
-                Color color = Color.Lerp(baseColor, Color.white, (amount - 1) * 0.06f);
-                int definitionIndex = rawIndex * 5 + amount;
-                definitions.Add(new GemDefinition
-                {
-                    id = $"gem_{definitionIndex}",
-                    displayName = names[rawIndex][amount - 1],
-                    rank = amount,
-                    value = 80 * amount,
-                    craftTimeSeconds = 12 * amount,
-                    color = color,
-                    materialRequirements = new List<GemMaterialRequirement>
-                    {
-                        new($"raw_gem_{rawIndex + 1}", rawNames[rawIndex], amount)
-                    },
-                    // 单链单技能：N 阶宝石要求「宝石」链条第 N 级。
-                    skillRequirements = new List<GemSkillRequirement>
-                    {
-                        new("production_processing_gem_" + amount,
-                            GemSkillRules.Name(amount), amount)
-                    }
-                });
+                id = $"gem_{number}", displayName = name, rank = rank,
+                value = 80 * rank, craftTimeSeconds = seconds,
+                totalSeconds = seconds, totalOperations = 1,
+                color = Color.Lerp(baseColor, Color.white, (rank - 1) * 0.06f)
+            };
+            gem.skillRequirements.Add(new GemSkillRequirement("production_processing_gem_" + rank,
+                GemSkillRules.Name(rank), rank));
+            void CountStone(string id, int quantity)
+            {
+                gem.rawMaterials.TryGetValue(id, out int previous);
+                gem.rawMaterials[id] = previous + quantity;
             }
+            foreach (var (ingredient, amount) in inputs)
+            {
+                string id;
+                int inputRank;
+                if (stones.TryGetValue(ingredient, out var raw))
+                {
+                    id = raw.id;
+                    inputRank = raw.rank;
+                    CountStone(id, amount);
+                    gem.totalMaterialValue += raw.value * amount;
+                }
+                else if (gems.TryGetValue(ingredient, out var part) && part.rank < rank)
+                {
+                    id = part.id;
+                    inputRank = part.rank;
+                    foreach (var stone in part.rawMaterials) CountStone(stone.Key, stone.Value * amount);
+                    gem.totalMaterialValue += part.totalMaterialValue * amount;
+                    gem.totalSeconds += part.totalSeconds * amount;
+                    gem.totalOperations += part.totalOperations * amount;
+                }
+                else throw new InvalidOperationException($"{name} 的材料未定义或位阶不合法：{ingredient}");
+                if (amount < 1 || gem.materialRequirements.Exists(m => m.definitionId == id))
+                    throw new InvalidOperationException($"{name} 的材料数量无效或重复：{ingredient}");
+                gem.materialRequirements.Add(new GemMaterialRequirement(id, ingredient, amount, inputRank, raw != null));
+            }
+            gems.Add(name, gem);
+            definitions.Add(gem);
         }
+
+        // 1阶
+        Add(1, "余烬", 45, ("赤榴石", 1));
+        Add(6, "初雪", 45, ("蓝方石", 1));
+        Add(11, "新芽", 45, ("孔雀石", 1));
+        Add(16, "薄暮", 45, ("紫水晶", 1));
+        Add(21, "晨曦", 45, ("黄玉", 1));
+        Add(26, "银弦", 45, ("白欧泊", 1));
+        Add(31, "暗涌", 45, ("黑曜石", 1));
+
+        // 2阶
+        Add(2, "绯红之吻", 60, ("龙血玛瑙", 1));
+        Add(7, "冰川之泪", 60, ("极地海蓝宝", 1));
+        Add(12, "林间晨露", 60, ("精灵翡翠", 1));
+        Add(17, "紫罗兰之夜", 60, ("暮光萤石", 1));
+        Add(22, "金色誓言", 60, ("太阳石", 1));
+        Add(27, "月下独舞", 60, ("银月长石", 1));
+        Add(32, "深渊凝视", 60, ("深渊墨晶", 1));
+
+        // 3阶
+        Add(3, "玫瑰葬礼", 75, ("凤凰泪", 1), ("绯红之吻", 1));
+        Add(8, "冬日回廊", 75, ("永冻之心", 1), ("初雪", 1), ("月下独舞", 1));
+        Add(13, "翡翠摇篮", 75, ("生命琥珀", 1), ("深渊凝视", 1));
+        Add(18, "无声假面", 75, ("幻梦紫珀", 1), ("紫罗兰之夜", 1), ("月下独舞", 1));
+        Add(23, "黎明圣像", 75, ("神血金刚石", 1), ("金色誓言", 2));
+        Add(28, "镜湖倒影", 75, ("星海珍珠", 1), ("银弦", 1));
+        Add(33, "群星残响", 75, ("虚空之瞳", 1), ("深渊凝视", 2), ("绯红之吻", 1));
+
+        // 4阶
+        Add(4, "落日加冕", 90, ("玫瑰葬礼", 1), ("绯红之吻", 1));
+        Add(9, "寂静王庭", 90, ("冬日回廊", 1), ("冰川之泪", 1), ("初雪", 1));
+        Add(14, "万物颂歌", 90, ("翡翠摇篮", 1), ("新芽", 3), ("银弦", 1));
+        Add(19, "黄昏舞会", 90, ("无声假面", 1), ("金色誓言", 1), ("薄暮", 2));
+        Add(24, "荣耀冠冕", 90, ("黎明圣像", 1), ("绯红之吻", 1), ("晨曦", 1));
+        Add(29, "白夜协奏曲", 90, ("镜湖倒影", 1), ("月下独舞", 1), ("初雪", 1));
+        Add(34, "寂灭轮回", 90, ("群星残响", 1), ("冰川之泪", 1), ("薄暮", 1));
+
+        // 5阶
+        Add(5, "太阳的最后一滴血", 135, ("落日加冕", 1), ("金色誓言", 1), ("深渊凝视", 1));
+        Add(10, "永冬女王的叹息", 105, ("冬日回廊", 1), ("冰川之泪", 2), ("紫罗兰之夜", 1));
+        Add(15, "世界树的第一场梦", 225, ("林间晨露", 3), ("月下独舞", 2), ("新芽", 1));
+        Add(20, "众神沉睡的黄昏", 150, ("无声假面", 1), ("绯红之吻", 1), ("金色誓言", 1), ("深渊凝视", 1));
+        Add(25, "诸王失落的太阳", 90, ("黎明圣像", 2));
+        Add(30, "月亮遗忘的海洋", 75, ("白夜协奏曲", 1), ("月下独舞", 1));
+        Add(35, "时间尽头的花园", 180, ("群星残响", 1), ("月下独舞", 2));
+        definitions.Sort((a, b) => int.Parse(a.id.Substring(4)).CompareTo(int.Parse(b.id.Substring(4))));
     }
 
     public static IReadOnlyList<GemDefinition> Definitions => definitions;
@@ -1002,9 +1062,9 @@ public static class GemRegistry
         {
             quality = RawGemRules.MinAttributeValue,
             luster = RawGemRules.MinAttributeValue,
-            pattern = RawGemRules.MinAttributeValue,
-            sourceStoneCount = definition.SourceStoneCount
+            pattern = RawGemRules.MinAttributeValue
         };
+        item.gemAttributes.sourceStoneCount = definition.SocketCost;
         return item;
     }
 }
@@ -1063,31 +1123,37 @@ public static class GemCraftingSystem
         GameCharacter worker, out GameItem gem, out string message)
     {
         gem = null;
-        if (definition == null || consumed == null || consumed.Count == 0)
-        {
-            message = "没有可加工的原石。";
-            return false;
-        }
+        message = "宝石配方与投入材料不符。";
+        if (definition == null || consumed == null || consumed.Count == 0) return false;
+        var remaining = new Dictionary<string, int>();
+        var instances = new HashSet<string>();
+        foreach (var requirement in definition.materialRequirements)
+            remaining.Add(requirement.definitionId, requirement.amount);
 
-        float quality = 0f;
-        float luster = 0f;
-        float pattern = 0f;
+        float quality = 0f, luster = 0f, pattern = 0f;
         int count = 0;
         foreach (InventoryItem entry in consumed)
         {
-            if (entry?.item?.type != ItemType.RawGem || entry.item.rawGemAttributes == null) continue;
-            int amount = Mathf.Max(1, entry.quantity);
-            quality += entry.item.rawGemAttributes.quality * amount;
-            luster += entry.item.rawGemAttributes.luster * amount;
-            pattern += entry.item.rawGemAttributes.pattern * amount;
-            count += amount;
+            var item = entry?.item;
+            if (item == null || entry.quantity != 1 || string.IsNullOrEmpty(item.definitionId) ||
+                !instances.Add(item.instanceId) || !remaining.TryGetValue(item.definitionId, out int left) || left < 1) return false;
+            remaining[item.definitionId] = left - 1;
+            if (item.type == ItemType.RawGem && item.rawGemAttributes != null)
+            {
+                quality += item.rawGemAttributes.quality;
+                luster += item.rawGemAttributes.luster;
+                pattern += item.rawGemAttributes.pattern;
+            }
+            else if (item.type == ItemType.Gem && item.gemAttributes != null)
+            {
+                quality += item.gemAttributes.quality;
+                luster += item.gemAttributes.luster;
+                pattern += item.gemAttributes.pattern;
+            }
+            else return false;
+            count++;
         }
-
-        if (count < definition.SourceStoneCount)
-        {
-            message = "原石数量不足，无法完成宝石加工。";
-            return false;
-        }
+        foreach (int left in remaining.Values) if (left != 0) return false;
 
         float skillBonus = GetSkillBonus(definition, worker);
         var attributes = new GemAttributes
@@ -1098,7 +1164,7 @@ public static class GemCraftingSystem
                 RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue),
             pattern = Mathf.Clamp(Mathf.RoundToInt(pattern / count + skillBonus),
                 RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue),
-            sourceStoneCount = definition.SourceStoneCount
+            sourceStoneCount = definition.SocketCost
         };
         gem = GemRegistry.CreateInstance(definition.id, attributes);
         if (gem == null)
@@ -1107,8 +1173,6 @@ public static class GemCraftingSystem
             return false;
         }
         gem.SetGemAttributes(attributes);
-        ItemQuality resultQuality = GetResultQuality(consumed);
-        gem.SetQuality(resultQuality);
         message = $"获得{definition.displayName}（质量{attributes.quality}，光泽{attributes.luster}，花纹{attributes.pattern}）。";
         return true;
     }
@@ -1158,20 +1222,6 @@ public static class GemCraftingSystem
         return count == 0 ? 0f : Mathf.Clamp(bonus / count, 0f, 20f);
     }
 
-    private static ItemQuality GetResultQuality(IReadOnlyList<InventoryItem> consumed)
-    {
-        int total = 0;
-        int count = 0;
-        foreach (InventoryItem entry in consumed)
-        {
-            if (entry?.item == null) continue;
-            total += (int)entry.item.quality * Mathf.Max(1, entry.quantity);
-            count += Mathf.Max(1, entry.quantity);
-        }
-        if (count <= 0) return ItemQuality.Normal;
-        return (ItemQuality)Mathf.Clamp(Mathf.RoundToInt((float)total / count),
-            (int)ItemQuality.Impure, (int)ItemQuality.Perfect);
-    }
 }
 
 public enum ProcessingSupplyKind
@@ -1391,7 +1441,7 @@ public sealed class ItemDefinition
         _ => type.ToString()
     };
 
-    public string QualityLabel => quality switch
+    public string QualityLabel => type == ItemType.RawGem ? string.Empty : quality switch
     {
         ItemQuality.Impure => "杂质",
         ItemQuality.Normal => "普通",
@@ -1482,7 +1532,7 @@ public sealed class GameItem
             (toolCapabilities & capability) == capability;
     }
 
-    public string QualityLabel => quality switch
+    public string QualityLabel => type == ItemType.RawGem ? string.Empty : quality switch
     {
         ItemQuality.Impure => "杂质",
         ItemQuality.Normal => "普通",
@@ -1499,7 +1549,7 @@ public sealed class GameItem
         displayName = definition.displayName;
         type = definition.type;
         rank = definition.rank;
-        quality = definition.quality;
+        quality = type == ItemType.RawGem ? ItemQuality.None : definition.quality;
         value = Mathf.Max(0, definition.value);
         isConsumable = definition.IsConsumableItem;
         canStack = definition.canStack;
@@ -1513,6 +1563,27 @@ public sealed class GameItem
         maxStack = definition.maxStack;
         decorationAttributes = definition.decorationAttributes?.Copy();
         gemAttributes = null;
+    }
+
+    // 原石和宝石沿用旧 ID。更新旧存档中的名称与规则，保留实例和三项随机属性。
+    [System.Runtime.Serialization.OnDeserialized]
+    private void RestoreGemDefinition(System.Runtime.Serialization.StreamingContext context)
+    {
+        if (type == ItemType.RawGem && ItemRegistry.Find(definitionId) is ItemDefinition raw)
+        {
+            displayName = raw.displayName;
+            rank = raw.rank;
+            quality = ItemQuality.None;
+            value = raw.value;
+        }
+        else if (type == ItemType.Gem && GemRegistry.Find(definitionId) is GemDefinition gem)
+        {
+            displayName = gem.displayName;
+            rank = gem.rank;
+            if (gemAttributes != null) gemAttributes.sourceStoneCount = gem.SocketCost;
+        }
+        else if (GemBlueprintItemRules.TryGetGemDefinitionId(definitionId, out var id))
+            displayName = $"图纸：{GemRegistry.Find(id).displayName}";
     }
 
     public GameItem Copy()
@@ -1539,6 +1610,7 @@ public sealed class GameItem
 
     public void SetQuality(ItemQuality itemQuality)
     {
+        if (type == ItemType.RawGem) return;
         quality = itemQuality;
         int baseValue = ItemRegistry.Find(definitionId)?.value ?? value;
         value = Mathf.Max(1, Mathf.RoundToInt(baseValue * QualityValueMultiplier(itemQuality)));
@@ -1683,27 +1755,24 @@ public static class ItemRegistry
 
     private static void RegisterRawGems()
     {
-        string[] names =
+        // 前七个 ID 是旧存档中的七种原石，映射为同系列的一阶。
+        string[,] names =
         {
-            "炎心原石", "霜蓝原石", "森语原石", "暮紫原石",
-            "曜金原石", "月影原石", "虚空原石"
+            { "赤榴石", "蓝方石", "孔雀石", "紫水晶", "黄玉", "白欧泊", "黑曜石" },
+            { "龙血玛瑙", "极地海蓝宝", "精灵翡翠", "暮光萤石", "太阳石", "银月长石", "深渊墨晶" },
+            { "凤凰泪", "永冻之心", "生命琥珀", "幻梦紫珀", "神血金刚石", "星海珍珠", "虚空之瞳" },
         };
         int[] values = { 70, 65, 75, 55, 60, 80, 50 };
-
+        int[] factors = { 1, 5, 25 };
         for (int index = 0; index < RawGemRules.Count; index++)
         {
+            int tier = index / RawGemRules.SeriesCount;
+            int series = index % RawGemRules.SeriesCount;
             Register(new ItemDefinition
             {
-                id = $"raw_gem_{index + 1}",
-                displayName = names[index],
-                type = ItemType.RawGem,
-                // 原石七种类型彼此并列；rank 仅为兼容现有物品接口，不能用于比较原石强弱。
-                rank = 1,
-                quality = ItemQuality.Normal,
-                value = values[index],
-                // 原石可在切割等后续工艺中被消耗，但每个实例独立占格，不合并堆叠。
-                isConsumable = true,
-                canStack = false
+                id = $"raw_gem_{index + 1}", displayName = names[tier, series],
+                type = ItemType.RawGem, rank = tier + 1, quality = ItemQuality.None,
+                value = values[series] * factors[tier], isConsumable = true, canStack = false
             });
         }
     }

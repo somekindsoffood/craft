@@ -1,0 +1,43 @@
+# 单位头像生成提示词（Dreamina）
+
+本批头像通过 Dreamina `image2image` 生成，风格参考现有装备图标：
+卡通 3D 奇幻 RPG、厚深色描边、柔和高光、清晰轮廓、简洁配色、透明背景。
+统一要求：半身胸像居中、人物特征明显、画风简洁不要过于写实、避免复杂场景；
+禁止文字、Logo、水印、边框、底框、阴影、场景、额外人物、遮挡面部的武器、
+血腥内容。
+
+Dreamina 输出后统一执行：连通白底/纯绿底抠除、预乘 Alpha 修正、
+缩放为 512×512（或 512×640 竖版）RGBA PNG。
+
+通用 Dreamina 提示词模板：
+
+> One isolated fantasy RPG unit portrait of the specified character,
+> head-and-shoulders bust view, centered, front-facing, cartoon 3D render
+> matching the existing fantasy equipment icon style: bold dark outline,
+> soft highlights, clean readable features, simple flat colors, not photorealistic,
+> clear silhouette, generous padding. Negative constraints: no text, letters,
+> numbers, logo, watermark, border, frame, card, scenery, floor, cast shadow,
+> extra characters, extra weapons, gore, horror; show only the single character.
+
+## 人类 1 阶单位
+
+### 武装民兵（human_militia）
+
+特征：质朴城镇民兵，简易铁盔或皮革帽，粗麻短衫与皮革肩带，身后斜背长矛或木柄
+草叉；中年、略有风霜、神情坚定。配色以土褐、灰绿为主，铁器旧而不破。
+
+### 游猎散兵（human_skirmisher）
+
+特征：年轻灵活的散兵，轻便皮甲与蒙面头巾，腰间短刀或投掷袋，身形精瘦；
+眼神锐利、动作感强。配色以橄榄绿、棕褐为主，轮廓利落。
+
+### 黑帮打手（human_thug）
+
+特征：壮硕凶悍的打手，短发或光头、面部有旧伤疤，深色皮质背心露出粗壮手臂，
+拳头上缠布或手持短棍；神情蛮横但不过度血腥。配色以暗红、炭黑、皮革棕为主。
+
+建议命名：
+
+- unit_portrait_human_1_militia.png
+- unit_portrait_human_1_skirmisher.png
+- unit_portrait_human_1_thug.png

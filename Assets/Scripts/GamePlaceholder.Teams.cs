@@ -47,7 +47,7 @@ public sealed partial class GamePlaceholder
                 inventory.Dispose();
                 inventory = new InventorySystem(2, false);
                 foreach (var item in save.bag)
-                    if (item != null && item.quantity > 0) EconomyRules.Give(inventory, item);
+                    if (item != null && item.quantity > 0) inventory.Receive(item);
             }
         }
         catch (System.Runtime.Serialization.SerializationException error)
@@ -267,6 +267,7 @@ public sealed partial class GamePlaceholder
                 if (GUI.Button(row, label, mapInfoButtonStyle))
                 {
                     lowerTeam = playerTeams.CreateTeam(activeTeam);
+                    BindBag(lowerTeam.Bag);
                     lowerSelection.Reset();
                     lowerCardsScroll = Vector2.zero;
                     InspectCard(false);

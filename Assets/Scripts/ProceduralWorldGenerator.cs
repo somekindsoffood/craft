@@ -59,6 +59,7 @@ public sealed class WorldLocation
     // 采集点运行状态；非采集 Location 保持为空。
     public GatheringLocationState gathering;
     [NonSerialized] public AdventureSite site;
+    [NonSerialized] public LocationEventState events;
     // NPC 巡逻队采集所得进入所属城市库存。
     public List<CityResourceStack> resourceStockpile = new();
 
@@ -98,6 +99,7 @@ public sealed class MarketGood
     public bool isEquipment;
     // 玩家卖出的成品保留图纸加成与实例属性，回购时无需重新生成。
     public EquipmentItem soldEquipment;
+    public GameItem soldGem; // 回购原石或成品宝石时保留三项属性。
     public int rank;
     // 装备：0=破损 1=劣质 2=合格 3=优质 4=精良 5=史诗 6=传说 7=神话 8=圣灵；材料使用 ItemQuality。
     public int quality;

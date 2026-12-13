@@ -323,9 +323,9 @@ public sealed class CampManager
             GameItem item = stack.definition.CreateInstance();
             item.SetQuality(stack.quality);
             InventoryItem inventoryItem = item.ToInventoryItem(stack.quantity);
-            inventory?.EnsureCapacityFor(inventoryItem);
-            if (inventory != null && inventory.AddItem(inventoryItem))
+            if (inventory != null)
             {
+                inventory.Receive(inventoryItem);
                 result.collectedStackCount++;
             }
         }

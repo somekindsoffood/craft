@@ -957,7 +957,7 @@ public sealed class BlacksmithWorkshopSystem
         return true;
     }
 
-    /// <summary>将宝石图纸加入宝石加工队列。每张图纸会消耗指定数量的对应原石。</summary>
+    /// <summary>将宝石图纸加入宝石加工队列。按配方扣除原石或成品宝石。</summary>
     public bool TryEnqueueGemBlueprint(GemDefinition definition, InventorySystem inventory,
         out string message)
     {
@@ -965,18 +965,10 @@ public sealed class BlacksmithWorkshopSystem
         if (!CanEnqueueGemBlueprint(definition, inventory, out _, out message,
             out GameCharacter worker)) return false;
 
-        var consumedMaterials = new List<InventoryItem>();
-        foreach (GemMaterialRequirement requirement in definition.materialRequirements)
+        if (!inventory.TryTakeGemMaterials(definition, out var consumedMaterials))
         {
-            if (requirement == null) continue;
-            if (!inventory.TryConsumeItem(requirement.rawGemDefinitionId, requirement.amount,
-                out List<InventoryItem> consumed))
-            {
-                RefundMaterials(consumedMaterials, inventory);
-                message = $"无法消耗原石：{requirement.displayName}。";
-                return false;
-            }
-            consumedMaterials.AddRange(consumed);
+            message = "配方所需的原石或成品宝石不足。";
+            return false;
         }
 
         GameItem selectedTool = GetSelectedTool(BlacksmithFunction.Processing, inventory);
@@ -1020,12 +1012,7 @@ public sealed class BlacksmithWorkshopSystem
         }
         if (craftableCount <= 0)
         {
-            message = "原石数量不足。";
-            return false;
-        }
-        if (!inventory.HasFreeSlot)
-        {
-            message = "背包没有空余格子。";
+            message = "合成材料不足。";
             return false;
         }
 
@@ -1082,10 +1069,10 @@ public sealed class BlacksmithWorkshopSystem
         int result = int.MaxValue;
         foreach (GemMaterialRequirement requirement in definition.materialRequirements)
         {
-            if (requirement == null || string.IsNullOrWhiteSpace(requirement.rawGemDefinitionId))
+            if (requirement == null || string.IsNullOrWhiteSpace(requirement.definitionId))
                 continue;
-            result = Mathf.Min(result, inventory.GetConsumableQuantity(
-                requirement.rawGemDefinitionId) / Mathf.Max(1, requirement.amount));
+            result = Mathf.Min(result, inventory.GetQuantity(
+                requirement.definitionId) / Mathf.Max(1, requirement.amount));
         }
         return result == int.MaxValue ? 0 : result;
     }
@@ -1245,8 +1232,8 @@ public sealed class BlacksmithWorkshopSystem
     private static float CalculateGemBlueprintDuration(GemDefinition definition, int toolRank)
     {
         if (definition == null) return 0f;
-        return CalculateManufacturingDuration(definition.craftTimeSeconds,
-            Mathf.Clamp(definition.rank, 1, EquipmentQualityRules.MaxRank), toolRank);
+        // 同阶工具按配方秒数加工，超出图纸位阶的每一阶缩短 5%。
+        return definition.craftTimeSeconds * (1f - Mathf.Clamp(toolRank - definition.rank, 0, 6) * 0.05f);
     }
 
     private static float CalculateEquipmentManufacturingDuration(EquipmentItem equipment,
@@ -1410,8 +1397,7 @@ public sealed class BlacksmithWorkshopSystem
         foreach (InventoryItem material in materials)
         {
             if (material?.item == null || material.quantity <= 0) continue;
-            inventory.EnsureCapacityFor(material);
-            inventory.AddItem(material);
+            inventory.Receive(material);
         }
         materials.Clear();
     }
@@ -1446,7 +1432,7 @@ public sealed class BlacksmithWorkshopSystem
                 job.elapsedSeconds += deltaSeconds;
                 if (job.Progress < 1f) continue;
 
-                if (job.IsGemBlueprintJob)
+                if (job.IsGemBlueprintJob && job.gem == null)
                 {
                     GemDefinition definition = GemRegistry.Find(job.gemBlueprintId);
                     if (definition != null)
@@ -1456,7 +1442,7 @@ public sealed class BlacksmithWorkshopSystem
                         if (job.gem == null) completionMessages.Enqueue(gemMessage);
                     }
                 }
-                else if (job.IsBlueprintJob && job.equipment == null)
+                else if (!job.IsGemBlueprintJob && job.IsBlueprintJob && job.equipment == null)
                 {
                     job.equipment = EquipmentCraftingSystem.CreateOutput(
                         EquipmentRegistry.Find(job.blueprintId), job.upgrades, job.qualityScore,
@@ -1470,6 +1456,7 @@ public sealed class BlacksmithWorkshopSystem
                 }
                 if (job.IsGemBlueprintJob && job.gem == null)
                 {
+                    RefundMaterials(job.consumedMaterials, inventory);
                     completed.Add(jobIndex);
                     continue;
                 }

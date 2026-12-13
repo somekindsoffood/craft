@@ -109,6 +109,7 @@ public sealed partial class GamePlaceholder
             return;
         }
 
+        InventorySystem inventory = team.Bag;
         UnitEquipmentSlot slot = slots[equipmentSlotIndex];
         GameUnit unit = member.Unit;
         bool issuing = unit != null;
