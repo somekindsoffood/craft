@@ -84,9 +84,11 @@ public sealed partial class AdventureSite
         public int gold;
         public InventoryItem reward;
         public InventoryItem chest;
+        public bool? awarded;
         public string RewardLabel => $"{gold:N0} 金币、{reward.displayName} ×{reward.quantity}、{chest.displayName}";
     }
 
+    public const int IntermediateRewardChance = 50;
     public readonly List<DungeonStage> stages = new();
     public int DungeonRank { get; private set; }
     public int ClearedStages { get; private set; }
@@ -95,7 +97,7 @@ public sealed partial class AdventureSite
 
     private void CreateDungeon(float? enemyStrength)
     {
-        int count = random.Next(3, 6);
+        int count = random.Next(1, 8);
         // 地点档位决定每层掉落。NPC 强度只用于生成守军。
         int rank = Mathf.Clamp(Mathf.RoundToInt(equipmentProgress?.Invoke() ?? 1f), 1, 7);
         DungeonRank = rank;
@@ -157,12 +159,14 @@ public sealed partial class AdventureSite
             return $"地下城第 {ClearedStages + 1} 层未通过，可重新挑战。";
 
         var stage = CurrentStage;
+        ClearedStages++;
+        stage.awarded = CurrentStage == null || random.Next(100) < IntermediateRewardChance;
+        if (stage.awarded != true) return $"第 {ClearedStages} 层胜利，本层没有奖励。";
         // 背包会拆分堆叠，独立交付，已通关层的奖励记录保持原数量。
         var prize = stage.reward.item.Copy().ToInventoryItem(stage.reward.quantity);
         bag.Receive(prize);
         bag.Receive(stage.chest);
         gold += stage.gold;
-        ClearedStages++;
         return $"第 {ClearedStages} 层胜利，获得{stage.RewardLabel}。" + (CurrentStage == null ? "地下城已通关。" : "");
     }
 }

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using Random = System.Random;
 
-public enum ChestType { Supplies, Arsenal, Workshop, Jewels, Dungeon }
+public enum ChestType { Supplies, Arsenal, Workshop, Jewels, Dungeon, Runes }
 public enum ChestSize { Small, Medium, Large, Huge }
 
 [Serializable]
@@ -21,12 +21,6 @@ public static class TreasureChest
 {
     private static readonly string[] types = { "补给", "军械", "工坊", "宝石", "遗迹" };
     private static readonly string[] sizes = { "小型", "中型", "大型", "超大型" };
-    private static readonly string[,] names =
-    {
-        { "松木", "赤铜", "学徒" }, { "青藤", "猎鹰", "琥珀" }, { "黑铁", "战旗", "符文" },
-        { "冰霜", "黄金", "秘匠" }, { "龙骨", "血月", "星辉" }, { "深渊", "王冠", "万象" },
-        { "创世", "圣辉", "永恒" }
-    };
     private static readonly int[,] keyRanks =
     {
         {1,1,1}, {1,1,2}, {1,2,3}, {2,3,4}, {3,4,5}, {3,4,5}, {4,5,6}
@@ -41,33 +35,18 @@ public static class TreasureChest
     private static readonly int[] promotions = {0,10,25,40};
     private static readonly Random random = new();
     private static readonly int[] minDraws = {3,4,8,12}, maxDraws = {3,7,11,16};
-    private static ChestType Pool(int tier, int theme) => theme switch
-    {
-        0 => ChestType.Supplies,
-        1 => tier == 4 ? ChestType.Dungeon : ChestType.Arsenal,
-        _ => tier == 2 || tier == 5 ? ChestType.Jewels : ChestType.Workshop
-    };
-    // 同一行总计 100。箱型决定每抽分布，尺寸只改变抽数。
-    private static readonly int[][] weights =
-    {
-        new[] { 60, 10,  5, 10,  5, 10 },
-        new[] { 15, 40, 20, 10,  5, 10 },
-        new[] { 15,  5, 30, 25,  5, 20 },
-        new[] { 10,  5, 10, 10, 55, 10 },
-        new[] { 15, 20, 20, 15, 15, 15 }
-    };
-    private static readonly string[] rewards = { "材料", "装备", "图纸", "升星卷轴", "原石", "加工品" };
-    private static readonly Dictionary<string, (ChestType type, ChestSize size)> catalog = new();
+    private static readonly Dictionary<string, (ChestRewards.Pool pool, ChestSize size)> catalog = new();
     private static string Id(ChestType type, ChestSize size, int tier) => $"chest_{type}_{size}_{tier}";
 
     internal static void RegisterAll()
     {
+        var legacyPools = new ChestRewards.Pool[types.Length];
         for (int t = 0; t < types.Length; t++)
         for (int s = 0; s < 3; s++)
         for (int rank = 1; rank <= 7; rank++)
         {
             string id = Id((ChestType)t, (ChestSize)s, rank);
-            catalog[id] = ((ChestType)t, (ChestSize)s);
+            catalog[id] = (legacyPools[t] ??= new ChestRewards.Pool((ChestType)t), (ChestSize)s);
             ItemRegistry.Register(new ItemDefinition
             {
                 id = id, displayName = $"{rank}阶{sizes[s]}{types[t]}箱", type = ItemType.Miscellaneous,
@@ -79,10 +58,11 @@ public static class TreasureChest
         for (int size = 0; size < sizes.Length; size++)
         {
             string id = ThemeId(rank, theme, (ChestSize)size);
-            catalog[id] = (Pool(rank, theme), (ChestSize)size);
+            var pool = ChestRewards.Themes[rank - 1, theme];
+            catalog[id] = (pool, (ChestSize)size);
             ItemRegistry.Register(new ItemDefinition
             {
-                id = id, displayName = $"{rank}阶{sizes[size]}{names[rank-1,theme]}宝箱",
+                id = id, displayName = $"{rank}阶{sizes[size]}{pool.name}宝箱",
                 type = ItemType.Miscellaneous, rank = rank, canStack = false
             });
         }
@@ -131,9 +111,7 @@ public static class TreasureChest
         string count = sizeIndex == 0 ? "3" : $"{minDraws[sizeIndex]}–{maxDraws[sizeIndex]}";
         lines.Add($"存入基地后双击开箱 · 抽取 {count} 次");
         lines.Add($"需消耗装备  {entry.key?.Label}");
-        int[] row = weights[(int)chest.type];
-        for (int i = 0; i < row.Length; i += 2)
-            lines.Add($"{rewards[i]} {row[i]}%    {rewards[i + 1]} {row[i + 1]}%");
+        chest.pool.Describe(chest.size, lines);
     }
 
     public static bool Open(InventorySystem bag, InventoryItem chest, InventoryItem key, Random rng, out string message)
@@ -154,57 +132,11 @@ public static class TreasureChest
         int draws = Draws(info.size, rng);
         for (int i = 0; i < draws; i++)
         {
-            var item = Roll(info.type, chest.item.rank, rng);
-            items.Add(item);
-            string quality = item.equipment == null ? "" : item.equipment.QualityLabel;
-            labels.Add($"{quality}{item.displayName}×{item.quantity}");
+            labels.Add(info.pool.Draw(chest.item.rank, info.size, i, rng, bag.BlueprintIsUnlocked, items));
         }
         if (!bag.ConsumeChestAndKey(chest, key)) return false;
         foreach (var item in items) EconomyRules.Give(bag, item);
         message = string.Join("、", labels);
         return true;
-    }
-
-    private static InventoryItem Roll(ChestType type, int tier, Random rng)
-    {
-        int[] row = weights[(int)type];
-        int roll = rng.Next(100), index = 0;
-        while (roll >= row[index]) roll -= row[index++];
-        if (index == 3)
-            return ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId).ToInventoryItem(tier * 2);
-        if (index == 1 || index == 2)
-        {
-            var choices = new List<EquipmentDefinition>();
-            foreach (var d in EquipmentRegistry.Definitions)
-                if (d.rank == tier) choices.Add(d);
-            var recipe = choices[rng.Next(choices.Count)];
-            if (index == 2)
-            {
-                string id = EquipmentBlueprintItemRules.GetItemId(recipe.id);
-                if (ItemRegistry.Find(id) == null) EquipmentBlueprintItemRules.EnsureRegistered();
-                return ItemRegistry.CreateInstance(id).ToInventoryItem();
-            }
-            var gear = recipe.CreateInstance();
-            gear.SetQuality(SiteEquipmentRules.Quality(type == ChestType.Dungeon ? SiteKind.Auction :
-                SiteKind.BlackMarket, tier, rng.Next(SiteEquipmentRules.QualityRolls)));
-            return gear.ToInventoryItem();
-        }
-
-        var pool = new List<ItemDefinition>();
-        foreach (var d in ItemRegistry.Definitions)
-        {
-            if (index == 0 && d.rank == tier && d.type is ItemType.Wood or ItemType.Mineral or
-                ItemType.MagicStone or ItemType.Leather or ItemType.Bone or ItemType.Fur or ItemType.Blood or ItemType.Soul)
-                pool.Add(d);
-            if (index == 4 && d.type == ItemType.RawGem && d.rank <= tier) pool.Add(d);
-            if (index == 5 && d.type == ItemType.ProcessingSupply &&
-                d.rank == Mathf.Min(tier, ProcessingSupplyRules.MaxLevel)) pool.Add(d);
-        }
-        if (pool.Count == 0)
-            return ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId).ToInventoryItem(tier);
-        GameItem result = pool[rng.Next(pool.Count)].CreateInstance();
-        if (index == 0)
-            result.SetQuality(rng.Next(100) < 10 + tier * 4 ? ItemQuality.Perfect : ItemQuality.Pure);
-        return result.ToInventoryItem(index == 0 ? rng.Next(4, 9) : 1);
     }
 }

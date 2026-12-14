@@ -8,9 +8,6 @@ public sealed class CampaignProgress
     private static readonly int[] thresholds = { 0, 150, 450, 950, 1700, 2700, 4100, 5000 };
     public double elapsedSeconds;
     public double activity;
-    // 旧存档的试制记录仅供首次迁移。新进度独立保存在 Snapshot.holyTrials。
-    [System.Runtime.Serialization.OptionalField] internal int holyAttempts;
-    [System.Runtime.Serialization.OptionalField] internal bool holyCrafted;
     public int strongestCraft;
 
     // 基准每小时行动 60 分、时间 40 分。纯等待不会独立提高发展度。

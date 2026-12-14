@@ -31,7 +31,7 @@ public sealed class GatheringLocationDefinition
     public int rank;
     public int reserveMin;
     public int reserveMax;
-    public TerrainType[] allowedTerrain;
+    public LocationTerrain allowedTerrain;
 
     public string ResourceLabel => GatheringLocationSystem.ResourceLabel(resourceType);
 }
@@ -101,6 +101,7 @@ public sealed class CityResourceStack
 
 public static class GatheringLocationSystem
 {
+    public const int RegionCapacity = 7;
     public static int CycleSeconds(int rank) => EconomyRules.MiningSeconds(rank);
 
     private static readonly List<GatheringLocationDefinition> definitions = new();
@@ -115,7 +116,7 @@ public static class GatheringLocationSystem
         new[] { GatheringResourceType.Soul, GatheringResourceType.Mineral, GatheringResourceType.Bone },
         new[] { GatheringResourceType.Leather, GatheringResourceType.Blood, GatheringResourceType.Wood },
         new[] { GatheringResourceType.Leather, GatheringResourceType.Bone, GatheringResourceType.Soul },
-        new[] { GatheringResourceType.MagicStone, GatheringResourceType.Blood, GatheringResourceType.Soul }
+        new[] { GatheringResourceType.MagicStone, GatheringResourceType.Blood, GatheringResourceType.Leather }
     };
 
     private static readonly int[][] companionWeights =
@@ -139,21 +140,18 @@ public static class GatheringLocationSystem
             new[] { "荧火墓园", "低语林地", "幽蓝火场", "誓约遗迹", "星坠梦境", "古龙魂冢", "万象回响之地" },
         };
 
-        TerrainType P = TerrainType.Plains;
-        TerrainType F = TerrainType.Forest;
-        TerrainType H = TerrainType.Hills;
-        TerrainType M = TerrainType.Mountains;
-        TerrainType S = TerrainType.Marsh;
-        TerrainType[][][] terrain =
+        const LocationTerrain P = LocationTerrain.Open, F = LocationTerrain.Woods,
+            H = LocationTerrain.HillTypes, M = LocationTerrain.Peaks, S = LocationTerrain.Wetlands;
+        LocationTerrain[][] terrain =
         {
-            new[] { T(P,H), T(P,H), T(H,M), T(H,M), T(H,M), T(M), T(M) },
-            new[] { T(P,F), T(F), T(F), T(F,H), T(F,H), T(F), T(F) },
-            new[] { T(P,F,H), T(P,F), T(P,F), T(F,H), T(H,M), T(F,S), T(F,H) },
-            new[] { T(P,H,S), T(P,H), T(P,H), T(H,M), T(P,H), T(S), T(H,M) },
-            new[] { T(P,F,H,S), T(P,F,H,S), T(H,M), T(F,H), T(H,M), T(M,S), T(M,S) },
-            new[] { T(P,F), T(P,F), T(H,M), T(P,H), T(H,M), T(F,S), T(M) },
-            new[] { T(P,F), T(P,F), T(P,H), T(H,S), T(H,M), T(S), T(H,M,S) },
-            new[] { T(P,F,S), T(F,S), T(P,H,S), T(P,H), T(F,S), T(H,M,S), T(F,M,S) }
+            new[] { P | H, P | H, H | M, H | M, H | M, M, M },
+            new[] { P | F, F, F, F | H, F | H, F, F },
+            new[] { P | F | H, P | F, P | F, F | H, H | M, F | S, F | H },
+            new[] { P | H | S, P | H, P | H, H | M, P | H, S, H | M },
+            new[] { P | F | H | S, P | F | H | S, H | M, F | H, H | M, M | S, M | S },
+            new[] { P | F, P | F, H | M, P | H, H | M, F | S, M },
+            new[] { P | F, P | F, P | H, H | S, H | M, S, H | M | S },
+            new[] { P | F | S, F | S, P | H | S, P | H, F | S, H | M | S, F | M | S }
         };
 
         int[] reserveMin = { 50, 45, 40, 35, 30, 25, 20 };
@@ -476,5 +474,4 @@ public static class GatheringLocationSystem
         return candidates.Count == 0 ? null : candidates[random.Next(candidates.Count)];
     }
 
-    private static TerrainType[] T(params TerrainType[] values) => values;
 }

@@ -16,7 +16,8 @@ public enum InventoryCategory
 {
     Equipment,
     Materials,
-    Chests
+    Chests,
+    Special
 }
 
 [Serializable]
@@ -33,7 +34,9 @@ public sealed class InventoryItem
     [System.Runtime.Serialization.OnDeserialized]
     private void RestoreItemName(System.Runtime.Serialization.StreamingContext context)
     {
-        if (item != null && (item.type is ItemType.Gem or ItemType.RawGem or ItemType.Rune ||
+        if (CraftRelic.Find(item?.definitionId) is CraftRelic relic)
+            displayName = relic.displayName;
+        else if (item != null && (item.type is ItemType.Gem or ItemType.RawGem or ItemType.Rune ||
             GemBlueprintItemRules.IsBlueprintItem(item.definitionId))) displayName = item.displayName;
     }
 
@@ -82,6 +85,7 @@ public sealed partial class InventorySystem
 
     private GUIStyle slotStyle;
     private GUIStyle itemStyle;
+    private GUIStyle relicStyle;
     private GUIStyle quantityStyle;
     private GUIStyle pageStyle;
     private GUIStyle tooltipStyle;
@@ -594,7 +598,7 @@ public sealed partial class InventorySystem
                 InventoryItem inventoryItem = pages[page][slot];
                 if (inventoryItem?.item != null && inventoryItem.item.definitionId == definitionId &&
                     inventoryItem.item.IsConsumableItem &&
-                    (inventoryItem.item.type == ItemType.RawGem ? qualityMask == ItemQualityRules.AllMask :
+                    (inventoryItem.item.quality == ItemQuality.None ? qualityMask == ItemQualityRules.AllMask :
                         ItemQualityRules.Includes(qualityMask, inventoryItem.item.quality)))
                 {
                     quantity += Mathf.Max(0, inventoryItem.quantity);
@@ -702,7 +706,7 @@ public sealed partial class InventorySystem
     {
         consumedItems = new List<InventoryItem>();
         if (amount <= 0) return true;
-        if (qualityMask == ItemQualityRules.AllMask && ItemRegistry.Find(definitionId)?.type == ItemType.RawGem)
+        if (qualityMask == ItemQualityRules.AllMask && ItemRegistry.Find(definitionId)?.type is ItemType.RawGem or ItemType.Special)
             return TryConsumeItem(definitionId, amount, out consumedItems);
         if (GetConsumableQuantity(definitionId, qualityMask) < amount) return false;
 
@@ -933,6 +937,9 @@ public sealed partial class InventorySystem
         if (!salePicker)
             DrawCategoryButton(new Rect(left + 2 * (tabWidth + 8f), tabTop, tabWidth, 30f),
                 "宝箱", InventoryCategory.Chests);
+        if (!salePicker)
+            DrawCategoryButton(new Rect(left + 3 * (tabWidth + 8f), tabTop, tabWidth, 30f),
+                "特殊道具", InventoryCategory.Special);
         bool canMark = Counter != null && activeCategory == InventoryCategory.Equipment;
         if (canMark && !salePicker && GUI.Button(new Rect(right - 230f, panel.y + 12f, 128f, 32f),
             markingSales ? "退出标记" : "标记待售", pageStyle))
@@ -943,7 +950,7 @@ public sealed partial class InventorySystem
         }
         bool selectingSales = canMark && (salePicker || markingSales);
 
-        float step = Mathf.Min(100f, (right - left - 3f * tabWidth - 26f) / 4f);
+        float step = Mathf.Min(100f, (right - left - 4f * tabWidth - 34f) / 4f);
         DrawSortButton(new Rect(right - step * 4f, tabTop, step - 6f, 30f), "类型", InventorySortMode.Type);
         DrawSortButton(new Rect(right - step * 3f, tabTop, step - 6f, 30f), "价值", InventorySortMode.Value);
         DrawSortButton(new Rect(right - step * 2f, tabTop, step - 6f, 30f), "位阶", InventorySortMode.Rank);
@@ -1136,6 +1143,7 @@ public sealed partial class InventorySystem
             alignment = TextAnchor.MiddleCenter,
             normal = { textColor = Color.white }
         };
+        relicStyle ??= new GUIStyle(itemStyle) { wordWrap = false, padding = new RectOffset() };
         quantityStyle ??= new GUIStyle(GUI.skin.label)
         {
             fontSize = 11,
@@ -1198,6 +1206,23 @@ public sealed partial class InventorySystem
     private void DrawItem(Rect rect, InventoryItem item)
     {
         if (Event.current.type != EventType.Repaint) return;
+        if (CraftRelic.Find(item.item?.definitionId) is CraftRelic relic)
+        {
+            Color tint = relic.race switch
+            {
+                UnitRace.Human => new Color32(116, 54, 52, 235),
+                UnitRace.Elf => new Color32(43, 92, 79, 235),
+                _ => new Color32(114, 78, 41, 235)
+            };
+            var inner = new Rect(rect.x + 3, rect.y + 3, rect.width - 6, rect.height - 6);
+            GUI.DrawTexture(inner, itemTexture, ScaleMode.StretchToFill, true, 0f, tint, 0f, 3f);
+            float row = inner.height / 3;
+            GUI.Label(new Rect(inner.x, inner.y, inner.width, row), $"{relic.tier}阶{relic.RaceLabel}", itemStyle);
+            relicStyle.fontSize = Mathf.Clamp(Mathf.FloorToInt((inner.width - 2) / relic.displayName.Length), 8, 12);
+            GUI.Label(new Rect(inner.x, inner.y + row, inner.width, row), relic.displayName, relicStyle);
+            GUI.Label(new Rect(inner.x, inner.y + row * 2, inner.width, row), $"×{item.quantity}", quantityStyle);
+            return;
+        }
         Texture2D icon = item.equipment == null ? null :
             EquipmentIconProvider?.Invoke(EquipmentRegistry.Find(item.equipment.definitionId));
         bool showCaption = rect.height >= 64f;
@@ -1362,6 +1387,7 @@ public sealed partial class InventorySystem
             {
                 InventoryItem item = pages[page][slot];
                 if (item == null || category != (item.equipment != null ? InventoryCategory.Equipment :
+                    item.item?.type == ItemType.Special ? InventoryCategory.Special :
                     TreasureChest.IsChest(item.item?.definitionId) ? InventoryCategory.Chests : InventoryCategory.Materials))
                 {
                     continue;
@@ -1632,18 +1658,19 @@ public sealed partial class InventorySystem
                 ? item.quantity.ToString()
                 : $"{item.quantity} / {maxStack}";
             title = gameItem.displayName;
+            var relic = CraftRelic.Find(gameItem.definitionId);
             lines = new List<string>
             {
                 gameItem.type == ItemType.Rune
                     ? "类别：符文"
                     : $"类型：{gameItem.TypeLabel}",
-                gameItem.type == ItemType.ProcessingSupply
+                relic != null ? relic.Label : gameItem.type == ItemType.ProcessingSupply
                     ? $"等级：{gameItem.rank}"
                     : $"位阶：{gameItem.rank}",
                 $"价值：{gameItem.value}",
                 $"数量：{quantityLabel}"
             };
-            if (gameItem.type != ItemType.RawGem) lines.Insert(2, $"品质：{gameItem.QualityLabel}");
+            if (gameItem.quality != ItemQuality.None) lines.Insert(2, $"品质：{gameItem.QualityLabel}");
             TreasureChest.Describe(item, lines);
             if (gameItem.type == ItemType.Gem && gameItem.gemAttributes != null)
             {
@@ -1673,6 +1700,11 @@ public sealed partial class InventorySystem
                 lines.Add(BlueprintIsUnlocked?.Invoke(equipmentId) ?? false
                     ? "已学习，可在图纸页消耗此图纸进行升级。"
                     : "双击图纸即可学习。");
+            }
+            else if (relic != null)
+            {
+                lines.Add("可交易 · " + relic.Effect);
+                lines.Add(relic.lore);
             }
             else if (gameItem.definitionId == EquipmentBlueprintItemRules.ScrollId)
             {

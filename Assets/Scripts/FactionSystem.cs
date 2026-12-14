@@ -70,6 +70,7 @@ public sealed class MapWarband
     public IReadOnlyList<GameCharacter> Characters => characters;
     public bool isCamp;
     [NonSerialized] public CampInstance camp;
+    [NonSerialized] public AdventureSite huntOrigin;
 
     // 巡逻小队：由城市驻军派出，在城周随机游荡
     public bool isPatrolSquad;

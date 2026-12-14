@@ -27,7 +27,8 @@ public enum WorldLocationType
     Fortress,
     AncientSite,
     Gathering,
-    Adventure
+    Adventure,
+    Camp
 }
 
 public enum SettlementRace
@@ -60,6 +61,17 @@ public sealed class WorldLocation
     public GatheringLocationState gathering;
     [NonSerialized] public AdventureSite site;
     [NonSerialized] public LocationEventState events;
+    [NonSerialized] public CampInstance camp;
+
+    public bool IsTemporary => type == WorldLocationType.Camp || (site != null && !site.Permanent);
+    public LocationTerrain AllowedTerrain => type switch
+    {
+        WorldLocationType.Gathering => gathering?.Definition?.allowedTerrain ?? LocationTerrain.None,
+        WorldLocationType.Adventure => site?.AllowedTerrain ?? LocationTerrain.None,
+        _ => LocationTerrainRules.For(type)
+    };
+    public bool CanExistOn(TerrainType terrain) => AllowedTerrain.Allows(terrain);
+
     // NPC 巡逻队采集所得进入所属城市库存。
     public List<CityResourceStack> resourceStockpile = new();
 
@@ -119,9 +131,7 @@ public sealed class GeneratedWorld
     public byte[] mountainVariants;
     public byte[] marshVariants;
     public byte[] climateTerrainVariants;
-    public byte[] roadConnections;
     public List<WorldLocation> locations;
-    public List<WorldRoad> roads;
     public Texture2D texture;
     // 地点替换格子的绘制内容。保留原地形的共享缩略图，用于限时地点迁走后的局部重绘。
     internal readonly Dictionary<int, WorldLocation> siteTiles = new();
@@ -141,22 +151,15 @@ public sealed class GeneratedWorld
     public Texture2D[] snowHillTileTextures;
     public Texture2D[] snowMountainTileTextures;
     public Texture2D[] seaTileTextures;
-    public Texture2D[] roadTileTextures;
     public int[] regionOwner;                 // 每格所属区域索引（对应 regionCities），-1=无归属
     public List<WorldLocation> regionCities;  // 区域中心城市，索引即区域编号
-    public Texture2D regionTexture;           // 区域底色 + 边界线覆盖层
+    public TerrainType[] regionLandforms;    // 每个区域的主导地形，旧地图与测试地图不指定
+    public Texture2D regionTexture;           // 区域底色覆盖层
     public Texture2D[] regionMaskTextures;    // 每个区域的白色遮罩（用于高亮显示）
     public Vector2Int? playerSpawnTile;       // 测试地图等固定出生点；普通地图保持为空
 }
 
-public sealed class WorldRoad
-{
-    public WorldLocation from;
-    public WorldLocation to;
-    public List<Vector2Int> tiles;
-}
-
-public static class ProceduralWorldGenerator
+public static partial class ProceduralWorldGenerator
 {
     // Terrain artwork is processed at 512x512, while one tile retains a 64x64
     // logical footprint in the generated world atlas.  Keeping those concepts
@@ -172,15 +175,13 @@ public static class ProceduralWorldGenerator
     private const int OasisVariantCount = 3;
     private const int SnowHillVariantCount = 3;
     private const int SnowMountainVariantCount = 3;
-    private const int RoadTileCount = 1 << 6;
     public const float HexHorizontalStep = 44f;
     public const float HexVerticalStep = HexVerticalRadius * 2f;
     public const float TerrainArtworkSize = BaseTileFootprint;
     private const float OverlayHexRadius = 6f;
     // Overlay textures are stretched over the base map texture.  Derive their
     // grid spacing from the base spacing (rather than from a regular-hex
-    // 1.5/2.0 ratio), otherwise a compressed illustrated tile and its roads /
-    // region borders gradually drift apart.
+    // 1.5/2.0 ratio) so the region tint aligns with the terrain artwork.
     private const float OverlayScale = OverlayHexRadius / HexRadius;
     private const float OverlayHexHorizontalStep = HexHorizontalStep * OverlayScale;
     private const float OverlayHexVerticalRadius = HexVerticalRadius * OverlayScale;
@@ -208,45 +209,6 @@ public static class ProceduralWorldGenerator
     private static readonly string[] SnowMountainResources =
         { "snow_mountain_0", "snow_mountain_1", "snow_mountain_2" };
     private static readonly string[] SeaResources = { "sea_0" };
-
-    [Flags]
-    private enum RoadEdge : byte
-    {
-        Top = 1,
-        TopRight = 2,
-        BottomRight = 4,
-        Bottom = 8,
-        BottomLeft = 16,
-        TopLeft = 32
-    }
-
-    // Clockwise edge names describe the image as seen on screen. Mirror only
-    // horizontally: rotating the artwork would rotate its raised front wall.
-    private static readonly (RoadEdge edges, string resource, bool mirror)[] RoadTileSources =
-    {
-        (RoadEdge.Top | RoadEdge.TopRight, "road_t_rt", false),
-        (RoadEdge.Top | RoadEdge.BottomRight, "road_t_rb", false),
-        (RoadEdge.Top | RoadEdge.BottomLeft, "road_t_lb", false),
-        (RoadEdge.Top | RoadEdge.TopLeft, "road_t_lt", false),
-        (RoadEdge.TopRight | RoadEdge.BottomRight, "road_rt_rb", false),
-        (RoadEdge.TopRight | RoadEdge.Bottom, "road_rt_b", false),
-        (RoadEdge.TopRight | RoadEdge.TopLeft, "road_rt_lt", false),
-        (RoadEdge.BottomRight | RoadEdge.Bottom, "road_rb_b", false),
-        (RoadEdge.BottomRight | RoadEdge.BottomLeft, "road_rb_lb", false),
-        (RoadEdge.Bottom | RoadEdge.BottomLeft, "road_rb_b", true),
-        (RoadEdge.Bottom | RoadEdge.TopLeft, "road_rt_b", true),
-        (RoadEdge.BottomLeft | RoadEdge.TopLeft, "road_rt_rb", true),
-        (RoadEdge.Top | RoadEdge.Bottom, "road_t_b", false),
-        (RoadEdge.TopRight | RoadEdge.BottomLeft, "road_rt_lb", false),
-        (RoadEdge.BottomRight | RoadEdge.TopLeft, "road_rb_lt", false)
-    };
-
-    // GetRegionNeighbors uses a different order, starting at the upper right.
-    private static readonly RoadEdge[] NeighborRoadEdges =
-    {
-        RoadEdge.TopRight, RoadEdge.Top, RoadEdge.TopLeft,
-        RoadEdge.BottomLeft, RoadEdge.Bottom, RoadEdge.BottomRight
-    };
 
     // 区域调色板：与地图上区域着色保持一致
     private static readonly Color[] RegionColors =
@@ -329,6 +291,16 @@ public static class ProceduralWorldGenerator
             return GenerateDecorationTest(settings);
         }
 
+        var world = GenerateLayout(settings);
+        world.texture = Render(world);
+        world.regionTexture = RenderRegions(world);
+        world.regionMaskTextures = RenderRegionMasks(world);
+        return world;
+    }
+
+    // 普通世界布局可独立于纹理生成，用于无图形环境的模拟与回归检查。
+    public static GeneratedWorld GenerateLayout(WorldGenerationSettings settings)
+    {
         int width = settings.Width;
         int height = settings.Height;
         var terrain = new TerrainType[width * height];
@@ -346,6 +318,7 @@ public static class ProceduralWorldGenerator
         float reliefOffsetY = climateRandom.Next(-100000, 100000);
         float localMoistureOffsetX = climateRandom.Next(-100000, 100000);
         float localMoistureOffsetY = climateRandom.Next(-100000, 100000);
+        var detailOrigin = new Vector2(climateRandom.Next(500, 3500), climateRandom.Next(500, 3500));
         float[] heightField = new float[width * height];
 
         for (int y = 0; y < height; y++)
@@ -416,11 +389,14 @@ public static class ProceduralWorldGenerator
                 float terrainElevation = Mathf.Clamp01(heightField[y * width + x] +
                     (localRelief - 0.5f) * 0.24f);
                 terrain[y * width + x] = Classify(heightField[y * width + x], terrainElevation,
-                    terrainMoisture, temperature, biomeNoise, settings);
+                    terrainMoisture, temperature, biomeNoise, settings, x, y, detailOrigin);
             }
         }
         EnsureSpecialTerrainPatches(terrain, width, height, settings.seed);
-        EnsureLocalTerrainVariety(terrain, width, height, settings.seed);
+        if (settings.terrainVersion == 0)
+            ApplyLegacyTerrainPatches(terrain, width, height, settings.seed);
+        else
+            BreakUpUniformLand(terrain, width, height, settings.seed);
 
         var world = new GeneratedWorld
         {
@@ -436,18 +412,14 @@ public static class ProceduralWorldGenerator
             climateTerrainVariants = CreateTerrainVariants(width, height,
                 unchecked(settings.seed + 38609), 252),
             locations = new List<WorldLocation>(),
-            roads = new List<WorldRoad>()
         };
 
         PlaceSettlements(world, settings.settlementCount, random);
         PlaceLandmarks(world, settings.landmarkCount, random);
-        GenerateRoadNetwork(world);
-        world.roadConnections = CreateRoadConnections(world);
         AssignRegions(world);
+        if (settings.terrainVersion >= 2)
+            ShapeCityRegions(world, heightField, settings.seed);
         PlaceGatheringLocations(world, random);
-        world.texture = Render(world);
-        world.regionTexture = RenderRegions(world);
-        world.regionMaskTextures = RenderRegionMasks(world);
         return world;
     }
 
@@ -511,6 +483,16 @@ public static class ProceduralWorldGenerator
     {
         var spawn = new Vector2Int(12, 12);
         GeneratedWorld world = CreateTestWorld(settings, spawn);
+        if (settings.testScenario == WorldGenerationSettings.SiteTest)
+        {
+            // 出生点第 2–3 圈内准备林地和高地，测试也遵守正式地点的地形限制。
+            for (int y = spawn.y - 3; y <= spawn.y + 3; y++)
+            {
+                world.terrain[y * world.width + spawn.x - 3] = TerrainType.Forest;
+                world.terrain[y * world.width + spawn.x - 2] = TerrainType.Hills;
+                world.terrain[y * world.width + spawn.x + 2] = TerrainType.Mountains;
+            }
+        }
         bool saleTest = settings.testScenario == WorldGenerationSettings.SaleTest;
         if (saleTest)
         {
@@ -662,9 +644,7 @@ public static class ProceduralWorldGenerator
             marshVariants = CreateTerrainVariants(width, height, unchecked(settings.seed + 30803)),
             climateTerrainVariants = CreateTerrainVariants(width, height,
                 unchecked(settings.seed + 38609), 252),
-            roadConnections = new byte[tileCount],
             locations = new List<WorldLocation>(),
-            roads = new List<WorldRoad>(),
             playerSpawnTile = spawn
         };
     }
@@ -683,205 +663,49 @@ public static class ProceduralWorldGenerator
         return variants;
     }
 
-    private static byte[] CreateRoadConnections(GeneratedWorld world)
+    private static float LocalNoise(float u, float v, float scale, float offsetX, float offsetY)
     {
-        var connections = new byte[world.width * world.height];
-
-        foreach (WorldRoad road in world.roads)
-        {
-            if (road?.tiles == null) continue;
-            for (int i = 1; i < road.tiles.Count; i++)
-            {
-                Vector2Int from = road.tiles[i - 1];
-                Vector2Int to = road.tiles[i];
-                int edge = GetRoadEdge(from, to);
-                if (edge == 0) continue;
-                int fromIndex = from.y * world.width + from.x;
-                int toIndex = to.y * world.width + to.x;
-                int opposite = ((edge << 3) | (edge >> 3)) & (RoadTileCount - 1);
-                bool fromCanConnect = (connections[fromIndex] & edge) != 0 ||
-                                      CountRoadEdges(connections[fromIndex]) < 2;
-                bool toCanConnect = (connections[toIndex] & opposite) != 0 ||
-                                    CountRoadEdges(connections[toIndex]) < 2;
-                // Junction artwork is outside the current scope. Stop this
-                // route here so its remaining tiles cannot become an island.
-                if (!fromCanConnect || !toCanConnect) break;
-                connections[fromIndex] |= (byte)edge;
-                connections[toIndex] |= (byte)opposite;
-            }
-        }
-
-        return connections;
-    }
-
-    private static int CountRoadEdges(int connections)
-    {
-        int count = 0;
-        while (connections != 0)
-        {
-            connections &= connections - 1;
-            count++;
-        }
-        return count;
-    }
-
-    private static int GetRoadEdge(Vector2Int from, Vector2Int to)
-    {
-        Vector2Int[] neighbors = GetRegionNeighbors(from.x);
-        for (int i = 0; i < neighbors.Length; i++)
-        {
-            if (from + neighbors[i] == to) return (int)NeighborRoadEdges[i];
-        }
-        return 0;
-    }
-
-    private static void GenerateRoadNetwork(GeneratedWorld world)
-    {
-        var settlements = world.locations.FindAll(location => location.IsSettlement);
-        if (settlements.Count < 2)
-        {
-            return;
-        }
-
-        var connected = new HashSet<WorldLocation> { settlements[0] };
-        var remaining = new HashSet<WorldLocation>(settlements);
-        remaining.Remove(settlements[0]);
-
-        while (remaining.Count > 0)
-        {
-            WorldLocation bestFrom = null;
-            WorldLocation bestTo = null;
-            List<Vector2Int> bestPath = null;
-            var candidates = new List<(WorldLocation from, WorldLocation to, float distance)>();
-
-            foreach (WorldLocation from in connected)
-            {
-                foreach (WorldLocation to in remaining)
-                {
-                    candidates.Add((from, to, (from.tile - to.tile).sqrMagnitude));
-                }
-            }
-
-            candidates.Sort((left, right) => left.distance.CompareTo(right.distance));
-            foreach ((WorldLocation from, WorldLocation to, float _) in candidates)
-            {
-                List<Vector2Int> path = FindRoadPath(world, from.tile, to.tile);
-                if (path == null) continue;
-
-                bestFrom = from;
-                bestTo = to;
-                bestPath = path;
-                break;
-            }
-
-            if (bestTo == null)
-            {
-                break;
-            }
-
-            world.roads.Add(new WorldRoad
-            {
-                from = bestFrom,
-                to = bestTo,
-                tiles = bestPath
-            });
-            connected.Add(bestTo);
-            remaining.Remove(bestTo);
-        }
-    }
-
-    private static List<Vector2Int> FindRoadPath(GeneratedWorld world, Vector2Int start, Vector2Int goal)
-    {
-        int tileCount = world.width * world.height;
-        var costs = new float[tileCount];
-        var previous = new int[tileCount];
-        var closed = new bool[tileCount];
-        Array.Fill(costs, float.PositiveInfinity);
-        Array.Fill(previous, -1);
-
-        int startIndex = start.y * world.width + start.x;
-        int goalIndex = goal.y * world.width + goal.x;
-        costs[startIndex] = 0f;
-        var open = new RoadPriorityQueue();
-        open.Enqueue(startIndex, RoadHeuristic(start, goal));
-
-        while (open.Count > 0)
-        {
-            int currentIndex = open.Dequeue();
-            if (closed[currentIndex]) continue;
-            if (currentIndex == goalIndex) return ReconstructRoad(world, previous, goalIndex);
-
-            closed[currentIndex] = true;
-            var current = new Vector2Int(currentIndex % world.width, currentIndex / world.width);
-            foreach (Vector2Int direction in GetRegionNeighbors(current.x))
-            {
-                Vector2Int next = current + direction;
-                if (next.x < 0 || next.x >= world.width || next.y < 0 || next.y >= world.height)
-                {
-                    continue;
-                }
-
-                int nextIndex = next.y * world.width + next.x;
-                if (closed[nextIndex]) continue;
-                float terrainCost = GetRoadCost(world.terrain[nextIndex]);
-                if (float.IsPositiveInfinity(terrainCost)) continue;
-
-                float newCost = costs[currentIndex] + terrainCost;
-                if (newCost >= costs[nextIndex]) continue;
-
-                costs[nextIndex] = newCost;
-                previous[nextIndex] = currentIndex;
-                open.Enqueue(nextIndex, newCost + RoadHeuristic(next, goal));
-            }
-        }
-
-        return null;
-    }
-
-    private static float GetRoadCost(TerrainType terrain)
-    {
-        return terrain switch
-        {
-            TerrainType.Plains => 1f,
-            TerrainType.Garden => 1.1f,
-            TerrainType.Forest => 2.2f,
-            TerrainType.Hills => 3.2f,
-            TerrainType.Marsh => 4.5f,
-            _ => float.PositiveInfinity
-        };
-    }
-
-    private static float RoadHeuristic(Vector2Int from, Vector2Int to)
-    {
-        return Mathf.Abs(from.x - to.x) + Mathf.Abs(from.y - to.y);
-    }
-
-    private static List<Vector2Int> ReconstructRoad(GeneratedWorld world, int[] previous, int goalIndex)
-    {
-        var result = new List<Vector2Int>();
-        int current = goalIndex;
-        while (current >= 0)
-        {
-            result.Add(new Vector2Int(current % world.width, current / world.width));
-            current = previous[current];
-        }
-        result.Reverse();
-        return result;
+        float broad = Mathf.PerlinNoise(u * scale + offsetX, v * scale + offsetY);
+        float fine = Mathf.PerlinNoise(v * 0.49f + offsetX, u * 0.49f + offsetY + 91f);
+        return 0.76f * broad + 0.24f * fine - 0.5f;
     }
 
     private static TerrainType Classify(float baseElevation, float terrainElevation,
-        float moisture, float temperature, float biomeNoise, WorldGenerationSettings settings)
+        float moisture, float temperature, float biomeNoise, WorldGenerationSettings settings,
+        int x, int y, Vector2 detailOrigin)
     {
         if (baseElevation < settings.waterLevel - 0.07f) return TerrainType.DeepWater;
         if (baseElevation < settings.waterLevel) return TerrainType.ShallowWater;
-        if (temperature < 0.34f)
+
+        // 大陆与气候按全图采样，局部地势和植被按六边格间距采样，地图增大时斑块不会跟着放大。
+        float relief = 0f;
+        if (settings.terrainVersion >= 1)
         {
-            float snowMountainLine = Mathf.Max(settings.waterLevel + 0.17f,
-                settings.mountainLevel - 0.19f);
-            float snowHillLine = Mathf.Max(settings.waterLevel + 0.12f,
-                settings.mountainLevel - 0.25f);
-            if (terrainElevation > snowMountainLine) return TerrainType.SnowMountains;
-            if (terrainElevation > snowHillLine) return TerrainType.SnowHills;
+            float u = x * 0.8660254f;
+            float v = y + (x & 1) * 0.5f;
+            relief = LocalNoise(u, v, 0.245f, detailOrigin.x, detailOrigin.y);
+            float rain = LocalNoise(u, v, 0.225f, detailOrigin.y + 71f, detailOrigin.x);
+            float cover = LocalNoise(u, v, 0.185f, detailOrigin.x + 251f, detailOrigin.y + 157f);
+            moisture += rain * 0.64f + 0.045f;
+            biomeNoise += cover * 0.68f;
+            temperature += cover * 0.20f;
+        }
+
+        bool cold = temperature < 0.34f;
+        float hillLine = cold ? Mathf.Max(settings.waterLevel + 0.12f,
+            settings.mountainLevel - 0.25f) : settings.mountainLevel - 0.10f;
+        float peakLine = cold ? Mathf.Max(settings.waterLevel + 0.17f,
+            settings.mountainLevel - 0.19f) : settings.mountainLevel;
+        if (settings.terrainVersion >= 1)
+        {
+            // 只调整陆地起伏，给低地留出丘陵、给高原留出山口。
+            terrainElevation = Mathf.Clamp(terrainElevation, hillLine - 0.042f, peakLine + 0.012f)
+                + relief * (cold ? 0.39f : 0.48f);
+        }
+        if (cold)
+        {
+            if (terrainElevation > peakLine) return TerrainType.SnowMountains;
+            if (terrainElevation > hillLine) return TerrainType.SnowHills;
         }
         if (terrainElevation > settings.mountainLevel)
             return temperature < 0.42f ? TerrainType.SnowMountains : TerrainType.Mountains;
@@ -976,7 +800,90 @@ public static class ProceduralWorldGenerator
         }
     }
 
-    private static void EnsureLocalTerrainVariety(TerrainType[] terrain, int width, int height,
+    // 随机顺序遍历，已生成的小片地形也参与后续判断，避免按行扫描和方形分区留下规律。
+    private static void BreakUpUniformLand(TerrainType[] terrain, int width, int height, int seed)
+    {
+        var random = new System.Random(unchecked(seed ^ 0x36493ef1));
+        var order = new List<int>(terrain.Length);
+        for (int i = 0; i < terrain.Length; i++)
+            if (!IsWater(terrain[i])) order.Add(i);
+
+        for (int remaining = order.Count; remaining > 0; remaining--)
+        {
+            int pick = random.Next(remaining);
+            int center = order[pick];
+            order[pick] = order[remaining - 1];
+            TerrainType source = terrain[center];
+            if (source is TerrainType.Oasis or TerrainType.Garden) continue;
+            int x = center % width, y = center / width;
+
+            // 奇数列偏移坐标转轴坐标，计算半径 2 内的 19 格。海岸不把水域计入陆地比例。
+            int land = 0, same = 0;
+            LocationTerrain nearby = LocationTerrain.None;
+            for (int dx = -2; dx <= 2; dx++)
+            {
+                int nx = x + dx;
+                if (nx < 0 || nx >= width) continue;
+                int row = y + (nx >> 1) - (x >> 1);
+                for (int dy = Mathf.Max(-2, -2 - dx); dy <= Mathf.Min(2, 2 - dx); dy++)
+                {
+                    int ny = row + dy;
+                    if (ny < 0 || ny >= height) continue;
+                    TerrainType tile = terrain[ny * width + nx];
+                    if (IsWater(tile)) continue;
+                    land++;
+                    if (tile == source) same++;
+                    nearby |= (LocationTerrain)(1 << (int)tile);
+                }
+            }
+
+            // 19 格内至少有 10 格陆地，且同类地形占陆地的三分之二以上时才补充。
+            if (land < 10 || same * 3 < land * 2) continue;
+            TerrainType target = PocketTerrain(source, nearby, random);
+            // 从中心沿相邻的两三条边生长，保留宽度，避免单格杂点。
+            var neighbors = GetRegionNeighbors(x);
+            int start = random.Next(6), length = random.Next(2, 4);
+            int changed = 0;
+            for (int i = 0; i < length; i++)
+            {
+                var delta = neighbors[(start + i) % 6];
+                int nx = x + delta.x, ny = y + delta.y;
+                if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+                int next = ny * width + nx;
+                if (terrain[next] != source) continue;
+                terrain[next] = target;
+                changed++;
+            }
+            if (changed > 0) terrain[center] = target;
+        }
+    }
+
+    private static TerrainType PocketTerrain(TerrainType source, LocationTerrain nearby, System.Random random)
+    {
+        bool forest = nearby.Allows(TerrainType.Forest);
+        bool hills = nearby.Allows(TerrainType.Hills);
+        return source switch
+        {
+            TerrainType.Plains when forest && !hills => TerrainType.Hills,
+            TerrainType.Plains when hills && !forest => TerrainType.Forest,
+            TerrainType.Plains => random.Next(2) == 0 ? TerrainType.Hills : TerrainType.Forest,
+            TerrainType.Forest => hills ? TerrainType.Plains : TerrainType.Hills,
+            TerrainType.Hills => forest ? TerrainType.Plains : TerrainType.Forest,
+            TerrainType.Mountains => TerrainType.Hills,
+            TerrainType.Marsh => forest ? TerrainType.Plains : TerrainType.Forest,
+            TerrainType.Desert => nearby.Allows(TerrainType.DesertHills) && random.Next(4) == 0
+                ? TerrainType.Oasis : TerrainType.DesertHills,
+            TerrainType.DesertHills => TerrainType.Desert,
+            TerrainType.Snow => nearby.Allows(TerrainType.SnowHills) && random.Next(4) == 0
+                ? TerrainType.SnowMountains : TerrainType.SnowHills,
+            TerrainType.SnowHills => TerrainType.Snow,
+            TerrainType.SnowMountains => TerrainType.SnowHills,
+            _ => source
+        };
+    }
+
+    // 版本 0 的世界按原有分块规则重建，确保基地、城市坐标与存档一致。
+    private static void ApplyLegacyTerrainPatches(TerrainType[] terrain, int width, int height,
         int worldSeed)
     {
         int patchSize = Mathf.Clamp(Mathf.Min(width, height) / 18, 8, 12);
@@ -1423,11 +1330,7 @@ public static class ProceduralWorldGenerator
         {
             var tile = new Vector2Int(random.Next(5, world.width - 5), random.Next(5, world.height - 5));
             TerrainType terrain = GetTerrain(world, tile);
-            if (terrain != TerrainType.Plains && terrain != TerrainType.Forest &&
-                terrain != TerrainType.Hills && terrain != TerrainType.Garden)
-            {
-                continue;
-            }
+            if (!LocationTerrainRules.For(WorldLocationType.City).Allows(terrain)) continue;
 
             if (!settlementRegion[tile.y * world.width + tile.x])
             {
@@ -1462,7 +1365,7 @@ public static class ProceduralWorldGenerator
         var queue = new Queue<int>();
         for (int start = 0; start < tileCount; start++)
         {
-            if (visited[start] || float.IsPositiveInfinity(GetRoadCost(world.terrain[start])))
+            if (visited[start] || IsWater(world.terrain[start]))
             {
                 visited[start] = true;
                 continue;
@@ -1488,7 +1391,7 @@ public static class ProceduralWorldGenerator
                     }
 
                     int next = nextY * world.width + nextX;
-                    if (visited[next] || float.IsPositiveInfinity(GetRoadCost(world.terrain[next])))
+                    if (visited[next] || IsWater(world.terrain[next]))
                     {
                         continue;
                     }
@@ -1521,15 +1424,12 @@ public static class ProceduralWorldGenerator
         {
             var tile = new Vector2Int(random.Next(4, world.width - 4), random.Next(4, world.height - 4));
             TerrainType terrain = GetTerrain(world, tile);
-            if (IsWater(terrain) || !IsFarEnough(world.locations, tile, 6))
-            {
-                continue;
-            }
-
             int index = world.locations.Count - startCount;
             WorldLocationType type = index % 3 == 0
                 ? WorldLocationType.Fortress
                 : index % 2 == 0 ? WorldLocationType.AncientSite : WorldLocationType.Ruins;
+            if (!LocationTerrainRules.For(type).Allows(terrain) || !IsFarEnough(world.locations, tile, 6))
+                continue;
             world.locations.Add(new WorldLocation
             {
                 name = LandmarkNames[random.Next(LandmarkNames.Length)],
@@ -1544,18 +1444,14 @@ public static class ProceduralWorldGenerator
         if (world.regionCities == null || world.regionCities.Count == 0 ||
             world.regionOwner == null) return;
 
-        var roadTiles = new HashSet<Vector2Int>();
-        foreach (WorldRoad road in world.roads)
-        {
-            if (road?.tiles == null) continue;
-            foreach (Vector2Int tile in road.tiles) roadTiles.Add(tile);
-        }
-
         // 每个城市区域开局放置 2-4 个采集点。
         for (int region = 0; region < world.regionCities.Count; region++)
         {
             int target = random.Next(2, 5);
             int placed = 0;
+            int existing = world.locations.FindAll(l => l.gathering != null &&
+                world.regionOwner[l.tile.y * world.width + l.tile.x] == region).Count;
+            target = Mathf.Min(target, GatheringLocationSystem.RegionCapacity - existing);
             int attempts = 900;
             WorldLocation city = world.regionCities[region];
             while (placed < target && attempts-- > 0)
@@ -1564,9 +1460,8 @@ public static class ProceduralWorldGenerator
                 if (world.regionOwner[tileIndex] != region) continue;
                 var tile = new Vector2Int(tileIndex % world.width, tileIndex / world.width);
                 TerrainType terrain = GetTerrain(world, tile);
-                if (IsWater(terrain) || roadTiles.Contains(tile) ||
+                if (IsWater(terrain) ||
                     !IsFarEnough(world.locations, tile, 3)) continue;
-                if (IsMountain(terrain) && !HasPassableNeighbor(world, tile)) continue;
 
                 float cityDistance = Vector2Int.Distance(tile, city.tile);
                 GatheringLocationDefinition definition = PickDefinitionForTerrain(
@@ -1588,7 +1483,6 @@ public static class ProceduralWorldGenerator
     private static GatheringLocationDefinition PickDefinitionForTerrain(TerrainType terrain,
         WorldLocation city, float cityDistance, System.Random random)
     {
-        TerrainType gameplayTerrain = GetGameplayTerrain(terrain);
         var candidates = new List<GatheringLocationDefinition>();
         int[] rankWeights = { 30, 25, 18, 12, 8, 5, 2 };
         int mineralDiscovery = city == null ? 50 : city.mineralDiscovery;
@@ -1596,7 +1490,7 @@ public static class ProceduralWorldGenerator
         int magicDensity = city == null ? 50 : city.magicDensity;
         foreach (GatheringLocationDefinition definition in GatheringLocationSystem.Definitions)
         {
-            if (!Array.Exists(definition.allowedTerrain, allowed => allowed == gameplayTerrain)) continue;
+            if (!definition.allowedTerrain.Allows(terrain)) continue;
             // 高阶资源只在更远的荒野中生成，阶位权重遵循 location.txt。
             if (definition.rank >= 4 && cityDistance < definition.rank * 2f) continue;
             int resourceAffinity;
@@ -1612,19 +1506,6 @@ public static class ProceduralWorldGenerator
             for (int repeat = 0; repeat < Mathf.Max(1, weight); repeat++) candidates.Add(definition);
         }
         return candidates.Count == 0 ? null : candidates[random.Next(candidates.Count)];
-    }
-
-    private static bool HasPassableNeighbor(GeneratedWorld world, Vector2Int tile)
-    {
-        foreach (Vector2Int direction in GetRegionNeighbors(tile.x))
-        {
-            Vector2Int neighbor = tile + direction;
-            if (neighbor.x < 0 || neighbor.x >= world.width ||
-                neighbor.y < 0 || neighbor.y >= world.height) continue;
-            TerrainType terrain = GetTerrain(world, neighbor);
-            if (!IsWater(terrain) && !IsMountain(terrain)) return true;
-        }
-        return false;
     }
 
     private static bool IsFarEnough(List<WorldLocation> locations, Vector2Int tile, int distance)
@@ -1760,7 +1641,6 @@ public static class ProceduralWorldGenerator
         world.snowHillTileTextures = snowHillSet.textures;
         world.snowMountainTileTextures = snowMountainSet.textures;
         world.seaTileTextures = seaSet.textures;
-        TerrainTextureData[] atlasRoadTiles = CreateRoadTileTextures(world);
 
         world.terrainAtlas = new TerrainTextureData[world.width * world.height];
         // Paint a continuous projected-hex base first. It closes sub-pixel gaps
@@ -1803,14 +1683,6 @@ public static class ProceduralWorldGenerator
                     TerrainType.SnowMountains => snowMountainSet.atlas[variant],
                     _ => atlasGrassTiles[variant]
                 };
-                if (SupportsGrassRoadArtwork(tileTerrain))
-                {
-                    int roadVariant = world.roadConnections[index];
-                    if (roadVariant < atlasRoadTiles.Length && atlasRoadTiles[roadVariant] != null)
-                    {
-                        atlasTile = atlasRoadTiles[roadVariant];
-                    }
-                }
                 world.terrainAtlas[index] = atlasTile;
                 if (atlasTile != null)
                 {
@@ -1851,6 +1723,8 @@ public static class ProceduralWorldGenerator
             var kind = location.site.kind;
             var data = LoadTerrainTexture(SiteResource(kind), BaseTileFootprint, BaseTileFootprint,
                 BaseTileFootprint, BaseTileFootprint, preserveAlpha: true);
+            data ??= new TerrainTextureData { width = BaseTileFootprint, height = BaseTileFootprint,
+                pixels = SiteIcons.TilePixels(kind) };
             world.siteAtlas.Add(kind, data);
         }
 
@@ -1864,7 +1738,7 @@ public static class ProceduralWorldGenerator
         Graphics.CopyTexture(world.atlasPatch, 0, 0, 0, 0, size, size, world.texture, 0, 0, left, bottom);
     }
 
-    // 同原图的底色和纵深顺序，重绘所有与此画布相交的格子。迁移时同时恢复道路和邻格轮廓。
+    // 同原图的底色和纵深顺序，重绘所有与此画布相交的格子。迁移时同时恢复地形和邻格轮廓。
     private static Color32[] BuildTilePatch(GeneratedWorld world, Vector2Int tile, int left, int bottom)
     {
         const int size = BaseTileFootprint;
@@ -1981,153 +1855,6 @@ public static class ProceduralWorldGenerator
         return world.climateTerrainVariants[tileIndex] % count;
     }
 
-    private static bool SupportsGrassRoadArtwork(TerrainType terrain)
-    {
-        return terrain == TerrainType.Plains || terrain == TerrainType.Hills ||
-               terrain == TerrainType.Forest || terrain == TerrainType.Marsh ||
-               terrain == TerrainType.Garden;
-    }
-
-    private static TerrainTextureData[] CreateRoadTileTextures(GeneratedWorld world)
-    {
-        var roadTiles = new TerrainTextureData[RoadTileCount];
-        var sources = new Dictionary<string, TerrainTextureData>();
-        foreach ((RoadEdge edges, string resource, bool mirror) in RoadTileSources)
-        {
-            if (!sources.TryGetValue(resource, out TerrainTextureData source))
-            {
-                source = LoadTerrainTexture($"Images/plot/{resource}",
-                    TerrainTextureResolution, TerrainTextureResolution,
-                    TerrainTextureResolution, TerrainTextureResolution);
-                sources.Add(resource, source);
-            }
-            roadTiles[(int)edges] = mirror ? MirrorTerrainTexture(source) : source;
-        }
-
-        var roadBaseSources = new List<TerrainTextureData>();
-        for (int i = 0; i < 9; i++)
-        {
-            if (sources.TryGetValue(RoadTileSources[i].resource, out TerrainTextureData source))
-                roadBaseSources.Add(source);
-        }
-        TerrainTextureData roadBase = CreateRoadBase(roadBaseSources);
-        var roadSurfaces = new bool[RoadTileCount][];
-        for (int mask = 1; mask < roadTiles.Length; mask++)
-        {
-            if (roadTiles[mask] != null) roadSurfaces[mask] = ExtractRoadSurface(roadTiles[mask]);
-        }
-
-        world.roadTileTextures = new Texture2D[RoadTileCount];
-        var atlasTiles = new TerrainTextureData[RoadTileCount];
-        // Only upload combinations actually present in this world. Zero means
-        // no road. Current generation admits one or two edges per tile.
-        foreach (byte connections in world.roadConnections)
-        {
-            if (connections == 0 || world.roadTileTextures[connections] != null) continue;
-            TerrainTextureData tile = roadTiles[connections] ??
-                                      ComposeRoadTile(connections, roadTiles, roadSurfaces, roadBase);
-            world.roadTileTextures[connections] = CreateTerrainTexture(tile,
-                $"Road Tile {connections} 512");
-            atlasTiles[connections] = CreateDownsampledTerrainTexture(tile,
-                BaseTileFootprint, BaseTileFootprint);
-        }
-        return atlasTiles;
-    }
-
-    private static TerrainTextureData MirrorTerrainTexture(TerrainTextureData source)
-    {
-        if (source == null) return null;
-        var pixels = new Color32[source.pixels.Length];
-        for (int y = 0; y < source.height; y++)
-        {
-            for (int x = 0; x < source.width; x++)
-            {
-                pixels[y * source.width + x] = source.pixels[
-                    y * source.width + source.width - 1 - x];
-            }
-        }
-        return new TerrainTextureData { pixels = pixels, width = source.width, height = source.height };
-    }
-
-    private static TerrainTextureData CreateRoadBase(List<TerrainTextureData> sources)
-    {
-        if (sources == null || sources.Count == 0) return null;
-        TerrainTextureData first = sources[0];
-        var pixels = new Color32[first.pixels.Length];
-        for (int index = 0; index < pixels.Length; index++)
-        {
-            int bestScore = int.MinValue;
-            foreach (TerrainTextureData source in sources)
-            {
-                Color32 color = source.pixels[index];
-                if (color.a == 0) continue;
-                // Road paving is magenta/brown; selecting the strongest green
-                // pixel reconstructs the common grass beneath the nine curves.
-                int score = color.g * 2 - color.r - color.b;
-                if (score <= bestScore) continue;
-                bestScore = score;
-                pixels[index] = color;
-            }
-        }
-        return new TerrainTextureData { pixels = pixels, width = first.width, height = first.height };
-    }
-
-    private static TerrainTextureData ComposeRoadTile(int connections,
-        TerrainTextureData[] roadTiles, bool[][] roadSurfaces, TerrainTextureData roadBase)
-    {
-        if (roadBase == null) return null;
-        var pixels = (Color32[])roadBase.pixels.Clone();
-        // One-edge masks occur at settlement endpoints. Two-edge masks use a
-        // complete source tile and do not enter this composition path.
-        for (int edge = 1; edge < RoadTileCount; edge <<= 1)
-        {
-            if ((connections & edge) == 0) continue;
-            int opposite = ((edge << 3) | (edge >> 3)) & (RoadTileCount - 1);
-            int straightMask = edge | opposite;
-            TerrainTextureData source = roadTiles[straightMask];
-            bool[] surface = roadSurfaces[straightMask];
-            if (source == null || surface == null) continue;
-            for (int y = 0; y < source.height; y++)
-            {
-                for (int x = 0; x < source.width; x++)
-                {
-                    int index = y * source.width + x;
-                    if (!surface[index]) continue;
-                    int pixelEdge = (int)NeighborRoadEdges[HexEdgeAt(
-                        x + 0.5f - source.width * 0.5f,
-                        y + 0.5f - source.height * 0.51f,
-                        source.width * 0.44f, source.height * 0.28f)];
-                    if (pixelEdge != edge) continue;
-                    pixels[index] = source.pixels[index];
-                }
-            }
-        }
-        return new TerrainTextureData { pixels = pixels, width = roadBase.width, height = roadBase.height };
-    }
-
-    private static bool[] ExtractRoadSurface(TerrainTextureData source)
-    {
-        var surface = new bool[source.pixels.Length];
-        // The paving is pink/brown against green grass. Keep the paving and
-        // its narrow dark rim while leaving each source's grass out of unions.
-        for (int y = 1; y < source.height - 1; y++)
-        {
-            for (int x = 1; x < source.width - 1; x++)
-            {
-                int index = y * source.width + x;
-                Color32 color = source.pixels[index];
-                if (color.a == 0 || color.r < 60 || color.r < color.g * 1.08f ||
-                    color.b < color.g * 0.6f) continue;
-                surface[index] = true;
-                surface[index - 1] = true;
-                surface[index + 1] = true;
-                surface[index - source.width] = true;
-                surface[index + source.width] = true;
-            }
-        }
-        return surface;
-    }
-
     private static (TerrainTextureData[] atlas, Texture2D[] textures) LoadTerrainSet(
         string[] resourceNames, string textureName, bool allowNavyBackdrop = true)
     {
@@ -2218,7 +1945,7 @@ public static class ProceduralWorldGenerator
         world.regionOwner = owner;
     }
 
-    // 生成区域覆盖层：半透明区域底色 + 相邻不同区域之间的边界线
+    // 生成区域覆盖层：半透明区域底色
     private static Texture2D RenderRegions(GeneratedWorld world)
     {
         int textureWidth = Mathf.CeilToInt((world.width - 1) * OverlayHexHorizontalStep +
@@ -2249,29 +1976,6 @@ public static class ProceduralWorldGenerator
                         OverlayHexRadius);
                 }
             }
-
-            // 边界线：六边形某条边相邻另一区域时，在该边内侧绘制本区域颜色边框；
-            // 相邻区域各自用自己颜色描边，因此边界两侧颜色不同。
-            for (int y = 0; y < world.height; y++)
-            {
-                for (int x = 0; x < world.width; x++)
-                {
-                    int region = owner[y * world.width + x];
-                    if (region < 0) continue;
-                    Vector2Int[] neighbors = GetRegionNeighbors(x);
-                    for (int edge = 0; edge < neighbors.Length; edge++)
-                    {
-                        Vector2Int direction = neighbors[edge];
-                        int nextX = x + direction.x;
-                        int nextY = y + direction.y;
-                        if (nextX < 0 || nextX >= world.width || nextY < 0 || nextY >= world.height) continue;
-                        if (owner[nextY * world.width + nextX] == region) continue;
-                        Color border = RegionPaletteColor(region);
-                        border.a = 1f;
-                        FillHexEdge(pixels, textureWidth, textureHeight, x, y, edge, border);
-                    }
-                }
-            }
         }
 
         texture.SetPixels(pixels);
@@ -2279,66 +1983,17 @@ public static class ProceduralWorldGenerator
         return texture;
     }
 
-    // odd-q 邻接顺序与 HexEdgeAt 返回的六条边一一对应。
-    private static Vector2Int[] GetRegionNeighbors(int column)
+    private static readonly Vector2Int[] EvenNeighbors =
     {
-        return (column & 1) == 0
-            ? new[]
-            {
-                new Vector2Int(1, 0), new Vector2Int(0, 1), new Vector2Int(-1, 0),
-                new Vector2Int(-1, -1), new Vector2Int(0, -1), new Vector2Int(1, -1)
-            }
-            : new[]
-            {
-                new Vector2Int(1, 1), new Vector2Int(0, 1), new Vector2Int(-1, 1),
-                new Vector2Int(-1, 0), new Vector2Int(0, -1), new Vector2Int(1, 0)
-            };
-    }
-
-    // 只绘制六边形指定边的内侧边框
-    private static void FillHexEdge(Color[] pixels, int pixelWidth, int pixelHeight,
-        int tileX, int tileY, int edge, Color color)
+        new(1, 0), new(0, 1), new(-1, 0), new(-1, -1), new(0, -1), new(1, -1)
+    };
+    private static readonly Vector2Int[] OddNeighbors =
     {
-        float centerX = OverlayHexRadius + tileX * OverlayHexHorizontalStep;
-        float centerY = OverlayHexRadius +
-                        (tileY + ((tileX & 1) == 1 ? 0.5f : 0f)) * OverlayHexVerticalStep;
-        float radiusX = OverlayHexRadius + 0.18f;
-        float radiusY = OverlayHexVerticalRadius + 0.18f;
-        int minX = Mathf.Max(0, Mathf.FloorToInt(centerX - radiusX));
-        int maxX = Mathf.Min(pixelWidth - 1, Mathf.CeilToInt(centerX + radiusX));
-        int minY = Mathf.Max(0, Mathf.FloorToInt(centerY - radiusY));
-        int maxY = Mathf.Min(pixelHeight - 1, Mathf.CeilToInt(centerY + radiusY));
+        new(1, 1), new(0, 1), new(-1, 1), new(-1, 0), new(0, -1), new(1, 0)
+    };
 
-        for (int y = minY; y <= maxY; y++)
-        {
-            for (int x = minX; x <= maxX; x++)
-            {
-                float dx = x + 0.5f - centerX;
-                float dy = y + 0.5f - centerY;
-                float nx = Mathf.Abs(dx) / radiusX;
-                float ny = Mathf.Abs(dy) / radiusY;
-                if (nx > 1f || ny > 1f || nx + ny * 0.5f > 1f) continue;
-                float edgeDistance = Mathf.Max(nx, ny, nx + ny * 0.5f);
-                if (edgeDistance < 0.82f) continue;
-                if (HexEdgeAt(dx, dy, radiusX, radiusY) != edge) continue;
-                int index = y * pixelWidth + x;
-                pixels[index] = Color.Lerp(pixels[index], color, color.a);
-            }
-        }
-    }
-
-    // 根据像素相对六边形中心的方向判断它属于哪条边
-    private static int HexEdgeAt(float dx, float dy, float radiusX, float radiusY)
-    {
-        float angle = Mathf.Atan2(dy / radiusY, dx / radiusX) * Mathf.Rad2Deg;
-        if (angle < 0f) angle += 360f;
-        if (angle < 63.43f) return 0;
-        if (angle < 116.57f) return 1;
-        if (angle < 180f) return 2;
-        if (angle < 243.43f) return 3;
-        if (angle < 296.57f) return 4;
-        return 5;
-    }
+    private static Vector2Int[] GetRegionNeighbors(int column) =>
+        (column & 1) == 0 ? EvenNeighbors : OddNeighbors;
 
     // 为每个区域生成白色遮罩纹理，供地图面板高亮选中的区域
     private static Texture2D[] RenderRegionMasks(GeneratedWorld world)
@@ -2647,33 +2302,5 @@ public static class ProceduralWorldGenerator
                              color.b >= color.g - 4 && color.b >= color.r &&
                              color.r <= color.g + 8;
         return whiteBackdrop || navyBackdrop;
-    }
-
-    private sealed class RoadPriorityQueue
-    {
-        private readonly List<(int index, float priority)> items = new();
-
-        public int Count => items.Count;
-
-        public void Enqueue(int index, float priority)
-        {
-            items.Add((index, priority));
-        }
-
-        public int Dequeue()
-        {
-            int best = 0;
-            for (int i = 1; i < items.Count; i++)
-            {
-                if (items[i].priority < items[best].priority)
-                {
-                    best = i;
-                }
-            }
-
-            int index = items[best].index;
-            items.RemoveAt(best);
-            return index;
-        }
     }
 }

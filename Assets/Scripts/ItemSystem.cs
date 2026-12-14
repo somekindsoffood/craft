@@ -19,7 +19,7 @@ public enum ToolCapability
 
 public enum ItemQuality
 {
-    None = -2, // 原石不参加通用品质判定。
+    None = -2, // 原石和特殊道具不参加通用品质判定。
     Impure = -1,
     Normal = 0,
     Fine = 1,
@@ -88,7 +88,8 @@ public enum ItemType
     RawGem,
     Gem,
     Rune,
-    Decoration
+    Decoration,
+    Special
 }
 
 [Serializable]
@@ -728,10 +729,11 @@ public sealed class ItemDefinition
         ItemType.Gem => "宝石",
         ItemType.Rune => "符文",
         ItemType.Decoration => "装饰品",
+        ItemType.Special => "特殊道具",
         _ => type.ToString()
     };
 
-    public string QualityLabel => type == ItemType.RawGem ? string.Empty : quality switch
+    public string QualityLabel => type is ItemType.RawGem or ItemType.Special ? string.Empty : quality switch
     {
         ItemQuality.Impure => "杂质",
         ItemQuality.Normal => "普通",
@@ -789,6 +791,7 @@ public sealed class GameItem
         ItemType.Gem => "宝石",
         ItemType.Rune => "符文",
         ItemType.Decoration => "装饰品",
+        ItemType.Special => "特殊道具",
         _ => type.ToString()
     };
 
@@ -822,7 +825,7 @@ public sealed class GameItem
             (toolCapabilities & capability) == capability;
     }
 
-    public string QualityLabel => type == ItemType.RawGem ? string.Empty : quality switch
+    public string QualityLabel => type is ItemType.RawGem or ItemType.Special ? string.Empty : quality switch
     {
         ItemQuality.Impure => "杂质",
         ItemQuality.Normal => "普通",
@@ -859,7 +862,17 @@ public sealed class GameItem
     [System.Runtime.Serialization.OnDeserialized]
     private void RestoreItemDefinition(System.Runtime.Serialization.StreamingContext context)
     {
-        if (runeAttributes is RuneDefinition rune)
+        if (definitionId == EquipmentBlueprintItemRules.ItemIdPrefix + EquipmentRegistry.LegacyHunterBowId)
+            definitionId = EquipmentBlueprintItemRules.GetItemId(EquipmentRegistry.HunterBowId);
+        if (CraftRelic.Find(definitionId) is CraftRelic relic)
+        {
+            displayName = relic.displayName;
+            type = ItemType.Special;
+            rank = relic.tier;
+            quality = ItemQuality.None;
+            value = relic.Value;
+        }
+        else if (runeAttributes is RuneDefinition rune)
         {
             displayName = rune.displayName;
             value = rune.value;
@@ -905,7 +918,7 @@ public sealed class GameItem
 
     public void SetQuality(ItemQuality itemQuality)
     {
-        if (type == ItemType.RawGem) return;
+        if (type is ItemType.RawGem or ItemType.Special) return;
         quality = itemQuality;
         int baseValue = ItemRegistry.Find(definitionId)?.value ?? value;
         value = Mathf.Max(1, Mathf.RoundToInt(baseValue * QualityValueMultiplier(itemQuality)));
@@ -975,6 +988,17 @@ public static class ItemRegistry
             quality = ItemQuality.Normal,
             value = 20
         });
+        for (int tier = 1; tier <= CraftRelic.MaxTier; tier++)
+        for (int index = 0; index < CraftRelic.VariantsPerTier; index++)
+        {
+            var relic = CraftRelic.Get(tier, index);
+            Register(new ItemDefinition
+            {
+                id = relic.id, displayName = relic.displayName,
+                type = ItemType.Special, rank = relic.tier, quality = ItemQuality.None,
+                value = relic.Value
+            });
+        }
         Register(CreateHardwood());
         Register(CreateLeather());
         Register(CreateAnvil());

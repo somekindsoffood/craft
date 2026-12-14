@@ -10,13 +10,41 @@ internal static class SiteIcons
 
     public static Texture2D Create(SiteKind kind)
     {
-        var icon = new Texture2D(Size, Size, TextureFormat.RGBA32, true)
+        var icon = new Texture2D(64, 64, TextureFormat.RGBA32, true)
         {
-            name = kind.ToString(), filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
+            name = "SiteIcon_" + kind, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
         };
-        icon.SetPixels32(Pixels(kind));
+        icon.SetPixels32(TilePixels(kind));
         icon.Apply(true, true);
         return icon;
+    }
+
+    // 未提供手绘地块时，远景和近景共用同一幅透明 64×64 平底六边形。
+    internal static Color32[] TilePixels(SiteKind kind)
+    {
+        var tile = new Color32[64 * 64];
+        var top = AdventureSite.IsWonder(kind) ? new Color32(94, 89, 131, 255) :
+            kind is SiteKind.Hunter or SiteKind.Watchtower ? new Color32(106, 130, 77, 255)
+                : new Color32(157, 124, 83, 255);
+        for (int y = 15; y < 49; y++)
+        {
+            float width = (2f - Mathf.Abs(y - 31.5f) / 17f) * 44f / 3f;
+            for (int x = 0; x < 64; x++)
+            {
+                float edge = width - Mathf.Abs(x - 31.5f);
+                if (edge < 0) continue;
+                tile[y * 64 + x] = edge < 1 || y == 15 || y == 48 ? new Color32(68, 58, 57, 255) :
+                    y < 19 ? new Color32(93, 78, 65, 255) : top;
+            }
+        }
+        var building = Pixels(kind);
+        for (int y = 0; y < Size; y++)
+        for (int x = 0; x < Size; x++)
+        {
+            var pixel = building[y * Size + x];
+            if (pixel.a != 0) tile[(y + 16) * 64 + x + 8] = pixel;
+        }
+        return tile;
     }
 
     internal static Color32[] Pixels(SiteKind kind)
@@ -236,25 +264,90 @@ internal static class SiteIcons
                 }
                 Coin(24, 10, 6);
                 break;
-            case SiteKind.Auction:
-                Beam(7, 34, 32, 6, Wine);
-                Beam(10, 30, 26, 3, Oak);
-                for (int i = 0; i < 21; i++)
-                    Box(18 + i, 11 + i, 8, 6, Ink);
-                for (int i = 0; i < 21; i++)
+            case SiteKind.Post:
+                Box(10, 21, 29, 19, Ink);
+                Box(12, 22, 25, 17, Oak);
+                Roof(24, 5, 16, Teal);
+                Beam(18, 26, 11, 14, Wood);
+                Beam(6, 27, 11, 8, Cream);
+                Wheel(35, 34, 7);
+                break;
+            case SiteKind.Watchtower:
+                Beam(15, 15, 18, 25, Slate);
+                Beam(11, 13, 26, 8, Oak);
+                for (int x = 14; x < 36; x += 8) Box(x, 15, 5, 5, Ink);
+                Roof(24, 2, 11, Red);
+                Box(21, 27, 6, 12, Ink);
+                Box(22, 27, 4, 5, Gold);
+                break;
+            case SiteKind.Survey:
+                Roof(21, 9, 16, Slate);
+                Beam(10, 23, 4, 16, Wood);
+                Beam(29, 23, 4, 16, Wood);
+                Disk(22, 28, 11, Ink);
+                Disk(22, 28, 8, Blue);
+                Disk(24, 26, 4, Mint);
+                for (int i = 0; i < 10; i++) Box(28+i, 33+i, 4, 3, Oak);
+                break;
+            case SiteKind.Hunter:
+                Beam(8, 24, 29, 15, Wood);
+                Roof(22, 8, 16, Teal);
+                Beam(18, 27, 9, 13, Oak);
+                for (int i = 0; i < 12; i++)
                 {
-                    Box(19 + i, 12 + i, 5, 4, Wood);
-                    Box(21 + i, 12 + i, 3, 2, Oak);
+                    Box(22-i, 22-i, 2, 4, Cream);
+                    Box(22+i, 22-i, 2, 4, Cream);
                 }
-                for (int i = 0; i < 20; i++)
-                    Box(21 - i, 2 + i, 14, 9, Ink);
-                for (int i = 0; i < 18; i++)
+                Disk(23, 22, 4, Cream);
+                break;
+            case SiteKind.Monastery:
+                Beam(7, 22, 32, 17, Cream);
+                Roof(23, 6, 16, Blue);
+                Beam(18, 10, 10, 28, White);
+                Roof(23, 2, 7, Blue);
+                Box(22, 15, 3, 11, Red);
+                Box(19, 18, 9, 3, Red);
+                Beam(20, 30, 6, 10, Wood);
+                break;
+            case SiteKind.Refinery:
+                Beam(8, 6, 9, 23, Steel);
+                Beam(7, 19, 32, 20, Slate);
+                Disk(22, 30, 10, Ink);
+                Disk(22, 31, 8, Red);
+                Disk(22, 34, 5, Gold);
+                Beam(26, 15, 6, 20, Wood);
+                Beam(21, 9, 19, 8, Steel);
+                break;
+            case SiteKind.Observatory:
+                Beam(13, 23, 23, 17, Blue);
+                Disk(24, 17, 15, Ink);
+                Disk(24, 17, 13, Gold);
+                Disk(24, 17, 11, Blue);
+                Disk(24, 17, 6, Mint);
+                Beam(6, 16, 36, 2, Gold);
+                Beam(9, 36, 30, 4, Gold);
+                break;
+            case SiteKind.Gate:
+                Disk(24, 20, 17, Ink);
+                Disk(24, 20, 15, Gold);
+                Disk(24, 20, 12, Teal);
+                Disk(24, 20, 9, Mint);
+                Disk(24, 20, 6, Blue);
+                Beam(7, 17, 5, 21, Steel);
+                Beam(36, 17, 5, 21, Steel);
+                Beam(6, 37, 36, 4, Gold);
+                break;
+            case SiteKind.Abyss:
+                Disk(24, 26, 16, Wine);
+                Disk(24, 26, 12, Red);
+                Disk(24, 26, 9, Ink);
+                for (int i = 0; i < 23; i++)
                 {
-                    bool end = i < 4 || i > 13;
-                    Box(22 - i, 4 + i, 10, 7, end ? Gold : Wood);
-                    Box(22 - i, 4 + i, 5, 3, end ? White : Oak);
+                    Box(6, 9+i, 2+i/4, 1, Ink);
+                    Box(41-i/4, 9+i, 2+i/4, 1, Ink);
+                    Box(24+(i%7)/2, 16+i, 2, 1, Gold);
                 }
-                Box(12, 35, 23, 2, Gold);
+                Beam(11, 38, 26, 3, Red);
                 break;
             case SiteKind.Caravan:
                 Disk(21, 22, 16, Ink);

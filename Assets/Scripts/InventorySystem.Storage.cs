@@ -136,7 +136,7 @@ public sealed partial class InventorySystem
         if (showingRewards)
         {
             GUI.Label(new Rect(x, y, w, 32f), "已开箱 · 奖励已存入基地仓库", slotStyle);
-            string[] rows = chestResult.Split('、');
+            string[] rows = chestResult.Replace('、', '\n').Split('\n');
             Rect viewport = new Rect(x, y + 40f, w, panel.height - 130f);
             rewardsScroll = GUI.BeginScrollView(viewport, rewardsScroll,
                 new Rect(0f, 0f, w - 24f, rows.Length * 34f));

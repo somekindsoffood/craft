@@ -102,6 +102,7 @@ public sealed class PlayerTeam
     public MapWarband pendingWarbandInteraction;
     public ContextActionType pendingContextAction;
     public CampInstance campEncounterCooldown;
+    public MapWarband huntEncounterCooldown;
     public WorldLocation playerGatheringLocation;
     public BattleEncounter encounter;
 
@@ -223,10 +224,11 @@ public sealed class PlayerTeamSystem
     {
         public int combat, heroes, craftsmen, activeNumber, gold;
         [System.Runtime.Serialization.OptionalField] public CampaignProgress campaign;
-        [System.Runtime.Serialization.OptionalField] public HolyTrialProgress holyTrials;
+        [System.Runtime.Serialization.OptionalField] public CraftBlessing blessing;
         [System.Runtime.Serialization.OptionalField] public List<InventoryItem> bag;
         [System.Runtime.Serialization.OptionalField] public int teamCapacity;
         [System.Runtime.Serialization.OptionalField] public bool hasBaseCity;
+        [System.Runtime.Serialization.OptionalField] public List<int> exploredTiles;
         public List<Roster> rosters = new();
 
         public string Serialize()
@@ -239,14 +241,7 @@ public sealed class PlayerTeamSystem
         public static Snapshot Deserialize(string json)
         {
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-            var snapshot = (Snapshot)new DataContractJsonSerializer(typeof(Snapshot)).ReadObject(stream);
-            if (snapshot != null)
-                snapshot.holyTrials ??= new HolyTrialProgress
-                {
-                    attempts = snapshot.campaign?.holyAttempts ?? 0,
-                    completed = snapshot.campaign?.holyCrafted ?? false
-                };
-            return snapshot;
+            return (Snapshot)new DataContractJsonSerializer(typeof(Snapshot)).ReadObject(stream);
         }
     }
 
@@ -515,6 +510,7 @@ public sealed class PlayerTeamSystem
             from.currentTile = Base.currentTile;
             from.displayPos = Base.displayPos;
             from.campEncounterCooldown = null;
+            from.huntEncounterCooldown = null;
         }
     }
 }

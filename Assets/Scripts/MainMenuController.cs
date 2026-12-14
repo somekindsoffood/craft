@@ -116,6 +116,8 @@ public sealed class MainMenuController : MonoBehaviour
         if (DrawStartButton(new Rect(buttonX, buttonTops[0], buttonWidth, buttonHeight),
             "NEW GAME"))
         {
+            // 新世界默认全图可见。只有确认生成时才写入存档。
+            worldSettings.fogOfWar = false;
             worldSetupOpen = true;
             statusMessage = "CONFIGURE A NEW WORLD";
         }
@@ -167,6 +169,7 @@ public sealed class MainMenuController : MonoBehaviour
     private void StartNewGame()
     {
         worldSettings.testScenario = WorldGenerationSettings.NoTestScenario;
+        worldSettings.terrainVersion = WorldGenerationSettings.CurrentTerrainVersion;
         PlayerPrefs.SetInt("Craft.TestScenario", WorldGenerationSettings.NoTestScenario);
         if (!int.TryParse(seedText, out worldSettings.seed))
         {
@@ -301,8 +304,21 @@ public sealed class MainMenuController : MonoBehaviour
 
     private void DrawWorldSetup(float width, float height)
     {
+        if (width <= 0 || height <= 0) return;
         const float panelWidth = 520f;
-        const float panelHeight = 760f;
+        const float panelHeight = 780f;
+        float scale = Mathf.Min(1f, width / (panelWidth + 32f), height / (panelHeight + 32f));
+        Matrix4x4 previous = GUI.matrix;
+        GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), Vector2.zero);
+        try
+        {
+            DrawWorldSetupPanel(width / scale, height / scale, panelWidth, panelHeight);
+        }
+        finally { GUI.matrix = previous; }
+    }
+
+    private void DrawWorldSetupPanel(float width, float height, float panelWidth, float panelHeight)
+    {
         float left = Mathf.Round(Mathf.Max(16f, (width - panelWidth) * 0.5f));
         float top = Mathf.Round(Mathf.Max(16f, (height - panelHeight) * 0.5f));
 
@@ -335,18 +351,22 @@ public sealed class MainMenuController : MonoBehaviour
             buttonStyle);
 
         bool newFastMode = GUI.Toggle(
-            new Rect(left + 42f, top + 340f, 436f, 32f),
-            fastMode,
-            $"  FAST MODE  ({CityEconomy.FastModeDayDurationSeconds} 秒/天)",
-            labelStyle);
+            new Rect(left + 42f, top + 340f, 210f, 32f),
+            fastMode, "  FAST MODE", toggleStyle);
         if (newFastMode != fastMode)
         {
             fastMode = newFastMode;
             PlayerPrefs.SetInt("Craft.FastMode", fastMode ? 1 : 0);
             PlayerPrefs.Save();
         }
-        GUI.Label(new Rect(left + 42f, top + 374f, 436f, 22f),
+        GUI.Label(new Rect(left + 42f, top + 374f, 210f, 22f),
             fastMode ? "每日 30 秒，游戏节奏更快" : "每日 240 秒，标准节奏", smallStyle);
+
+        worldSettings.fogOfWar = GUI.Toggle(
+            new Rect(left + 268f, top + 340f, 210f, 32f),
+            worldSettings.fogOfWar, "  战争迷雾", toggleStyle);
+        GUI.Label(new Rect(left + 268f, top + 374f, 210f, 22f),
+            worldSettings.fogOfWar ? "已开启，探索后揭示地图" : "已关闭，全图可见", smallStyle);
 
         GUI.Label(new Rect(left + 42f, top + 410f, 436f, 26f),
             $"WATER  {Mathf.RoundToInt(worldSettings.waterLevel * 100f)}%", smallStyle);

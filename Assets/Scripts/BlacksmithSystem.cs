@@ -152,11 +152,10 @@ public sealed class BlacksmithJob
     public List<InventoryItem> consumedMaterials = new();
     public BlueprintUpgrades upgrades;
     public bool doubleOutput;
-    public bool holyTrial;
+    [NonSerialized] public CraftOptions options;
+    public bool blessed;
     public float blueprintProficiencyScoreAtStart;
     public float materialQualityScore;
-    public float skillQualityScore;
-    public float proficiencyQualityScore;
     public float specializationQualityScore;
     public float qualityScore;
     public EquipmentProcessingOption processingOption;
@@ -201,43 +200,19 @@ public sealed class BlacksmithJob
     }
 }
 
-[Serializable]
-public sealed class HolyTrialProgress
-{
-    public const int Limit = 6;
-    public int attempts;
-    public bool completed;
-
-    public static float ScoreBonus(int rank, float material, float proficiency) =>
-        rank == 7 && material >= 2.5f && proficiency >= 1f ? 4.5f : 0f;
-
-    public bool Eligible(int rank, float material, float proficiency) =>
-        !completed && ScoreBonus(rank, material, proficiency) > 0f;
-
-    public bool Guaranteed(int rank, float material, float proficiency) =>
-        attempts >= Limit - 1 && Eligible(rank, material, proficiency);
-
-    public void Record(EquipmentItem item, bool eligible)
-    {
-        if (completed || item.rank != 7) return;
-        if (eligible) attempts++;
-        if (item.quality == EquipmentQuality.Holy) completed = true;
-    }
-}
-
 public sealed class EquipmentCraftQualityPreview
 {
     public GameCharacter worker;
-    public float blueprintMasteryPoints;
-    public float blueprintMasteryTarget;
     public float materialScore;
-    public float skillScore;
     public float proficiencyScore;
     public float specializationScore;
     public float upgradeScore;
-    public float holyBonus;
+    public float precisionBonus;
+    public float blessingBonus;
+    public float relicBonus;
+    public float collectionBonus;
     public float totalScore;
-    public float[] probabilities = new float[9];
+    public float[] probabilities;
 }
 
 /// <summary>
@@ -246,7 +221,12 @@ public sealed class EquipmentCraftQualityPreview
 /// </summary>
 public sealed class BlacksmithWorkshopSystem
 {
-    public HolyTrialProgress Trials { get; set; }
+    public CraftBlessing Blessing { get; set; } = new();
+    private readonly Dictionary<string, CraftOptions> craftOptions = new();
+    public CraftOptions OptionsFor(string id) =>
+        id != null && craftOptions.TryGetValue(id, out var options) ? options : default;
+    public void SetOptions(string id, CraftOptions options) => craftOptions[id] = options;
+
     public Action<EquipmentItem, float> CraftCompleted { get; set; }
     public Action<GameCharacter, int> CraftExperience { get; set; }
     public const int FunctionCount = 6;
@@ -330,40 +310,23 @@ public sealed class BlacksmithWorkshopSystem
             return false;
         }
         BlueprintUpgrades upgrades = blueprintProficiency.GetUpgrades(definition.id);
-        if (!TryCalculatePreviewMaterialScore(definition, upgrades, inventory, materialQualityMask,
+        var options = OptionsFor(definition.id);
+        if (options.RelicStock(inventory) < 1)
+        {
+            message = "圣遗物不足。";
+            return false;
+        }
+        if (!TryCalculatePreviewMaterialScore(definition, upgrades, options, inventory, materialQualityMask,
             preferHighQuality, out float materialScore))
         {
             message = "无法预演当前材料消耗。";
             return false;
         }
 
-        float masteryPoints = blueprintProficiency.GetMasteryPoints(definition.id);
-        float skillScore = EquipmentCraftQualityRules.CalculateSkillScore(worker, definition);
-        float proficiencyScore = EquipmentCraftQualityRules.CalculateProficiencyScore(
-            masteryPoints, definition);
-        float specializationScore = EquipmentSpecializationRules.CalculateScore(worker, definition);
-        float holyBonus = Trials == null ? 0f :
-            HolyTrialProgress.ScoreBonus(definition.rank, materialScore, proficiencyScore);
-        float totalScore = EquipmentCraftQualityRules.CalculateScore(
-            materialScore, skillScore, proficiencyScore, specializationScore,
-            upgrades.ScoreBonus + holyBonus);
-        preview = new EquipmentCraftQualityPreview
-        {
-            worker = worker,
-            blueprintMasteryPoints = masteryPoints,
-            blueprintMasteryTarget = EquipmentCraftQualityRules.GetMasteryPointTarget(definition),
-            materialScore = materialScore,
-            skillScore = skillScore,
-            proficiencyScore = proficiencyScore,
-            specializationScore = specializationScore,
-            upgradeScore = upgrades.ScoreBonus,
-            holyBonus = holyBonus,
-            totalScore = totalScore,
-            probabilities = Trials?.Guaranteed(definition.rank, materialScore, proficiencyScore) == true
-                ? new float[] { 0, 0, 0, 0, 0, 0, 0, 0, 100 }
-                : EquipmentCraftQualityRules.GetEffectiveProbabilities(
-                totalScore, materialScore, proficiencyScore, upgrades.PromoteLowGrades)
-        };
+        preview = EquipmentCraftQualityRules.Evaluate(definition, worker, blueprintProficiency,
+            materialScore, options, Blessing.Active);
+        preview.probabilities = EquipmentCraftQualityRules.GetEffectiveProbabilities(
+            preview.totalScore, materialScore, preview.proficiencyScore, upgrades.PromoteLowGrades);
         message = string.Empty;
         return true;
     }
@@ -907,11 +870,12 @@ public sealed class BlacksmithWorkshopSystem
             out _, out message, out GameCharacter worker)) return false;
 
         BlueprintUpgrades upgrades = blueprintProficiency.GetUpgrades(definition.id);
+        var options = OptionsFor(definition.id);
         var consumedMaterials = new List<InventoryItem>();
         foreach (EquipmentMaterialRequirement material in definition.materialRequirements)
         {
             if (material == null) continue;
-            if (!inventory.TryConsumeItem(material.id, upgrades.RequiredAmount(material.amount), materialQualityMask,
+            if (!inventory.TryConsumeItem(material.id, options.RequiredAmount(upgrades, material.amount), materialQualityMask,
                 preferHighQuality, out List<InventoryItem> consumed))
             {
                 RefundMaterials(consumedMaterials, inventory);
@@ -923,37 +887,36 @@ public sealed class BlacksmithWorkshopSystem
 
         GameItem selectedTool = GetSelectedTool(function, inventory);
         float duration = CalculateBlueprintDuration(definition, selectedTool.rank);
-        float masteryPoints = blueprintProficiency.GetMasteryPoints(definition.id);
         float materialScore = EquipmentCraftQualityRules.CalculateMaterialScore(consumedMaterials);
-        float skillScore = EquipmentCraftQualityRules.CalculateSkillScore(worker, definition);
-        float proficiencyScore = EquipmentCraftQualityRules.CalculateProficiencyScore(
-            masteryPoints, definition);
-        float specializationScore = EquipmentSpecializationRules.CalculateScore(worker, definition);
-        float holyBonus = Trials == null ? 0f :
-            HolyTrialProgress.ScoreBonus(definition.rank, materialScore, proficiencyScore);
-        float qualityScore = EquipmentCraftQualityRules.CalculateScore(
-            materialScore, skillScore, proficiencyScore, specializationScore,
-            upgrades.ScoreBonus + holyBonus);
+        if (!options.TakeRelic(inventory, consumedMaterials))
+        {
+            RefundMaterials(consumedMaterials, inventory);
+            message = "圣遗物不足。";
+            return false;
+        }
+        bool blessed = Blessing.Reserve();
+        var score = EquipmentCraftQualityRules.Evaluate(definition, worker, blueprintProficiency,
+            materialScore, options, blessed);
         queues[(int)function].Add(new BlacksmithJob
         {
             id = $"blacksmith_job_{serial++:D5}",
             function = function,
             blueprintId = definition.id,
-            holyTrial = Trials?.Eligible(definition.rank, materialScore, proficiencyScore) == true,
+            options = options,
+            blessed = blessed,
             upgrades = upgrades,
             worker = worker,
             toolRank = selectedTool.rank,
             durationSeconds = duration,
             consumedMaterials = consumedMaterials,
-            blueprintProficiencyScoreAtStart = proficiencyScore,
+            blueprintProficiencyScoreAtStart = score.proficiencyScore,
             materialQualityScore = materialScore,
-            skillQualityScore = skillScore,
-            proficiencyQualityScore = proficiencyScore,
-            specializationQualityScore = specializationScore,
-            qualityScore = qualityScore
+            specializationQualityScore = score.specializationScore,
+            qualityScore = score.totalScore
         });
+        if (options.relicTier > 0) SetOptions(definition.id, new CraftOptions(options.precise, 0));
         message = $"已将 {definition.displayName} 加入{BlacksmithFunctionRules.Label(function)}队列，" +
-            $"品质评分 {EquipmentCraftQualityRules.FormatScore(qualityScore)}。";
+            $"品质评分 {EquipmentCraftQualityRules.FormatScore(score.totalScore)}。";
         return true;
     }
 
@@ -1097,7 +1060,7 @@ public sealed class BlacksmithWorkshopSystem
         out string message, out GameCharacter worker)
     {
         craftableCount = GetMaterialCraftableCount(definition, inventory, materialQualityMask,
-            blueprintProficiency.GetUpgrades(definition?.id));
+            blueprintProficiency.GetUpgrades(definition?.id), OptionsFor(definition?.id));
         worker = null;
         if (definition == null || inventory == null)
         {
@@ -1121,7 +1084,7 @@ public sealed class BlacksmithWorkshopSystem
         }
         if (craftableCount <= 0)
         {
-            message = "原材料不足。";
+            message = OptionsFor(definition.id).RelicStock(inventory) < 1 ? "圣遗物不足。" : "原材料不足。";
             return false;
         }
 
@@ -1161,19 +1124,19 @@ public sealed class BlacksmithWorkshopSystem
     }
 
     public static int GetMaterialCraftableCount(EquipmentDefinition definition,
-        InventorySystem inventory, int materialQualityMask, BlueprintUpgrades upgrades = default)
+        InventorySystem inventory, int materialQualityMask, BlueprintUpgrades upgrades = default,
+        CraftOptions options = default)
     {
         if (definition == null || inventory == null) return 0;
         var totals = new Dictionary<string, int>();
         foreach (EquipmentMaterialRequirement material in definition.materialRequirements)
         {
             if (material == null || string.IsNullOrWhiteSpace(material.id)) continue;
-            int amount = upgrades.RequiredAmount(material.amount);
+            int amount = options.RequiredAmount(upgrades, material.amount);
             totals[material.id] = totals.TryGetValue(material.id, out int current)
                 ? current + amount : amount;
         }
-        if (totals.Count == 0) return int.MaxValue;
-        int result = int.MaxValue;
+        int result = options.RelicStock(inventory);
         foreach (KeyValuePair<string, int> material in totals)
         {
             result = Mathf.Min(result,
@@ -1226,7 +1189,8 @@ public sealed class BlacksmithWorkshopSystem
     {
         if (definition == null) return 0f;
         float factor = 1f - Mathf.Clamp(toolRank - definition.rank, 0, 6) * 0.05f;
-        return definition.craftTimeSeconds * factor * blueprintProficiency.GetUpgrades(definition.id).DurationFactor;
+        return definition.craftTimeSeconds * factor * blueprintProficiency.GetUpgrades(definition.id).DurationFactor
+            * OptionsFor(definition.id).DurationFactor;
     }
 
     private static float CalculateGemBlueprintDuration(GemDefinition definition, int toolRank)
@@ -1307,7 +1271,7 @@ public sealed class BlacksmithWorkshopSystem
     }
 
     private static bool TryCalculatePreviewMaterialScore(EquipmentDefinition definition,
-        BlueprintUpgrades upgrades, InventorySystem inventory, int materialQualityMask, bool preferHighQuality,
+        BlueprintUpgrades upgrades, CraftOptions options, InventorySystem inventory, int materialQualityMask, bool preferHighQuality,
         out float materialScore)
     {
         materialScore = 0f;
@@ -1320,7 +1284,7 @@ public sealed class BlacksmithWorkshopSystem
         foreach (EquipmentMaterialRequirement material in definition.materialRequirements)
         {
             if (material == null) continue;
-            int remaining = upgrades.RequiredAmount(material.amount);
+            int remaining = options.RequiredAmount(upgrades, material.amount);
             ItemDefinition itemDefinition = ItemRegistry.Find(material.id);
             int baseValue = Mathf.Max(1, itemDefinition?.value ?? 1);
             for (int qualityIndex = 0; qualityIndex < qualities.Count && remaining > 0;
@@ -1372,6 +1336,7 @@ public sealed class BlacksmithWorkshopSystem
         BlacksmithJob job = queue[index];
         if (job.IsBlueprintJob)
         {
+            if (job.blessed) Blessing.Release(false);
             RefundMaterials(job.consumedMaterials, inventory);
             message = $"已取消 {job.DisplayName}，全部材料已返还。";
         }
@@ -1446,11 +1411,12 @@ public sealed class BlacksmithWorkshopSystem
                 {
                     job.equipment = EquipmentCraftingSystem.CreateOutput(
                         EquipmentRegistry.Find(job.blueprintId), job.upgrades, job.qualityScore,
-                        job.materialQualityScore, job.blueprintProficiencyScoreAtStart, out job.doubleOutput,
-                        job.holyTrial && Trials?.Guaranteed(7, job.materialQualityScore, job.blueprintProficiencyScoreAtStart) == true);
+                        job.materialQualityScore, job.blueprintProficiencyScoreAtStart, out job.doubleOutput);
                 }
                 if (!job.IsGemBlueprintJob && job.equipment == null)
                 {
+                    if (job.blessed) Blessing.Release(false);
+                    RefundMaterials(job.consumedMaterials, inventory);
                     completed.Add(jobIndex);
                     continue;
                 }
@@ -1496,8 +1462,8 @@ public sealed class BlacksmithWorkshopSystem
                 else if (job.IsBlueprintJob)
                 {
                     float masteryGained = blueprintProficiency.RegisterCraft(
-                        job.blueprintId, job.equipment.quality);
-                    Trials?.Record(job.equipment, job.holyTrial);
+                        job.blueprintId, job.equipment.quality, job.doubleOutput);
+                    if (job.blessed) Blessing.Release(true);
                     CraftCompleted?.Invoke(job.equipment, job.durationSeconds);
                     CraftExperience?.Invoke(job.worker, job.equipment.rank * 10);
                     completionMessages.Enqueue(

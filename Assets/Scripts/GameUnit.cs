@@ -61,6 +61,16 @@ public sealed class UnitEquipmentSlot
     public float equippedArmamentTotal;
     // 编队只保留累计数值，英雄保留完整装备实例以便换装。
     public EquipmentCombatStats equippedCombatStatTotal = new();
+    // 按武装贡献和精炼进度合计，保留封顶差异，不保存已消耗的物品实例。
+    [Serializable]
+    private sealed class RefiningGroup
+    {
+        public float quantity, initial, bonus;
+        public EquipmentCombatStats original;
+        public RefiningGroup Copy() => new() { quantity = quantity, initial = initial,
+            bonus = bonus, original = original.Copy() };
+    }
+    [System.Runtime.Serialization.OptionalField] private List<RefiningGroup> refining;
     public EquipmentItem equippedItem;
     public List<string> allowedNames = new();
 
@@ -148,12 +158,55 @@ public sealed class UnitEquipmentSlot
     {
         int added = Mathf.Min(quantity, Remaining(unitCount));
         if (added <= 0 || !Accepts(item)) return 0;
+        EnsureRefiningGroups();
+        float contribution = Contribution(item);
+        var group = refining.Find(g => g.initial == contribution && g.bonus == 0);
+        if (group == null)
+        {
+            group = new RefiningGroup { initial = contribution, original = new EquipmentCombatStats() };
+            refining.Add(group);
+        }
+        group.quantity += added;
+        var original = item.CombatStats;
+        original.Add(item.RuneCombatStats, -1);
+        original.Add(item.ResonanceCombatStats, -1);
+        group.original.Add(original, added);
         equippedQuantity += added;
-        equippedArmamentTotal += Contribution(item) * added;
+        equippedArmamentTotal += contribution * added;
         equippedCombatStatTotal ??= new EquipmentCombatStats();
         equippedCombatStatTotal.Add(item.CombatStats, added);
         armamentPercent = equippedArmamentTotal / unitCount;
         return added;
+    }
+
+    private void EnsureRefiningGroups()
+    {
+        if (refining != null) return;
+        refining = new List<RefiningGroup>();
+        // 旧存档没有分组信息，只能按原栏位平均贡献迁移。
+        if (equippedQuantity > 0)
+            refining.Add(new RefiningGroup { quantity = equippedQuantity,
+                initial = equippedArmamentTotal / equippedQuantity,
+                original = equippedCombatStatTotal?.Copy() ?? new EquipmentCombatStats() });
+    }
+
+    public float RefinementGain(int count, bool apply = false)
+    {
+        if (count <= 0 || equippedQuantity <= 0) return 0;
+        EnsureRefiningGroups();
+        float gain = 0;
+        foreach (var group in refining)
+        {
+            float delta = Mathf.Clamp(200f - group.initial - group.bonus, 0, 30f);
+            gain += delta * group.quantity;
+            if (apply) group.bonus += delta;
+        }
+        if (apply)
+        {
+            equippedArmamentTotal = Mathf.Min(200f * equippedQuantity, equippedArmamentTotal + gain);
+            armamentPercent = equippedArmamentTotal / count;
+        }
+        return gain / count;
     }
 
     public void NormalizeFormation(int unitCount)
@@ -169,6 +222,15 @@ public sealed class UnitEquipmentSlot
         if (equippedQuantity > unitCount && equippedQuantity > 0)
         {
             float ratio = Mathf.Max(0, unitCount) / (float)equippedQuantity;
+            if (refining != null)
+            {
+                foreach (var group in refining)
+                {
+                    group.quantity *= ratio;
+                    group.original = group.original.Scaled(ratio);
+                }
+                if (unitCount == 0) refining.Clear();
+            }
             equippedArmamentTotal *= ratio;
             equippedCombatStatTotal = equippedCombatStatTotal.Scaled(ratio);
             equippedQuantity = Mathf.Max(0, unitCount);
@@ -192,11 +254,12 @@ public sealed class UnitEquipmentSlot
             equippedCombatStatTotal.Add(equippedItem.CombatStats, equippedQuantity);
         }
 
-        if (unitCount >= 0 && equippedQuantity > unitCount)
-        {
-            return equippedCombatStatTotal.Scaled(unitCount / (float)equippedQuantity);
-        }
-        return equippedCombatStatTotal.Copy();
+        var total = equippedCombatStatTotal.Copy();
+        if (refining != null)
+            foreach (var group in refining)
+                if (group.bonus > 0) total.Add(group.original.Scaled(group.bonus / 100f));
+        return unitCount >= 0 && equippedQuantity > unitCount
+            ? total.Scaled(unitCount / (float)equippedQuantity) : total;
     }
 
     public bool Accepts(EquipmentItem item)
@@ -206,6 +269,14 @@ public sealed class UnitEquipmentSlot
         return allowedNames == null || allowedNames.Count == 0 || allowedNames.Contains(item.category);
     }
 
+    internal void RestoreIssued(UnitEquipmentSlot saved)
+    {
+        equippedQuantity = saved.equippedQuantity;
+        equippedArmamentTotal = saved.equippedArmamentTotal;
+        equippedCombatStatTotal = saved.equippedCombatStatTotal?.Copy() ?? new EquipmentCombatStats();
+        refining = saved.refining?.ConvertAll(group => group.Copy());
+    }
+
     public UnitEquipmentSlot Copy()
     {
         var copy = new UnitEquipmentSlot(type, rank);
@@ -213,10 +284,8 @@ public sealed class UnitEquipmentSlot
         copy.maxRank = maxRank;
         copy.minimumQuality = minimumQuality;
         copy.fullArmamentQuality = fullArmamentQuality;
-        copy.equippedQuantity = equippedQuantity;
+        copy.RestoreIssued(this);
         copy.armamentPercent = armamentPercent;
-        copy.equippedArmamentTotal = equippedArmamentTotal;
-        copy.equippedCombatStatTotal = equippedCombatStatTotal?.Copy() ?? new EquipmentCombatStats();
         copy.equippedItem = equippedItem?.Copy();
         if (allowedNames != null)
         {
@@ -774,9 +843,7 @@ public static class UnitRegistry
             var slot = template.equipmentSlots[i].Copy();
             if (i < saved.Count && saved[i] != null)
             {
-                slot.equippedQuantity = saved[i].equippedQuantity;
-                slot.equippedArmamentTotal = saved[i].equippedArmamentTotal;
-                slot.equippedCombatStatTotal = saved[i].equippedCombatStatTotal;
+                slot.RestoreIssued(saved[i]);
                 slot.NormalizeFormation(unit.formationCount);
             }
             unit.equipmentSlots.Add(slot);

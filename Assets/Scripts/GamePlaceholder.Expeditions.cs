@@ -57,7 +57,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(312, 95, 448, 32),
             $"探索进度  {site.ClearedStages} / {site.stages.Count} 层", sitePrice);
         DrawProgressBar(new Rect(26, 130, 738, 5), site.ClearedStages / (float)site.stages.Count);
-        float height = 304f / site.stages.Count;
+        float height = Mathf.Min(72f, 304f / site.stages.Count);
         for (int i = 0; i < site.stages.Count; i++)
         {
             var stage = site.stages[i];
@@ -65,13 +65,18 @@ public sealed partial class GamePlaceholder
             bool current = stage == site.CurrentStage;
             GUI.DrawTexture(new Rect(26, y, 414, height - 5),
                 current ? navigationActiveTexture : panelLightTexture);
-            GUI.DrawTexture(new Rect(32, y + 4, 46, height - 13),
+            GUI.DrawTexture(new Rect(32, y + 3, 42, height - 11),
                 GetUnitPortrait(stage.guard), ScaleMode.ScaleToFit, true);
-            GUI.Label(new Rect(85, y + 2, 272, 25),
+            bool last = i == site.stages.Count - 1;
+            string chance = last ? "必奖" : $"{AdventureSite.IntermediateRewardChance}%";
+            string status = stage.awarded.HasValue ? (stage.awarded.Value ? "已获奖" : "已通关")
+                : current ? "当前" : "未开启";
+            GUI.Label(new Rect(81, y, 340, 21),
                 $"第 {i + 1} 层  ·  {stage.guard.displayName} ×{stage.guard.formationCount}", siteText);
-            GUI.Label(new Rect(85, y + 27, 320, 25), stage.RewardLabel, siteCaption);
-            GUI.Label(new Rect(354, y + 2, 74, 25),
-                i < site.ClearedStages ? "已领取" : current ? "当前" : "未开启", sitePrice);
+            GUI.Label(new Rect(332, y, 96, 21), status, sitePrice);
+            string detail = stage.awarded == false ? "本层没有奖励" :
+                $"{(stage.awarded == true ? "已得" : chance)}  {stage.RewardLabel}";
+            GUI.Label(new Rect(81, y + 19, 356, 20), detail, siteCaption);
         }
 
         FantasyUITheme.DrawPanel(new Rect(452, 147, 313, 299), true);
@@ -85,7 +90,7 @@ public sealed partial class GamePlaceholder
                 ScaleMode.ScaleToFit, true);
             GUI.Label(new Rect(518, y, 230, 42), $"{person.displayName}  ·  {person.profession}", siteText);
         }
-        GUI.Label(new Rect(469, 337, 278, 50), "普通编队与工匠留守。战损生效，胜利后自动发放本层奖励。", siteCaption);
+        GUI.Label(new Rect(469, 337, 278, 50), "普通编队与工匠留守。每层都要战斗，末层胜利必获奖励。", siteCaption);
         bool enabled = GUI.enabled;
         GUI.enabled = enabled && site.CurrentStage != null && site.DungeonBattle == null && row > 0;
         string action = site.CurrentStage == null ? "已通关" : site.DungeonBattle != null ? "其他队伍正在挑战" :

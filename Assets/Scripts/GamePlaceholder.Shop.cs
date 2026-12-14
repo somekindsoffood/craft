@@ -2,7 +2,7 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private enum ShopOverlay { None, Progress, Listings }
+    private enum ShopOverlay { None, Progress, Listings, Collection }
 
     private Texture2D workshopInterior;
     private ShopOverlay shopOverlay;
@@ -131,6 +131,11 @@ public sealed partial class GamePlaceholder
                 DrawBlacksmithProgressOverview(panel);
                 if (PageCloseButton(panel)) shopOverlay = ShopOverlay.None;
             }
+            else if (shopOverlay == ShopOverlay.Collection)
+            {
+                var panel = new Rect(view.center.x - 600, view.center.y - 334, 1200, 668);
+                if (!DrawEquipmentCollection(panel)) shopOverlay = ShopOverlay.None;
+            }
             else if (selectedRequest != null) DrawCustomerRequest(view, selectedRequest);
         }
         finally
@@ -173,12 +178,9 @@ public sealed partial class GamePlaceholder
             DrawBaseChoice(view);
             return;
         }
-        if (holyTrials != null)
-        {
-            string trial = holyTrials.completed ? "已打造七阶圣灵装备" :
-                $"首件圣灵试制  {holyTrials.attempts}/{HolyTrialProgress.Limit}    七阶图纸达到大师，材料分 ≥ 2.5";
-            GUI.Label(new Rect(184f, 17f, view.width - 270f, 30f), trial, labelStyle);
-        }
+        DrawCraftBlessing(new Rect(184f, 17f, 265f, 32f));
+        if (GUI.Button(new Rect(464, 17, 112, 32), "收藏室", mapInfoButtonStyle))
+            shopOverlay = ShopOverlay.Collection;
         GUI.Label(new Rect(34f, 54f, 275f, 24f), $"基地 · {cityInterfaceLocation.name}", labelStyle);
         if (PageCloseButton(view))
         {

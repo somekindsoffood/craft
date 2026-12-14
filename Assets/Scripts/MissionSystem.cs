@@ -522,6 +522,8 @@ public sealed class MissionManager
             {
                 mission.submittedQuantity = 1;
                 mission.state = MissionState.ReadyToTurnIn;
+                if (mission.expiresDay == camp.ExpiresDay - 1)
+                    mission.expiresDay = Mathf.Max(mission.expiresDay, lastProcessedDay + 5);
             }
         }
     }
@@ -641,7 +643,8 @@ public sealed class MissionManager
         foreach (var location in world.locations)
         {
             var site = location?.site;
-            if (site == null || site.kind == SiteKind.Auction || HexDistance(city.tile, location.tile) > 16 ||
+            if (site == null || (!site.IsYield && !site.IsMerchant && !site.IsRecruitment && site.kind != SiteKind.Dungeon) ||
+                HexDistance(city.tile, location.tile) > 16 ||
                 site.Expires <= day + 1 || site.ReadyAt > day + 5 && site.Permanent && !site.IsRecruitment ||
                 site.IsRecruitment && site.AvailableRecruits == 0 ||
                 site.kind == SiteKind.Dungeon && site.CurrentStage == null ||
@@ -735,7 +738,7 @@ public sealed class MissionManager
         int tier = Tier(city);
         foreach (CampInstance camp in campManager.Camps)
         {
-            if (camp?.warband == null || !camp.warband.CanFight ||
+            if (camp?.warband == null || camp.ExpiresDay <= day + 1 || !camp.warband.CanFight ||
                 !warbands.Contains(camp.warband) || IsDuplicateTarget(existing, camp) || IsCampReserved(camp)) continue;
             if (HexDistance(city.tile, camp.warband.tile) > 16) continue;
             if (localTier != null && Mathf.Abs(camp.definition.rank - tier) > 1) continue;
@@ -837,7 +840,8 @@ public sealed class MissionManager
             title = $"清理{camp.definition?.displayName ?? "野外 Camp"}", targetId = camp.id,
             targetName = camp.definition?.displayName ?? "野外 Camp", targetTile = camp.warband.tile,
             targetCamp = camp, rank = rank, requestedQuantity = 1, createdDay = day,
-            expiresDay = day + 9 + Mathf.Clamp(HexDistance(city.tile, camp.warband.tile) / 3, 0, 5),
+            expiresDay = Mathf.Min(camp.ExpiresDay - 1,
+                day + 9 + Mathf.Clamp(HexDistance(city.tile, camp.warband.tile) / 3, 0, 5)),
             reward = new MissionReward
             {
                 gold = EconomyRules.RewardValue(rank) * (camp.isElite ? 3 : 2),
@@ -999,6 +1003,14 @@ public sealed class MissionManager
         {
             MissionInstance mission = accepted[i];
             if (mission == null || day <= mission.expiresDay) continue;
+            // 战斗跨过营地到期日时保留本次结算，不因自然撤离处罚玩家。
+            if (mission.type == MissionType.ClearCamp && mission.state == MissionState.Accepted &&
+                mission.targetCamp != null && day >= mission.targetCamp.ExpiresDay)
+            {
+                if (playerEngagedCamps.Contains(mission.targetCamp)) continue;
+                accepted.RemoveAt(i);
+                continue;
+            }
             pendingGoldPenalty += Mathf.Max(0, mission.failureGoldPenalty);
             accepted.RemoveAt(i);
         }

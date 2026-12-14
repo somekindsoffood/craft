@@ -9,13 +9,10 @@ public sealed partial class GamePlaceholder
     private void SavePlayerTeams()
     {
         if (settings == null || settings.IsTestScenario || playerTeams == null || activeTeam == null) return;
-        // 地图上的拍卖不会跨场景恢复，存档中返还尚未结算的暂扣款。
-        int savedGold = gold;
-        foreach (var location in adventureSites)
-            if (location.site.Leading) savedGold += location.site.Bid;
-        var snapshot = playerTeams.Capture(activeTeam.Number, savedGold);
+        var snapshot = playerTeams.Capture(activeTeam.Number, gold);
+        if (exploration != null) snapshot.exploredTiles = new List<int>(exploration.Known);
         snapshot.campaign = campaign;
-        snapshot.holyTrials = holyTrials;
+        snapshot.blessing = craftBlessing;
         snapshot.bag = inventory?.GetItems();
         // 工坊队列不跨世界保存。只在快照中返还在制物和已扣除的材料。
         if (snapshot.bag != null && blacksmithWorkshop != null)
@@ -38,9 +35,13 @@ public sealed partial class GamePlaceholder
             var save = PlayerTeamSystem.Snapshot.Deserialize(data);
             if (!playerTeams.Restore(save, tile => TileCenter(tile), world.locations)) return;
             activeTeam = playerTeams.Teams[Mathf.Clamp(save.activeNumber, 1, playerTeams.TeamCount)];
+            if (save.exploredTiles != null && exploration != null)
+                foreach (int id in save.exploredTiles)
+                    if (id >= 0 && id < world.width * world.height)
+                        exploration.Reveal(new Vector2Int(id % world.width, id / world.width), 0, ClearFogTile);
             gold = Mathf.Max(0, save.gold);
             campaign = save.campaign ?? new CampaignProgress();
-            holyTrials = save.holyTrials;
+            craftBlessing = save.blessing ?? new CraftBlessing();
             if (save.bag != null)
             {
                 restoredInventory = true;
