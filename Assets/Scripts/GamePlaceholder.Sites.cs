@@ -4,6 +4,9 @@ using UnityEngine;
 public sealed partial class GamePlaceholder
 {
     private readonly List<WorldLocation> adventureSites = new();
+    // 单独维护绘制顺序，避免影响临时地点迁移时的遍历顺序及随机数序列。
+    private readonly List<WorldLocation> siteDrawOrder = new();
+    private readonly Dictionary<SiteKind, Texture2D> siteLayers = new();
     private readonly Dictionary<SiteKind, Texture2D> siteIcons = new();
     private readonly List<InventoryItem> siteSales = new();
     private System.Random siteRandom;
@@ -181,7 +184,10 @@ public sealed partial class GamePlaceholder
         var location = new WorldLocation { name = site.Name, type = WorldLocationType.Adventure,
             tile = tile, site = site };
         adventureSites.Add(location);
-        ProceduralWorldGenerator.SetSiteTile(world, tile, location);
+        if (!siteLayers.ContainsKey(kind))
+            siteLayers.Add(kind, ProceduralWorldGenerator.CreateSiteLayer(kind));
+        siteDrawOrder.Add(location);
+        siteDrawOrder.Sort((a, b) => TileCenter(b.tile).y.CompareTo(TileCenter(a.tile).y));
         world.locations.Add(location);
         return location;
     }
@@ -269,14 +275,11 @@ public sealed partial class GamePlaceholder
                 notice = $"{loc.name} 已离场，{team.Name} 仍将抵达原地块。";
             }
             adventureSites.RemoveAt(i);
+            siteDrawOrder.Remove(loc);
             world.locations.Remove(loc);
             int day = Mathf.FloorToInt(now);
             if (SiteTest) AddSite(site.kind, day, loc.tile);
-            else
-            {
-                ProceduralWorldGenerator.SetSiteTile(world, loc.tile, null);
-                SpawnSite(site.kind, day, loc.tile);
-            }
+            else SpawnSite(site.kind, day, loc.tile);
         }
         if (visitedSite != null && (!CanVisit(visitedSite) || Input.GetKeyDown(KeyCode.Escape))) CloseSite();
     }

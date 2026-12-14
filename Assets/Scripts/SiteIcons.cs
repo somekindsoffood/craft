@@ -8,25 +8,25 @@ internal static class SiteIcons
         Cream = 0xffebaf, White = 0xfff6dc, Teal = 0x188588, Mint = 0x7bf5db, Red = 0xc04435,
         Wine = 0x692632, Slate = 0x514959, Steel = 0x9493a1, Blue = 0x33639a;
 
-    public static Texture2D Create(SiteKind kind)
+    public static Texture2D Create(SiteKind kind, bool withBase = true)
     {
         var icon = new Texture2D(64, 64, TextureFormat.RGBA32, true)
         {
             name = "SiteIcon_" + kind, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
         };
-        icon.SetPixels32(TilePixels(kind));
+        icon.SetPixels32(TilePixels(kind, withBase));
         icon.Apply(true, true);
         return icon;
     }
 
-    // 未提供手绘地块时，远景和近景共用同一幅透明 64×64 平底六边形。
-    internal static Color32[] TilePixels(SiteKind kind)
+    // 详情图标保留底座，地图上仅叠加透明建筑。
+    private static Color32[] TilePixels(SiteKind kind, bool withBase)
     {
         var tile = new Color32[64 * 64];
         var top = AdventureSite.IsWonder(kind) ? new Color32(94, 89, 131, 255) :
             kind is SiteKind.Hunter or SiteKind.Watchtower ? new Color32(106, 130, 77, 255)
                 : new Color32(157, 124, 83, 255);
-        for (int y = 15; y < 49; y++)
+        for (int y = 15; withBase && y < 49; y++)
         {
             float width = (2f - Mathf.Abs(y - 31.5f) / 17f) * 44f / 3f;
             for (int x = 0; x < 64; x++)

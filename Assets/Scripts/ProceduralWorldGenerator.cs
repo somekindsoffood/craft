@@ -132,25 +132,9 @@ public sealed class GeneratedWorld
     public byte[] marshVariants;
     public byte[] climateTerrainVariants;
     public List<WorldLocation> locations;
-    public Texture2D texture;
-    // 地点替换格子的绘制内容。保留原地形的共享缩略图，用于限时地点迁走后的局部重绘。
-    internal readonly Dictionary<int, WorldLocation> siteTiles = new();
-    internal ProceduralWorldGenerator.TerrainTextureData[] terrainAtlas;
-    internal readonly Dictionary<SiteKind, ProceduralWorldGenerator.TerrainTextureData> siteAtlas = new();
-    internal Texture2D atlasPatch;
-    public Texture2D[] grassTileTextures;
-    public Texture2D[] hillTileTextures;
-    public Texture2D[] forestTileTextures;
-    public Texture2D[] mountainTileTextures;
-    public Texture2D[] marshTileTextures;
-    public Texture2D[] desertTileTextures;
-    public Texture2D[] desertHillTileTextures;
-    public Texture2D[] oasisTileTextures;
-    public Texture2D[] gardenTileTextures;
-    public Texture2D[] snowTileTextures;
-    public Texture2D[] snowHillTileTextures;
-    public Texture2D[] snowMountainTileTextures;
-    public Texture2D[] seaTileTextures;
+    public Texture2D groundTexture;           // 连续地表，按整张地图的范围采样
+    public Texture2D texture;                 // 透明地貌缩略图，同时定义地图逻辑像素尺寸
+    internal readonly Dictionary<TerrainType, Texture2D[]> features = new();
     public int[] regionOwner;                 // 每格所属区域索引（对应 regionCities），-1=无归属
     public List<WorldLocation> regionCities;  // 区域中心城市，索引即区域编号
     public TerrainType[] regionLandforms;    // 每个区域的主导地形，旧地图与测试地图不指定
@@ -226,24 +210,6 @@ public static partial class ProceduralWorldGenerator
         if (RegionColors.Length == 0) return Color.white;
         return RegionColors[((index % RegionColors.Length) + RegionColors.Length) % RegionColors.Length];
     }
-
-    private static readonly Color[] TerrainColors =
-    {
-        new Color32(23, 59, 78, 255),
-        new Color32(48, 102, 119, 255),
-        new Color32(111, 142, 76, 255),
-        new Color32(48, 98, 59, 255),
-        new Color32(130, 116, 79, 255),
-        new Color32(103, 103, 98, 255),
-        new Color32(72, 112, 88, 255),
-        new Color32(190, 148, 78, 255),
-        new Color32(157, 113, 62, 255),
-        new Color32(60, 132, 117, 255),
-        new Color32(79, 139, 67, 255),
-        new Color32(194, 211, 220, 255),
-        new Color32(163, 185, 199, 255),
-        new Color32(119, 143, 162, 255)
-    };
 
     private static readonly string[] Prefixes =
     {
@@ -1554,219 +1520,6 @@ public static partial class ProceduralWorldGenerator
         return fallback;
     }
 
-    private static Texture2D Render(GeneratedWorld world)
-    {
-        int textureWidth = Mathf.CeilToInt((world.width - 1) * HexHorizontalStep +
-                                           BaseTileFootprint);
-        int textureHeight = Mathf.CeilToInt((world.height - 0.5f) * HexVerticalStep +
-                                            BaseTileFootprint);
-        var texture = new Texture2D(textureWidth, textureHeight, TextureFormat.RGBA32, false)
-        {
-            filterMode = FilterMode.Point,
-            wrapMode = TextureWrapMode.Clamp,
-            name = "Generated World Map"
-        };
-        var pixels = new Color32[textureWidth * textureHeight];
-        Color32 background = TerrainColors[(int)TerrainType.DeepWater];
-        Array.Fill(pixels, background);
-        var grassTiles = new TerrainTextureData[TerrainVariantCount];
-        var atlasGrassTiles = new TerrainTextureData[TerrainVariantCount];
-        var hillTiles = new TerrainTextureData[TerrainVariantCount];
-        var atlasHillTiles = new TerrainTextureData[TerrainVariantCount];
-        var forestTiles = new TerrainTextureData[TerrainVariantCount];
-        var atlasForestTiles = new TerrainTextureData[TerrainVariantCount];
-        var mountainTiles = new TerrainTextureData[MountainVariantCount];
-        var atlasMountainTiles = new TerrainTextureData[MountainVariantCount];
-        var marshTiles = new TerrainTextureData[TerrainVariantCount];
-        var atlasMarshTiles = new TerrainTextureData[TerrainVariantCount];
-        world.grassTileTextures = new Texture2D[TerrainVariantCount];
-        world.hillTileTextures = new Texture2D[TerrainVariantCount];
-        world.forestTileTextures = new Texture2D[TerrainVariantCount];
-        world.mountainTileTextures = new Texture2D[MountainVariantCount];
-        world.marshTileTextures = new Texture2D[TerrainVariantCount];
-        for (int variant = 0; variant < TerrainVariantCount; variant++)
-        {
-            grassTiles[variant] = LoadTerrainTexture($"Images/plot/grass_{variant}",
-                TerrainTextureResolution, TerrainTextureResolution,
-                TerrainTextureResolution, TerrainTextureResolution);
-            world.grassTileTextures[variant] = CreateTerrainTexture(grassTiles[variant],
-                $"Grass Tile {variant} 512");
-            atlasGrassTiles[variant] = CreateDownsampledTerrainTexture(grassTiles[variant],
-                BaseTileFootprint, BaseTileFootprint);
-            hillTiles[variant] = LoadTerrainTexture($"Images/plot/hill_{variant}",
-                TerrainTextureResolution, TerrainTextureResolution,
-                TerrainTextureResolution, TerrainTextureResolution);
-            world.hillTileTextures[variant] = CreateTerrainTexture(hillTiles[variant],
-                $"Hill Tile {variant} 512");
-            atlasHillTiles[variant] = CreateDownsampledTerrainTexture(hillTiles[variant],
-                BaseTileFootprint, BaseTileFootprint);
-            forestTiles[variant] = LoadTerrainTexture($"Images/plot/forest_{variant}",
-                TerrainTextureResolution, TerrainTextureResolution,
-                TerrainTextureResolution, TerrainTextureResolution);
-            world.forestTileTextures[variant] = CreateTerrainTexture(forestTiles[variant],
-                $"Forest Tile {variant} 512");
-            atlasForestTiles[variant] = CreateDownsampledTerrainTexture(forestTiles[variant],
-                BaseTileFootprint, BaseTileFootprint);
-            marshTiles[variant] = LoadTerrainTexture($"Images/plot/swamp_{variant}",
-                TerrainTextureResolution, TerrainTextureResolution,
-                TerrainTextureResolution, TerrainTextureResolution);
-            world.marshTileTextures[variant] = CreateTerrainTexture(marshTiles[variant],
-                $"Marsh Tile {variant} 512");
-            atlasMarshTiles[variant] = CreateDownsampledTerrainTexture(marshTiles[variant],
-                BaseTileFootprint, BaseTileFootprint);
-        }
-        for (int variant = 0; variant < MountainVariantCount; variant++)
-        {
-            mountainTiles[variant] = LoadTerrainTexture($"Images/plot/mountain_{variant}",
-                TerrainTextureResolution, TerrainTextureResolution,
-                TerrainTextureResolution, TerrainTextureResolution, false);
-            world.mountainTileTextures[variant] = CreateTerrainTexture(mountainTiles[variant],
-                $"Mountain Tile {variant} 512");
-            atlasMountainTiles[variant] = CreateDownsampledTerrainTexture(mountainTiles[variant],
-                BaseTileFootprint, BaseTileFootprint);
-        }
-        var desertSet = LoadTerrainSet(DesertResources, "Desert");
-        var desertHillSet = LoadTerrainSet(DesertHillResources, "Desert Hill");
-        var oasisSet = LoadTerrainSet(OasisResources, "Oasis");
-        var gardenSet = LoadTerrainSet(GardenResources, "Garden");
-        var snowSet = LoadTerrainSet(SnowResources, "Snow");
-        var snowHillSet = LoadTerrainSet(SnowHillResources, "Snow Hill");
-        var snowMountainSet = LoadTerrainSet(SnowMountainResources, "Snow Mountain", false);
-        var seaSet = LoadTerrainSet(SeaResources, "Sea");
-        world.desertTileTextures = desertSet.textures;
-        world.desertHillTileTextures = desertHillSet.textures;
-        world.oasisTileTextures = oasisSet.textures;
-        world.gardenTileTextures = gardenSet.textures;
-        world.snowTileTextures = snowSet.textures;
-        world.snowHillTileTextures = snowHillSet.textures;
-        world.snowMountainTileTextures = snowMountainSet.textures;
-        world.seaTileTextures = seaSet.textures;
-
-        world.terrainAtlas = new TerrainTextureData[world.width * world.height];
-        // Paint a continuous projected-hex base first. It closes sub-pixel gaps
-        // around transparent illustrated silhouettes and keeps adjacent terrain
-        // types continuous beneath their overlapping artwork.
-        for (int y = 0; y < world.height; y++)
-        {
-            for (int x = 0; x < world.width; x++)
-            {
-                FillHex(pixels, textureWidth, textureHeight, x, y, GroundColor(world, x, y), 0f);
-            }
-        }
-
-        // Keep a compact copy in the overview atlas.  The main map draws the
-        // original 512x512 texture per visible tile on top of this fallback.
-        for (int depth = world.height * 2 - 1; depth >= 0; depth--)
-        {
-            for (int x = 0; x < world.width; x++)
-            {
-                int rowValue = depth - (x & 1);
-                if (rowValue < 0 || (rowValue & 1) != 0) continue;
-                int y = rowValue / 2;
-                if (y >= world.height) continue;
-                int index = y * world.width + x;
-                TerrainType tileTerrain = world.terrain[index];
-                int variant = GetTerrainVariant(world, tileTerrain, index);
-                TerrainTextureData atlasTile = tileTerrain switch
-                {
-                    TerrainType.DeepWater or TerrainType.ShallowWater => seaSet.atlas[variant],
-                    TerrainType.Hills => atlasHillTiles[variant],
-                    TerrainType.Forest => atlasForestTiles[variant],
-                    TerrainType.Mountains => atlasMountainTiles[variant],
-                    TerrainType.Marsh => atlasMarshTiles[variant],
-                    TerrainType.Desert => desertSet.atlas[variant],
-                    TerrainType.DesertHills => desertHillSet.atlas[variant],
-                    TerrainType.Oasis => oasisSet.atlas[variant],
-                    TerrainType.Garden => gardenSet.atlas[variant],
-                    TerrainType.Snow => snowSet.atlas[variant],
-                    TerrainType.SnowHills => snowHillSet.atlas[variant],
-                    TerrainType.SnowMountains => snowMountainSet.atlas[variant],
-                    _ => atlasGrassTiles[variant]
-                };
-                world.terrainAtlas[index] = atlasTile;
-                if (atlasTile != null)
-                {
-                    DrawTileTexture(pixels, textureWidth, textureHeight, x, y, atlasTile);
-                }
-            }
-        }
-
-        texture.SetPixels32(pixels);
-        // The generated map is only rendered by the GUI. Discard Unity's CPU
-        // copy after upload because the world atlas is substantially larger than
-        // an individual terrain source.
-        texture.Apply(false, true);
-        return texture;
-    }
-
-    private static Color32 GroundColor(GeneratedWorld world, int x, int y)
-    {
-        Color color = TerrainColors[(int)world.terrain[y * world.width + x]];
-        float variation = Mathf.PerlinNoise(x * 0.31f, y * 0.31f) * 0.12f - 0.06f;
-        return new Color(Mathf.Clamp01(color.r + variation), Mathf.Clamp01(color.g + variation),
-            Mathf.Clamp01(color.b + variation), color.a);
-    }
-
-    internal static string SiteResource(SiteKind kind) => $"Images/plot/Sites/{kind}";
-
-    // 与近景共用地点索引。地图纹理已释放 CPU 副本，只更新发生变化的 64×64 区域。
-    internal static void SetSiteTile(GeneratedWorld world, Vector2Int tile, WorldLocation location)
-    {
-        int index = tile.y * world.width + tile.x;
-        world.siteTiles.TryGetValue(index, out var old);
-        if (location == null) world.siteTiles.Remove(index);
-        else world.siteTiles[index] = location;
-        if (world.terrainAtlas == null || old?.site.kind == location?.site.kind) return;
-
-        if (location != null && !world.siteAtlas.ContainsKey(location.site.kind))
-        {
-            var kind = location.site.kind;
-            var data = LoadTerrainTexture(SiteResource(kind), BaseTileFootprint, BaseTileFootprint,
-                BaseTileFootprint, BaseTileFootprint, preserveAlpha: true);
-            data ??= new TerrainTextureData { width = BaseTileFootprint, height = BaseTileFootprint,
-                pixels = SiteIcons.TilePixels(kind) };
-            world.siteAtlas.Add(kind, data);
-        }
-
-        const int size = BaseTileFootprint;
-        int left = Mathf.RoundToInt(tile.x * HexHorizontalStep);
-        int bottom = Mathf.RoundToInt((tile.y + (tile.x & 1) * 0.5f) * HexVerticalStep);
-        var pixels = BuildTilePatch(world, tile, left, bottom);
-        world.atlasPatch ??= new Texture2D(size, size, TextureFormat.RGBA32, false);
-        world.atlasPatch.SetPixels32(pixels);
-        world.atlasPatch.Apply(false, false);
-        Graphics.CopyTexture(world.atlasPatch, 0, 0, 0, 0, size, size, world.texture, 0, 0, left, bottom);
-    }
-
-    // 同原图的底色和纵深顺序，重绘所有与此画布相交的格子。迁移时同时恢复地形和邻格轮廓。
-    private static Color32[] BuildTilePatch(GeneratedWorld world, Vector2Int tile, int left, int bottom)
-    {
-        const int size = BaseTileFootprint;
-        var pixels = new Color32[size * size];
-        Array.Fill(pixels, (Color32)TerrainColors[(int)TerrainType.DeepWater]);
-        int minX = Mathf.Max(0, tile.x - 1), maxX = Mathf.Min(world.width - 1, tile.x + 1);
-        int minY = Mathf.Max(0, tile.y - 2), maxY = Mathf.Min(world.height - 1, tile.y + 2);
-        for (int y = minY; y <= maxY; y++)
-            for (int x = minX; x <= maxX; x++)
-                FillHex(pixels, size, size, x, y, GroundColor(world, x, y), 0f, left, bottom);
-
-        for (int depth = maxY * 2 + 1; depth >= minY * 2; depth--)
-        {
-            for (int x = minX; x <= maxX; x++)
-            {
-                if ((depth & 1) != (x & 1)) continue;
-                int y = depth / 2;
-                int index = y * world.width + x;
-                var source = world.terrainAtlas[index];
-                if (world.siteTiles.TryGetValue(index, out var loc))
-                    source = world.siteAtlas[loc.site.kind] ?? source;
-                if (source != null)
-                    DrawTileTexture(pixels, size, size, x, y, source, left, bottom);
-            }
-        }
-        return pixels;
-    }
-
     public static int GetGrassVariant(GeneratedWorld world, int tileIndex)
     {
         if (world?.grassVariants == null || tileIndex < 0 ||
@@ -1826,23 +1579,8 @@ public static partial class ProceduralWorldGenerator
 
     public static Texture2D[] GetTerrainTileTextures(GeneratedWorld world, TerrainType terrain)
     {
-        if (world == null) return null;
-        return terrain switch
-        {
-            TerrainType.DeepWater or TerrainType.ShallowWater => world.seaTileTextures,
-            TerrainType.Hills => world.hillTileTextures,
-            TerrainType.Forest => world.forestTileTextures,
-            TerrainType.Mountains => world.mountainTileTextures,
-            TerrainType.Marsh => world.marshTileTextures,
-            TerrainType.Desert => world.desertTileTextures,
-            TerrainType.DesertHills => world.desertHillTileTextures,
-            TerrainType.Oasis => world.oasisTileTextures,
-            TerrainType.Garden => world.gardenTileTextures,
-            TerrainType.Snow => world.snowTileTextures,
-            TerrainType.SnowHills => world.snowHillTileTextures,
-            TerrainType.SnowMountains => world.snowMountainTileTextures,
-            _ => world.grassTileTextures
-        };
+        if (terrain == TerrainType.ShallowWater) terrain = TerrainType.DeepWater;
+        return world != null && world.features.TryGetValue(terrain, out var textures) ? textures : null;
     }
 
     private static int GetClimateTerrainVariant(GeneratedWorld world, int tileIndex, int count)
@@ -1853,26 +1591,6 @@ public static partial class ProceduralWorldGenerator
             return 0;
         }
         return world.climateTerrainVariants[tileIndex] % count;
-    }
-
-    private static (TerrainTextureData[] atlas, Texture2D[] textures) LoadTerrainSet(
-        string[] resourceNames, string textureName, bool allowNavyBackdrop = true)
-    {
-        int count = resourceNames?.Length ?? 0;
-        var atlas = new TerrainTextureData[count];
-        var textures = new Texture2D[count];
-        for (int variant = 0; variant < count; variant++)
-        {
-            TerrainTextureData source = LoadTerrainTexture(
-                $"Images/plot/{resourceNames[variant]}",
-                TerrainTextureResolution, TerrainTextureResolution,
-                TerrainTextureResolution, TerrainTextureResolution, allowNavyBackdrop);
-            textures[variant] = CreateTerrainTexture(source,
-                $"{textureName} Tile {variant} 512");
-            atlas[variant] = CreateDownsampledTerrainTexture(source,
-                BaseTileFootprint, BaseTileFootprint);
-        }
-        return (atlas, textures);
     }
 
     private static Texture2D CreateTerrainTexture(TerrainTextureData data, string textureName)
@@ -2038,13 +1756,13 @@ public static partial class ProceduralWorldGenerator
     private static void FillHex(Color[] pixels, int pixelWidth, int pixelHeight, int tileX, int tileY,
         Color color, float inset, float hexRadius = HexRadius)
     {
-        float horizontalStep = hexRadius * 1.5f;
+        float horizontalStep = hexRadius * (HexHorizontalStep / HexRadius);
         float verticalRadius = hexRadius * (HexVerticalRadius / HexRadius);
         float verticalStep = verticalRadius * 2f;
         float centerX = hexRadius + tileX * horizontalStep;
         float centerY = hexRadius +
                         (tileY + ((tileX & 1) == 1 ? 0.5f : 0f)) * verticalStep;
-        float radiusX = hexRadius + 0.18f - inset;
+        float radiusX = horizontalStep * (2f / 3f) + 0.18f - inset;
         float radiusY = verticalRadius + 0.18f - inset;
         int minX = Mathf.Max(0, Mathf.FloorToInt(centerX - radiusX));
         int maxX = Mathf.Min(pixelWidth - 1, Mathf.CeilToInt(centerX + radiusX));
@@ -2066,66 +1784,34 @@ public static partial class ProceduralWorldGenerator
         }
     }
 
-    private static void FillHex(Color32[] pixels, int pixelWidth, int pixelHeight, int tileX, int tileY,
-        Color32 color, float inset, int left = 0, int bottom = 0)
-    {
-        float centerX = HexRadius + tileX * HexHorizontalStep - left;
-        float centerY = HexRadius +
-                        (tileY + ((tileX & 1) == 1 ? 0.5f : 0f)) * HexVerticalStep - bottom;
-        float radiusX = HexRadius + 0.18f - inset;
-        float radiusY = HexVerticalRadius + 0.18f - inset;
-        int minX = Mathf.Max(0, Mathf.FloorToInt(centerX - radiusX));
-        int maxX = Mathf.Min(pixelWidth - 1, Mathf.CeilToInt(centerX + radiusX));
-        int minY = Mathf.Max(0, Mathf.FloorToInt(centerY - radiusY));
-        int maxY = Mathf.Min(pixelHeight - 1, Mathf.CeilToInt(centerY + radiusY));
-
-        for (int y = minY; y <= maxY; y++)
-        {
-            for (int x = minX; x <= maxX; x++)
-            {
-                float normalizedX = Mathf.Abs(x + 0.5f - centerX) / radiusX;
-                float normalizedY = Mathf.Abs(y + 0.5f - centerY) / radiusY;
-                if (normalizedX <= 1f && normalizedY <= 1f &&
-                    normalizedX + normalizedY * 0.5f <= 1f)
-                {
-                    pixels[y * pixelWidth + x] = color;
-                }
-            }
-        }
-    }
-
     private static TerrainTextureData LoadTerrainTexture(string resourcePath,
-        int processingWidth, int processingHeight, int outputWidth, int outputHeight,
         bool allowNavyBackdrop = true, bool preserveAlpha = false)
     {
         Texture2D source = Resources.Load<Texture2D>(resourcePath);
         if (source == null) return null;
 
+        const int size = TerrainTextureResolution;
         RenderTexture previous = RenderTexture.active;
-        var target = RenderTexture.GetTemporary(processingWidth, processingHeight, 0,
+        var target = RenderTexture.GetTemporary(size, size, 0,
             RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-        Graphics.Blit(source, target);
-        RenderTexture.active = target;
-        var readable = new Texture2D(processingWidth, processingHeight, TextureFormat.RGBA32, false);
-        readable.ReadPixels(new Rect(0f, 0f, processingWidth, processingHeight), 0, 0);
-        readable.Apply(false, false);
-        Color32[] sourcePixels = readable.GetPixels32();
-        if (!preserveAlpha) RemoveConnectedBackdrop(sourcePixels, processingWidth, processingHeight, allowNavyBackdrop);
-        UnityEngine.Object.Destroy(readable);
-        RenderTexture.active = previous;
-        RenderTexture.ReleaseTemporary(target);
-
-        Color32[] outputPixels = processingWidth == outputWidth && processingHeight == outputHeight
-            ? sourcePixels
-            : DownsampleTerrainTexture(sourcePixels, processingWidth, processingHeight,
-                outputWidth, outputHeight);
-
-        return new TerrainTextureData
+        var readable = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        Color32[] pixels;
+        try
         {
-            pixels = outputPixels,
-            width = outputWidth,
-            height = outputHeight
-        };
+            Graphics.Blit(source, target);
+            RenderTexture.active = target;
+            readable.ReadPixels(new Rect(0, 0, size, size), 0, 0, false);
+            pixels = readable.GetPixels32();
+        }
+        finally
+        {
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(target);
+            if (Application.isPlaying) UnityEngine.Object.Destroy(readable);
+            else UnityEngine.Object.DestroyImmediate(readable);
+        }
+        if (!preserveAlpha) RemoveConnectedBackdrop(pixels, size, size, allowNavyBackdrop);
+        return new TerrainTextureData { pixels = pixels, width = size, height = size };
     }
 
     // Reduce the high-resolution source only after its backdrop has been
@@ -2177,13 +1863,13 @@ public static partial class ProceduralWorldGenerator
     }
 
     private static void DrawTileTexture(Color32[] destination, int destinationWidth,
-        int destinationHeight, int tileX, int tileY, TerrainTextureData source, int left = 0, int bottom = 0)
+        int destinationHeight, int tileX, int tileY, TerrainTextureData source)
     {
         float centerX = HexRadius + tileX * HexHorizontalStep;
         float centerY = HexRadius +
                         (tileY + ((tileX & 1) == 1 ? 0.5f : 0f)) * HexVerticalStep;
-        int originX = Mathf.RoundToInt(centerX - source.width * 0.5f) - left;
-        int originY = Mathf.RoundToInt(centerY - source.height * 0.5f) - bottom;
+        int originX = Mathf.RoundToInt(centerX - source.width * 0.5f);
+        int originY = Mathf.RoundToInt(centerY - source.height * 0.5f);
 
         for (int sourceY = 0; sourceY < source.height; sourceY++)
         {
@@ -2197,19 +1883,22 @@ public static partial class ProceduralWorldGenerator
                 Color32 sourcePixel = source.pixels[sourceY * source.width + sourceX];
                 if (sourcePixel.a == 0) continue;
                 int destinationIndex = destinationY * destinationWidth + destinationX;
-                if (sourcePixel.a == 255)
+                if (sourcePixel.a == 255 || destination[destinationIndex].a == 0)
                 {
                     destination[destinationIndex] = sourcePixel;
                     continue;
                 }
 
                 Color32 destinationPixel = destination[destinationIndex];
-                float alpha = sourcePixel.a / 255f;
+                // 透明缩略图要保留叠加后的覆盖率，让下方地表透出来。
+                float remaining = destinationPixel.a * (1f - sourcePixel.a / 255f);
+                float coverage = sourcePixel.a + remaining;
+                float alpha = sourcePixel.a / coverage;
                 destination[destinationIndex] = new Color32(
                     (byte)Mathf.RoundToInt(Mathf.Lerp(destinationPixel.r, sourcePixel.r, alpha)),
                     (byte)Mathf.RoundToInt(Mathf.Lerp(destinationPixel.g, sourcePixel.g, alpha)),
                     (byte)Mathf.RoundToInt(Mathf.Lerp(destinationPixel.b, sourcePixel.b, alpha)),
-                    255);
+                    (byte)Mathf.RoundToInt(coverage));
             }
         }
     }

@@ -2351,42 +2351,13 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         if (world != null)
         {
             Destroy(world.texture);
-            if (world.atlasPatch != null) Destroy(world.atlasPatch);
-            if (world.grassTileTextures != null)
-            {
-                foreach (Texture2D grassTileTexture in world.grassTileTextures)
-                {
-                    Destroy(grassTileTexture);
-                }
-            }
-            if (world.hillTileTextures != null)
-            {
-                foreach (Texture2D hillTileTexture in world.hillTileTextures)
-                {
-                    Destroy(hillTileTexture);
-                }
-            }
-            if (world.forestTileTextures != null)
-            {
-                foreach (Texture2D forestTileTexture in world.forestTileTextures)
-                {
-                    Destroy(forestTileTexture);
-                }
-            }
-            if (world.mountainTileTextures != null)
-            {
-                foreach (Texture2D mountainTileTexture in world.mountainTileTextures)
-                {
-                    Destroy(mountainTileTexture);
-                }
-            }
-            if (world.marshTileTextures != null)
-            {
-                foreach (Texture2D marshTileTexture in world.marshTileTextures)
-                {
-                    Destroy(marshTileTexture);
-                }
-            }
+            Destroy(world.groundTexture);
+            foreach (var textures in world.features.Values)
+                foreach (var feature in textures) Destroy(feature);
+            foreach (var texture in siteLayers.Values) Destroy(texture);
+            Destroy(world.regionTexture);
+            if (world.regionMaskTextures != null)
+                foreach (var mask in world.regionMaskTextures) Destroy(mask);
         }
         Destroy(panelTexture);
         Destroy(panelLightTexture);
@@ -2650,8 +2621,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         GUI.BeginGroup(viewport);
         GUI.DrawTexture(new Rect(0f, 0f, viewport.width, viewport.height), mapBackdropTexture);
         Rect mapRect = GetMapRect(viewport);
-        GUI.DrawTexture(mapRect, world.texture, ScaleMode.StretchToFill, false);
-        DrawHighResolutionTerrain(mapRect, viewport);
+        DrawMapLayers(mapRect, new Rect(Vector2.zero, viewport.size), false);
         if (world.regionTexture != null)
         {
             GUI.DrawTexture(mapRect, world.regionTexture, ScaleMode.StretchToFill, true);
@@ -2686,91 +2656,53 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         GUI.EndGroup();
     }
 
-    private void DrawHighResolutionTerrain(Rect mapRect, Rect viewport)
+    // 地表、地貌、地点按相同投影绘制。远景只将第二层换成共享缩略图。
+    private void DrawMapLayers(Rect mapRect, Rect viewport, bool overview)
     {
-        if (world.terrain == null) return;
-        bool hasGrassTextures = world.grassTileTextures is { Length: > 0 };
-        bool hasHillTextures = world.hillTileTextures is { Length: > 0 };
-        bool hasForestTextures = world.forestTileTextures is { Length: > 0 };
-        bool hasMountainTextures = world.mountainTileTextures is { Length: > 0 };
-        bool hasMarshTextures = world.marshTileTextures is { Length: > 0 };
-        if (!hasGrassTextures && !hasHillTextures && !hasForestTextures &&
-            !hasMountainTextures && !hasMarshTextures) return;
+        GUI.DrawTexture(mapRect, world.groundTexture, ScaleMode.StretchToFill, false);
+        float width = ProceduralWorldGenerator.TerrainArtworkSize / world.texture.width * mapRect.width;
+        float height = ProceduralWorldGenerator.TerrainArtworkSize / world.texture.height * mapRect.height;
+        if (overview || width < 48f || height < 48f)
+            GUI.DrawTexture(mapRect, world.texture, ScaleMode.StretchToFill, true);
+        else
+            DrawHighResolutionTerrain(mapRect, viewport, width, height);
 
-        float tileWidth = ProceduralWorldGenerator.TerrainArtworkSize /
-                          world.texture.width * mapRect.width;
-        float tileHeight = ProceduralWorldGenerator.TerrainArtworkSize /
-                           world.texture.height * mapRect.height;
-        // The compact atlas already has enough source pixels for smaller
-        // on-screen tiles. Switch to the 512 texture only when it adds visible
-        // detail, which also avoids thousands of GUI submissions at world view.
-        if (tileWidth < 48f || tileHeight < 48f) return;
-
-        Rect visibleRect = new Rect(0f, 0f, viewport.width, viewport.height);
-        float mapLeft = (visibleRect.xMin - mapRect.x) / mapRect.width * world.texture.width;
-        float mapRight = (visibleRect.xMax - mapRect.x) / mapRect.width * world.texture.width;
-        float mapTop = (1f - (visibleRect.yMin - mapRect.y) / mapRect.height) *
-                       world.texture.height;
-        float mapBottom = (1f - (visibleRect.yMax - mapRect.y) / mapRect.height) *
-                          world.texture.height;
-        float minMapX = Mathf.Min(mapLeft, mapRight) -
-                        ProceduralWorldGenerator.TerrainArtworkSize * 0.5f;
-        float maxMapX = Mathf.Max(mapLeft, mapRight) +
-                        ProceduralWorldGenerator.TerrainArtworkSize * 0.5f;
-        float minMapY = Mathf.Min(mapTop, mapBottom) -
-                        ProceduralWorldGenerator.TerrainArtworkSize * 0.5f;
-        float maxMapY = Mathf.Max(mapTop, mapBottom) +
-                        ProceduralWorldGenerator.TerrainArtworkSize * 0.5f;
-        int minX = Mathf.Clamp(Mathf.FloorToInt(
-            (minMapX - ProceduralWorldGenerator.HexRadius) /
-            ProceduralWorldGenerator.HexHorizontalStep), 0, world.width - 1);
-        int maxX = Mathf.Clamp(Mathf.CeilToInt(
-            (maxMapX - ProceduralWorldGenerator.HexRadius) /
-            ProceduralWorldGenerator.HexHorizontalStep), 0, world.width - 1);
-
-        var tiles = new List<(float depth, int x, int y)>();
-        for (int x = minX; x <= maxX; x++)
+        foreach (var location in siteDrawOrder)
         {
-            float rowOffset = (x & 1) == 1 ? 0.5f : 0f;
-            int minY = Mathf.Clamp(Mathf.FloorToInt(
-                (minMapY - ProceduralWorldGenerator.HexRadius) /
-                ProceduralWorldGenerator.HexVerticalStep - rowOffset), 0, world.height - 1);
-            int maxY = Mathf.Clamp(Mathf.CeilToInt(
-                (maxMapY - ProceduralWorldGenerator.HexRadius) /
-                ProceduralWorldGenerator.HexVerticalStep - rowOffset), 0, world.height - 1);
-            for (int y = minY; y <= maxY; y++)
-            {
-                TerrainType terrain = world.terrain[y * world.width + x];
-                Vector2 center = TileToMapPoint(new Vector2(x, y), mapRect);
-                Rect tileRect = new Rect(center.x - tileWidth * 0.5f,
-                    center.y - tileHeight * 0.5f, tileWidth, tileHeight);
-                if (!tileRect.Overlaps(visibleRect)) continue;
-                // GUI's vertical axis is opposite to the generated texture's
-                // pixel axis, so larger logical rows are painted first.
-                tiles.Add((y + ((x & 1) == 1 ? 0.5f : 0f), x, y));
-            }
+            Vector2 center = TileToMapPoint(location.tile, mapRect);
+            var rect = new Rect(center.x - width * 0.5f, center.y - height * 0.5f, width, height);
+            if (!rect.Overlaps(viewport)) continue;
+            GUI.DrawTexture(rect, siteLayers[location.site.kind], ScaleMode.StretchToFill, true);
         }
+    }
 
-        tiles.Sort((left, right) => right.depth.CompareTo(left.depth));
-        foreach ((float _, int x, int y) in tiles)
+    private void DrawHighResolutionTerrain(Rect mapRect, Rect viewport, float width, float height)
+    {
+        Vector2 lower = ScreenToMapPoint(new Vector2(viewport.xMin, viewport.yMax), mapRect);
+        Vector2 upper = ScreenToMapPoint(new Vector2(viewport.xMax, viewport.yMin), mapRect);
+        const float size = ProceduralWorldGenerator.TerrainArtworkSize;
+        const float dx = ProceduralWorldGenerator.HexHorizontalStep;
+        const float dy = ProceduralWorldGenerator.HexVerticalRadius;
+        int minX = Mathf.Max(0, Mathf.CeilToInt((lower.x - size) / dx));
+        int maxX = Mathf.Min(world.width - 1, Mathf.FloorToInt(upper.x / dx));
+        int minDepth = Mathf.Max(0, Mathf.CeilToInt((lower.y - size) / dy));
+        int maxDepth = Mathf.Min(world.height * 2 - 1, Mathf.FloorToInt(upper.y / dy));
+        // 奇数列高半格。与缩略图按同一顺序从后向前遍历，避免每帧分配并排序可见格。
+        for (int depth = maxDepth; depth >= minDepth; depth--)
         {
-            int tileIndex = y * world.width + x;
-            Texture2D terrainTileTexture;
-            if (world.siteTiles.TryGetValue(tileIndex, out var site))
-                terrainTileTexture = LocationIcon(site);
-            else
+            int y = depth / 2;
+            int firstX = minX + ((minX ^ depth) & 1);
+            for (int x = firstX; x <= maxX; x += 2)
             {
-                TerrainType terrain = world.terrain[tileIndex];
-                Texture2D[] textures = ProceduralWorldGenerator.GetTerrainTileTextures(world, terrain);
-                int variant = ProceduralWorldGenerator.GetTerrainVariant(world, terrain, tileIndex);
-                if (textures == null || variant < 0 || variant >= textures.Length) continue;
-                terrainTileTexture = textures[variant];
+                int index = y * world.width + x;
+                var terrain = world.terrain[index];
+                var textures = ProceduralWorldGenerator.GetTerrainTileTextures(world, terrain);
+                int variant = ProceduralWorldGenerator.GetTerrainVariant(world, terrain, index);
+                if (textures == null || variant >= textures.Length || textures[variant] == null) continue;
+                Vector2 center = TileToMapPoint(new Vector2(x, y), mapRect);
+                GUI.DrawTexture(new Rect(center.x - width * 0.5f, center.y - height * 0.5f, width, height),
+                    textures[variant], ScaleMode.StretchToFill, true);
             }
-            if (terrainTileTexture == null) continue;
-            Vector2 center = TileToMapPoint(new Vector2(x, y), mapRect);
-            GUI.DrawTexture(new Rect(center.x - tileWidth * 0.5f,
-                    center.y - tileHeight * 0.5f, tileWidth, tileHeight),
-                terrainTileTexture, ScaleMode.StretchToFill, true);
         }
     }
 
@@ -3437,7 +3369,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         Rect mapRect = FitWorldRect(previewRect);
         if (world.texture != null)
         {
-            GUI.DrawTexture(mapRect, world.texture, ScaleMode.StretchToFill, false);
+            DrawMapLayers(mapRect, previewRect, true);
         }
         if (world.regionTexture != null)
         {
