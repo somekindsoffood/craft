@@ -115,6 +115,83 @@ public static class BalanceChecks
         Check(extraSeams > 0 && extraBoxes > 0, "lucky discovery events");
     }
 
+    private static void DynamicAttackRange()
+    {
+        const UnitPosition front = UnitPosition.Front, middle = UnitPosition.Middle, back = UnitPosition.Back;
+        foreach (var method in new[] { AttackMethod.Melee, AttackMethod.Ranged, AttackMethod.Mixed })
+        {
+            // 逆序加入敌人，确保射程取决于站位，与编队顺序无关。
+            using var left = new GameWarband("left", "A");
+            using var right = new GameWarband("right", "B");
+            left.AddCharacter(new GameCharacter { id = "range", displayName = "测试英雄", speed = 300,
+                maxHealth = 1000, health = 1000, attackPower = 100000, attackEfficiency = 100 });
+            foreach (var row in new[] { back, middle, front })
+            {
+                var unit = Militia(50);
+                unit.position = row;
+                right.AddUnit(unit, 1, 1);
+            }
+            using var battle = new BattleSystem(left, right, null, 142);
+            battle.Start();
+            var hero = battle.Actors[0];
+            hero.attackMethod = method;
+            hero.attackRange = 1;
+            hero.attackCount = method == AttackMethod.Ranged ? 1 : 3;
+            hero.attackTargetCount = method == AttackMethod.Ranged ? 3 : 1;
+            var hits = new List<UnitPosition>();
+            battle.EventRaised += e =>
+            {
+                if (e.type == BattleEventType.AttackHit && e.sourceTeam == BattleTeam.Left)
+                    hits.Add(battle.Actors[e.targetId].position);
+            };
+            battle.ExecuteRound();
+            Check(battle.Status == BattleStatus.LeftVictory && hits.Count == 3 &&
+                hits[0] == front && hits[1] == middle && hits[2] == back, "dynamic consecutive hits " + method);
+        }
+
+        // 同一场战斗内切换溃逃状态，验证空排与恢复后重新计入射程。
+        using var a = new GameWarband("a", "A");
+        using var b = new GameWarband("b", "B");
+        a.AddUnit(Militia(50), 1, 1);
+        foreach (var row in new[] { front, middle, back })
+        {
+            var unit = Militia(50);
+            unit.position = row;
+            b.AddUnit(unit, 1000, 1000);
+        }
+        using var fight = new BattleSystem(a, b, new BattleRules { roundEndMoraleLoss = 0 }, 123);
+        fight.Start();
+        foreach (var actor in fight.Actors)
+            actor.attackCount = actor.meleeCounterCount = actor.rangedCounterCount = 0;
+        var attacker = fight.Actors[0];
+        attacker.attackCount = 20;
+        attacker.attackTargetCount = 1;
+        var reached = new HashSet<UnitPosition>();
+        fight.EventRaised += e =>
+        {
+            if (e.type == BattleEventType.AttackHit && e.sourceTeam == BattleTeam.Left)
+                reached.Add(fight.Actors[e.targetId].position);
+        };
+        void CheckRange(int range, params UnitPosition[] expected)
+        {
+            reached.Clear();
+            attacker.attackRange = range;
+            fight.ExecuteRound();
+            Check(reached.SetEquals(expected), $"range {range}, round {fight.Round}: {string.Join(",", reached)}");
+        }
+        CheckRange(2, front, middle);
+        fight.Actors[2].isRouted = true;
+        CheckRange(1, front);
+        CheckRange(2, front, back);
+        fight.Actors[1].isRouted = true;
+        CheckRange(1, back);
+        fight.Actors[2].isRouted = false;
+        CheckRange(1, middle);
+        CheckRange(2, middle, back);
+        fight.Actors[1].isRouted = false;
+        CheckRange(3, front, middle, back);
+    }
+
     private static void Fight()
     {
         int three = 0;
@@ -1281,6 +1358,7 @@ public static class BalanceChecks
     {
         EquipmentBlueprintItemRules.EnsureRegistered();
         Fight();
+        DynamicAttackRange();
         Blessings();
         RecoveryEdges();
         ProgressEdges();

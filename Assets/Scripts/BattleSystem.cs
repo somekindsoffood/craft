@@ -971,20 +971,19 @@ public sealed class BattleSystem : IDisposable
         int targetCount = Mathf.Max(1, attacker.attackTargetCount);
         Emit(BattleEventType.ActionStarted, attacker, null,
             $"{ActorLabel(attacker)} 发动攻击：攻击 {attackCount} 次，每次 {targetCount} 个目标，射程 {attacker.attackRange}。", 0);
+        var candidates = new List<BattleActor>();
         for (int attackIndex = 0; attackIndex < attackCount; attackIndex++)
         {
-            List<BattleActor> candidates = GetTargetsInRange(attacker);
-            if (candidates.Count == 0)
-            {
-                Emit(BattleEventType.AttackMissed, attacker, null,
-                    $"{ActorLabel(attacker)} 没有射程内的敌方目标。", 0);
-                return;
-            }
-
             for (int targetIndex = 0; targetIndex < targetCount; targetIndex++)
             {
-                candidates = GetTargetsInRange(attacker);
-                if (candidates.Count == 0) return;
+                // 上一次命中可能已清空一排，连击和多目标攻击都要重新选取。
+                CollectTargetsInRange(attacker, candidates);
+                if (candidates.Count == 0)
+                {
+                    Emit(BattleEventType.AttackMissed, attacker, null,
+                        $"{ActorLabel(attacker)} 没有射程内的敌方目标。", 0);
+                    return;
+                }
 
                 BattleActor target = candidates[random.Next(candidates.Count)];
                 int damage = ApplyDamage(attacker, target,
@@ -1358,20 +1357,32 @@ public sealed class BattleSystem : IDisposable
         return damage;
     }
 
-    private List<BattleActor> GetTargetsInRange(BattleActor attacker)
+    private void CollectTargetsInRange(BattleActor attacker, List<BattleActor> targets)
     {
+        targets.Clear();
         int range = Mathf.Clamp(attacker.attackRange, 1, 3);
-        var targets = new List<BattleActor>();
-        foreach (BattleActor candidate in actors)
+        // 原站位仍用于技能和阵型显示。只有存在可战斗敌人的排才占用一格射程。
+        bool hasFront = false, hasMiddle = false;
+        if (range < 3)
         {
-            if (!candidate.IsActive || candidate.team == attacker.team) continue;
-            if (PositionRank(candidate.position) <= range)
+            foreach (BattleActor enemy in actors)
             {
-                targets.Add(candidate);
+                if (!enemy.IsActive || enemy.team == attacker.team) continue;
+                if (enemy.position == UnitPosition.Front) hasFront = true;
+                if (enemy.position == UnitPosition.Middle) hasMiddle = true;
+                if (hasFront && hasMiddle) break;
             }
         }
 
-        return targets;
+        int middleDistance = hasFront ? 2 : 1;
+        int backDistance = middleDistance + (hasMiddle ? 1 : 0);
+        foreach (BattleActor candidate in actors)
+        {
+            if (!candidate.IsActive || candidate.team == attacker.team) continue;
+            if (candidate.position == UnitPosition.Middle && middleDistance > range) continue;
+            if (candidate.position == UnitPosition.Back && backDistance > range) continue;
+            targets.Add(candidate);
+        }
     }
 
     private List<BattleActor> GetActiveActorsBySpeed()
@@ -1564,16 +1575,5 @@ public sealed class BattleSystem : IDisposable
         };
         events.Add(battleEvent);
         EventRaised?.Invoke(battleEvent);
-    }
-
-    private static int PositionRank(UnitPosition position)
-    {
-        return position switch
-        {
-            UnitPosition.Front => 1,
-            UnitPosition.Middle => 2,
-            UnitPosition.Back => 3,
-            _ => 2
-        };
     }
 }
