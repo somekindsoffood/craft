@@ -9,7 +9,10 @@ public enum MissionType
     GarrisonEquipment,
     HeroEquipment,
     CraftOrder,
-    SiteVisit
+    SiteVisit,
+    GuildGather,
+    GuildTrade,
+    Construction
 }
 
 public enum MissionSettlementMode
@@ -83,6 +86,7 @@ public sealed class MissionInstance
     public MapWarband targetWarband;
     public WorldLocation targetLocation;
     public string recipeId;
+    public CityProject project;
     public bool IsDelivery => type is MissionType.GarrisonEquipment or MissionType.HeroEquipment or MissionType.CraftOrder;
     public MissionReward reward = new();
     public int failureGoldPenalty;
@@ -100,6 +104,9 @@ public sealed class MissionInstance
 
     public string TypeLabel => type switch
     {
+        MissionType.Construction => "城建官 · 协助建设",
+        MissionType.GuildGather => "冒险者公会 · 采集调查",
+        MissionType.GuildTrade => "冒险者公会 · 采购委托",
         MissionType.SiteVisit => "领主使者 · 地点委托",
         MissionType.CraftOrder => "军需官 · 打造订单",
         MissionType.ClearCamp => "守备官 · 清理营地",
@@ -109,7 +116,7 @@ public sealed class MissionInstance
         _ => "任务"
     };
 
-    public string ProgressLabel => IsDelivery
+    public string ProgressLabel => IsDelivery || type is MissionType.GuildGather or MissionType.GuildTrade
         ? $"进度：{submittedQuantity}/{requestedQuantity}"
         : IsComplete ? "目标已完成" : "目标未完成";
 
@@ -117,6 +124,9 @@ public sealed class MissionInstance
     {
         get
         {
+            if (type == MissionType.Construction)
+                return $"本城出资 {project.Fee} 金币，提交建材即可完工\n{project.Requirements}";
+            if (type is MissionType.GuildGather or MissionType.GuildTrade) return targetName;
             if (type == MissionType.CraftOrder)
                 return $"亲手打造 {requestedRank}阶「{targetName}」×{requestedQuantity}，至少{EquipmentQualityRules.Label(minimumQuality)}品质";
             if (IsDelivery)
@@ -264,6 +274,10 @@ public sealed class MissionManager
     public bool IsTargetValid(MissionInstance mission)
     {
         if (mission == null) return false;
+        if (mission.type == MissionType.Construction)
+            return mission.project != null && mission.publisher.project == mission.project;
+        if (mission.type is MissionType.GuildGather or MissionType.GuildTrade)
+            return mission.publisher != null && CityBuilding.Has(mission.publisher, CityBuildingKind.Guild);
         if (mission.type == MissionType.CraftOrder) return EquipmentRegistry.Find(mission.recipeId) != null;
         if (mission.type == MissionType.SiteVisit)
         {
@@ -353,6 +367,11 @@ public sealed class MissionManager
         List<MissionInstance> list = GetAvailable(mission.publisher);
         if (!list.Remove(mission)) return false;
         mission.state = MissionState.Accepted;
+        if (mission.project != null)
+        {
+            mission.project.accepted = true;
+            mission.expiresDay = Math.Max(mission.expiresDay, lastProcessedDay + 12);
+        }
         accepted.Add(mission);
         if (mission.targetLocation != null)
             foreach (var other in available.Values) other.RemoveAll(m => m.targetLocation == mission.targetLocation);
@@ -363,6 +382,7 @@ public sealed class MissionManager
     {
         penalty = null;
         if (mission == null || !accepted.Remove(mission)) return false;
+        if (mission.project != null) mission.project.accepted = false;
         penalty = new MissionReward { gold = Mathf.Max(0, mission.abandonGoldPenalty) };
         return true;
     }
@@ -599,7 +619,7 @@ public sealed class MissionManager
         }
 
         // 刷新只替换仍未接受的任务；已接受任务不受大厅刷新影响。
-        missions.RemoveAll(mission => mission == null || mission.state == MissionState.Available);
+        missions.RemoveAll(mission => mission == null || (mission.state == MissionState.Available && mission.project == null));
         if (localTier != null)
         {
             int tier = Tier(city);
@@ -629,11 +649,60 @@ public sealed class MissionManager
             if (camps.Count > 0) missions.Add(camps[random.Next(camps.Count)].factory());
         }
         int attempts = 0;
-        while (missions.Count < MissionsPerCity && attempts++ < MissionsPerCity * 8)
+        int capacity = MissionsPerCity + (missions.Exists(m => m.project != null) ? 1 : 0);
+        while (missions.Count < capacity && attempts++ < MissionsPerCity * 8)
         {
             MissionInstance mission = CreateWeightedMission(city, currentDay, missions);
             if (mission == null) break;
             missions.Add(mission);
+        }
+        AddGuildOrders(city, currentDay);
+    }
+
+    public void PublishProject(CityProject project, int day, int duration)
+    {
+        if (!available.TryGetValue(project.city, out var list)) return;
+        var mission = new MissionInstance
+        {
+            id = NextId(), publisher = project.city, project = project, type = MissionType.Construction,
+            rank = project.Rank, title = project.Title, requestedQuantity = 1, targetTile = project.Tile,
+            createdDay = day, expiresDay = day + duration, settlementMode = MissionSettlementMode.AllRequired,
+            reward = new MissionReward { gold = project.Reward, reputation = 8 * project.Rank, experience = 16 * project.Rank }
+        };
+        if (project.accepted)
+        {
+            mission.state = MissionState.Accepted;
+            accepted.Add(mission);
+        }
+        else list.Insert(0, mission);
+    }
+
+    public void AddGuildOrders(WorldLocation city, int day)
+    {
+        if (!CityBuilding.Has(city, CityBuildingKind.Guild) || !available.TryGetValue(city, out var list)) return;
+        int rank = Tier(city);
+        void Add(MissionType type, string title, string detail, int count)
+        {
+            if (list.Exists(m => m.type == type) || accepted.Exists(m => m.publisher == city && m.type == type)) return;
+            list.Add(new MissionInstance
+            {
+                id = NextId(), publisher = city, type = type, rank = rank,
+                title = title, targetName = detail, requestedQuantity = count,
+                settlementMode = MissionSettlementMode.AllRequired, createdDay = day, expiresDay = day + 14,
+                reward = new MissionReward { gold = EconomyRules.RewardValue(rank), reputation = rank * 4, experience = rank * 8 }
+            });
+        }
+        Add(MissionType.GuildGather, "公会 · 野外采样", "在任意采集点成功采集 3 次", 3);
+        Add(MissionType.GuildTrade, "公会 · 补充物资", "在本城交易区购买 2 批基础材料", 2);
+    }
+
+    public void GuildProgress(MissionType type, WorldLocation city = null)
+    {
+        foreach (var m in accepted)
+        {
+            if (m.state != MissionState.Accepted || m.type != type) continue;
+            if (type == MissionType.GuildTrade && city != m.publisher) continue;
+            if (++m.submittedQuantity >= m.requestedQuantity) m.state = MissionState.ReadyToTurnIn;
         }
     }
 
@@ -1011,6 +1080,7 @@ public sealed class MissionManager
                 accepted.RemoveAt(i);
                 continue;
             }
+            if (mission.project != null) mission.project.accepted = false;
             pendingGoldPenalty += Mathf.Max(0, mission.failureGoldPenalty);
             accepted.RemoveAt(i);
         }

@@ -194,11 +194,13 @@ public sealed partial class GamePlaceholder
 
     // 从第二圈起按可通行距离由近到远枚举，每个空地仅返回一次。
     private IEnumerable<(Vector2Int tile, bool water, bool mountain)> SiteTiles(
-        Vector2Int origin, int maxDistance, Vector2Int? previous = null)
+        Vector2Int origin, int maxDistance, Vector2Int? previous = null, int minimumDistance = 2)
     {
         var blocked = new HashSet<Vector2Int>();
         if (previous.HasValue) blocked.Add(previous.Value);
         foreach (var loc in world.locations) blocked.Add(loc.tile);
+        foreach (var city in world.regionCities)
+            if (city.project != null) blocked.Add(city.project.Tile);
         foreach (var team in playerTeams.Teams) blocked.Add(team.currentTile);
         foreach (var band in mapWarbands) blocked.Add(band.tile);
         var visited = new HashSet<Vector2Int> { origin };
@@ -217,7 +219,7 @@ public sealed partial class GamePlaceholder
                 if (ProceduralWorldGenerator.IsMountain(terrain)) mountain = true;
                 if (distance < maxDistance && visited.Add(next)) queue.Enqueue((next, distance + 1));
             }
-            if (distance >= 2 && !blocked.Contains(tile)) yield return (tile, water, mountain);
+            if (distance >= minimumDistance && !blocked.Contains(tile)) yield return (tile, water, mountain);
         }
     }
 
@@ -329,6 +331,7 @@ public sealed partial class GamePlaceholder
 
     private Texture2D LocationIcon(WorldLocation loc)
     {
+        if (loc.building != null) return BuildingIcon(loc.building);
         if (loc.site == null) return loc.IsSettlement ? cityTexture :
             loc.type == WorldLocationType.Gathering ? gatheringTexture : landmarkTexture;
         SiteKind kind = loc.site.kind;

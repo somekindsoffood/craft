@@ -47,7 +47,7 @@ internal static class SiteIcons
         return tile;
     }
 
-    internal static Color32[] Pixels(SiteKind kind)
+    internal static Color32[] Pixels(SiteKind kind, CityBuildingPlan building = null, int level = 1)
     {
         var data = new Color32[Size * Size];
         void Box(int x, int y, int w, int h, int rgb)
@@ -129,6 +129,76 @@ internal static class SiteIcons
         // 所有建筑落在同一条基线上。
         Box(6, 40, 36, 3, Ink);
         Box(10, 43, 28, 1, Wood);
+        if (building != null)
+        {
+            void Tower(int x, int y, int color)
+            {
+                Beam(x - 5, y + 8, 11, 31 - y, Steel);
+                Box(x - 3, y + 11, 3, 5, Ink);
+                Roof(x, y, 8, color);
+            }
+            void Lodge(int color)
+            {
+                if (level >= 2) Tower(10, 11, color);
+                if (level >= 3) Tower(37, 6, color);
+                Beam(12, 22, 24, 17, Oak);
+                Box(17, 29, 7, 11, Wood);
+                Box(28, 30, 5, 5, Gold);
+                Roof(24, 9, 14, color);
+            }
+            switch (building.kind)
+            {
+                case CityBuildingKind.Farm:
+                    Lodge(Gold);
+                    for (int i = 6; i < 16; i += 4) { Beam(i, 31, 1, 9, Oak); Disk(i, 30, 2, Gold); }
+                    break;
+                case CityBuildingKind.Forest:
+                    Lodge(Teal);
+                    for (int i = 0; i < 3; i++) { Disk(10 + i * 7, 36, 5, Wood); Disk(10 + i * 7, 36, 3, Cream); }
+                    break;
+                case CityBuildingKind.Caravan:
+                    Lodge(Red); Stall(Wine, Cream); break;
+                case CityBuildingKind.Pasture:
+                    Lodge(Blue); Disk(12, 35, 7, White); Disk(18, 34, 4, Ink); Box(17, 32, 2, 2, White); break;
+                case CityBuildingKind.Mine:
+                    Lodge(Slate); Disk(23, 35, 9, Ink); Box(15, 34, 17, 6, Ink);
+                    Disk(34, 37, 5, Teal); Disk(33, 35, 3, Mint); break;
+                case CityBuildingKind.Workshop:
+                    Lodge(Oak); Wheel(12, 31, 10); break;
+                case CityBuildingKind.Leather:
+                    Lodge(Wine); Beam(8, 24, 27, 2, Oak); Box(11, 26, 9, 11, Cream); Box(23, 26, 8, 8, Red); break;
+                case CityBuildingKind.Altar:
+                    Lodge(Blue); Beam(9, 34, 30, 5, Slate); Disk(24, 25, 10, Ink);
+                    Disk(24, 25, 8, Teal); Disk(24, 24, 5, Mint); Disk(24, 23, 2, White); break;
+                case CityBuildingKind.Guild:
+                    Lodge(Teal); Beam(13, 21, 19, 15, Cream); Box(17, 26, 11, 2, Wood); Box(17, 30, 7, 2, Wood); Disk(30, 34, 3, Red); break;
+                case CityBuildingKind.Barracks:
+                    Tower(10, 8, Red); Tower(37, 8, Red); Beam(16, 24, 15, 15, Slate);
+                    Box(20, 30, 8, 10, Ink); Beam(22, 4, 2, 19, Gold); Box(25, 5, 11, 7, Red); break;
+                case CityBuildingKind.Exchange:
+                    Tower(9, 5, Blue); Tower(38, 5, Blue); Stall(Gold, Blue); Coin(24, 14, 9); break;
+                case CityBuildingKind.Auction:
+                    for (int x = 9; x <= 39; x += 10) Beam(x, 20, 3, 19, Cream);
+                    Roof(24, 2, 18, Wine); Beam(4, 37, 40, 3, Gold); Coin(24, 14, 6); break;
+                case CityBuildingKind.Furnace:
+                    for (int x = 10; x <= 34; x += 12) Beam(x, 7, 5, 31, Slate);
+                    Disk(24, 27, 16, Ink); Disk(24, 27, 13, Red); Disk(24, 30, 10, Gold); Disk(24, 32, 6, Cream);
+                    Beam(6, 37, 36, 3, Slate); break;
+                case CityBuildingKind.Anvil:
+                    Beam(8, 35, 32, 5, Gold); Beam(16, 23, 15, 11, Steel); Beam(4, 14, 40, 9, Slate);
+                    Beam(5, 12, 38, 3, Mint); Disk(24, 7, 3, Gold); break;
+                case CityBuildingKind.Mirror:
+                    Tower(11, 14, Teal); Tower(37, 14, Teal); Beam(16, 18, 16, 21, Gold);
+                    Disk(24, 15, 13, Ink); Disk(24, 15, 11, Gold); Disk(24, 15, 9, Blue); Disk(21, 12, 5, Mint); Disk(19, 10, 2, White); break;
+                case CityBuildingKind.Arena:
+                    for (int x = 6; x <= 38; x += 8) { Beam(x, 10, 2, 15, Oak); Box(x + 2, 10, 6, 5, Red); }
+                    Beam(5, 17, 38, 22, Cream); Beam(3, 24, 42, 4, Gold);
+                    for (int x = 8; x < 40; x += 7) { Disk(x + 2, 33, 2, Ink); Box(x, 33, 5, 7, Ink); }
+                    break;
+            }
+            for (int i = 0; i < level; i++) Disk(24 + (i * 2 - level + 1) * 4, 42, 2, building.Wonder ? Mint : Gold);
+            return data;
+        }
         switch (kind)
         {
             case SiteKind.Watermill:

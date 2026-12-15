@@ -223,6 +223,8 @@ public sealed class PlayerTeamSystem
     public sealed class Snapshot
     {
         public int combat, heroes, craftsmen, activeNumber, gold;
+        [System.Runtime.Serialization.OptionalField] public List<CityDevelopmentSave> cities;
+        [System.Runtime.Serialization.OptionalField] public float buildingDays;
         [System.Runtime.Serialization.OptionalField] public CampaignProgress campaign;
         [System.Runtime.Serialization.OptionalField] public CraftBlessing blessing;
         [System.Runtime.Serialization.OptionalField] public List<InventoryItem> bag;

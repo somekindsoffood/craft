@@ -980,6 +980,7 @@ public sealed class EquipmentItem
     public int value;
     public int socketCount;
     public int socketedCount;
+    [System.Runtime.Serialization.OptionalField] public bool skyAnvilUsed;
     public int processingPoints = DefaultProcessingPoints;
     public bool reducedBreakage;
     public float BreakageRate => EquipmentQualityRules.BreakageRate(quality) *

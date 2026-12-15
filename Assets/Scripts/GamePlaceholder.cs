@@ -247,7 +247,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         "查看、接受和交付任务。",
         "招募士兵，扩充军队单位。",
         "买卖商品与装备，出售战利品。",
-        "查看当前城市拥有的建筑，并建造新的招募建筑。"
+        "查看招募建筑、城外建设与全局奇观。"
     };
 
     private static readonly string[] EncyclopediaConcepts =
@@ -382,6 +382,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         }
 
         SetupFactionsAndWarbands(startTile);
+        RestoreCities();
         campManager = new CampManager(world, mapWarbands, settings.seed);
         campManager.CampRemoved += OnCampRemoved;
         campManager.IsPlayerTile = tile =>
@@ -396,6 +397,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         UpdateExploration();
         missionManager = new MissionManager(world, mapWarbands, campManager,
             settings.seed ^ unchecked((int)0x13c5a9d1), 0, settings.IsTestScenario ? null : LocalCityStrength);
+        StartCityDevelopment();
         if (UnitRegistry.Units.Count > 0)
         {
             selectedCatalogUnit = UnitRegistry.Units[0];
@@ -1210,6 +1212,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.Escape))
         {
+            if (visitingBuilding != null) { CloseCityInterface(); return; }
             if (shopOverlay == ShopOverlay.Collection) shopOverlay = ShopOverlay.None;
             else if (blueprintCollectionOpen) blueprintCollectionOpen = false;
             else if (blueprintUpgradeOpen) blueprintUpgradeOpen = false;
@@ -1340,6 +1343,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 Faction owner = FactionRegistry.Find(location.ownerFactionId);
                 owner?.AddTreasury(CityEconomy.CalculateDailyIncome(location.prosperity));
             }
+            // 工程完工会向地图添加地点，在遍历结束后执行。
+            TickCityDevelopment(lastEconomyDay);
         }
     }
 
@@ -1776,6 +1781,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                     GatheringLocationSystem.AddToInventory(result, gatheringTeam.Bag);
                     if (result.reserveConsumed > 0)
                     {
+                        missionManager?.GuildProgress(MissionType.GuildGather);
                         campaign?.Gather(state.Definition.rank);
                         GrantProductionExperience(gatheringTeam.Characters.SelectedCraftsman,
                             Mathf.Max(1, state.Definition.rank) * result.reserveConsumed);
@@ -2013,6 +2019,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
 
         // 2. 生成新商品
         GenerateMarketGoods(location, level, rng);
+        foreach (var building in location.buildings) SupplyBuilding(building, rng, 0);
         if (!settings.IsTestScenario)
         {
             // 普通城市可能长期只有一级。按地点、日期轮换外来工具和配套图纸。
@@ -2020,6 +2027,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             if (rank != level) AddMarketTools(location, level, rank);
             AddMarketBlueprint(location, level, EconomyRules.OrderRecipe(rank));
         }
+        location.project?.StockMarket();
         location.marketRefreshDay = currentDay;
     }
 
@@ -2036,6 +2044,19 @@ public sealed partial class GamePlaceholder : MonoBehaviour
     private static int GetCityLevel(WorldLocation location)
     {
         return Mathf.Clamp(location == null ? 1 : location.prosperity / 1000, 1, 7);
+    }
+
+    private void SupplyBuilding(CityBuilding building, System.Random rng, int previous)
+    {
+        var city = building.city;
+        int tier = GetCityLevel(city);
+        if (building.kind == CityBuildingKind.Exchange)
+        {
+            var pool = new List<EquipmentDefinition>(EquipmentRegistry.Definitions);
+            foreach (var type in new[] { EquipmentType.Weapon, EquipmentType.Armor, EquipmentType.Helmet, EquipmentType.Accessory })
+                AddEquipmentGood(city, tier, pool, rng, type);
+        }
+        else CitySupply.Restock(building, tier, MarketPriceModifier(tier), rng, previous);
     }
 
     private void GenerateMarketGoods(WorldLocation location, int level, System.Random rng)
@@ -2359,6 +2380,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             if (world.regionMaskTextures != null)
                 foreach (var mask in world.regionMaskTextures) Destroy(mask);
         }
+        foreach (var icon in cityBuildingIcons.Values) Destroy(icon);
         Destroy(panelTexture);
         Destroy(panelLightTexture);
         if (teamBackgroundTexture != null)
@@ -2638,7 +2660,11 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             float size = Mathf.Max(12f, hexWidth * 0.92f);
             Rect marker = PixelRect(point.x - size * 0.5f, point.y - size * 0.72f, size, size);
 
-            if (location.site == null) GUI.DrawTexture(marker, LocationIcon(location), ScaleMode.StretchToFill, true);
+            if (location.site == null)
+            {
+                GUI.DrawTexture(marker, LocationIcon(location), ScaleMode.StretchToFill, true);
+                DrawMarkerBanner(marker, LocationFaction(location), location.IsSettlement);
+            }
             bool hovered = location.site != null ? InsideSiteTile(Event.current.mousePosition - point, mapRect)
                 : marker.Contains(Event.current.mousePosition);
             if (selectedLocation != location && hovered &&
@@ -3309,7 +3335,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             return;
         }
 
-        GUI.Label(new Rect(rect.x + 18f, rect.y + 12f, rect.width - 36f, 32f),
+        DrawFactionBanner(new Rect(rect.x + 18f, rect.y + 13f, 22f, 30f), LocationFaction(mission.publisher));
+        GUI.Label(new Rect(rect.x + 50f, rect.y + 12f, rect.width - 68f, 32f),
             mission.title, headingStyle);
         GUI.Label(new Rect(rect.x + 18f, rect.y + 52f, rect.width - 36f, 22f),
             $"发布城市：{mission.publisher?.name ?? "未知城市"}  /  类型：{mission.TypeLabel}  /  阶位：{mission.rank}",
@@ -3401,10 +3428,11 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             {
                 var band = location.camp.warband;
                 if (!location.camp.isEngaged)
-                    DrawTeamMarker(marker, SelectMapMember(band.Characters, band.Members), WarbandColor(band));
+                    DrawTeamMarker(marker, SelectMapMember(band.Characters, band.Members));
                 continue;
             }
             GUI.DrawTexture(marker, LocationIcon(location), ScaleMode.StretchToFill, true);
+            DrawMarkerBanner(marker, LocationFaction(location), location.IsSettlement);
             if (location.type == WorldLocationType.City)
             {
                 GUI.Label(new Rect(point.x - 95f, marker.yMax + 1f, 190f, 20f),
@@ -5233,22 +5261,12 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         }
     }
 
-    private static Color WarbandColor(MapWarband warband) =>
-        !warband.isCamp ? warband.faction.color : warband.camp?.isElite == true
-            ? new Color(0.90f, 0.42f, 0.16f)
-            : new Color(0.74f, 0.28f, 0.16f);
-
-    private void DrawTeamMarker(Rect marker, TeamMember member, Color factionColor, bool active = false)
+    private void DrawTeamMarker(Rect marker, TeamMember member, bool active = false)
     {
         DrawTeamPortrait(marker, member, active);
-        // 阵营色和英雄徽记独立绘制，不参与剪影。
-        float height = Mathf.Clamp(marker.height * 0.055f, 2f, 5f);
-        float size = Mathf.Clamp(marker.width * 0.16f, 4f, 14f);
-        Rect band = PixelRect(marker.x + marker.width * 0.16f, marker.yMax - height,
-            marker.width * 0.68f, height);
-        GUI.DrawTexture(band, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, factionColor, 0f, height / 2f);
         if (member.Role != CharacterRole.Hero) return;
-        Rect badge = new Rect(band.center.x - size * 0.5f, band.center.y - size * 0.5f, size, size);
+        float size = Mathf.Clamp(marker.width * 0.16f, 4f, 14f);
+        Rect badge = new Rect(marker.center.x - size * 0.5f, marker.yMax - size * 0.7f, size, size);
         Matrix4x4 previous = GUI.matrix;
         GUIUtility.RotateAroundPivot(45f, badge.center);
         GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f,
@@ -5355,13 +5373,11 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             MapWarband warband = marker.warband;
             if (team != null)
             {
-                DrawTeamMarker(bounds, SelectMapMember(team.Characters.Members, team.Units.Members),
-                    FactionRegistry.Player.color, team == activeTeam);
+                DrawTeamMarker(bounds, SelectMapMember(team.Characters.Members, team.Units.Members), team == activeTeam);
             }
             else
             {
-                Color color = WarbandColor(warband);
-                DrawTeamMarker(bounds, SelectMapMember(warband.Characters, warband.Members), color);
+                DrawTeamMarker(bounds, SelectMapMember(warband.Characters, warband.Members));
                 if (warband.huntOrigin != null)
                 {
                     var badge = new Rect(bounds.xMax - 13, bounds.y - 4, 21, 21);
@@ -5370,6 +5386,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                     GUI.Label(badge, "!", mapLabelStyle);
                 }
             }
+            DrawMarkerBanner(bounds, team != null ? FactionRegistry.Player : warband.faction, left: true);
             if (marker.count > 1 && !bounds.Contains(Event.current.mousePosition)) continue;
             string label;
             if (team != null) label = team == activeTeam ? $"【{team.Name}】" : team.Name;
@@ -5400,9 +5417,10 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 Rect leftMarker = PixelRect(point.x - size + wobble, point.y - size * 0.85f, size, size);
                 Rect rightMarker = PixelRect(point.x - wobble, point.y - size * 0.85f, size, size);
                 DrawTeamMarker(leftMarker, SelectBattleMember(encounter.Battle, BattleTeam.Left),
-                    FactionRegistry.Player.color, activeTeam.encounter == encounter);
-                DrawTeamMarker(rightMarker, SelectBattleMember(encounter.Battle, BattleTeam.Right),
-                    new Color(0.78f, 0.32f, 0.28f));
+                    activeTeam.encounter == encounter);
+                DrawTeamMarker(rightMarker, SelectBattleMember(encounter.Battle, BattleTeam.Right));
+                DrawMarkerBanner(leftMarker, FactionRegistry.Player, left: true);
+                DrawMarkerBanner(rightMarker, encounter.SourceWarband?.faction);
             }
 
             // 中央战斗图标（交错剑）
@@ -5440,6 +5458,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 warband.faction.IsEnemy(FactionRegistry.PlayerFactionId) && warband.CanFight)
             {
                 mapWarbands.RemoveAt(i);
+                if (warband.homeLocation?.building is CityBuilding post) post.garrison = null;
                 if (warband.camp != null) warband.camp.isEngaged = true;
                 if (selectedMapWarband == warband)
                 {
@@ -5581,6 +5600,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             else if (encounter?.SourceWarband != null && !mapWarbands.Contains(encounter.SourceWarband))
             {
                 mapWarbands.Add(encounter.SourceWarband);
+                if (encounter.SourceWarband.homeLocation?.building is CityBuilding post &&
+                    encounter.SourceWarband.Members.Count > 0) post.garrison = encounter.SourceWarband.Members[0];
                 if (encounter.SourceWarband.huntOrigin != null)
                     team.huntEncounterCooldown = encounter.SourceWarband;
                 missionManager?.EndPlayerEngagement(encounter.SourceWarband);
@@ -5960,6 +5981,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                     value += Mathf.Max(0, stack.totalValue);
                 }
             }
+            Line($"城外建筑名额 {CityBuilding.Used(city)}/{CityBuilding.Limit(city)}" +
+                (city.project == null ? "" : $"    {city.project.Title}"));
             Line($"库存 {quantity:N0} 件  ·  价值 {value:N0} 金币");
             Line($"军事传统 {city.militaryTradition}    工匠文化 {city.craftsmanship}    稳定度 {city.stability}");
             Line($"矿产发现度 {city.mineralDiscovery}    生态丰富度 {city.ecologyRichness}    魔法能量密度 {city.magicDensity}");
@@ -5971,6 +5994,13 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 if (ActionButton("进入城市")) OpenCityInterface(city);
             }
             else Line("抵达城市后可进入。");
+        }
+        else if (selectedLocation.building is CityBuilding building)
+        {
+            Line($"{building.city.name}   ·   {BuildingStatus(building)}");
+            Line(building.Plan.service);
+            if (ActionButton(IsPlayerAtLocation(selectedLocation) ? "访问建筑" : "前往并访问"))
+                BeginLocationContextAction(selectedLocation, ContextActionType.EnterLocation);
         }
         else if (selectedLocation.site != null)
         {
@@ -6055,6 +6085,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         ClearMapSelection();
         contextActionOptions.Clear();
         shopFromShortcut = false;
+        visitingBuilding = null;
+        constructionTab = 0;
         cityInterfaceLocation = location;
         marketPage = 0;
         selectedTradingGoodIndex = -1;
@@ -6071,6 +6103,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
     private void CloseCityInterface()
     {
         shopFromShortcut = false;
+        visitingBuilding = null;
         cityInterfaceOpen = false;
         blacksmithInterfaceOpen = false;
         selectedBlacksmithFunction = -1;
@@ -6088,6 +6121,11 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         }
 
         Rect screenRect = new Rect(0f, 0f, Screen.width, Screen.height);
+        if (visitingBuilding != null)
+        {
+            DrawBuildingVisit(screenRect, visitingBuilding);
+            return;
+        }
         Rect overlay = screenRect;
         GUI.DrawTexture(overlay, panelTexture);
         GUI.DrawTexture(new Rect(overlay.x, overlay.y, overlay.width, 4f), accentTexture);
@@ -6096,9 +6134,10 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         FantasyUITheme.DrawPanel(panel);
         GUI.DrawTexture(new Rect(panel.x, panel.y, panel.width, 2f), accentTexture);
 
-        GUI.Label(new Rect(panel.x + 28f, panel.y + 20f, panel.width - 310f, 34f),
+        DrawFactionBanner(new Rect(panel.x + 28f, panel.y + 23f, 34f, 48f), LocationFaction(cityInterfaceLocation));
+        GUI.Label(new Rect(panel.x + 74f, panel.y + 20f, panel.width - 360f, 34f),
             cityInterfaceLocation.name.ToUpperInvariant(), headingStyle);
-        GUI.Label(new Rect(panel.x + 28f, panel.y + 56f, panel.width - 200f, 22f),
+        GUI.Label(new Rect(panel.x + 74f, panel.y + 56f, panel.width - 360f, 22f),
             $"{cityInterfaceLocation.type.ToString().ToUpperInvariant()}  /  {cityInterfaceLocation.RaceLabel}种族",
             smallStyle);
 
@@ -7937,11 +7976,12 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         if (mission == null || mission.publisher != cityInterfaceLocation)
         {
             GUI.Label(new Rect(rect.x + 14f, rect.y + 14f, rect.width - 28f, 40f),
-                "选择一项任务查看详情。", smallStyle);
+                missionNotice ?? "选择一项任务查看详情。", smallStyle);
             return;
         }
 
-        GUI.Label(new Rect(rect.x + 14f, rect.y + 10f, rect.width - 28f, 32f), mission.title, headingStyle);
+        DrawFactionBanner(new Rect(rect.x + 14f, rect.y + 11f, 22f, 30f), LocationFaction(mission.publisher));
+        GUI.Label(new Rect(rect.x + 46f, rect.y + 10f, rect.width - 60f, 32f), mission.title, headingStyle);
         GUI.Label(new Rect(rect.x + 14f, rect.y + 48f, rect.width - 28f, 20f),
             $"类型：{mission.TypeLabel}  /  阶位：{mission.rank}  /  截止：第{mission.expiresDay}天", smallStyle);
         GUI.Label(new Rect(rect.x + 14f, rect.y + 74f, rect.width - 28f, 48f),
@@ -7965,6 +8005,14 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         }
         else if (acceptedMission)
         {
+            if (mission.project != null && mission.state == MissionState.Accepted)
+            {
+                if (GUI.Button(new Rect(rect.x + 14f, buttonTop, 190f, 38f), "交付建材并领取奖励", buttonStyle))
+                {
+                    DeliverProject(mission);
+                    return;
+                }
+            }
             if (mission.IsDelivery)
             {
                 if (GUI.Button(new Rect(rect.x + 14f, buttonTop, 180f, 38f), "提交背包中符合装备", buttonStyle))
@@ -8082,6 +8130,11 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             tavernNotice = "酒馆来了一批新的冒险者。";
         }
 
+        if (GUI.Button(new Rect(rect.xMax - 160f, rect.y + 158f, 130f, 32f), "打听消息", buttonStyle))
+        {
+            selectedTavernRecruitIndex = -1;
+            tavernNotice = "付费打听消息暂未开放，未扣除金币。";
+        }
         float switchTop = rect.y + 162f;
         Rect heroButton = new Rect(rect.x + 20f, switchTop, 120f, 30f);
         Rect craftsmanButton = new Rect(heroButton.xMax + 8f, switchTop, 120f, 30f);
@@ -8182,8 +8235,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         FantasyUITheme.DrawPanel(rect, true);
         if (selectedTavernRecruitIndex < 0 || selectedTavernRecruitIndex >= candidates.Count)
         {
-            GUI.Label(new Rect(rect.x + 14f, rect.y + 14f, rect.width - 28f, 40f),
-                "选择左侧候选人查看详细情报与技能。", smallStyle);
+            GUI.Label(new Rect(rect.x + 14f, rect.y + 14f, rect.width - 28f, 72f),
+                tavernNotice ?? "选择左侧候选人查看详细情报与技能。", smallStyle);
             return;
         }
 
@@ -8598,6 +8651,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 ItemRegistry.Find(selectedGood.definitionId)?.type == ItemType.RawGem;
             string info = relic != null ? relic.Effect : rawGem ? (selectedGood.soldGem == null ? "原石 · 三项属性随机" :
                 RawGemRules.AttributeText(selectedGood.soldGem)) :
+                selectedGood.soldGem?.runeAttributes?.BonusText ??
                 selectedGood.soldGem?.gemAttributes?.Format() ??
                 "品质：" + (selectedGood.isEquipment ? MarketQualityLabel(selectedGood.quality) :
                     CampLootResult.QualityLabel((ItemQuality)selectedGood.quality));
@@ -8691,7 +8745,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             displayName = item.displayName,
             isEquipment = item.equipment != null,
             soldEquipment = item.equipment,
-            soldGem = item.item?.type is ItemType.RawGem or ItemType.Gem ? item.item : null,
+            soldGem = item.item?.type is ItemType.RawGem or ItemType.Gem or ItemType.Rune ? item.item : null,
             rank = item.equipment != null ? item.equipment.rank : (item.item?.rank ?? 0),
             quality = item.equipment != null
                 ? (int)item.equipment.quality
@@ -8749,6 +8803,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
 
         if (added)
         {
+            if (!good.isEquipment && ItemRegistry.Find(good.definitionId) is ItemDefinition purchased && CitySupply.Basic(purchased.type))
+                missionManager?.GuildProgress(MissionType.GuildTrade, cityInterfaceLocation);
             gold -= good.price;
             tradingNotice = $"已购买 {good.displayName}！";
             int index = cityInterfaceLocation.marketGoods.IndexOf(good);
@@ -8962,9 +9018,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             return;
         }
 
+        if (DrawConstructionTabs(rect)) return;
         RecruitmentBuildingSystem system = GetOrCreateCityBuildingSystem(cityInterfaceLocation);
-        GUI.Label(new Rect(rect.x + 20f, rect.y + 118f, rect.width - 40f, 24f),
-            $"建筑区（{cityInterfaceLocation.RaceLabel}种族）", labelStyle);
 
         var raceBuildings = RecruitmentBuildingRegistry.FindByRace(cityInterfaceLocation.race);
         // 按阶位排序
@@ -9456,6 +9511,15 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 location = location
             });
         }
+        else if (location.building != null)
+        {
+            contextActionOptions.Add(new ContextActionOption
+            {
+                type = ContextActionType.EnterLocation,
+                label = IsPlayerAtLocation(location) ? "访问建筑" : "前往并访问",
+                location = location
+            });
+        }
         else if (location.site != null)
         {
             contextActionOptions.Add(new ContextActionOption
@@ -9659,6 +9723,19 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             notice = $"已到达 {location.name}。";
             return;
         }
+        if (action == ContextActionType.EnterLocation && location.building != null)
+        {
+            if (team != activeTeam || activeBottomTab >= 0 || MapOverlayOpen)
+            {
+                notice = $"{team.Name} 已到达{location.name}";
+                return;
+            }
+            OpenCityInterface(location);
+            visitingBuilding = location.building;
+            serviceNotice = null;
+            serviceScroll = Vector2.zero;
+            return;
+        }
         if (action == ContextActionType.EnterLocation && location.site != null)
         {
             VisitSite(location, team);
@@ -9758,6 +9835,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             return;
         }
         mapWarbands.Remove(warband);
+        if (warband.homeLocation?.building is CityBuilding barracks) barracks.garrison = null;
         if (warband.camp != null) warband.camp.isEngaged = true;
         if (selectedMapWarband == warband) selectedMapWarband = null;
         StartBattleEncounter(team, warband);

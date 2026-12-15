@@ -28,7 +28,8 @@ public enum WorldLocationType
     AncientSite,
     Gathering,
     Adventure,
-    Camp
+    Camp,
+    CityBuilding
 }
 
 public enum SettlementRace
@@ -62,10 +63,14 @@ public sealed class WorldLocation
     [NonSerialized] public AdventureSite site;
     [NonSerialized] public LocationEventState events;
     [NonSerialized] public CampInstance camp;
+    [NonSerialized] public CityBuilding building;
+    [NonSerialized] public CityProject project;
+    [NonSerialized] public readonly List<CityBuilding> buildings = new();
 
     public bool IsTemporary => type == WorldLocationType.Camp || (site != null && !site.Permanent);
     public LocationTerrain AllowedTerrain => type switch
     {
+        WorldLocationType.CityBuilding => building?.Plan.terrain ?? LocationTerrain.None,
         WorldLocationType.Gathering => gathering?.Definition?.allowedTerrain ?? LocationTerrain.None,
         WorldLocationType.Adventure => site?.AllowedTerrain ?? LocationTerrain.None,
         _ => LocationTerrainRules.For(type)

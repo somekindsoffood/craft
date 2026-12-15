@@ -726,6 +726,8 @@ public sealed class CampManager
         var occupied = new HashSet<Vector2Int>();
         foreach (var location in world.locations)
             if (location != null) occupied.Add(location.tile);
+        foreach (var city in world.regionCities)
+            if (city.project != null) occupied.Add(city.project.Tile);
         foreach (var band in mapWarbands)
             if (band != null) occupied.Add(band.tile);
         for (int y = 0; y < world.height; y++)
@@ -750,7 +752,7 @@ public sealed class CampManager
     {
         foreach (WorldLocation location in world.locations)
         {
-            if (location != null && location.tile == tile) return true;
+            if (location != null && (location.tile == tile || location.project?.Tile == tile)) return true;
         }
         return false;
     }

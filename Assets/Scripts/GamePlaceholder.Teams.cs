@@ -11,6 +11,7 @@ public sealed partial class GamePlaceholder
         if (settings == null || settings.IsTestScenario || playerTeams == null || activeTeam == null) return;
         var snapshot = playerTeams.Capture(activeTeam.Number, gold);
         if (exploration != null) snapshot.exploredTiles = new List<int>(exploration.Known);
+        if (missionManager != null) SaveCities(snapshot);
         snapshot.campaign = campaign;
         snapshot.blessing = craftBlessing;
         snapshot.bag = inventory?.GetItems();
@@ -40,6 +41,8 @@ public sealed partial class GamePlaceholder
                     if (id >= 0 && id < world.width * world.height)
                         exploration.Reveal(new Vector2Int(id % world.width, id / world.width), 0, ClearFogTile);
             gold = Mathf.Max(0, save.gold);
+            savedCities = save.cities;
+            previousBuildingDays = save.buildingDays;
             campaign = save.campaign ?? new CampaignProgress();
             craftBlessing = save.blessing ?? new CraftBlessing();
             if (save.bag != null)

@@ -752,6 +752,7 @@ public sealed class ItemDefinition
 [Serializable]
 public sealed class GameItem
 {
+    [System.Runtime.Serialization.OptionalField] public bool mirrorUsed;
     public string instanceId;
     public string definitionId;
     public string displayName;
