@@ -13,16 +13,21 @@ public sealed class BlacksmithCounter
         "elf_huntress", "dwarf_longbeard", "archer_001", "elf_charm_witch"
     };
 
+    public CraftBlessing Blessing { get; set; }
+
     public sealed class Request
     {
         public readonly int SlotIndex;
         public readonly InventoryItem Item;
         public readonly GameUnit Customer;
         public float Age { get; internal set; }
-        public int Price => Item.equipment.SalePrice;
+        private readonly BlacksmithCounter counter;
+        public int Price => counter.Blessing?.AbundanceSeconds > 0f
+            ? (int)Math.Round(Item.equipment.SalePrice * 1.2) : Item.equipment.SalePrice;
 
-        internal Request(int slotIndex, InventoryItem item, string guestId)
+        internal Request(BlacksmithCounter counter, int slotIndex, InventoryItem item, string guestId)
         {
+            this.counter = counter;
             SlotIndex = slotIndex;
             Item = item;
             Customer = UnitRegistry.CreateInstance(guestId);
@@ -72,6 +77,8 @@ public sealed class BlacksmithCounter
         if (seconds <= 0f) return;
         foreach (Request request in slots)
             if (request != null) request.Age += seconds;
+        // 仅加速空位倒计时，跨过到期时刻的帧按生效时长折算。
+        seconds += 0.5f * Math.Min(seconds, Blessing?.AbundanceSeconds ?? 0f);
         // 各空位同时计时。按实际到期顺序分配装备，余货不足时暂停其余空位。
         while (seconds > 0f && CanVisit)
         {
@@ -98,7 +105,7 @@ public sealed class BlacksmithCounter
             available.Remove(waiting.Item);
             guests.Remove(waiting.Customer.id);
         }
-        slots[index] = new Request(index, available[random.Next(available.Count)], guests[random.Next(guests.Count)]);
+        slots[index] = new Request(this, index, available[random.Next(available.Count)], guests[random.Next(guests.Count)]);
         WaitingCount++;
     }
 

@@ -324,7 +324,7 @@ public sealed class BlacksmithWorkshopSystem
         }
 
         preview = EquipmentCraftQualityRules.Evaluate(definition, worker, blueprintProficiency,
-            materialScore, options, Blessing.Active);
+            materialScore, options, Blessing.ActiveForgeBonus);
         preview.probabilities = EquipmentCraftQualityRules.GetEffectiveProbabilities(
             preview.totalScore, materialScore, preview.proficiencyScore, upgrades.PromoteLowGrades);
         message = string.Empty;
@@ -896,7 +896,7 @@ public sealed class BlacksmithWorkshopSystem
         }
         bool blessed = Blessing.Reserve();
         var score = EquipmentCraftQualityRules.Evaluate(definition, worker, blueprintProficiency,
-            materialScore, options, blessed);
+            materialScore, options, blessed ? Blessing.ForgeBonus : 0f);
         queues[(int)function].Add(new BlacksmithJob
         {
             id = $"blacksmith_job_{serial++:D5}",

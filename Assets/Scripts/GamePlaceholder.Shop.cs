@@ -280,6 +280,8 @@ public sealed partial class GamePlaceholder
             shopOverlay = ShopOverlay.Progress;
         string status = counter.ListedCount == 0 ? "先标记待售装备，顾客就会前来选购" :
             counter.WaitingCount == 0 ? "等待顾客光临" : "点击肖像或图纸查看顾客需求";
+        if (craftBlessing.AbundanceSeconds > 0f)
+            status = $"丰饶 {BlessingTime(craftBlessing.AbundanceSeconds)}    ·    来访速度 ×1.5    ·    出价 ×1.2";
         if (worldTimeSeconds < shopNoticeUntil) status = shopNotice;
         GUI.Label(new Rect(left, mid + 20f, width, 26f), status, shopCaptionStyle);
 

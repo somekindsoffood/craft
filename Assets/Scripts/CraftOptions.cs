@@ -77,14 +77,109 @@ public sealed class CraftRelic
     public static float Score(int tier) => tier >= 1 && tier <= MaxTier ? tier * 0.25f : 0f;
 }
 
-// 赐福由所有工位共享。队列不跨存档，读档时自动释放在制任务的预留。
+public enum BlessingKind { Forge, Battle, Abundance, Luck }
+
+// 各神明独立充能。旧存档的 charge 归锻造之神，读档时释放未完成的制造预留。
 [Serializable]
 public sealed class CraftBlessing
 {
     public const int Capacity = 100;
     public const int UsesPerActivation = 5;
+    [System.Runtime.Serialization.OptionalField] private bool forgeUpgraded;
+    public bool ForgeUpgraded => forgeUpgraded;
+    public float ForgeBonus => forgeUpgraded ? 1f : 0.5f;
+    public float ActiveForgeBonus => Active ? ForgeBonus : 0f;
 
+    public bool TryUpgradeForge()
+    {
+        if (forgeUpgraded) return false;
+        forgeUpgraded = true;
+        return true;
+    }
+
+    public const float Duration = 120f;
+    public const int LuckyBonus = 5;
+    [System.Runtime.Serialization.OptionalField] private int battleTeam;
+    [System.Runtime.Serialization.OptionalField] private float abundance;
+    [System.Runtime.Serialization.OptionalField] private float luck;
+
+    public int BattleTeamNumber => battleTeam;
+    public float AbundanceSeconds => abundance;
+    public float LuckSeconds => luck;
+    public int RewardBonus => luck > 0f ? LuckyBonus : 0;
     [System.Runtime.Serialization.OptionalField] private int charge;
+    [System.Runtime.Serialization.OptionalField] private int battleCharge;
+    [System.Runtime.Serialization.OptionalField] private int abundanceCharge;
+    [System.Runtime.Serialization.OptionalField] private int luckCharge;
+
+    private ref int Meter(BlessingKind kind)
+    {
+        switch (kind)
+        {
+            case BlessingKind.Forge: return ref charge;
+            case BlessingKind.Battle: return ref battleCharge;
+            case BlessingKind.Abundance: return ref abundanceCharge;
+            case BlessingKind.Luck: return ref luckCharge;
+            default: throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+    }
+
+    public int ChargeFor(BlessingKind kind) => Meter(kind);
+    public bool IsFull(BlessingKind kind) => ChargeFor(kind) == Capacity;
+
+    public void AddCharge(BlessingKind kind, int amount)
+    {
+        if (amount <= 0) return;
+        ref int value = ref Meter(kind);
+        value += Math.Min(amount, Capacity - value);
+    }
+
+    public void Tick(float seconds)
+    {
+        if (seconds <= 0f) return;
+        abundance = Mathf.Max(0f, abundance - seconds);
+        luck = Mathf.Max(0f, luck - seconds);
+    }
+
+    public bool TryActivateAbundance()
+    {
+        if (!IsFull(BlessingKind.Abundance) || abundance > 0f) return false;
+        abundanceCharge = 0;
+        abundance = Duration;
+        return true;
+    }
+
+    public bool TryActivateLuck()
+    {
+        if (!IsFull(BlessingKind.Luck) || luck > 0f) return false;
+        luckCharge = 0;
+        luck = Duration;
+        return true;
+    }
+
+    public bool TryActivateBattle(PlayerTeam team)
+    {
+        if (!IsFull(BlessingKind.Battle) || battleTeam != 0 || team == null || !team.CanFight || team.encounter != null)
+            return false;
+        battleCharge = 0;
+        battleTeam = team.Number;
+        return true;
+    }
+
+    // 在首回合技能触发前，仅修改本场战斗的临时角色。
+    public void ApplyToBattle(int teamNumber, BattleSystem battle)
+    {
+        if (battleTeam == 0 || battleTeam != teamNumber || battle.Status != BattleStatus.Running) return;
+        foreach (var actor in battle.Actors)
+        {
+            if (actor.team != BattleTeam.Left) continue;
+            actor.criticalChance = Mathf.Min(100, actor.criticalChance + 15);
+            actor.criticalDamage += 20;
+        }
+        battleTeam = 0;
+    }
+
+    // 锻造专用接口，所有工位共用同一批预留次数。
     private int remaining;
     [NonSerialized] private int reserved;
 
@@ -94,13 +189,10 @@ public sealed class CraftBlessing
     public int Reserved => reserved;
     public int Available => remaining - reserved;
     public bool Active => Available > 0;
-    public bool CanActivate => charge == Capacity && remaining == 0;
+    public bool CanActivate => IsFull(BlessingKind.Forge) && remaining == 0;
 
     // 预留给任务等系统。允许在上一轮生效期间积攒下一轮，不叠加激活。
-    public void AddCharge(int amount)
-    {
-        if (amount > 0) charge += Math.Min(amount, Capacity - charge);
-    }
+    public void AddCharge(int amount) => AddCharge(BlessingKind.Forge, amount);
 
     public bool TryActivate()
     {

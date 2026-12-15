@@ -20,6 +20,101 @@ public static class BalanceChecks
         return u;
     }
 
+    private static void Blessings()
+    {
+        var b = new CraftBlessing();
+        var teams = PlayerTeamSystem.CreateTeamTest(Vector2Int.zero, Vector2.zero);
+        var team = teams.FirstTeam;
+        Check(!b.TryActivateBattle(team) && !b.TryActivateLuck() && !b.TryActivateAbundance(), "empty meters");
+        b.AddCharge(BlessingKind.Battle, 100);
+        Check(!b.TryActivate() && !b.TryActivateLuck() && !b.TryActivateAbundance(), "battle only");
+        b.AddCharge(BlessingKind.Forge, 100);
+        b.AddCharge(BlessingKind.Luck, 100);
+        b.AddCharge(BlessingKind.Abundance, 100);
+        Check(!b.TryActivateBattle(teams.Base) && !b.TryActivateBattle(null) && b.TryActivateBattle(team)
+            && b.ChargeFor(BlessingKind.Battle) == 0 && b.CanActivate, "only battle meter spent");
+        b.AddCharge(BlessingKind.Battle, 100);
+        Check(!b.TryActivateBattle(team) && b.TryActivateLuck() && b.RewardBonus == 5
+            && b.ChargeFor(BlessingKind.Luck) == 0, "single pending battle");
+        b.Tick(24.5f);
+        b.AddCharge(BlessingKind.Luck, 100);
+        Check(!b.TryActivateLuck() && b.TryActivateAbundance() && b.ChargeFor(BlessingKind.Abundance) == 0
+            && b.TryActivate() && b.Charge == 0 && b.Available == 5, "four concurrent blessings");
+        b.AddCharge(BlessingKind.Abundance, 23);
+        b.AddCharge(BlessingKind.Forge, 57);
+        b.Tick(10);
+        var snapshot = new PlayerTeamSystem.Snapshot { blessing = b };
+        b = PlayerTeamSystem.Snapshot.Deserialize(snapshot.Serialize()).blessing;
+        Check(b.LuckSeconds == 85.5f && b.AbundanceSeconds == 110 && b.BattleTeamNumber == team.Number
+            && b.Available == 5 && b.Charge == 57 && b.ChargeFor(BlessingKind.Abundance) == 23
+            && b.IsFull(BlessingKind.Luck) && b.IsFull(BlessingKind.Battle), "independent meters survive save");
+        using var a = new GameWarband("left", "A");
+        using var enemy = new GameWarband("right", "B");
+        var hero = new GameCharacter {id="test", displayName="英雄", criticalChance=96, criticalDamage=160};
+        var unit = Militia(50);
+        Check(a.AddCharacter(hero) && a.AddUnit(unit) && enemy.AddUnit(Militia(50)), "blessed team");
+        using var battle = new BattleSystem(a,enemy,null,758);
+        battle.Start();
+        b.ApplyToBattle(team.Number + 1, battle);
+        Check(b.BattleTeamNumber == team.Number && battle.Actors[1].criticalChance == 5, "wrong team");
+        b.ApplyToBattle(team.Number, battle);
+        b.ApplyToBattle(team.Number, battle);
+        Check(b.BattleTeamNumber == 0 && battle.Actors[0].criticalChance == 100 &&
+            battle.Actors[0].criticalDamage == 180 && battle.Actors[1].criticalChance == 20 &&
+            battle.Actors[1].criticalDamage == 170 && battle.Actors[2].criticalChance == 5 &&
+            battle.Actors[2].criticalDamage == 150 && unit.criticalChance == 5 && hero.criticalDamage == 160,
+            "one battle, heroes and stacks, no permanent changes");
+
+        var bag = new InventorySystem(1,false);
+        bag.EnableBlacksmithCounter();
+        var counter = bag.Counter;
+        counter.Blessing = b;
+        for (int i = 0; i < BlacksmithCounter.Capacity; i++)
+            bag.AddItem(EquipmentRegistry.Definitions[i].CreateInstance().ToInventoryItem());
+        foreach (var item in bag.GetItems()) counter.SetListed(item,true);
+        counter.Tick(10);
+        Check(counter.WaitingCount == 6, "all six slots ready within ten seconds");
+        int basePrice = counter[0].Item.equipment.SalePrice;
+        int quote = counter[0].Price;
+        Check(quote == Mathf.RoundToInt(basePrice * 1.2f) && counter.TrySell(counter[0], out int sale)
+            && sale == quote, "blessed price and payout");
+        b.Tick(85.5f);
+        Check(b.RewardBonus == 0 && b.AbundanceSeconds == 24.5f, "independent expiration");
+        b.Tick(25);
+        Check(b.AbundanceSeconds == 0 && counter[1].Price == counter[1].Item.equipment.SalePrice, "pending offer after expiry");
+        bag.Dispose();
+
+        var node = GatheringLocationSystem.CreateState(GatheringLocationSystem.Definitions[0],
+            GatheringRichness.Treasure, new System.Random(12));
+        int extraSeams = 0, extraBoxes = 0;
+        for (int seed = 0; seed < 2000; seed++)
+        {
+            var normal = new LocationEventState(seed,node,1);
+            var lucky = new LocationEventState(seed,node,1);
+            node.miningProgress = 0.39f;
+            normal.Check(node);
+            lucky.Check(node,5);
+            if (normal.Pending != lucky.Pending) throw new Exception("luck changed attack probability");
+            if (normal.Pending != LocationEventKind.None) continue;
+            node.miningProgress = 0.69f;
+            normal.Check(node);
+            lucky.Check(node,5);
+            if (normal.Pending != LocationEventKind.None) continue;
+            if (lucky.Pending == LocationEventKind.Seam)
+            {
+                extraSeams++;
+                normal.Check(node,5);
+                if (normal.Pending != LocationEventKind.None) throw new Exception("luck rerolled a past seam");
+                continue;
+            }
+            node.miningProgress = 0.95f;
+            normal.Check(node);
+            lucky.Check(node,5);
+            if (normal.Pending == LocationEventKind.None && lucky.Pending == LocationEventKind.Cache) extraBoxes++;
+        }
+        Check(extraSeams > 0 && extraBoxes > 0, "lucky discovery events");
+    }
+
     private static void Fight()
     {
         int three = 0;
@@ -974,7 +1069,11 @@ public static class BalanceChecks
         string legacySave = new PlayerTeamSystem.Snapshot().Serialize()
             .Replace("\"blessing\":null", "\"blessing\":{\"enabled\":false,\"remaining\":0}");
         var legacy = PlayerTeamSystem.Snapshot.Deserialize(legacySave).blessing;
-        Check(legacy.Charge == 0 && !legacy.Active, "legacy save without charge");
+        Check(legacy.Charge == 0 && !legacy.Active && legacy.ForgeBonus == 0.5f, "legacy save starts with basic forge");
+        var migrated = PlayerTeamSystem.Snapshot.Deserialize(legacySave.Replace("\"enabled\":false", "\"charge\":72")).blessing;
+        Check(migrated.Charge == 72 && migrated.ChargeFor(BlessingKind.Battle) == 0
+            && migrated.ChargeFor(BlessingKind.Abundance) == 0 && migrated.ChargeFor(BlessingKind.Luck) == 0,
+            "legacy charge belongs to forge");
         var blessing = smith.Blessing;
         blessing.AddCharge(-1);
         Check(blessing.Charge == 0 && !blessing.TryActivate(), "empty blessing");
@@ -992,7 +1091,7 @@ public static class BalanceChecks
             Check(Mathf.Approximately(chance, 0.075f*tier), "fractional holy chance");
         }
         Check(blessing.TryActivate() && blessing.Charge == 0 && blessing.Available == 5 &&
-            !blessing.TryActivate() && Mathf.Approximately(Preview().totalScore, 8 + rank.ScoreBonus), "activate blessing");
+            !blessing.TryActivate() && Mathf.Approximately(Preview().totalScore, 7.5f + rank.ScoreBonus), "activate blessing");
         Check(smith.TryEnqueueBlueprint(station, recipe, bag, out msg), msg);
         var locked = smith.GetQueue(station)[0];
         float lockedScore = locked.qualityScore;
@@ -1004,14 +1103,14 @@ public static class BalanceChecks
             if (rank.ScoreBonus == 0.5f) break;
         }
         Check(rank.ScoreBonus == 0.5f && locked.qualityScore == lockedScore &&
-            locked.qualityScore < 8.5f, "collection cannot change a queued craft");
+            locked.qualityScore < 8f, "collection cannot change a queued craft");
         Check(smith.TryCancelJob(station, locked.id, bag, out msg), msg);
-        Check(Preview().totalScore == 8.5f, "collection applies to other blueprints at same rank");
+        Check(Preview().totalScore == 8f, "collection applies to other blueprints at same rank");
         for (int i=0; i<6; i++)
         {
             Check(smith.TryEnqueueBlueprint(station, recipe, bag, out msg), msg);
             var queued = smith.GetQueue(station)[i];
-            Check(queued.blessed == (i < 5) && queued.qualityScore == (i < 5 ? 8.5f : 7.5f),
+            Check(queued.blessed == (i < 5) && queued.qualityScore == (i < 5 ? 8f : 7.5f),
                 "only first five jobs blessed");
         }
         Check(blessing.Reserved == 5 && blessing.Available == 0 && Preview().totalScore == 7.5f, "cannot overbook");
@@ -1051,8 +1150,8 @@ public static class BalanceChecks
                 blessing.Available == 5 && bag.GetQuantity("iron_ore_001") == 50, "missing relic");
             EconomyRules.Give(bag, sample);
             var preview = Preview();
-            Check(preview.totalScore == 8.5f + 0.25f*i && preview.materialScore == 3, "relic score");
-            if (i==6) Check(preview.probabilities[8] == 1.5f, "max holy chance");
+            Check(preview.totalScore == 8f + 0.25f*i && preview.materialScore == 3, "relic score");
+            if (i==6) Check(Mathf.Approximately(preview.probabilities[8], 1.15f), "basic forge holy chance");
             Check(smith.CanEnqueueBlueprint(station, recipe, bag, ItemQualityRules.AllMask,
                 out int count, out msg) && count == 1, "stock limited by relic");
             Check(smith.TryEnqueueBlueprint(station, recipe, bag, ItemQualityRules.Bit(ItemQuality.Perfect),
@@ -1062,7 +1161,7 @@ public static class BalanceChecks
                 job.blessed && job.options.relic == relic && smith.OptionsFor(recipe.id).relicTier == 0,
                 "queue matches preview");
             Check(bag.GetQuantity("iron_ore_001") == 44 && bag.GetQuantity(relic.id) == 0 &&
-                blessing.Available == 4 && Preview().totalScore == 8.5f, "precision, reserved");
+                blessing.Available == 4 && Preview().totalScore == 8f, "precision, reserved");
             var save = new PlayerTeamSystem.Snapshot { blessing = smith.Blessing };
             var restored = PlayerTeamSystem.Snapshot.Deserialize(save.Serialize()).blessing;
             Check(restored.Available == 5 && restored.Active && blessing.Available == 4, "released on load");
@@ -1079,22 +1178,33 @@ public static class BalanceChecks
             }
             else
             {
+                Check(blessing.TryUpgradeForge() && !blessing.TryUpgradeForge() &&
+                    blessing.ForgeBonus == 1f && blessing.Available == 4 && job.qualityScore == 9.5f,
+                    "upgrade leaves queued score and reservations unchanged");
+                Check(smith.TryCancelJob(station, job.id, bag, out msg), msg);
+                smith.SetOptions(recipe.id, new CraftOptions(true, relic));
+                var upgraded = Preview();
+                Check(upgraded.blessingBonus == 1f && upgraded.totalScore == 10f &&
+                    Mathf.Approximately(upgraded.probabilities[8], 1.5f), "upgraded forge reaches score ten");
+                Check(smith.TryEnqueueBlueprint(station, recipe, bag, out msg), msg);
+                var upgradedJob = smith.GetQueue(station)[0];
                 smith.SetOptions(recipe.id, default);
                 smith.Tick(41,bag);
                 Check(smith.GetQueue(station).Count == 0 && bag.GetQuantity(relic.id) == 0 &&
-                    blessing.Available == 4 && blessing.Reserved == 0 && job.qualityScore == 10, "finalize locked task");
-                Check(tracker.Collection.Total(recipe.id) == 12 + (job.doubleOutput ? 2 : 1),
+                    blessing.Available == 4 && blessing.Reserved == 0 && upgradedJob.qualityScore == 10f,
+                    "finalize upgraded task");
+                Check(tracker.Collection.Total(recipe.id) == 12 + (upgradedJob.doubleOutput ? 2 : 1),
                     "queue records only stored output, never cancelled jobs");
             }
         }
         blessing.AddCharge(100);
         Check(!blessing.TryActivate() && blessing.Charge == 100, "second charge cannot overwrite active batch");
         var resumed = PlayerTeamSystem.Snapshot.Deserialize(charging.Serialize()).blessing;
-        Check(resumed.Charge == 100 && resumed.Available == 4 && !resumed.CanActivate, "charge and uses saved independently");
+        Check(resumed.ForgeUpgraded && resumed.Charge == 100 && resumed.Available == 4 && !resumed.CanActivate, "charge and uses saved independently");
         Check(EquipmentCraftingSystem.TryCraft(recipe.id, bag, worker, tracker, out _, out msg,
             new CraftOptions(true, 3), smith.Blessing), msg);
         Check(bag.GetQuantity(CraftRelic.Id(3)) == 0 && bag.GetQuantity("iron_ore_001") == 38 &&
-            blessing.Available == 3, "direct craft");
+            blessing.Available == 3 && msg.Contains(EquipmentCraftQualityRules.FormatScore(9.25f)), "upgraded direct craft");
         for (int i=2; i>=0; i--)
             Check(EquipmentCraftingSystem.TryCraft(recipe.id, bag, worker, tracker, out _, out msg,
                 default, blessing) && blessing.Available == i, "blessing exhaustion");
@@ -1171,6 +1281,7 @@ public static class BalanceChecks
     {
         EquipmentBlueprintItemRules.EnsureRegistered();
         Fight();
+        Blessings();
         RecoveryEdges();
         ProgressEdges();
         Gems();

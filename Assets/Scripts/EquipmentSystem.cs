@@ -617,7 +617,7 @@ public static class EquipmentCraftQualityRules
 
     public static EquipmentCraftQualityPreview Evaluate(EquipmentDefinition definition,
         GameCharacter worker, BlueprintProficiencyTracker tracker, float materialScore,
-        CraftOptions options, bool blessed)
+        CraftOptions options, float forgeBonus)
     {
         float points = tracker.GetMasteryPoints(definition.id);
         var score = new EquipmentCraftQualityPreview
@@ -628,7 +628,7 @@ public static class EquipmentCraftQualityRules
             specializationScore = EquipmentSpecializationRules.CalculateScore(worker, definition),
             upgradeScore = tracker.GetUpgrades(definition.id).ScoreBonus,
             precisionBonus = options.precise ? 1f : 0f,
-            blessingBonus = blessed ? 1f : 0f,
+            blessingBonus = forgeBonus,
             relicBonus = options.RelicScore,
             collectionBonus = tracker.Collection.ForRank(definition.rank).ScoreBonus
         };
@@ -2082,7 +2082,7 @@ public static class EquipmentCraftingSystem
             return false;
         }
         var score = EquipmentCraftQualityRules.Evaluate(definition, crafter, proficiency,
-            materialScore, options, blessing?.Active == true);
+            materialScore, options, blessing?.ActiveForgeBonus ?? 0f);
         equipment = CreateOutput(definition, upgrades, score.totalScore, materialScore,
             score.proficiencyScore, out bool doubleOutput);
         if (!StoreOutput(inventory, equipment, doubleOutput))

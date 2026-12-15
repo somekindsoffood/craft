@@ -124,7 +124,8 @@ public sealed partial class AdventureSite
         }
     }
 
-    public bool BeginStage(PlayerTeam team, Vector2Int tile, float now, BattleRules battleRules, out string message)
+    public bool BeginStage(PlayerTeam team, Vector2Int tile, float now, BattleRules battleRules, out string message,
+        System.Action<BattleSystem> beforeFirstRound = null)
     {
         if (CurrentStage == null || now >= Expires || DungeonBattle != null)
         { message = "当前无法挑战此层。"; return false; }
@@ -146,12 +147,13 @@ public sealed partial class AdventureSite
         var defenders = new GameWarband($"dungeon_{ClearedStages}", $"地下城 · 第 {ClearedStages + 1} 层");
         var guard = CurrentStage.guard.Copy();
         defenders.AddUnit(guard, guard.formationCount, guard.formationCount);
-        DungeonBattle = new BattleEncounter(heroes, defenders, battleRules, random.Next(), tile, dungeon: this);
+        DungeonBattle = new BattleEncounter(heroes, defenders, battleRules, random.Next(), tile, dungeon: this,
+            beforeFirstRound: beforeFirstRound);
         message = $"{heroes.displayName} 正在挑战{defenders.displayName}。";
         return true;
     }
 
-    public string ResolveStage(BattleEncounter encounter, InventorySystem bag, ref int gold)
+    public string ResolveStage(BattleEncounter encounter, InventorySystem bag, ref int gold, int rewardBonus = 0)
     {
         if (encounter == null || encounter != DungeonBattle || !encounter.finished) return null;
         DungeonBattle = null;
@@ -160,7 +162,7 @@ public sealed partial class AdventureSite
 
         var stage = CurrentStage;
         ClearedStages++;
-        stage.awarded = CurrentStage == null || random.Next(100) < IntermediateRewardChance;
+        stage.awarded = CurrentStage == null || random.Next(100) < IntermediateRewardChance + rewardBonus;
         if (stage.awarded != true) return $"第 {ClearedStages} 层胜利，本层没有奖励。";
         // 背包会拆分堆叠，独立交付，已通关层的奖励记录保持原数量。
         var prize = stage.reward.item.Copy().ToInventoryItem(stage.reward.quantity);

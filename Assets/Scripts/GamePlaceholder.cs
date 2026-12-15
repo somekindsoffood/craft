@@ -345,14 +345,15 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         }
         blacksmithWorkshop = new BlacksmithWorkshopSystem(!settings.IsTestScenario);
         blacksmithWorkshop.Blessing = craftBlessing;
-        if (settings.testScenario == WorldGenerationSettings.ForgingTest)
-            craftBlessing.AddCharge(CraftBlessing.Capacity);
+        if (settings.IsTestScenario)
+            foreach (var kind in BlessingKinds) craftBlessing.AddCharge(kind, CraftBlessing.Capacity);
         if (campaign != null) blacksmithWorkshop.CraftCompleted = campaign.CompleteCraft;
         blacksmithWorkshop.CraftExperience = GrantProductionExperience;
         inventory.SetWarehouse();
         foreach (var team in playerTeams.Teams)
             if (!team.IsBase) BindBag(team.Bag);
         inventory.EnableBlacksmithCounter();
+        inventory.Counter.Blessing = craftBlessing;
         if (settings.IsTestScenario && !teamTest)
         {
             WorldLocation town = world.locations.Find(location => location.IsSettlement);
@@ -1212,12 +1213,15 @@ public sealed partial class GamePlaceholder : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.Escape))
         {
+            if (blessingPanelOpen && decision == null && !battleViewOpen) { blessingPanelOpen = false; return; }
             if (visitingBuilding != null) { CloseCityInterface(); return; }
             if (shopOverlay == ShopOverlay.Collection) shopOverlay = ShopOverlay.None;
             else if (blueprintCollectionOpen) blueprintCollectionOpen = false;
             else if (blueprintUpgradeOpen) blueprintUpgradeOpen = false;
         }
 
+        if (playerTeams.BaseCity != null) inventory?.Counter?.Tick(Time.deltaTime);
+        craftBlessing.Tick(Time.deltaTime);
         worldTimeSeconds += Time.deltaTime;
         if (campaign != null) campaign.elapsedSeconds += Time.deltaTime;
         TickSites();
@@ -1248,7 +1252,6 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         TickBattleEncounters();
         CheckDecision();
         blacksmithWorkshop?.Tick(Time.deltaTime, inventory);
-        if (playerTeams.BaseCity != null) inventory?.Counter?.Tick(Time.deltaTime);
         if (blacksmithWorkshop != null &&
             blacksmithWorkshop.TryDequeueCompletionMessage(out string completionMessage))
         {
@@ -1790,7 +1793,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                     if (!state.IsDepleted)
                     {
                         var ev = location.events;
-                        ev.Check(state);
+                        ev.Check(state, craftBlessing.RewardBonus);
                         if (ev.Pending == LocationEventKind.Attack) BeginEventBattle(gatheringTeam, location);
                         else if (ev.Pending != LocationEventKind.None) ShowDecision(location, gatheringTeam);
                         if (ev.Pending != LocationEventKind.None || gatheringTeam.Bag.Pending.Count > 0) break;
@@ -2426,7 +2429,6 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         Destroy(navigationActiveTexture);
         Destroy(navigationDividerTexture);
         Destroy(navigationGlowTexture);
-        if (blessingIcon != null) Destroy(blessingIcon);
         foreach (Texture2D glow in teamGlowCache.Values) Destroy(glow);
         teamGlowCache.Clear();
         Destroy(settingsOverlayTexture);
@@ -2476,7 +2478,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
     private bool HasMapSelection => selectedLocation != null || playerCompanySelected ||
         selectedMapWarband != null || selectedMapEncounter != null;
 
-    private bool MapOverlayOpen => visitedSite != null || battleViewOpen || cityInterfaceOpen || gameSettingsOpen ||
+    private bool MapOverlayOpen => blessingPanelOpen || visitedSite != null || battleViewOpen || cityInterfaceOpen || gameSettingsOpen ||
         pendingSelectionOptions.Count > 0 || contextActionOptions.Count > 0;
 
     private bool ShowMapShortcuts => activeBottomTab < 0 && !battleViewOpen && !cityInterfaceOpen && !gameSettingsOpen;
@@ -2542,6 +2544,13 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         if (visitedSite != null)
         {
             DrawSiteWindow(contentRect);
+            GUI.enabled = previousGuiEnabled;
+            return;
+        }
+
+        if (blessingPanelOpen && !gameSettingsOpen)
+        {
+            DrawBlessingPanel(contentRect);
             GUI.enabled = previousGuiEnabled;
             return;
         }
@@ -2883,7 +2892,9 @@ public sealed partial class GamePlaceholder : MonoBehaviour
     private static Rect GetTechnologyButtonRect(Rect viewport)
     {
         Rect meter = GetBlessingRect(viewport);
-        float top = viewport.width < 800f ? viewport.y + 50f : viewport.y + 16f;
+        if (meter.x < viewport.x + 212f)
+            return new Rect(meter.xMax - 104f, meter.yMax + 6f, 104f, 38f);
+        float top = meter.x - 116f < viewport.center.x + 185f ? viewport.y + 50f : viewport.y + 16f;
         return new Rect(meter.x - 116f, top, 104f, 38f);
     }
 
@@ -5496,7 +5507,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         int randomSeed = new System.Random(settings.seed ^ enemy.tile.x ^ enemy.tile.y).Next();
 
         var encounter = new BattleEncounter(playerSide, enemySide, rules, randomSeed, team.currentTile,
-            enemy.camp, enemy);
+            enemy.camp, enemy, beforeFirstRound: battle => craftBlessing.ApplyToBattle(team.Number, battle));
         team.encounter = encounter;
         battleEncounters.Add(encounter);
         notice = enemy.isCamp
@@ -5526,7 +5537,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                     }
                     if (encounter.Dungeon != null)
                     {
-                        encounter.DungeonResult = encounter.Dungeon.ResolveStage(encounter, team.Bag, ref gold);
+                        encounter.DungeonResult = encounter.Dungeon.ResolveStage(encounter, team.Bag, ref gold, craftBlessing.RewardBonus);
                         if (encounter.resultStatus == BattleStatus.LeftVictory)
                             missionManager?.NotifySiteAction(encounter.Dungeon);
                         encounter.Report?.AddLine(encounter.DungeonResult);
@@ -5536,7 +5547,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                     {
                         var loc = encounter.EventLocation;
                         bool won = encounter.resultStatus == BattleStatus.LeftVictory;
-                        notice = loc.events.Resolve(won, loc.gathering, team.Bag);
+                        notice = loc.events.Resolve(won, loc.gathering, team.Bag, craftBlessing.RewardBonus);
                         encounter.Report?.AddLine(notice);
                         if (!won) team.StopGathering();
                     }
@@ -5627,7 +5638,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             gold += loot.gold;
             string chestLabel = "";
             int rank = camp.definition.rank;
-            if (camp.isElite || gatheringRandom.Next(100) < (rank >= 4 ? 35 : 8))
+            if (camp.isElite || gatheringRandom.Next(100) < (rank >= 4 ? 35 : 8) + craftBlessing.RewardBonus)
             {
                 int roll = gatheringRandom.Next(100);
                 int theme = roll < 25 ? 0 : roll < 80 ? 1 : 2;
@@ -6880,7 +6891,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             DrawCraftBlessing(new Rect(rect.x + 8f, rect.y + 5f, 246f, 30f));
             if (rect.width > 540f)
                 GUI.Label(new Rect(rect.x + 264f, rect.y + 7f, rect.width - 274f, 24f),
-                    $"开启后，接下来 {CraftBlessing.UsesPerActivation} 次装备制造评分 +1", smallStyle);
+                    $"开启后，接下来 {CraftBlessing.UsesPerActivation} 次装备制造评分 +{craftBlessing.ForgeBonus:0.#}", smallStyle);
             rect.yMin += 38f;
         }
         float minCardWidth = blueprintMode ? 268f : 230f;
@@ -7079,7 +7090,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 GUI.Label(new Rect(card.x + 10f, card.y + 230f, card.width - 20f, 18f),
                     $"熟练 {preview.proficiencyScore:0.##}   匠心 {preview.upgradeScore:0.##}   精密 {preview.precisionBonus:0}", smallStyle);
                 GUI.Label(new Rect(card.x + 10f, card.y + 250f, card.width - 20f, 18f),
-                    $"赐福 {preview.blessingBonus:0}   圣遗物 {preview.relicBonus:0.##}   收藏 {preview.collectionBonus:0.####}", smallStyle);
+                    $"赐福 {preview.blessingBonus:0.#}   圣遗物 {preview.relicBonus:0.##}   收藏 {preview.collectionBonus:0.####}", smallStyle);
                 DrawBlacksmithQualityProbabilityLine(card, preview.probabilities, 0, 3, 270f);
                 DrawBlacksmithQualityProbabilityLine(card, preview.probabilities, 3, 6, 290f);
                 DrawBlacksmithQualityProbabilityLine(card, preview.probabilities, 6, 9, 310f);

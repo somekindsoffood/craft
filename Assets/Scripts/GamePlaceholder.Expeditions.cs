@@ -42,7 +42,8 @@ public sealed partial class GamePlaceholder
     {
         if (!CanVisit(location) || location.site.kind != SiteKind.Dungeon) return false;
         var site = location.site;
-        if (!site.BeginStage(activeTeam, location.tile, SiteTime, CreateBattleRules(), out siteNotice)) return false;
+        if (!site.BeginStage(activeTeam, location.tile, SiteTime, CreateBattleRules(), out siteNotice,
+            battle => craftBlessing.ApplyToBattle(activeTeam.Number, battle))) return false;
         activeTeam.StopGathering();
         activeTeam.ClearOrder();
         activeTeam.encounter = site.DungeonBattle;
@@ -68,7 +69,7 @@ public sealed partial class GamePlaceholder
             GUI.DrawTexture(new Rect(32, y + 3, 42, height - 11),
                 GetUnitPortrait(stage.guard), ScaleMode.ScaleToFit, true);
             bool last = i == site.stages.Count - 1;
-            string chance = last ? "必奖" : $"{AdventureSite.IntermediateRewardChance}%";
+            string chance = last ? "必奖" : $"{AdventureSite.IntermediateRewardChance + craftBlessing.RewardBonus}%";
             string status = stage.awarded.HasValue ? (stage.awarded.Value ? "已获奖" : "已通关")
                 : current ? "当前" : "未开启";
             GUI.Label(new Rect(81, y, 340, 21),

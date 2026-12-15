@@ -38,7 +38,8 @@ public sealed class BattleEncounter : IDisposable
 
     public BattleEncounter(GameWarband left, GameWarband right, BattleRules rules, int randomSeed,
         Vector2Int encounterTile, CampInstance sourceCamp = null, MapWarband sourceWarband = null,
-        AdventureSite dungeon = null, WorldLocation eventLocation = null)
+        AdventureSite dungeon = null, WorldLocation eventLocation = null,
+        Action<BattleSystem> beforeFirstRound = null)
     {
         leftName = left.displayName;
         rightName = right.displayName;
@@ -53,6 +54,7 @@ public sealed class BattleEncounter : IDisposable
         Battle.Start();
         if (Battle.Status == BattleStatus.Running)
         {
+            beforeFirstRound?.Invoke(Battle);
             Battle.BeginRound();
         }
         else

@@ -2,19 +2,150 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private Texture2D blessingIcon;
+    private static readonly BlessingKind[] BlessingKinds =
+        { BlessingKind.Forge, BlessingKind.Battle, BlessingKind.Abundance, BlessingKind.Luck };
+    private readonly Texture2D[] blessingIcons = new Texture2D[BlessingKinds.Length];
+
+    private static string BlessingName(BlessingKind kind) => kind switch
+    {
+        BlessingKind.Forge => "锻造",
+        BlessingKind.Battle => "战斗",
+        BlessingKind.Abundance => "丰饶",
+        BlessingKind.Luck => "幸运",
+        _ => ""
+    };
 
     private static Rect GetBlessingRect(Rect viewport)
     {
-        float size = GetSettingsButtonRect(viewport).width;
-        float top = viewport.y + (viewport.width < 570f ? 50f : 12f);
-        return new Rect(viewport.xMax - 16f - size - 16f, top, size + 16f, size + 27f);
+        float cell = Mathf.Min(GetSettingsButtonRect(viewport).width, 68f, (viewport.width - 120f) / 4f);
+        float width = 4f * Mathf.Max(36f, cell);
+        float left = viewport.xMax - 16f - width;
+        float top = left < viewport.center.x + 185f ? viewport.y + 50f : viewport.y + 12f;
+        return new Rect(left, top, width, width / 4f + 22f);
+    }
+
+    private void DrawBlessingIcon(Rect rect, BlessingKind kind)
+    {
+        int index = (int)kind;
+        if (blessingIcons[index] == null)
+            blessingIcons[index] = Resources.Load<Texture2D>("UI/Blessings/" + kind);
+        float fraction = (float)craftBlessing.ChargeFor(kind) / CraftBlessing.Capacity;
+        if (fraction > 0f)
+            GUI.DrawTexture(ShopInset(rect, -rect.width * 0.28f), navigationGlowTexture,
+                ScaleMode.ScaleToFit, true, 0f, new Color(1f, 1f, 1f, fraction), 0f, 0f);
+        Color tint = Color.Lerp(new Color(0.5f, 0.53f, 0.58f), Color.white, fraction);
+        if (blessingIcons[index] != null)
+            GUI.DrawTexture(rect, blessingIcons[index], ScaleMode.ScaleToFit, true, 0f, tint, 0f, 0f);
+        else GUI.Label(rect, BlessingName(kind), mapLabelStyle);
     }
 
     private string BlessingMeterText => $"{craftBlessing.Charge}/{CraftBlessing.Capacity}";
-    private string BlessingStatus => craftBlessing.Available > 0
-        ? $"可用 {craftBlessing.Available} 次"
-        : craftBlessing.Reserved > 0 ? "已预留" : craftBlessing.CanActivate ? "点击开启" : BlessingMeterText;
+    private bool blessingPanelOpen;
+    private PlayerTeam blessingTarget;
+
+    private static string BlessingTime(float seconds)
+    {
+        int left = Mathf.CeilToInt(seconds);
+        return $"{left / 60}:{left % 60:00}";
+    }
+
+    private string BlessingStatus(BlessingKind kind) => kind switch
+    {
+        BlessingKind.Forge when craftBlessing.Remaining > 0 => $"余 {craftBlessing.Remaining} 次",
+        BlessingKind.Battle when craftBlessing.BattleTeamNumber > 0 => $"队伍{craftBlessing.BattleTeamNumber}",
+        BlessingKind.Abundance when craftBlessing.AbundanceSeconds > 0 => BlessingTime(craftBlessing.AbundanceSeconds),
+        BlessingKind.Luck when craftBlessing.LuckSeconds > 0 => BlessingTime(craftBlessing.LuckSeconds),
+        _ => BlessingName(kind)
+    };
+
+    private void DrawBlessingPanel(Rect viewport)
+    {
+        const float w = 748, h = 446;
+        ShopFill(viewport, new Color32(4, 8, 14, 156), 0f);
+        float scale = Mathf.Min(1f, viewport.width / (w + 20f), viewport.height / (h + 20f));
+        Matrix4x4 previous = GUI.matrix;
+        GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), viewport.center);
+        GUI.BeginGroup(new Rect(viewport.center - new Vector2(w, h) * 0.5f, new Vector2(w, h)));
+        try
+        {
+            Rect panel = new Rect(0, 0, w, h);
+            FantasyUITheme.DrawPanel(panel);
+            FantasyUITheme.DrawPageBackground(panel);
+            GUI.Label(new Rect(24, 14, 160, 32), "神明赐福", headingStyle);
+            GUI.Label(new Rect(172, 19, 360, 26), "各自充能，满 100 点可开启，效果可同时生效", labelStyle);
+            GUI.DrawTexture(new Rect(24, 56, w - 48, 1), navigationDividerTexture);
+            if (PageCloseButton(panel)) blessingPanelOpen = false;
+
+            bool Row(float y, BlessingKind kind, string effect, string detail, string status = null, float height = 76)
+            {
+                ShopFill(new Rect(20, y, w - 40, height), new Color32(18, 24, 34, 215), 6f);
+                DrawBlessingIcon(new Rect(30, y + 10, 56, 56), kind);
+                int charge = craftBlessing.ChargeFor(kind);
+                GUI.Label(new Rect(98, y + 9, 122, 29), BlessingName(kind) + "之神", headingStyle);
+                GUI.Label(new Rect(97, y + 36, 104, 20), $"{charge} / {CraftBlessing.Capacity}", mapLabelStyle);
+                DrawProgressBar(new Rect(97, y + 58, 104, 4), (float)charge / CraftBlessing.Capacity);
+                bool ready = craftBlessing.IsFull(kind) && status == null;
+                string action = status ?? (ready ? "开启" : "充能不足");
+                GUI.Label(new Rect(224, y + 13, 380, 44), effect, labelStyle);
+                GUI.Label(new Rect(225, y + 43, 380, 23), detail, smallStyle);
+                bool enabled = GUI.enabled;
+                GUI.enabled = enabled && ready;
+                bool clicked = GUI.Button(new Rect(w - 134, y + 20, 98, 36), action, mapInfoButtonStyle);
+                GUI.enabled = enabled;
+                return clicked;
+            }
+
+            var b = craftBlessing;
+            if (Row(74, BlessingKind.Forge, $"接下来 {CraftBlessing.UsesPerActivation} 件装备的品质评分 +{b.ForgeBonus:0.#}",
+                $"全工位共享    ·    可用 {b.Available} 次    ·    预留 {b.Reserved} 次",
+                b.Remaining > 0 ? "生效中" : null) && b.TryActivate())
+                notice = $"锻造之神已赐福，接下来 {CraftBlessing.UsesPerActivation} 件装备品质评分 +{b.ForgeBonus:0.#}。";
+
+            Rect upgrade = new Rect(w - 266, 94, 120, 36);
+            if (b.ForgeUpgraded)
+                GUI.Label(upgrade, "已满级", mapLabelStyle);
+            else if (settings.IsTestScenario)
+            {
+                if (GUI.Button(upgrade, "测试升级至 +1", mapInfoButtonStyle) && b.TryUpgradeForge())
+                    notice = "锻造之神赐福已升级，新入队的受赐福装备评分 +1。";
+            }
+            else GUI.Label(upgrade, "升级后 +1", mapLabelStyle);
+
+            bool pending = b.BattleTeamNumber > 0;
+            bool eligible = blessingTarget != null && blessingTarget.CanFight && blessingTarget.encounter == null;
+            if (Row(158, BlessingKind.Battle, "下一场战斗中，暴击率 +15%，暴击伤害 +20%",
+                pending ? $"已指定队伍{b.BattleTeamNumber}，下次开战时生效" : "指定一支未交战且有可出战单位的玩家队伍",
+                pending ? "等待开战" : !eligible ? "请选择队伍" : null, 106)
+                && b.TryActivateBattle(blessingTarget))
+                notice = $"战斗之神已赐福于{blessingTarget.Name}。";
+
+            foreach (var team in playerTeams.Teams)
+            {
+                if (team.IsBase) continue;
+                bool enabled = GUI.enabled;
+                GUI.enabled = enabled && !pending && team.CanFight && team.encounter == null;
+                bool selected = pending ? team.Number == b.BattleTeamNumber : team == blessingTarget;
+                if (GUI.Button(new Rect(224 + 76 * (team.Number - 1), 226, 70, 28),
+                    team.Name, selected ? activeTabStyle : mapInfoButtonStyle)) blessingTarget = team;
+                GUI.enabled = enabled;
+            }
+
+            if (Row(272, BlessingKind.Abundance, "铁匠铺顾客来访速度 ×1.5，出售价格 ×1.2",
+                "持续 2 分钟    ·    按成交时的价格结算",
+                b.AbundanceSeconds > 0 ? BlessingTime(b.AbundanceSeconds) : null) && b.TryActivateAbundance())
+                notice = "丰饶之神已赐福，铁匠铺加成持续 2 分钟。";
+            if (Row(356, BlessingKind.Luck, "奖励事件触发概率提高 5 个百分点",
+                "持续 2 分钟    ·    采集发现、守卫与营地额外宝箱、地下城层奖",
+                b.LuckSeconds > 0 ? BlessingTime(b.LuckSeconds) : null)
+                && b.TryActivateLuck())
+                notice = "幸运之神已赐福，奖励事件加成持续 2 分钟。";
+        }
+        finally
+        {
+            GUI.EndGroup();
+            GUI.matrix = previous;
+        }
+    }
 
     // 图纸、工位与铁匠铺总览共用同一状态，生效期间不可暂停或反复开启。
     private void DrawCraftBlessing(Rect area)
@@ -23,94 +154,43 @@ public sealed partial class GamePlaceholder
         bool ready = craftBlessing.CanActivate;
         bool hover = ready && GUI.enabled && area.Contains(Event.current.mousePosition);
         ShopFill(area, hover ? new Color32(96, 64, 30, 255) : new Color32(24, 28, 36, 235), 5f);
-        string text = ready ? $"开启后 {CraftBlessing.UsesPerActivation} 次 +1" :
+        string text = ready ? $"开启后 {CraftBlessing.UsesPerActivation} 次 +{craftBlessing.ForgeBonus:0.#}" :
             craftBlessing.Remaining == 0 ? $"充能 {BlessingMeterText}" :
             $"可用 {craftBlessing.Available}  预留 {craftBlessing.Reserved}";
-        GUI.Label(area, $"神灵赐福  ·  {text}", ready ? activeTabStyle : mapLabelStyle);
+        GUI.Label(area, $"锻造之神  ·  {text}", ready ? activeTabStyle : mapLabelStyle);
         DrawProgressBar(new Rect(area.x + 4f, area.yMax - 4f, area.width - 8f, 3f), craftBlessing.Fraction);
     }
 
     private void DrawBlessingMeter(Rect viewport)
     {
         Rect area = GetBlessingRect(viewport);
-        bool hovered = GUI.enabled && area.Contains(Event.current.mousePosition);
-        if (GUI.Button(area, GUIContent.none, GUIStyle.none) && craftBlessing.TryActivate())
-            notice = $"神灵赐福已开启，接下来 {CraftBlessing.UsesPerActivation} 次装备制造品质评分 +1。";
-        if (Event.current.type != EventType.Repaint) return;
-
-        float fraction = craftBlessing.Fraction;
-        Rect icon = new Rect(area.x + 8f, area.y, area.width - 16f, area.width - 16f);
-        if (blessingIcon == null) blessingIcon = MakeBlessingIcon();
-        if (fraction > 0f)
-            GUI.DrawTexture(ShopInset(icon, -icon.width * 0.65f), navigationGlowTexture,
-                ScaleMode.ScaleToFit, true, 0f, new Color(1f, 1f, 1f, fraction), 0f, 0f);
-        Color tint = Color.Lerp(new Color(0.42f, 0.47f, 0.56f), Color.white, fraction);
-        GUI.DrawTexture(icon, blessingIcon, ScaleMode.ScaleToFit, true, 0f, tint, 0f, 0f);
-
-        Rect plate = new Rect(area.x, icon.yMax, area.width, 27f);
-        ShopFill(plate, new Color32(16, 22, 33, 232), 5f);
-        GUI.Label(new Rect(plate.x, plate.y, plate.width, 19f), BlessingStatus, mapLabelStyle);
-        Rect bar = new Rect(plate.x + 5f, plate.yMax - 7f, plate.width - 10f, 4f);
-        ShopFill(bar, new Color32(74, 76, 81, 255), 2f);
-        if (fraction > 0f)
+        float width = area.width / BlessingKinds.Length;
+        for (int i = 0; i < BlessingKinds.Length; i++)
         {
-            bar.width *= fraction;
-            ShopFill(bar, Color.Lerp(new Color32(207, 133, 44, 255), new Color32(255, 231, 132, 255), fraction), 2f);
-        }
-
-        if (!hovered) return;
-        Rect tip = new Rect(area.xMax - 256f, area.yMax + 5f, 256f, 74f);
-        ShopFill(tip, new Color32(17, 22, 32, 246), 6f);
-        GUI.Label(new Rect(tip.x, tip.y + 4f, tip.width, 22f), $"神灵赐福  ·  充能 {BlessingMeterText}", mapLabelStyle);
-        GUI.Label(new Rect(tip.x, tip.y + 25f, tip.width, 22f),
-            $"开启后 {CraftBlessing.UsesPerActivation} 次装备制造品质评分 +1", mapLabelStyle);
-        string hint = craftBlessing.Remaining > 0
-            ? $"全局可用 {craftBlessing.Available} 次  ·  队列预留 {craftBlessing.Reserved} 次"
-            : craftBlessing.CanActivate ? "点击消耗全部充能开启" : "充满后点击开启";
-        GUI.Label(new Rect(tip.x, tip.y + 46f, tip.width, 22f), hint, mapLabelStyle);
-    }
-
-    // 一次绘制金色八芒星与琉璃内芯，充能变化只调整着色与光晕。
-    private static Texture2D MakeBlessingIcon()
-    {
-        const int size = 192;
-        var pixels = new Color32[size * size];
-        Color shadow = new Color32(45, 25, 17, 255), bronze = new Color32(150, 74, 22, 255);
-        Color gold = new Color32(251, 172, 49, 255), light = new Color32(255, 248, 182, 255);
-        Color enamel = new Color32(12, 32, 51, 255), blue = new Color32(35, 149, 181, 255);
-        for (int i = 0; i < pixels.Length; i++)
-        {
-            float x = (i % size + 0.5f) * 2 / size - 1, y = (i / size + 0.5f) * 2 / size - 1;
-            float r = Mathf.Sqrt(x*x + y*y);
-            float angle = Mathf.Atan2(y, x);
-            float shine = Mathf.Clamp01(0.5f + (y - x) * 0.5f);
-            Color c = Color.clear;
-            if (r < 0.83f)
+            var kind = BlessingKinds[i];
+            Rect cell = new Rect(area.x + width * i, area.y, width, area.height);
+            if (GUI.Button(cell, GUIContent.none, GUIStyle.none))
             {
-                c = Color.Lerp(enamel, blue, Mathf.Clamp01(0.82f - r));
-                if (r > 0.62f && r < 0.7f && Mathf.Cos(32 * angle) > 0.7f) c = gold;
-                if (r > 0.71f) c = r > 0.8f ? shadow :
-                    r > 0.76f ? Color.Lerp(bronze, light, shine) : Color.Lerp(gold, shadow, shine);
+                blessingPanelOpen = true;
+                blessingTarget = activeTeam?.CanFight == true && activeTeam.encounter == null ? activeTeam : null;
             }
-            // 交替长短的八道棱面，分界处保留细暗边。
-            int ray = Mathf.RoundToInt(angle * 4f / Mathf.PI);
-            float a = angle - ray * Mathf.PI / 4f;
-            float edge = r * (Mathf.Cos(a) / ((ray & 1) == 0 ? 1f : 0.76f) + Mathf.Abs(Mathf.Sin(a)) / 0.235f);
-            if (edge <= 1f)
+            if (Event.current.type != EventType.Repaint) continue;
+            DrawBlessingIcon(new Rect(cell.x + 1, cell.y, width - 2, width - 2), kind);
+            Rect plate = new Rect(cell.x + 2, cell.y + width - 2, width - 4, 24);
+            ShopFill(plate, new Color32(16, 22, 33, 232), 5f);
+            GUI.Label(new Rect(plate.x, plate.y, plate.width, 18), BlessingStatus(kind), mapLabelStyle);
+            int charge = craftBlessing.ChargeFor(kind);
+            DrawProgressBar(new Rect(plate.x + 5, plate.yMax - 6, plate.width - 10, 3),
+                (float)charge / CraftBlessing.Capacity);
+            if (GUI.enabled && cell.Contains(Event.current.mousePosition))
             {
-                c = edge > 0.92f ? shadow : edge > 0.83f ? gold :
-                    a > 0f ? Color.Lerp(gold, light, shine + 0.25f) : Color.Lerp(bronze, gold, r);
-                if (Mathf.Abs(a) < 0.035f) c = light;
+                float top = Mathf.Max(area.yMax, GetTechnologyButtonRect(viewport).yMax) + 6;
+                Rect tip = new Rect(area.xMax - 222, top, 222, 48);
+                ShopFill(tip, new Color32(17, 22, 32, 246), 6f);
+                GUI.Label(new Rect(tip.x, tip.y + 3, tip.width, 21),
+                    $"{BlessingName(kind)}之神  ·  充能 {charge}/{CraftBlessing.Capacity}", mapLabelStyle);
+                GUI.Label(new Rect(tip.x, tip.y + 23, tip.width, 21), "点击查看与开启赐福", mapLabelStyle);
             }
-            float gem = Mathf.Abs(x) + Mathf.Abs(y) * 0.8f;
-            if (gem < 0.33f)
-                c = gem > 0.29f ? shadow : gem > 0.235f ? light :
-                    Color.Lerp(blue, Color.white, 1f - gem * 4f + (y - x) * 1.7f);
-            pixels[i] = c;
         }
-        var icon = new Texture2D(size, size, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp };
-        icon.SetPixels32(pixels);
-        icon.Apply(true, true);
-        return icon;
     }
 }

@@ -79,6 +79,7 @@ public sealed class LocationEventState
     private static readonly int[,] sizes = { {90,100,100}, {75,97,100}, {55,90,99}, {30,75,95} };
     private readonly System.Random rng;
     private float attackAt, seamAt, cacheAt;
+    private readonly bool luckySeam, luckyCache;
     public int Rank { get; }
     public LocationEventKind Pending { get; private set; }
     public int ExtraPercent { get; private set; }
@@ -101,14 +102,21 @@ public sealed class LocationEventState
             return;
         }
         int r = (int)gathering.richness;
-        float Point(int index, int start, int end) => rng.Next(100) < odds[r,index] ?
-            rng.Next(start, end + 1) / 100f : 2f;
-        attackAt = Point(0, 15, 39);
-        seamAt = Point(1, 40, 69);
-        cacheAt = Point(2, 70, 95);
+        // 预掷额外的 5% 区间，是否有赐福要到采集进度越过触发点时才判定。
+        // 额外触发点使用独立随机源，不改变原种子下的正常事件。
+        float Point(int index, int start, int end, out bool needsLuck)
+        {
+            int margin = rng.Next(100) - odds[r,index];
+            needsLuck = index != 0 && margin >= 0 && margin < CraftBlessing.LuckyBonus;
+            if (margin < 0) return rng.Next(start, end + 1) / 100f;
+            return needsLuck ? new System.Random(seed ^ (index * 7919)).Next(start, end + 1) / 100f : 2f;
+        }
+        attackAt = Point(0, 15, 39, out _);
+        seamAt = Point(1, 40, 69, out luckySeam);
+        cacheAt = Point(2, 70, 95, out luckyCache);
     }
 
-    public void Check(GatheringLocationState state)
+    public void Check(GatheringLocationState state, int rewardBonus = 0)
     {
         if (state.inExtraSeam || Pending != LocationEventKind.None || Fighting) return;
         float progress = state.miningProgress + 0.00001f;
@@ -116,18 +124,24 @@ public sealed class LocationEventState
         {
             attackAt = 2f;
             Pending = LocationEventKind.Attack;
+            return;
         }
-        else if (progress >= seamAt)
+        if (progress >= seamAt)
         {
             seamAt = 2f;
-            int scale = rng.Next(100);
-            ExtraPercent = scale < 60 ? 15 : scale < 90 ? 30 : scale < 99 ? 50 : 100;
-            Pending = LocationEventKind.Seam;
+            if (!luckySeam || rewardBonus > 0)
+            {
+                int scale = rng.Next(100);
+                ExtraPercent = scale < 60 ? 15 : scale < 90 ? 30 : scale < 99 ? 50 : 100;
+                Pending = LocationEventKind.Seam;
+                return;
+            }
         }
-        else if (progress >= cacheAt || cacheAt <= 1f && progress + state.ProgressPerCycle >= 1f)
+        if (progress >= cacheAt || cacheAt <= 1f && progress + state.ProgressPerCycle >= 1f)
         {
             // 最后一轮前触发，避免枯竭移除尚未处理的箱子。
             cacheAt = 2f;
+            if (luckyCache && rewardBonus == 0) return;
             int rankRoll = rng.Next(100), size = rng.Next(100), theme = rng.Next(100);
             int tier = Mathf.Clamp(Rank + (rankRoll < 30 ? -1 : rankRoll < 95 ? 0 : 1), 1, 7);
             int r = (int)state.richness;
@@ -180,7 +194,7 @@ public sealed class LocationEventState
         return band;
     }
 
-    public string Resolve(bool victory, GatheringLocationState state, InventorySystem bag)
+    public string Resolve(bool victory, GatheringLocationState state, InventorySystem bag, int rewardBonus = 0)
     {
         if (!Fighting) return "";
         Fighting = false;
@@ -195,7 +209,7 @@ public sealed class LocationEventState
                 reward = stack.displayName + " ×" + stack.quantity;
                 bag.Receive(stack);
             }
-            if (rng.Next(100) < 10) Prize = TreasureChest.Create(rng.Next(3), ChestSize.Small, Rank, rng);
+            if (rng.Next(100) < 10 + rewardBonus) Prize = TreasureChest.Create(rng.Next(3), ChestSize.Small, Rank, rng);
         }
         if (Prize != null)
         {
@@ -331,7 +345,8 @@ public sealed partial class GamePlaceholder
         ev.Fighting = true;
         team.CancelMovement();
         var encounter = new BattleEncounter(BuildPlayerBattleWarband(team), ev.BuildGuards(),
-            CreateBattleRules(), gatheringRandom.Next(), team.currentTile, eventLocation: location);
+            CreateBattleRules(), gatheringRandom.Next(), team.currentTile, eventLocation: location,
+            beforeFirstRound: battle => craftBlessing.ApplyToBattle(team.Number, battle));
         team.encounter = encounter;
         battleEncounters.Add(encounter);
         notice = $"{team.Name} 在{location.name}遭遇守卫！";
