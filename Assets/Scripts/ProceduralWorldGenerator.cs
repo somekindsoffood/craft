@@ -53,9 +53,8 @@ public sealed class WorldLocation
     public int prosperity = 1000;        // 繁荣度：商业流动性、人口流动性、金钱收入
     public int militaryTradition = 50;   // 军事传统：招兵数量、英雄质量
     public int craftsmanship = 50;       // 工匠文化：NPC装备质量、工匠质量
-    public int mineralDiscovery = 50;    // 矿产发现度：野外矿物生成效率与品质
-    public int ecologyRichness = 50;     // 生态丰富度：野外木材、生物生成效率与品质
-    public int magicDensity = 50;        // 魔法能量密度：野外魔石、灵魂生成效率与品质
+    public int mineralDiscovery = 50;    // 矿产：矿物和魔石生成权重
+    public int ecologyRichness = 50;     // 生态：木材、生物和灵魂生成权重
     public int stability = 50;           // 稳定度：野外野怪刷新速率和强度
 
     // 采集点运行状态；非采集 Location 保持为空。
@@ -65,24 +64,25 @@ public sealed class WorldLocation
     [NonSerialized] public CampInstance camp;
     [NonSerialized] public CityBuilding building;
     [NonSerialized] public CityProject project;
+    [NonSerialized] public CityProject construction;
     [NonSerialized] public readonly List<CityBuilding> buildings = new();
 
     public bool IsTemporary => type == WorldLocationType.Camp || (site != null && !site.Permanent);
     public LocationTerrain AllowedTerrain => type switch
     {
-        WorldLocationType.CityBuilding => building?.Plan.terrain ?? LocationTerrain.None,
+        WorldLocationType.CityBuilding => construction?.Plan.terrain ?? building?.Plan.terrain ?? LocationTerrain.None,
         WorldLocationType.Gathering => gathering?.Definition?.allowedTerrain ?? LocationTerrain.None,
         WorldLocationType.Adventure => site?.AllowedTerrain ?? LocationTerrain.None,
         _ => LocationTerrainRules.For(type)
     };
     public bool CanExistOn(TerrainType terrain) => AllowedTerrain.Allows(terrain);
 
-    // NPC 巡逻队采集所得进入所属城市库存。
-    public List<CityResourceStack> resourceStockpile = new();
-
-    // 交易区市场：每日刷新（由 GamePlaceholder 维护）。
+    // 普通商品按本次会话的游戏日刷新，基础材料按跨存档的世界日分批轮换。
     public List<MarketGood> marketGoods = new();
     public int marketRefreshDay = -1;
+    public int nextMaterialDay;
+    public float nextRemoteOrder;
+    public int supplyBalance; // 正数表示交易区累计多分得的材料价值
 
     public bool IsSettlement => type == WorldLocationType.City;
 
@@ -103,7 +103,7 @@ public sealed class WorldLocation
         craftsmanship = random.Next(20, 101);
         mineralDiscovery = random.Next(20, 101);
         ecologyRichness = random.Next(20, 101);
-        magicDensity = random.Next(20, 101);
+        random.Next(20, 101); // 保持旧地图种子的后续随机序列
         stability = random.Next(20, 101);
     }
 }
@@ -122,6 +122,38 @@ public sealed class MarketGood
     public int quality;
     public int price;
     public int quantity;
+    [System.Runtime.Serialization.OptionalField] public bool fromMine;
+    [System.Runtime.Serialization.OptionalField] public bool fromBattle, isRelief;
+    [System.Runtime.Serialization.OptionalField] public string materialSource;
+    public bool BatchMaterial => !string.IsNullOrEmpty(materialSource);
+    public bool IsBasicMaterial => BatchMaterial || fromMine ||
+        (!isEquipment && ItemRegistry.Find(definitionId) is ItemDefinition def && CitySupply.Basic(def.type));
+    [System.Runtime.Serialization.OnDeserialized]
+    private void RestoreMaterial(System.Runtime.Serialization.StreamingContext context)
+    {
+        if (isEquipment || ItemRegistry.Find(definitionId) is not ItemDefinition item ||
+            !CitySupply.Basic(item.type)) return;
+        definitionId = item.id;
+        displayName = item.displayName;
+        rank = item.rank;
+    }
+
+    // 现场购买和远程配送必须保留相同的实例属性、品质和整组数量。
+    public InventoryItem Purchase()
+    {
+        if (isEquipment)
+        {
+            var gear = soldEquipment ?? EquipmentRegistry.Find(definitionId)?.CreateInstance();
+            if (gear == null) return null;
+            if (soldEquipment == null) gear.SetQuality((EquipmentQuality)quality);
+            return gear.ToInventoryItem();
+        }
+        var product = soldGem ?? ItemRegistry.Find(definitionId)?.CreateInstance();
+        if (product == null) return null;
+        if (soldGem == null) product.SetQuality((ItemQuality)quality);
+        return product.ToInventoryItem(quantity);
+    }
+
     public int daysOnShelf;    // 已停留天数
 }
 
@@ -410,7 +442,6 @@ public static partial class ProceduralWorldGenerator
             craftsmanship = 50,
             mineralDiscovery = 50,
             ecologyRichness = 50,
-            magicDensity = 50,
             stability = 100
         };
         world.locations.Add(city);
@@ -493,7 +524,6 @@ public static partial class ProceduralWorldGenerator
             craftsmanship = 100,
             mineralDiscovery = 100,
             ecologyRichness = 50,
-            magicDensity = 50,
             stability = 100
         });
 
@@ -519,7 +549,6 @@ public static partial class ProceduralWorldGenerator
             craftsmanship = 100,
             mineralDiscovery = 100,
             ecologyRichness = 50,
-            magicDensity = 100,
             stability = 100
         });
 
@@ -546,7 +575,6 @@ public static partial class ProceduralWorldGenerator
             craftsmanship = 100,
             mineralDiscovery = 100,
             ecologyRichness = 50,
-            magicDensity = 100,
             stability = 100
         });
 
@@ -573,7 +601,6 @@ public static partial class ProceduralWorldGenerator
             craftsmanship = 100,
             mineralDiscovery = 100,
             ecologyRichness = 50,
-            magicDensity = 100,
             stability = 100
         });
 
@@ -1455,23 +1482,16 @@ public static partial class ProceduralWorldGenerator
         WorldLocation city, float cityDistance, System.Random random)
     {
         var candidates = new List<GatheringLocationDefinition>();
-        int[] rankWeights = { 30, 25, 18, 12, 8, 5, 2 };
+        int[] rankWeights = { 55, 30, 13, 2 };
         int mineralDiscovery = city == null ? 50 : city.mineralDiscovery;
         int ecologyRichness = city == null ? 50 : city.ecologyRichness;
-        int magicDensity = city == null ? 50 : city.magicDensity;
         foreach (GatheringLocationDefinition definition in GatheringLocationSystem.Definitions)
         {
             if (!definition.allowedTerrain.Allows(terrain)) continue;
             // 高阶资源只在更远的荒野中生成，阶位权重遵循 location.txt。
-            if (definition.rank >= 4 && cityDistance < definition.rank * 2f) continue;
-            int resourceAffinity;
-            if (definition.resourceType == GatheringResourceType.Mineral)
-                resourceAffinity = mineralDiscovery;
-            else if (definition.resourceType == GatheringResourceType.MagicStone ||
-                     definition.resourceType == GatheringResourceType.Soul)
-                resourceAffinity = magicDensity;
-            else
-                resourceAffinity = ecologyRichness;
+            if (cityDistance < definition.MinimumCityDistance) continue;
+            int resourceAffinity = definition.resourceType is GatheringResourceType.Mineral or GatheringResourceType.MagicStone
+                ? mineralDiscovery : ecologyRichness;
             int weight = Mathf.RoundToInt(rankWeights[definition.rank - 1] *
                                           (0.5f + resourceAffinity / 100f));
             for (int repeat = 0; repeat < Mathf.Max(1, weight); repeat++) candidates.Add(definition);

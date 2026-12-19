@@ -165,17 +165,25 @@ public sealed class BattleScreen : MonoBehaviour
         {
             var a = hoveredActor;
             var mouse = Event.current.mousePosition;
-            Rect tip = new Rect(Mathf.Clamp(mouse.x + 14, 0, width - 300),
-                Mathf.Clamp(mouse.y + 14, 56, height - 130), 296, 122);
+            string skillStatus = battle.HeroSkillStatus(a);
+            float tipHeight = 166;
+            foreach (char c in skillStatus) if (c == '\n') tipHeight += 22;
+            Rect tip = new Rect(Mathf.Clamp(mouse.x + 14, 0, width - 312),
+                Mathf.Clamp(mouse.y + 14, 56, height - tipHeight - 8), 308, tipHeight);
             GUI.DrawTexture(tip, panelTexture);
-            string recovery = a.isCharacter
-                ? $"本场已回复 {a.RecoveredHealth} / {(long)a.maxHealth * a.maxRecoveryRate / 100}    入场 {a.StartingHealth}"
+            string status = a.isCharacter
+                ? $"入场生命 {a.StartingHealth}"
                 : $"参战 {a.RemainingStackCount}    负伤 {a.WoundedCount}    阵亡 {a.DeadCount}";
+            string speed = battle.Round > 0 ? $"本轮速度 {a.RoundSpeed}" : $"速度 {a.EffectiveSpeed}";
             GUI.Label(new Rect(tip.x + 10, tip.y + 6, tip.width - 20, tip.height - 12),
-                $"{a.displayName}    士气 {a.morale}\n生命 {a.health}/{a.maxHealth}    最大回复率 {a.maxRecoveryRate}%\n" +
-                $"暴击率 {a.criticalChance}%    暴击伤害 {a.criticalDamage}%\n{recovery}\n当前可治疗 {a.RecoverableHealth}", smallStyle);
+                $"{a.displayName}    士气 {a.morale}    {speed}\n{status}\n" +
+                $"生命 {a.health}/{a.maxHealth}    剩余护盾 {a.TotalShield}\n" +
+                $"突破 {a.breakthroughEfficiency}    守护效率 {a.guardEfficiency}    剩余 {a.ActiveGuard}\n" +
+                $"暴击率 {a.criticalChance}%    暴击伤害 {a.criticalDamage}%\n" +
+                $"最大回复率 {a.maxRecoveryRate}%    当前可治疗 {a.RecoverableHealth}\n" +
+                $"本场已回复 {a.RecoveredHealth} / {a.RecoveryLimit}{skillStatus}", smallStyle);
         }
-        if (GUI.Button(new Rect(width - 108f, 10f, 92f, 34f), "关闭", buttonStyle))
+        if (GUI.Button(new Rect(width - 108f, 10f, 92f, 34f), InDungeon ? ExitLabel : "关闭", buttonStyle))
             ExitBattle();
         GUI.EndGroup();
 
@@ -183,6 +191,10 @@ public sealed class BattleScreen : MonoBehaviour
         // keep it inside the same safe opening and frame it at the final layer.
         FantasyUITheme.DrawFullScreenBorder(screenRect);
     }
+
+    private bool InDungeon => encounter?.Dungeon?.AttemptActive == true;
+    private string ExitLabel => !InDungeon ? "返回地图" :
+        encounter.finished ? "返回地下城" : "离开地下城";
 
     private void DrawHeader(float width)
     {
@@ -264,7 +276,8 @@ public sealed class BattleScreen : MonoBehaviour
 
         // 列标题
         float titleY = sideArea.y + 4f;
-        GUI.Label(new Rect(x, titleY, columnWidth, 20f), columnLabel, smallStyle);
+        int guard = battle.GetRowGuard(team, position);
+        GUI.Label(new Rect(x, titleY, columnWidth, 20f), $"{columnLabel}  守护 {guard}", smallStyle);
 
         var actors = GetLineActors(team, position);
         float cellWidth = columnWidth - 6f;
@@ -356,7 +369,9 @@ public sealed class BattleScreen : MonoBehaviour
 
         if (routed && !dead) GUI.color = new Color(0.6f, 0.55f, 0.5f);
         GUI.Label(new Rect(rect.x + 2f, rect.y + 6f, rect.width - 4f, 30f),
-            FirstCharacter(actor.displayName), iconStyle);
+            actor.IsActive && battle.IsBlackforgeGun(actor)
+                ? (battle.Round % 2 == 0 ? "齐射" : "装填")
+                : FirstCharacter(actor.displayName), iconStyle);
         GUI.Label(new Rect(rect.x + 2f, rect.y + 42f, rect.width - 4f, 18f),
             actor.displayName, smallStyle);
         GUI.Label(new Rect(rect.x + 2f, rect.y + 58f, rect.width - 4f, 16f),
@@ -429,7 +444,7 @@ public sealed class BattleScreen : MonoBehaviour
             x += buttonWidth * 2f + 4f;
         }
 
-        if (GUI.Button(new Rect(x, y, buttonWidth, 38f), "返回地图", buttonStyle))
+        if (GUI.Button(new Rect(x, y, buttonWidth, 38f), ExitLabel, buttonStyle))
         {
             ExitBattle();
         }
@@ -452,6 +467,8 @@ public sealed class BattleScreen : MonoBehaviour
 
     private void ExitBattle()
     {
+        // 主动离开会结束连续挑战，已经开战的一层仍由后台结算。
+        if (InDungeon && !encounter.finished) encounter.Dungeon.LeaveDungeon();
         if (battle != null)
         {
             battle.EventRaised -= OnBattleEvent;

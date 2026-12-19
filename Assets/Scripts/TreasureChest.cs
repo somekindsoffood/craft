@@ -77,6 +77,21 @@ public static class TreasureChest
         return chest;
     }
 
+    // 仅在奖励交付时判定一次。背包转存、读档和补领都不经过此入口。
+    public static string Award(InventorySystem bag, InventoryItem chest, CraftBlessing blessing, Random luckRoll = null)
+    {
+        bag.Receive(chest);
+        blessing?.AddCharge(BlessingKind.Luck, CraftBlessing.ChargePerChest);
+        if (blessing?.LuckSeconds > 0f && (luckRoll ?? random).Next(100) < blessing.DoubleChestChance)
+        {
+            // 同一图鉴条目决定主题、大小、位阶。新实例在入包时独立生成钥匙。
+            var extra = ItemRegistry.CreateInstance(chest.item.definitionId).ToInventoryItem();
+            bag.Receive(extra);
+            return $"{chest.displayName} ×2（幸运赐福）";
+        }
+        return chest.displayName;
+    }
+
     public static ChestKey RollKey(int tier, ChestSize size, Random rng)
     {
         int i = (int)size, roll = rng.Next(100);

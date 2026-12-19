@@ -78,7 +78,7 @@ public sealed class BattleEncounter : IDisposable
         nextActionTime = Time.realtimeSinceStartup + 1f;
     }
 
-    private void StepOnce()
+    internal void StepOnce()
     {
         if (finished || Battle == null) return;
 
@@ -132,9 +132,53 @@ public sealed class BattleEncounter : IDisposable
         };
         logLines.Add($"== {resultText} ==");
         ResolvePlayerCasualties();
+        if (status == BattleStatus.LeftVictory) AwardHeroExperience();
         SaveReport(resultText);
         // 地下城和地点事件临时战队持有各自的背包纹理。战报和战斗画面仍保留参战者数据。
         ReleaseTemporaryWarbands();
+    }
+
+    internal readonly List<InventoryItem> BonusDrops = new();
+    private bool dropsDelivered;
+
+    public string AwardVictoryDrops(InventorySystem bag, System.Random rng, PlayerTeam team = null)
+    {
+        if (dropsDelivered || !finished || resultStatus != BattleStatus.LeftVictory || bag == null) return null;
+        dropsDelivered = true;
+        void Write(string line)
+        {
+            logLines.Add(line);
+            Report?.AddLine(line);
+        }
+        var message = BattleLoot.Deliver(Battle, bag, rng, Write, BonusDrops, team);
+        Write(message);
+        return message;
+    }
+
+    private void AwardHeroExperience()
+    {
+        var heroes = new List<GameCharacter>();
+        foreach (var actor in Battle.Actors)
+        {
+            if (actor.team == BattleTeam.Left && actor.isCharacter && actor.StartingHealth > 0)
+                heroes.Add(actor.SourceFormation.character);
+        }
+        if (heroes.Count == 0) return;
+        int reward = HeroGrowth.VictoryExperience(Battle, out int defeated);
+        int share = reward / heroes.Count;
+        int remainder = reward % heroes.Count;
+        heroes.Sort(HeroGrowth.CompareProgress);
+        logLines.Add($"本场击败 {defeated} 名敌人，{heroes.Count} 名参战英雄平分 {reward} 点经验。");
+        for (int i = 0; i < heroes.Count; i++)
+        {
+            var hero = heroes[i];
+            int level = hero.level;
+            int earned = HeroGrowth.Gain(hero, share + (i < remainder ? 1 : 0));
+            if (earned == 0) continue;
+            string progress = level == hero.level ? "" : $"，升至 {hero.level} 级";
+            if (hero.level == HeroGrowth.MaxLevel && hero.rank < 4) progress += "，可转职";
+            logLines.Add($"{hero.displayName} 获得 {earned} 战斗经验{progress}。");
+        }
     }
 
     // 每名士兵倒下时已做一次独立判定，只结算战斗结束时仍未被救回的伤员。

@@ -2,16 +2,53 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-// 每城最多一个在办工程，开工时由国库预留施工费和采购预算。
+// 每城最多一个在办工程，立项时由国库预留施工费和采购预算。
 // 任务刷新只替换普通委托，工程在 NPC 完工、协建交付或撤项时撤榜。
 [Serializable]
 public sealed class CityProject
 {
+    public static int DaysForRank(int rank) => rank switch
+    {
+        <= 1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 7, 6 => 9, _ => 10
+    };
+    public int Duration => Plan.Wonder ? 10 : level == 3 ? 7 : level == 2 ? 5 : 3;
+    public const int TenderDays = 5;
+    public const int SkillReduction = 5, TechReduction = 10;
+    [System.Runtime.Serialization.OptionalField] public float started, durationDays;
+    public bool Building => durationDays > 0;
+    public bool Due(float now) => Building && now >= started + durationDays;
+    public float Progress(float now) => Building ? Mathf.Clamp01((now - started) / durationDays) : 0;
+    public string Status(float now)
+    {
+        if (Building) return $"{(accepted ? "玩家" : "领主")}施工中 · 剩余 {Math.Max(0, started + durationDays - now):0.##} / {durationDays:0.##} 天";
+        if (accepted) return "已接取 · 等待交付建材";
+        return deadline < 0 ? "等待领主开工" : $"招标中 · 剩余 {Math.Max(0, deadline + 1 - (int)now)} 天";
+    }
+
+    public static int Reduction(PlayerTeam team, GlobalTechnology tree)
+    {
+        int highest = 0;
+        if (team != null)
+            foreach (var person in team.Characters.Members)
+                if (person.CanWork)
+                    for (int rank = 7; rank > highest; rank--)
+                        if (person.GetSkillLevel(RecruitmentBuildingSystem.BuildSkillId(rank), SkillType.Production) > 0)
+                        {
+                            highest = rank;
+                            break;
+                        }
+        return highest * SkillReduction + (tree?[Technology.Construction] ?? 0) * TechReduction;
+    }
+
+    public static float AdjustedDays(int days, int reduction) =>
+        days * (100 - Mathf.Clamp(reduction, 0, 7 * SkillReduction + 2 * TechReduction)) / 100f;
+    public float Days(int reduction) => AdjustedDays(Duration, reduction);
     public CityBuildingKind kind;
     public int x, y, level, deadline;
     public bool accepted;
     [NonSerialized] public int acceptedDays;
     [NonSerialized] public WorldLocation city;
+    [NonSerialized] public WorldLocation site;
     public Vector2Int Tile => new(x, y);
     public CityBuildingPlan Plan => CityBuildingPlan.All[(int)kind];
     public CityBuilding Upgrade => level == 1 ? null : city.buildings.Find(b => b.Tile == Tile);
@@ -26,6 +63,29 @@ public sealed class CityProject
     public ItemDefinition First => Material(0);
     public ItemDefinition Second => Material(1);
 
+    internal void MarkSite(GeneratedWorld world)
+    {
+        if (site != null) return;
+        site = Upgrade?.marker;
+        if (site == null)
+        {
+            site = new WorldLocation { type = WorldLocationType.CityBuilding, tile = Tile,
+                ownerFactionId = city.ownerFactionId, race = city.race };
+            world.locations.Add(site);
+        }
+        site.name = Title + " · 施工中";
+        site.construction = this;
+    }
+
+    public void ClearSite(GeneratedWorld world)
+    {
+        if (site == null) return;
+        site.construction = null;
+        if (site.building == null) world.locations.Remove(site);
+        else site.name = site.building.Name;
+        site = null;
+    }
+
     private ItemDefinition Material(int offset)
     {
         int index = ((int)kind + offset) % 3;
@@ -39,7 +99,7 @@ public sealed class CityProject
         var existing = Upgrade;
         if (level > 1 && (existing == null || existing.level != level - 1)) return false;
         return CityBuilding.Restriction(world, city, Plan, existing) == null &&
-            (existing != null || CityBuilding.CanPlace(world, city, Plan, Tile));
+            (existing != null || CityBuilding.CanPlace(world, city, Plan, Tile, site));
     }
 
     // 施工物料可由玩家带入，也可由 NPC 从本城市场采购。缺少的批次在市场补货时由建材商补足。
@@ -54,34 +114,38 @@ public sealed class CityProject
         }
     }
 
-    public CityBuilding Complete(GeneratedWorld world, InventorySystem bag, out string message)
+    public bool Start(GeneratedWorld world, float now, InventorySystem bag, int reduction, out string message)
     {
         message = "工程已经变更";
-        if (city.project != this || !Valid(world)) return null;
-        var owner = FactionRegistry.Find(city.ownerFactionId);
-        if (owner == null) return null;
+        if (Building || city.project != this || accepted != (bag != null) || !Valid(world)) return false;
         if (bag != null)
         {
-            if (!accepted || bag.GetConsumableQuantity(First.id) < Amount || bag.GetConsumableQuantity(Second.id) < Amount)
+            if (bag.GetConsumableQuantity(First.id) < Amount || bag.GetConsumableQuantity(Second.id) < Amount)
             {
                 message = $"需携带 {Requirements}";
-                return null;
+                return false;
             }
-        }
-        else
-        {
-            if (accepted) return null;
-            StockMarket();
-        }
-        var result = CityBuilding.Build(world, city, Plan, Tile, Upgrade, out message);
-        if (result == null) return null;
-        if (bag != null)
-        {
             bag.TryConsumeItem(First.id, Amount);
             bag.TryConsumeItem(Second.id, Amount);
         }
-        else
+        started = now;
+        durationDays = bag == null ? Duration : Days(reduction);
+        MarkSite(world);
+        message = $"已开工，工期 {durationDays:0.##} 天，完工后自动结算。";
+        return true;
+    }
+
+    public CityBuilding Complete(GeneratedWorld world, float now, out string message)
+    {
+        message = "工程未到期或已经变更";
+        if (!Due(now) || city.project != this || !Valid(world)) return null;
+        var owner = FactionRegistry.Find(city.ownerFactionId);
+        if (owner == null) return null;
+        var result = CityBuilding.Build(world, city, Plan, Tile, Upgrade, out message, site);
+        if (result == null) return null;
+        if (!accepted)
         {
+            StockMarket();
             foreach (var def in new[] { First, Second })
             {
                 int index = city.marketGoods.FindIndex(g => g.definitionId == def.id && g.quantity == Amount &&
@@ -90,6 +154,7 @@ public sealed class CityProject
             }
             owner.treasury += Reward - MaterialValue;
         }
+        ClearSite(world);
         city.project = null;
         message = $"{city.name}已建成{result.Name}";
         return result;
@@ -116,7 +181,8 @@ public sealed class CityProject
                 if (!CityBuilding.InRegion(world, city, tile)) continue;
                 var terrain = world.terrain[tile.y * world.width + tile.x];
                 foreach (var plan in candidates)
-                    if (plan.terrain.Allows(terrain)) sites.TryAdd(plan.kind, tile);
+                    if (plan.terrain.Allows(terrain) && (plan.kind == CityBuildingKind.Barracks ||
+                        NpcPolicy.Distance(city.tile, tile) <= 5)) sites.TryAdd(plan.kind, tile);
                 if (sites.Count == candidates.Count) break;
             }
         }
@@ -126,9 +192,10 @@ public sealed class CityProject
         void Consider(CityBuildingPlan plan, Vector2Int tile, int level, int priority)
         {
             var project = new CityProject { city = city, kind = plan.kind, x = tile.x, y = tile.y,
-                level = level, deadline = day + 3 };
+                level = level };
+            project.deadline = day + TenderDays - 1;
             if (project.Budget > funds || !project.Valid(world)) return;
-            int value = priority + rng.Next(30);
+            int value = priority + rng.Next(30) + NpcPolicy.Construction(city, plan);
             if (value <= score) return;
             score = value;
             best = project;

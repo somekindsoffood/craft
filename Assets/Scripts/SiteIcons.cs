@@ -129,6 +129,31 @@ internal static class SiteIcons
         // 所有建筑落在同一条基线上。
         Box(6, 40, 36, 3, Ink);
         Box(10, 43, 28, 1, Wood);
+        // 施工图标用零级表示。木吊架、悬吊石料和未砌完的墙共用建筑基线。
+        if (building != null && level == 0)
+        {
+            Beam(10, 5, 4, 35, Wood);
+            Beam(21, 15, 3, 25, Oak);
+            for (int i = 0; i < 13; i++)
+            {
+                Box(12 + i, 21 - i, 4, 4, Ink);
+                Box(13 + i, 22 - i, 2, 2, Oak);
+            }
+            Beam(5, 6, 35, 3, Oak);
+            Box(33, 9, 2, 9, Ink);
+            Disk(34, 8, 4, Ink);
+            Disk(34, 8, 2, Gold);
+            Beam(28, 18, 12, 5, Steel);
+            Box(30, 18, 2, 6, Wood);
+            Box(37, 18, 2, 6, Wood);
+            Beam(5, 24, 22, 3, Oak);
+            for (int row = 0; row < 3; row++)
+                for (int col = 0; col < 3 - row; col++)
+                    Beam(17 + 9 * col + row % 2 * 4, 36 - 5 * row, 8, 4, row == 1 ? Slate : Steel);
+            Beam(4, 35, 12, 4, Wood);
+            Beam(6, 31, 10, 3, Oak);
+            return data;
+        }
         if (building != null)
         {
             void Tower(int x, int y, int color)

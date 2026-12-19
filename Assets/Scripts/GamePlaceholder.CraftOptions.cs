@@ -76,6 +76,13 @@ public sealed partial class GamePlaceholder
             blacksmithWorkshop.SetOptions(blueprintId, new CraftOptions(precise, relic));
     }
 
+    private GameCharacter BlueprintSkills(EquipmentDefinition recipe)
+    {
+        if (!BlacksmithFunctionRules.TryGetBlueprintFunction(recipe, out var function) ||
+            blacksmithWorkshop.GetUnlockedWorkerSlots(function) == 0) return null;
+        return settings.IsTestScenario ? selectedCraftsman : blacksmithWorkshop.StationSkills(function);
+    }
+
     private void CraftFromBlueprint(EquipmentDefinition definition, GameCharacter crafter)
     {
         if (!settings.IsTestScenario)
@@ -91,6 +98,6 @@ public sealed partial class GamePlaceholder
         if (!EquipmentCraftingSystem.TryCraft(definition.id, inventory, crafter,
             blacksmithWorkshop.BlueprintProficiency, out _, out craftNotice, options, craftBlessing)) return;
         blacksmithWorkshop.SetOptions(definition.id, new CraftOptions(options.precise, 0));
-        GrantProductionExperience(crafter, Mathf.Max(1, definition.rank) * 10);
+        GrantProductionExperience(crafter, ArtisanGrowth.CraftExperience(definition.rank));
     }
 }

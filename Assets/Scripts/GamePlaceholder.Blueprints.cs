@@ -15,7 +15,7 @@ public sealed partial class GamePlaceholder
     // 每行七位，每一位对应一个像素。图标与节点按材料、品质、商业三行排列。
     private static readonly (string name, string effect, string detail, byte[] icon)[] upgradeNodes =
     {
-        ("快工", "制造时间 −20%", "铁匠铺计算工具速度后，制造耗时再缩短 20%。",
+        ("快工", "制造时间 −20%", "装备基础制造耗时缩短 20%，与工匠提速相乘。",
             new byte[] { 62, 65, 73, 77, 65, 65, 62 }),
         ("巧裁", "材料需求 −20%", "每种材料用量减少 20%，四舍五入，至少保留 1 份。",
             new byte[] { 0, 28, 34, 62, 54, 73, 127 }),

@@ -54,23 +54,6 @@ public sealed class RecruitmentBuildingDefinition
     public string buildSkillName;  // 建造技能名称（对应建造节点）
     public List<BuildingMaterialRequirement> materials = new();
     public BuildingEquipmentRequirement equipment;
-    public int buildTimeSeconds;
-
-    /// <summary>建材总价值（用于计算建造时间）。</summary>
-    public int TotalMaterialValue
-    {
-        get
-        {
-            int total = 0;
-            foreach (BuildingMaterialRequirement material in materials)
-            {
-                ItemDefinition item = ItemRegistry.Find(material.materialId);
-                if (item != null) total += item.value * material.amount;
-            }
-            return total;
-        }
-    }
-
     public bool IsBuilt(RecruitmentBuildingSystem system)
     {
         return system != null && system.IsBuilt(id);
@@ -88,9 +71,86 @@ public sealed class RecruitmentBuildingDefinition
 public sealed class RecruitmentBuildingSystem
 {
     private readonly HashSet<string> builtBuildings = new();
+    private const int DaysPerWeek = 7;
+    private int recruitmentWeek;
+    private readonly Dictionary<string, int> playerRecruits = new();
+
+    public static int DaysToRefill(int day) => DaysPerWeek - day % DaysPerWeek;
+
+    public static int RecruitPercent(Standing standing) => standing switch
+    {
+        Standing.Respected => 100, Standing.Trusted => 75, Standing.Friendly => 50, _ => 25
+    };
+
+    // 军事传统 50 对应 100%，每点改变 0.5 个百分点。两项相乘后只对最终人数取整。
+    public static decimal MilitaryPercent(int tradition) => 75m + Mathf.Clamp(tradition, 0, 100) * 0.5m;
+
+    // 按城市记录玩家实际招走的人数。声望或领主变化时只重算上限。
+    public (int remaining, int limit) PlayerQuota(GameUnit unit, Standing standing, int tradition, int day)
+    {
+        if (unit == null) return (0, 0);
+        int limit = (int)Math.Ceiling(unit.maxFormationCount * RecruitPercent(standing)
+            * MilitaryPercent(tradition) / 10000m);
+        int used = day / DaysPerWeek == recruitmentWeek && playerRecruits.TryGetValue(unit.id, out int count)
+            ? count : 0;
+        return (Math.Max(0, limit - used), limit);
+    }
+
+    internal void RecordRecruitment(string unitId, int quantity, int day)
+    {
+        if (recruitmentWeek != day / DaysPerWeek)
+        {
+            playerRecruits.Clear();
+            recruitmentWeek = day / DaysPerWeek;
+        }
+        playerRecruits.TryGetValue(unitId, out int count);
+        playerRecruits[unitId] = count + quantity;
+    }
+
+    internal Dictionary<string, int> CaptureRecruits(int day) =>
+        day / DaysPerWeek == recruitmentWeek && playerRecruits.Count > 0 ? new(playerRecruits) : null;
+
+    internal void RestoreRecruits(Dictionary<string, int> saved, int day)
+    {
+        recruitmentWeek = day / DaysPerWeek;
+        playerRecruits.Clear();
+        if (saved != null)
+            foreach (var pair in saved) playerRecruits[pair.Key] = pair.Value;
+    }
 
     /// <summary>当前城市的种族。</summary>
     public SettlementRace CityRace { get; private set; }
+    public RecruitmentBuildingDefinition Construction { get; private set; }
+    public float FinishDay { get; private set; }
+    public float Duration { get; private set; }
+
+    // 城内招募建筑和城外工程各有一个施工位置。未竣工的建筑不会进入兵源池。
+    public bool StartConstruction(RecruitmentBuildingDefinition definition, float day, int reduction = 0)
+    {
+        if (Construction != null || !CanBuild(definition)) return false;
+        Construction = definition;
+        Duration = CityProject.AdjustedDays(CityProject.DaysForRank(definition.rank), reduction);
+        FinishDay = day + Duration;
+        return true;
+    }
+
+    internal void RestoreConstruction(string id, float finish, float duration, float now)
+    {
+        var definition = RecruitmentBuildingRegistry.Find(id);
+        if (duration <= 0 || !CanBuild(definition)) return;
+        Construction = definition;
+        FinishDay = finish;
+        Duration = duration;
+        FinishConstruction(now);
+    }
+
+    public void FinishConstruction(float day)
+    {
+        if (Construction == null || day < FinishDay) return;
+        ForceBuild(Construction.id);
+        Construction = null;
+        FinishDay = Duration = 0;
+    }
 
     public RecruitmentBuildingSystem(SettlementRace race)
     {
@@ -102,7 +162,7 @@ public sealed class RecruitmentBuildingSystem
         return !string.IsNullOrEmpty(buildingId) && builtBuildings.Contains(buildingId);
     }
 
-    public bool Build(string buildingId, InventorySystem inventory, GameCharacter character)
+    public bool Build(string buildingId, InventorySystem inventory, GameCharacter character, float day, int reduction)
     {
         RecruitmentBuildingDefinition definition = RecruitmentBuildingRegistry.Find(buildingId);
         if (definition == null || IsBuilt(buildingId)) return false;
@@ -117,8 +177,7 @@ public sealed class RecruitmentBuildingSystem
             }
         }
 
-        builtBuildings.Add(buildingId);
-        return true;
+        return StartConstruction(definition, day, reduction);
     }
 
     /// <summary>直接建造（不消耗建材，用于城市初始建筑）。</summary>
@@ -131,13 +190,14 @@ public sealed class RecruitmentBuildingSystem
 
     public bool CanBuild(RecruitmentBuildingDefinition definition)
     {
-        return definition != null && definition.race == CityRace && !IsBuilt(definition.id);
+        return definition != null && definition.race == CityRace && !IsBuilt(definition.id)
+            && Construction?.id != definition.id;
     }
 
     public bool CanBuild(RecruitmentBuildingDefinition definition, InventorySystem inventory,
         GameCharacter character)
     {
-        if (!CanBuild(definition) || inventory == null || character == null || !character.CanWork)
+        if (Construction != null || !CanBuild(definition) || inventory == null || character == null || !character.CanWork)
         {
             return false;
         }
@@ -194,11 +254,6 @@ public static class RecruitmentBuildingRegistry
         foreach (RecruitmentBuildingDefinition existing in definitions)
         {
             if (existing.id == definition.id) return false;
-        }
-        // 自动计算建造时间：建材总价值 ÷ 10 秒
-        if (definition.buildTimeSeconds <= 0)
-        {
-            definition.buildTimeSeconds = Mathf.Max(1, definition.TotalMaterialValue / 10);
         }
         definitions.Add(definition);
         return true;

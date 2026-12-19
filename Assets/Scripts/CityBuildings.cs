@@ -42,7 +42,7 @@ public sealed class CityBuildingPlan
         new(CityBuildingKind.Altar, T.Marsh | T.Desert | T.Garden | T.SnowMountains | T.Oasis, "秘法祭坛/秘法圣所/灵魂圣殿", "供应血液、灵魂和符文", ItemType.Blood, ItemType.Soul),
         new(CityBuildingKind.Guild, T.Plains | T.Woods | T.Hills | T.Oasis, "冒险者公会", "领主大厅额外发布两份公会委托，每城一座"),
         new(CityBuildingKind.Barracks, T.AllLand, "军营", "由所属城市派兵驻守"),
-        new(CityBuildingKind.Exchange, T.Plains | T.Garden | T.Oasis, "万国商会", "繁荣度 +400，每日额外供应四种商品"),
+        new(CityBuildingKind.Exchange, T.Plains | T.Garden | T.Oasis, "万国商会", "繁荣度 +400，每日供应四件装备，每批加售两组材料"),
         new(CityBuildingKind.Auction, T.Plains | T.Garden | T.Hills, "世界拍卖厅", "定期举行拍卖会"),
         new(CityBuildingKind.Furnace, T.Peaks | T.DesertHills, "熔山巨炉", "将普通品质的基础材料提升到完美品质"),
         new(CityBuildingKind.Anvil, T.Peaks, "苍穹铁砧", "装备强化点 +1，每件限一次"),
@@ -121,12 +121,13 @@ public sealed class CityBuilding
         return city.prosperity < plan.Unlock(level) ? $"需要繁荣度 {plan.Unlock(level)}" : null;
     }
 
-    public static bool CanPlace(GeneratedWorld world, WorldLocation city, CityBuildingPlan plan, Vector2Int tile) =>
+    public static bool CanPlace(GeneratedWorld world, WorldLocation city, CityBuildingPlan plan, Vector2Int tile,
+        WorldLocation site = null) =>
         InRegion(world, city, tile) && plan.terrain.Allows(world.terrain[tile.y * world.width + tile.x]) &&
-        !world.locations.Exists(loc => loc.tile == tile);
+        !world.locations.Exists(loc => loc.tile == tile && loc != site);
 
     public static CityBuilding Build(GeneratedWorld world, WorldLocation city, CityBuildingPlan plan,
-        Vector2Int tile, CityBuilding upgrade, out string error)
+        Vector2Int tile, CityBuilding upgrade, out string error, WorldLocation site = null)
     {
         error = Restriction(world, city, plan, upgrade);
         if (error != null) return null;
@@ -139,22 +140,25 @@ public sealed class CityBuilding
             return upgrade;
         }
         var building = new CityBuilding { kind = plan.kind, x = tile.x, y = tile.y };
-        if (building.Attach(world, city)) return building;
+        if (building.Attach(world, city, site)) return building;
         error = "请选择本城区域内符合地形的空地";
         return null;
     }
 
-    public bool Attach(GeneratedWorld world, WorldLocation owner)
+    public bool Attach(GeneratedWorld world, WorldLocation owner, WorldLocation site = null)
     {
         if ((uint)kind >= CityBuildingPlan.All.Length || level < 1 || level > Plan.names.Length ||
-            !CanPlace(world, owner, Plan, Tile) ||
+            (site != null && (site.tile != Tile || site.construction?.city != owner || site.construction.kind != kind)) ||
+            !CanPlace(world, owner, Plan, Tile, site) ||
             (Plan.Wonder && world.regionCities.Exists(c => Has(c, kind))) ||
             (kind == CityBuildingKind.Guild && Has(owner, kind))) return false;
         city = owner;
-        marker = new WorldLocation { type = WorldLocationType.CityBuilding, tile = Tile, name = Name,
-            building = this, ownerFactionId = owner.ownerFactionId, race = owner.race };
+        marker = site ?? new WorldLocation { type = WorldLocationType.CityBuilding, tile = Tile, race = owner.race };
+        marker.name = Name;
+        marker.building = this;
+        marker.ownerFactionId = owner.ownerFactionId;
         city.buildings.Add(this);
-        world.locations.Add(marker);
+        if (site == null) world.locations.Add(marker);
         city.prosperity += Plan.Prosperity(level);
         return true;
     }

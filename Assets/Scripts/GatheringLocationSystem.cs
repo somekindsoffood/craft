@@ -33,12 +33,19 @@ public sealed class GatheringLocationDefinition
     public int reserveMax;
     public LocationTerrain allowedTerrain;
 
+    public int EncounterRank => ItemRegistry.EquipmentTier(rank);
+    public int MinimumCityDistance => GatheringLocationSystem.CityDistance(rank);
     public string ResourceLabel => GatheringLocationSystem.ResourceLabel(resourceType);
 }
 
 [Serializable]
 public sealed class GatheringLocationState
 {
+    public const int LifetimeDays = 30;
+    [System.Runtime.Serialization.OptionalField] public int ageDays;
+    public int RemainingDays => Mathf.Max(0, LifetimeDays - ageDays);
+    public bool Expired => ageDays >= LifetimeDays;
+
     public string definitionId;
     public GatheringRichness richness;
     public int maxReserve;
@@ -89,20 +96,12 @@ public sealed class GatheringResult
     public readonly List<GatheringDropStack> drops = new();
 }
 
-[Serializable]
-public sealed class CityResourceStack
-{
-    public string definitionId;
-    public string displayName;
-    public ItemQuality quality;
-    public int quantity;
-    public int totalValue;
-}
-
 public static class GatheringLocationSystem
 {
     public const int RegionCapacity = 7;
-    public static int CycleSeconds(int rank) => EconomyRules.MiningSeconds(rank);
+    public static int CityDistance(int rank) => rank < 3 ? 0 : ItemRegistry.EquipmentTier(rank) * 2;
+    public static float CycleSeconds(GatheringLocationDefinition site, GameCharacter worker = null) =>
+        EconomyRules.MiningSeconds(site.rank) * ArtisanGrowth.GatherFactor(worker, site.resourceType);
 
     private static readonly List<GatheringLocationDefinition> definitions = new();
     private static readonly Dictionary<string, GatheringLocationDefinition> byId = new();
@@ -130,37 +129,38 @@ public static class GatheringLocationSystem
     {
         string[][] names =
         {
-            new[] { "露天矿坑", "浅层矿洞", "黑铁矿脉", "精金矿山", "龙血矿窟", "山心矿井", "永恒地核" },
-            new[] { "普通林场", "古老树丛", "幽深林地", "铁木森林", "龙骨密林", "精灵古林", "时光神木林" },
-            new[] { "小型兽穴", "猎兽领地", "白鹿栖地", "岩熊洞窟", "翼龙巢域", "梦魇猎场", "芬里尔领地" },
-            new[] { "散落骨场", "狼骨荒地", "巨角墓地", "龙骸谷地", "猛犸墓原", "利维坦遗骸", "贝希摩斯骨冢" },
-            new[] { "魔力裂隙", "元素节点", "魔晶洞窟", "星辉晶林", "龙息魔脉", "深渊魔井", "混沌核心" },
-            new[] { "野鼬巢穴", "银狐栖地", "霜隼崖巢", "雪狮领地", "狮鹫高地", "梦魇兽栏", "不死鸟圣巢" },
-            new[] { "野兽狩猎场", "狼群猎场", "狮王领地", "龙血池", "狮鹫繁殖地", "海德拉沼穴", "泰坦血泉" },
-            new[] { "荧火墓园", "低语林地", "幽蓝火场", "誓约遗迹", "星坠梦境", "古龙魂冢", "万象回响之地" },
+            new[] { "露天矿坑", "黑铁矿脉", "龙血矿窟", "永恒地核" },
+            new[] { "普通林场", "幽深林地", "龙骨密林", "时光神木林" },
+            new[] { "小型兽穴", "白鹿栖地", "翼龙巢域", "芬里尔领地" },
+            new[] { "散落骨场", "巨角墓地", "猛犸墓原", "贝希摩斯骨冢" },
+            new[] { "魔力裂隙", "魔晶洞窟", "龙息魔脉", "混沌核心" },
+            new[] { "野鼬巢穴", "霜隼崖巢", "狮鹫高地", "不死鸟圣巢" },
+            new[] { "野兽狩猎场", "狮王领地", "狮鹫繁殖地", "泰坦血泉" },
+            new[] { "荧火墓园", "幽蓝火场", "星坠梦境", "万象回响之地" },
         };
 
         const LocationTerrain P = LocationTerrain.Open, F = LocationTerrain.Woods,
             H = LocationTerrain.HillTypes, M = LocationTerrain.Peaks, S = LocationTerrain.Wetlands;
         LocationTerrain[][] terrain =
         {
-            new[] { P | H, P | H, H | M, H | M, H | M, M, M },
-            new[] { P | F, F, F, F | H, F | H, F, F },
-            new[] { P | F | H, P | F, P | F, F | H, H | M, F | S, F | H },
-            new[] { P | H | S, P | H, P | H, H | M, P | H, S, H | M },
-            new[] { P | F | H | S, P | F | H | S, H | M, F | H, H | M, M | S, M | S },
-            new[] { P | F, P | F, H | M, P | H, H | M, F | S, M },
-            new[] { P | F, P | F, P | H, H | S, H | M, S, H | M | S },
-            new[] { P | F | S, F | S, P | H | S, P | H, F | S, H | M | S, F | M | S }
+            new[] { P | H, H | M, H | M, M },
+            new[] { P | F, F, F | H, F },
+            new[] { P | F | H, P | F, H | M, F | H },
+            new[] { P | H | S, P | H, P | H, H | M },
+            new[] { P | F | H | S, H | M, H | M, M | S },
+            new[] { P | F, H | M, H | M, M },
+            new[] { P | F, P | H, H | M, H | M | S },
+            new[] { P | F | S, P | H | S, F | S, F | M | S }
         };
 
-        int[] reserveMin = { 50, 45, 40, 35, 30, 25, 20 };
-        int[] reserveMax = { 70, 65, 60, 55, 48, 40, 32 };
-        int caseNumber = 1;
+        int[] reserveMin = { 55, 44, 33, 32 };
+        int[] reserveMax = { 77, 66, 53, 51 };
         for (int type = 0; type < names.Length; type++)
         {
-            for (int rank = 1; rank <= 7; rank++)
+            for (int rank = 1; rank <= ItemRegistry.MaterialTiers; rank++)
             {
+                // 原编号每类连续七个，旧偶数阶作为同类低一档的读档别名。
+                int caseNumber = type * 7 + ItemRegistry.EquipmentTier(rank);
                 var definition = new GatheringLocationDefinition
                 {
                     id = $"gathering_{caseNumber:00}",
@@ -173,7 +173,7 @@ public static class GatheringLocationSystem
                 };
                 definitions.Add(definition);
                 byId[definition.id] = definition;
-                caseNumber++;
+                if (rank < ItemRegistry.MaterialTiers) byId[$"gathering_{caseNumber + 1:00}"] = definition;
             }
         }
     }
@@ -215,7 +215,7 @@ public static class GatheringLocationSystem
 
     /// <summary>结算一个已完成的采集周期；进度按整座资源点最大储量等比例消耗。</summary>
     public static GatheringResult CompleteGatheringCycle(GatheringLocationState state,
-        System.Random random, float modifier = 1f)
+        System.Random random, float modifier = 1f, GameCharacter worker = null)
     {
         var result = new GatheringResult();
         GatheringLocationDefinition definition = state?.Definition;
@@ -273,6 +273,11 @@ public static class GatheringLocationSystem
                 rolled[0] = (definition.resourceType, first.rank, first.quality);
             }
 
+            // 按采集点主资源匹配专长，按本轮总产量算，小数部分按概率补一件，均摊到本轮的实际产物。
+            int bonus = units * multiplier * ArtisanGrowth.ExtraPercent(worker, definition.resourceType);
+            int extra = bonus / 100;
+            if (bonus % 100 > 0 && random.Next(100) < bonus % 100) extra++;
+            int offset = extra > 0 ? random.Next(units) : 0;
             var stackByKey = new Dictionary<string, GatheringDropStack>();
             foreach ((GatheringResourceType type, int rank, ItemQuality quality) in rolled)
             {
@@ -293,10 +298,12 @@ public static class GatheringLocationSystem
                 }
                 int value = Mathf.Max(1, Mathf.RoundToInt(itemDefinition.value *
                     GameItem.QualityValueMultiplier(quality)));
-                stack.quantity += multiplier;
-                stack.totalValue += value * multiplier;
-                result.totalQuantity += multiplier;
-                result.totalValue += value * multiplier;
+                int amount = multiplier + extra / units + (offset < extra % units ? 1 : 0);
+                offset = (offset + 1) % units;
+                stack.quantity += amount;
+                stack.totalValue += value * amount;
+                result.totalQuantity += amount;
+                result.totalValue += value * amount;
             }
         }
 
@@ -326,29 +333,6 @@ public static class GatheringLocationSystem
             item.SetQuality(stack.quality);
             InventoryItem inventoryItem = item.ToInventoryItem(stack.quantity);
             inventory.Receive(inventoryItem);
-        }
-    }
-
-    public static void AddToCityStockpile(GatheringResult result, WorldLocation city)
-    {
-        if (result == null || !result.success || city == null) return;
-        city.resourceStockpile ??= new List<CityResourceStack>();
-        foreach (GatheringDropStack drop in result.drops)
-        {
-            CityResourceStack existing = city.resourceStockpile.Find(stack =>
-                stack.definitionId == drop.definitionId && stack.quality == drop.quality);
-            if (existing == null)
-            {
-                existing = new CityResourceStack
-                {
-                    definitionId = drop.definitionId,
-                    displayName = drop.displayName,
-                    quality = drop.quality
-                };
-                city.resourceStockpile.Add(existing);
-            }
-            existing.quantity += drop.quantity;
-            existing.totalValue += drop.totalValue;
         }
     }
 
@@ -437,11 +421,8 @@ public static class GatheringLocationSystem
     private static int RollMaterialRank(int locationRank, System.Random random)
     {
         int roll = random.Next(100);
-        if (locationRank == 1) return roll < 90 ? 1 : 2;
-        if (locationRank == 2) return roll < 50 ? 1 : roll < 90 ? 2 : 3;
-        if (locationRank == 7) return roll < 20 ? 5 : roll < 50 ? 6 : 7;
-        return roll < 20 ? locationRank - 2 : roll < 50 ? locationRank - 1 :
-            roll < 90 ? locationRank : locationRank + 1;
+        return Mathf.Clamp(locationRank + (roll < 20 ? -2 : roll < 50 ? -1 : roll < 90 ? 0 : 1),
+            1, ItemRegistry.MaterialTiers);
     }
 
     private static ItemQuality RollQuality(System.Random random, int bonus)
@@ -469,8 +450,6 @@ public static class GatheringLocationSystem
                 candidates.Add(definition);
             }
         }
-        candidates.RemoveAll(definition => definition.id == "hardwood_001" ||
-            definition.id == "leather_001");
         return candidates.Count == 0 ? null : candidates[random.Next(candidates.Count)];
     }
 

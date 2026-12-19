@@ -4,9 +4,9 @@ using UnityEngine;
 public static class EconomyRules
 {
     private static readonly int[] forgeSeconds = { 25, 45, 75, 120, 195, 300, 480 };
-    private static readonly int[] miningSeconds = { 20, 25, 30, 40, 50, 60, 75 };
+    private static readonly int[] miningSeconds = { 20, 30, 50, 75 };
 
-    public static int MiningSeconds(int rank) => miningSeconds[Mathf.Clamp(rank, 1, 7) - 1];
+    public static int MiningSeconds(int rank) => miningSeconds[Mathf.Clamp(rank, 1, ItemRegistry.MaterialTiers) - 1];
     public static int ForgeSeconds(int rank) => forgeSeconds[Mathf.Clamp(rank, 1, 7) - 1];
     public static int RewardValue(int rank) => 100 << (Mathf.Clamp(rank, 1, 7) - 1);
 

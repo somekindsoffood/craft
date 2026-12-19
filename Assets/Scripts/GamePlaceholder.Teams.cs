@@ -4,6 +4,9 @@ using UnityEngine;
 public sealed partial class GamePlaceholder
 {
     private Vector2 technologyScroll;
+    private int technologyGroup;
+    private PlayerTeam researchTeam;
+    private string[] savedStationWorkers;
     private string teamNotice;
 
     private void SavePlayerTeams()
@@ -12,6 +15,7 @@ public sealed partial class GamePlaceholder
         var snapshot = playerTeams.Capture(activeTeam.Number, gold);
         if (exploration != null) snapshot.exploredTiles = new List<int>(exploration.Known);
         if (missionManager != null) SaveCities(snapshot);
+        snapshot.stationWorkers = blacksmithWorkshop?.CaptureWorkers();
         snapshot.campaign = campaign;
         snapshot.blessing = craftBlessing;
         snapshot.bag = inventory?.GetItems();
@@ -39,9 +43,11 @@ public sealed partial class GamePlaceholder
             if (save.exploredTiles != null && exploration != null)
                 foreach (int id in save.exploredTiles)
                     if (id >= 0 && id < world.width * world.height)
-                        exploration.Reveal(new Vector2Int(id % world.width, id / world.width), 0, ClearFogTile);
+                        exploration.Reveal(new Vector2Int(id % world.width, id / world.width), 0, PaintFogTile);
             gold = Mathf.Max(0, save.gold);
+            savedStationWorkers = save.stationWorkers;
             savedCities = save.cities;
+            savedNpcWorld = save.npcWorld;
             previousBuildingDays = save.buildingDays;
             campaign = save.campaign ?? new CampaignProgress();
             craftBlessing = save.blessing ?? new CraftBlessing();
@@ -251,7 +257,7 @@ public sealed partial class GamePlaceholder
     {
         DrawListPanelBackground(rect, unitListBackgroundTexture);
         teamStatusStyle ??= new GUIStyle(smallStyle) { alignment = TextAnchor.MiddleCenter };
-        int count = PlayerTeamSystem.Limit(TeamTechnology.Teams) + (playerTeams.Base == null ? 0 : 1);
+        int count = GlobalTechnology.Limit(Technology.Teams) + (playerTeams.Base == null ? 0 : 1);
         float step = (rect.height - 16f) / count;
         const float gap = 2f;
         float size = Mathf.Floor(Mathf.Min(22f, (step - 4f - gap) * 0.5f));
@@ -339,7 +345,8 @@ public sealed partial class GamePlaceholder
             showCraftsmen = workers;
             ResetTeamCards();
         }
-        string hint = playerTeams.BaseCity == null ? "请先进入城市设立基地，再组建或调整队伍。" :
+        string hint = settings.IsTestScenario && teamNotice != null ? teamNotice :
+            playerTeams.BaseCity == null ? "请先进入城市设立基地，再组建或调整队伍。" :
             upperTeam == null || lowerTeam == null ? "点击队伍名称填入空排，再次点击可收起。" :
             upperTeam == lowerTeam ? "选择两支不同的队伍后即可调动。" :
             upperTeam.encounter != null || lowerTeam.encounter != null ? "交战中的队伍暂时不能调动。" :
@@ -476,10 +483,10 @@ public sealed partial class GamePlaceholder
             $"{rowName}排  ·  {team.Name}", activeTabStyle);
         string Count(int current, int max) => team.IsBase ? current.ToString() : $"{current}/{max}";
         GUI.Label(new Rect(rect.x + 5f, centerY - 7f, sidebar - 10f, 22f),
-            showCraftsmen ? $"工匠  {Count(team.Characters.CraftsmanCount, playerTeams.CraftsmanCapacity)}"
-                          : $"战斗  {Count(team.CombatCount, playerTeams.CombatCapacity)}", tabStyle);
+            showCraftsmen ? $"工匠  {Count(team.Characters.CraftsmanCount, team.CraftsmanCapacity)}"
+                          : $"战斗  {Count(team.CombatCount, team.CombatCapacity)}", tabStyle);
         GUI.Label(new Rect(rect.x + 5f, centerY + 16f, sidebar - 10f, 22f),
-            showCraftsmen ? TeamStatus(team) : $"英雄  {Count(team.Characters.HeroCount, playerTeams.HeroCapacity)}", tabStyle);
+            showCraftsmen ? TeamStatus(team) : $"英雄  {Count(team.Characters.HeroCount, team.HeroCapacity)}", tabStyle);
         GUI.DrawTexture(new Rect(rect.x + sidebar, rect.y + 10f, 1f, rect.height - 20f), navigationDividerTexture);
         Rect view = new Rect(rect.x + sidebar + 10f, rect.y + 8f, rect.width - sidebar - 20f, rect.height - 16f);
         BuildCardRow(team);
@@ -529,7 +536,7 @@ public sealed partial class GamePlaceholder
             else if (!showCraftsmen)
                 GUI.DrawTexture(new Rect(card.x + 4f, card.y + 6f, 4f, image.height - 4f), accentTexture);
             string caption = unit != null ? $"{unit.rank}阶  ×{unit.formationCount}" :
-                showCraftsmen ? $"工匠  {member.Character.ProductionProfessionTier}阶" : $"英雄  Lv.{member.Character.level}";
+                showCraftsmen ? $"工匠  Lv.{member.Character.level}" : $"英雄  Lv.{member.Character.level}";
             GUI.Label(new Rect(card.x + 2f, card.yMax - 39f, card.width - 4f, 19f), member.Name, characterRowNameStyle);
             GUI.Label(new Rect(card.x + 2f, card.yMax - 21f, card.width - 4f, 18f), caption, characterRowDetailStyle);
             if (selected)
@@ -649,25 +656,27 @@ public sealed partial class GamePlaceholder
             CharacterSummary(person), memberTextStyle);
         if (worker)
         {
-            GUI.Label(new Rect(stats.x, stats.y + 47f, stats.width, 24f), ProductionProgressLabel(person), memberTextStyle);
+            GUI.Label(new Rect(stats.x, stats.y + 47f, stats.width, 24f), ArtisanGrowth.Progress(person), memberTextStyle);
+            GUI.Label(new Rect(stats.x, stats.y + 70f, stats.width, 24f), $"可用技能点  {ArtisanGrowth.Points(person)}", memberTextStyle);
         }
         else
         {
-            EquipmentCombatStats gear = unit != null ? unit.GetEquipmentCombatStats() : person.GetEquipmentCombatStats();
-            int hp = unit?.health ?? person.health;
-            int maxHp = (unit?.maxHealth ?? person.maxHealth) + gear.health;
-            int morale = (unit?.morale ?? person.morale) + gear.morale;
-            int maxMorale = (unit?.maxMorale ?? person.maxMorale) + gear.morale;
+            var statsActor = unit == null ? BattleActor.FromCharacter(person, BattleTeam.Left, 0) : null;
+            var gear = unit != null ? unit.GetEquipmentCombatStats() : default;
+            int hp = statsActor?.health ?? (unit.health <= 0 ? 0 : unit.health + gear.health);
+            int maxHp = statsActor?.maxHealth ?? (unit.maxHealth + gear.health);
+            int morale = statsActor?.morale ?? (unit.morale + gear.morale);
+            int maxMorale = statsActor?.maxMorale ?? (unit.maxMorale + gear.morale);
             string[] values =
             {
-                $"生命  {(hp <= 0 ? 0 : Mathf.Min(maxHp, hp + gear.health))}/{maxHp}",
+                $"生命  {Mathf.Min(maxHp, hp)}/{maxHp}",
                 $"士气  {Mathf.Min(morale, maxMorale)}/{maxMorale}",
-                $"攻击  {(unit?.attackPower ?? person.attackPower) + gear.attackPower}",
-                $"魔攻  {(unit?.magicPower ?? person.magicPower) + gear.magicPower}",
-                $"物防  {(unit?.physicalDefense ?? person.physicalDefense) + gear.physicalDefense}",
-                $"魔防  {(unit?.magicDefense ?? person.magicDefense) + gear.magicDefense}",
-                $"护盾  {(unit?.shield ?? person.shield) + gear.shield}",
-                $"速度  {(unit?.speed ?? person.speed) + gear.speed}"
+                $"攻击  {statsActor?.attackPower ?? unit.attackPower + gear.attackPower}",
+                $"魔攻  {statsActor?.magicPower ?? unit.magicPower + gear.magicPower}",
+                $"物防  {statsActor?.physicalDefense ?? unit.physicalDefense + gear.physicalDefense}",
+                $"魔防  {statsActor?.magicDefense ?? unit.magicDefense + gear.magicDefense}",
+                $"护盾  {statsActor?.shield ?? unit.shield + gear.shield}",
+                $"速度  {statsActor?.speed ?? unit.speed + gear.speed}"
             };
             // 左列为生命、士气等较长数值，右列为防御、速度等短数值。
             float first = stats.width * 0.59f;
@@ -688,6 +697,8 @@ public sealed partial class GamePlaceholder
         var entries = unit != null ? unit.skills : person.skills;
         SkillType kind = worker ? SkillType.Production : SkillType.Combat;
         memberSkillRows.Clear();
+        var sets = detailed && person != null && !worker ? new List<string>() : null;
+        var resonance = sets == null ? null : DecorationRegistry.EvaluateResonance(person.equipmentSlots, sets);
         float labelWidth = skills.width - 18f - 28f;
         float height = 0f;
         foreach (GameSkill skill in entries)
@@ -695,6 +706,17 @@ public sealed partial class GamePlaceholder
             if (skill == null || skill.type != kind) continue;
             bool unlocked = unit != null ? unit.IsSkillUnlocked(skill) : person.IsSkillUnlocked(skill);
             string text = unlocked ? skill.DisplayLabel : skill.DisplayLabel + "（未激活）";
+            if (worker && ArtisanGrowth.Effect(skill.id, skill.level) is string bonusText)
+                text += $"  ·  {bonusText}";
+            if (person != null && HeroSkills.Find(skill.id) is HeroSkillDefinition heroSkill)
+                text = detailed ? skill.DisplayLabel + "\n" + heroSkill.Detail(person.rank, resonance)
+                    : $"{(heroSkill.Signature ? "专属" : heroSkill.KindLabel)} · {skill.DisplayLabel}";
+            if (detailed && person != null && HeroSkills.Find(skill.id)?.IsMastery == true)
+            {
+                var bonus = person.EquipmentMasteryBonus();
+                text += bonus == null || bonus.IsEmpty ? "\n当前未获得额外属性" :
+                    "\n当前额外获得 " + string.Join("、", bonus.FormatParts());
+            }
             if (detailed && !string.IsNullOrWhiteSpace(skill.unlockDescription))
                 text += "\n" + skill.unlockDescription;
             if (unit != null && skill.armamentThreshold > 0 && detailed)
@@ -703,14 +725,59 @@ public sealed partial class GamePlaceholder
             memberSkillRows.Add((skill, text, rowHeight));
             height += rowHeight;
         }
+        string summary = sets != null && sets.Count > 0 ? "装饰套装\n" + string.Join("\n", sets) : null;
+        if (person != null && !worker)
+        {
+            var gems = person.GemSkills;
+            if (gems.Count > 0)
+            {
+                string text = detailed ? string.Join("\n", gems.ConvertAll(g => g.Describe(resonance))) :
+                    string.Join("、", gems.ConvertAll(g => g.Ability.art.ToString()));
+                summary = (summary == null ? "" : summary + "\n") + "宝石技能\n" + text;
+            }
+        }
+        float summaryHeight = summary == null ? 0f :
+            memberTextStyle.CalcHeight(new GUIContent(summary), skills.width - 18f) + 6f;
+        height += summaryHeight;
         if (height <= 0f)
         {
             GUI.Label(new Rect(skills.x, skills.y, skills.width, 24f), "暂无技能", memberTextStyle);
             return;
         }
+        bool canTrain = detailed && person != null && !worker && person.rank > 0 &&
+            (inspectLower ? lowerTeam : upperTeam)?.encounter == null;
+        bool testTraining = canTrain && settings.IsTestScenario && person.level < HeroGrowth.MaxLevel;
+        var promotions = canTrain && person.level >= HeroGrowth.MaxLevel
+            ? ProfessionRegistry.FindPromotions(person.professionId) : null;
+        if (testTraining) height += 32f;
+        if (promotions != null) height += 32f * promotions.Count;
         Rect content = new Rect(0f, 0f, skills.width - 18f, height);
         memberSkillScroll = GUI.BeginScrollView(skills, memberSkillScroll, content);
         float y = 0f;
+        if (testTraining)
+        {
+            if (GUI.Button(new Rect(0, y, content.width, 29f), "测试 · 升至 10 级", mapInfoButtonStyle))
+            {
+                HeroGrowth.Gain(person, int.MaxValue);
+                memberSkillScroll = Vector2.zero;
+            }
+            y += 32f;
+        }
+        if (promotions != null)
+        {
+            foreach (var next in promotions)
+            {
+                if (GUI.Button(new Rect(0, y, content.width, 29f), $"转职 · {next.name}", mapInfoButtonStyle))
+                {
+                    if (CharacterRegistry.TryPromoteHero(person, next.id, out teamNotice))
+                    {
+                        CloseEquipmentPicker();
+                        memberSkillScroll = Vector2.zero;
+                    }
+                }
+                y += 32f;
+            }
+        }
         foreach (var row in memberSkillRows)
         {
             GUI.DrawTexture(new Rect(0f, y + (row.height - 24f) / 2f, 24f, 24f),
@@ -718,6 +785,8 @@ public sealed partial class GamePlaceholder
             GUI.Label(new Rect(28f, y, labelWidth, row.height), row.text, memberTextStyle);
             y += row.height;
         }
+        if (summary != null)
+            GUI.Label(new Rect(0, y, content.width, summaryHeight), summary, memberTextStyle);
         GUI.EndScrollView();
     }
 
@@ -725,37 +794,187 @@ public sealed partial class GamePlaceholder
     private static readonly string[] technologyDetails =
     {
         "增加一个队伍名额。返回基地后，在队伍栏组建新队伍。",
-        "每支队伍增加一个战斗名额，普通编队与英雄共用。",
-        "每支队伍可多带一名英雄，仍受战斗总容量限制。",
-        "每支队伍可多带一名工匠，不占用战斗名额。"
+        "只扩充所选队伍，普通编队与英雄共用战斗名额。",
+        "所选队伍可多带一名英雄，仍受战斗总容量限制。",
+        "所选队伍可多带一名工匠，不占用战斗名额。"
     };
 
-    private void DrawTeamTechnology(Rect rect)
+    private BlessingKind divineTab;
+    private static readonly string[] researchTabs = { "队伍编制", "铁匠铺", "神明赐福", "营造" };
+    private bool counterResearch;
+    private const float ResearchRowHeight = 100f;
+
+    private static (string title, string detail) DivineResearch(Technology tech)
     {
-        GUI.Label(new Rect(rect.x, rect.y, rect.width, 30f),
-            $"金币 {gold:N0}    研究成果对所有现有和新建队伍生效", labelStyle);
-        Rect viewport = new Rect(rect.x, rect.y + 38f, rect.width, Mathf.Max(1f, rect.height - 40f));
-        Rect content = new Rect(0, 0, viewport.width - 18f, 4 * 100f);
-        technologyScroll = GUI.BeginScrollView(viewport, technologyScroll, content);
-        for (int index = 0; index < technologyNames.Length; index++)
+        const string charge = "充能速度 ×1 → ×1.25 → ×1.5，最多储备 1 → 2 → 3 次。";
+        return tech switch
         {
-            var tech = (TeamTechnology)index;
-            int value = playerTeams.Capacity(tech);
-            int limit = PlayerTeamSystem.Limit(tech);
-            int cost = playerTeams.ResearchCost(tech);
+            Technology.ForgeQuality => ("天工神火", "制造品质评分加成 +0.5 → +0.75 → +1。"),
+            Technology.ForgeUses => ("千锤百炼", "每次赐福覆盖的装备制造次数 5 → 8 → 11。"),
+            Technology.ForgeCharge => ("不熄炉心", charge),
+            Technology.BattleUses => ("不落战旗", "指定队伍获得加成的战斗场数 1 → 2 → 3。"),
+            Technology.BattlePower => ("雷霆战意", "暴击率 +15% → +20% → +25%，暴击伤害 +20% → +30% → +40%。"),
+            Technology.BattleCharge => ("战鼓回响", charge),
+            Technology.AbundanceDuration => ("长夏之歌", "丰饶持续时间 120 → 180 → 240 秒。"),
+            Technology.AbundancePrice => ("金穗满仓", "铁匠铺柜台售价加成 +20% → +35% → +50%。"),
+            Technology.AbundanceCharge => ("丰饶之角", charge),
+            Technology.LuckDuration => ("星夜未央", "幸运持续时间 120 → 180 → 240 秒。"),
+            Technology.LuckChance => ("命运双星", "额外获得同类宝箱的概率 5% → 10% → 15%。"),
+            Technology.LuckCharge => ("许愿之泉", charge),
+            _ => throw new System.ArgumentOutOfRangeException(nameof(tech))
+        };
+    }
+
+    private void DrawTechnologyLevels(Rect area, Technology tech, int level)
+    {
+        int start = GlobalTechnology.Initial(tech);
+        int limit = GlobalTechnology.Limit(tech);
+        int step = GlobalTechnology.Step(tech);
+        // 旧档的非整档战斗容量也要有当前节点，之后按实际购买步长排列。
+        int before = (level - start + step - 1) / step;
+        int after = (limit - level + step - 1) / step;
+        float spacing = Mathf.Min(76f, (area.width - 32f) / (before + after));
+        if (spacing < 32f)
+        {
+            DrawProgressBar(new Rect(area.x, area.center.y - 3, area.width, 6), level / (float)limit);
+            return;
+        }
+        var goldLine = new Color32(216, 172, 91, 255);
+        var darkLine = new Color32(87, 84, 75, 255);
+        var track = new Rect(area.x + 16f, area.center.y - 1, spacing * (before + after), 2);
+        ShopFill(track, darkLine);
+        track.width = spacing * before;
+        if (before > 0) ShopFill(track, goldLine);
+        for (int i = 0; i <= before + after; i++)
+        {
+            int amount = i < before ? start + i * step : Mathf.Min(limit, level + (i - before) * step);
+            Rect node = new Rect(area.x + i * spacing, area.y, 32, area.height);
+            ShopFill(node, i <= before ? goldLine : darkLine, 6);
+            ShopFill(ShopInset(node, 1.5f), i == before ? new Color32(133, 83, 26, 255) :
+                new Color32(29, 31, 36, 255), 5);
+            GUI.Label(node, amount.ToString(), mapLabelStyle);
+        }
+    }
+
+    private void DrawGlobalTechnology(Rect rect)
+    {
+        var tree = playerTeams.TechnologyTree;
+        float tabWidth = Mathf.Min(142, rect.width / (researchTabs.Length + 1.5f));
+        for (int i = 0; i < researchTabs.Length; i++)
+        {
+            if (GUI.Button(new Rect(rect.x + i * tabWidth, rect.y, tabWidth - 6, 34),
+                researchTabs[i],
+                technologyGroup == i ? buttonStyle : mapInfoButtonStyle) && technologyGroup != i)
+            {
+                technologyGroup = i;
+                technologyScroll = Vector2.zero;
+            }
+        }
+        GUI.Label(new Rect(rect.x + researchTabs.Length * tabWidth + 8, rect.y, rect.width - researchTabs.Length * tabWidth - 8, 34),
+            $"金币 {gold:N0}", labelStyle);
+        bool divine = technologyGroup == 2;
+        if (technologyGroup == 0)
+        {
+            if (researchTeam == null || researchTeam.IsBase) researchTeam = playerTeams.FirstTeam;
+            int maximum = GlobalTechnology.Limit(Technology.Teams);
+            float cell = rect.width / maximum;
+            for (int number = 1; number <= maximum; number++)
+            {
+                var team = number <= playerTeams.TeamCount
+                    ? playerTeams.Teams[number - (playerTeams.Base == null ? 1 : 0)] : null;
+                Rect tab = new Rect(rect.x + cell * (number - 1), rect.y + 44, cell - 6, 38);
+                string caption = team == null
+                    ? $"队伍{number} · {(number <= playerTeams.TeamCapacity ? "未组建" : "未解锁")}"
+                    : team.Name + (team == activeTeam ? " · 指挥中" : "");
+                bool enabled = GUI.enabled;
+                GUI.enabled = enabled && team != null;
+                if (team == researchTeam) ShopFill(tab, new Color32(97, 70, 33, 240), 6);
+                if (GUI.Button(tab, caption, team == researchTeam ? activeTabStyle : mapInfoButtonStyle))
+                    researchTeam = team;
+                GUI.enabled = enabled;
+            }
+            rect.yMin += 48;
+        }
+        else if (technologyGroup == 1)
+        {
+            float cell = Mathf.Min(204f, rect.width / 2);
+            for (int i = 0; i < 2; i++)
+            {
+                Rect tab = new Rect(rect.x + i * cell, rect.y + 44, cell - 6, 38);
+                bool counterTab = i == 1;
+                if (GUI.Button(tab, counterTab ? "商店柜台" : "工艺工位",
+                    counterTab == counterResearch ? activeTabStyle : mapInfoButtonStyle) && counterTab != counterResearch)
+                {
+                    counterResearch = counterTab;
+                    technologyScroll = Vector2.zero;
+                }
+            }
+            rect.yMin += 48;
+        }
+        else if (divine)
+        {
+            float cell = rect.width / BlessingKinds.Length;
+            foreach (var kind in BlessingKinds)
+            {
+                Rect tab = new Rect(rect.x + cell * (int)kind, rect.y + 44, cell - 6, 38);
+                if (GUI.Button(tab, BlessingName(kind) + "之神", divineTab == kind ? activeTabStyle : mapInfoButtonStyle))
+                {
+                    divineTab = kind;
+                    technologyScroll = Vector2.zero;
+                }
+                DrawBlessingIcon(new Rect(tab.x + 6, tab.y + 4, 30, 30), kind);
+            }
+            rect.yMin += 48;
+        }
+        Rect viewport = new Rect(rect.x, rect.y + 46f, rect.width, Mathf.Max(1f, rect.height - 48f));
+        bool stations = technologyGroup == 1 && !counterResearch;
+        int count = technologyGroup == 0 ? technologyNames.Length :
+            stations ? BlacksmithWorkshopSystem.FunctionCount : divine ? 3 : 1;
+        Rect content = new Rect(0, 0, viewport.width - 18f, count * ResearchRowHeight);
+        technologyScroll = GUI.BeginScrollView(viewport, technologyScroll, content);
+        for (int index = 0; index < count; index++)
+        {
+            var function = (BlacksmithFunction)index;
+            var tech = technologyGroup == 0 ? (Technology)index :
+                stations ? GlobalTechnology.Station(function) : Technology.Counter;
+            string title = technologyGroup == 0 ? technologyNames[index] :
+                stations ? BlacksmithFunctionRules.Label(function) + "工位" : "售卖柜台";
+            string detail = technologyGroup == 0 ? technologyDetails[index] : stations
+                ? "增加一个并行栏位，需指派工匠。同工艺每项技能取最高等级。"
+                : "增加一个独立接待顾客的柜台，顾客只需求已标记的待售装备。";
+            if (divine)
+            {
+                tech = GlobalTechnology.ChargeTech(divineTab) - (2 - index);
+                (title, detail) = DivineResearch(tech);
+            }
+            else if (technologyGroup == 3)
+            {
+                tech = Technology.Construction;
+                title = "协同营造";
+                detail = $"每级缩短协建工期 {CityProject.TechReduction}%，与随队工匠的建造减时相加。";
+            }
+            PlayerTeam target = GlobalTechnology.IsTeamCapacity(tech) ? researchTeam : null;
+            if (target != null) title = $"{target.Name}  ·  {title}";
+            else if (tech == Technology.Teams) title = "全局  ·  队伍数量";
+            int value = tree.Level(tech, target);
+            int limit = GlobalTechnology.Limit(tech);
+            int cost = tree.ResearchCost(tech, target);
             bool maxed = value >= limit;
-            Rect row = new Rect(0, index * 100f, content.width, 94f);
+            bool locked = stations && value == 0;
+            if (locked) detail = "解锁首个工位后，可在铁匠铺指派一名工匠开工。";
+            Rect row = new Rect(0, index * ResearchRowHeight, content.width, 94f);
             FantasyUITheme.DrawPanel(row, true);
-            GUI.Label(new Rect(18, row.y + 10f, row.width - 235f, 25f),
-                $"{technologyNames[index]}    {value} / {limit}", labelStyle);
-            GUI.Label(new Rect(18, row.y + 38f, row.width - 235f, 28f),
-                technologyDetails[index], smallStyle);
-            DrawProgressBar(new Rect(18, row.y + 70f, row.width - 245f, 7f), value / (float)limit);
+            GUI.Label(new Rect(18, row.y + 6f, row.width - 235f, 25f),
+                $"{title}    {value} / {limit}", labelStyle);
+            GUI.Label(new Rect(18, row.y + 30f, row.width - 235f, 28f),
+                detail, smallStyle);
+            DrawTechnologyLevels(new Rect(18, row.y + 61f, row.width - 245f, 23f), tech, value);
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && !maxed && gold >= cost;
-            string label = maxed ? "已达上限" : gold < cost ? $"金币不足 · 需 {cost}" : $"研究 +1  ·  {cost} 金币";
+            string label = maxed ? "已达上限" : gold < cost ? $"金币不足 · 需 {cost:N0}" :
+                locked ? $"解锁  ·  {cost:N0} 金币" : $"研究 +{tree.ResearchGain(tech, target)}  ·  {cost:N0} 金币";
             if (GUI.Button(new Rect(row.xMax - 202f, row.y + 24f, 182f, 44f), label, mapInfoButtonStyle))
-                playerTeams.Research(tech, ref gold);
+                if (tree.Research(tech, ref gold, target)) SavePlayerTeams();
             GUI.enabled = enabled;
         }
         GUI.EndScrollView();

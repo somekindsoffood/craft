@@ -79,7 +79,6 @@ public sealed class LocationEventState
     private static readonly int[,] sizes = { {90,100,100}, {75,97,100}, {55,90,99}, {30,75,95} };
     private readonly System.Random rng;
     private float attackAt, seamAt, cacheAt;
-    private readonly bool luckySeam, luckyCache;
     public int Rank { get; }
     public LocationEventKind Pending { get; private set; }
     public int ExtraPercent { get; private set; }
@@ -102,21 +101,14 @@ public sealed class LocationEventState
             return;
         }
         int r = (int)gathering.richness;
-        // 预掷额外的 5% 区间，是否有赐福要到采集进度越过触发点时才判定。
-        // 额外触发点使用独立随机源，不改变原种子下的正常事件。
-        float Point(int index, int start, int end, out bool needsLuck)
-        {
-            int margin = rng.Next(100) - odds[r,index];
-            needsLuck = index != 0 && margin >= 0 && margin < CraftBlessing.LuckyBonus;
-            if (margin < 0) return rng.Next(start, end + 1) / 100f;
-            return needsLuck ? new System.Random(seed ^ (index * 7919)).Next(start, end + 1) / 100f : 2f;
-        }
-        attackAt = Point(0, 15, 39, out _);
-        seamAt = Point(1, 40, 69, out luckySeam);
-        cacheAt = Point(2, 70, 95, out luckyCache);
+        float Point(int index, int start, int end) => rng.Next(100) < odds[r,index] ?
+            rng.Next(start, end + 1) / 100f : 2f;
+        attackAt = Point(0, 15, 39);
+        seamAt = Point(1, 40, 69);
+        cacheAt = Point(2, 70, 95);
     }
 
-    public void Check(GatheringLocationState state, int rewardBonus = 0)
+    public void Check(GatheringLocationState state)
     {
         if (state.inExtraSeam || Pending != LocationEventKind.None || Fighting) return;
         float progress = state.miningProgress + 0.00001f;
@@ -124,24 +116,18 @@ public sealed class LocationEventState
         {
             attackAt = 2f;
             Pending = LocationEventKind.Attack;
-            return;
         }
-        if (progress >= seamAt)
+        else if (progress >= seamAt)
         {
             seamAt = 2f;
-            if (!luckySeam || rewardBonus > 0)
-            {
-                int scale = rng.Next(100);
-                ExtraPercent = scale < 60 ? 15 : scale < 90 ? 30 : scale < 99 ? 50 : 100;
-                Pending = LocationEventKind.Seam;
-                return;
-            }
+            int scale = rng.Next(100);
+            ExtraPercent = scale < 60 ? 15 : scale < 90 ? 30 : scale < 99 ? 50 : 100;
+            Pending = LocationEventKind.Seam;
         }
-        if (progress >= cacheAt || cacheAt <= 1f && progress + state.ProgressPerCycle >= 1f)
+        else if (progress >= cacheAt || cacheAt <= 1f && progress + state.ProgressPerCycle >= 1f)
         {
             // 最后一轮前触发，避免枯竭移除尚未处理的箱子。
             cacheAt = 2f;
-            if (luckyCache && rewardBonus == 0) return;
             int rankRoll = rng.Next(100), size = rng.Next(100), theme = rng.Next(100);
             int tier = Mathf.Clamp(Rank + (rankRoll < 30 ? -1 : rankRoll < 95 ? 0 : 1), 1, 7);
             int r = (int)state.richness;
@@ -152,17 +138,19 @@ public sealed class LocationEventState
         }
     }
 
-    public void Decide(GatheringLocationState state, InventorySystem bag, bool accept)
+    public string Decide(GatheringLocationState state, InventorySystem bag, bool accept, CraftBlessing blessing = null)
     {
         if (Fighting || Pending == LocationEventKind.None || Pending == LocationEventKind.Attack ||
-            Pending == LocationEventKind.GuardedCache && accept) return;
+            Pending == LocationEventKind.GuardedCache && accept) return null;
         if (accept && Pending == LocationEventKind.Seam)
         {
             state.extraReserve = Mathf.Max(1, Mathf.RoundToInt(state.maxReserve * ExtraPercent / 100f));
             state.extraQuality = ExtraPercent == 100 ? 15 : ExtraPercent == 50 ? 10 : ExtraPercent == 30 ? 5 : 0;
         }
-        if (accept && Pending == LocationEventKind.Cache) bag.Receive(Prize);
+        string received = accept && Pending == LocationEventKind.Cache
+            ? TreasureChest.Award(bag, Prize, blessing) : null;
         Finish(state);
+        return received;
     }
 
     private void Finish(GatheringLocationState state)
@@ -194,7 +182,8 @@ public sealed class LocationEventState
         return band;
     }
 
-    public string Resolve(bool victory, GatheringLocationState state, InventorySystem bag, int rewardBonus = 0)
+    public string Resolve(bool victory, GatheringLocationState state, InventorySystem bag, CraftBlessing blessing = null,
+        BattleEncounter encounter = null, PlayerTeam team = null)
     {
         if (!Fighting) return "";
         Fighting = false;
@@ -202,19 +191,26 @@ public sealed class LocationEventState
         string reward = "";
         if (state != null)
         {
-            var material = GatheringLocationSystem.PickMaterial(state.Definition.resourceType, Rank, rng);
+            var material = GatheringLocationSystem.PickMaterial(state.Definition.resourceType, state.Definition.rank, rng);
             if (material != null)
             {
                 var stack = material.CreateInstance().ToInventoryItem(rng.Next(2,6));
-                reward = stack.displayName + " ×" + stack.quantity;
-                bag.Receive(stack);
+                if (encounter != null)
+                {
+                    encounter.BonusDrops.Add(stack);
+                    reward = "额外材料（合入战利品）";
+                }
+                else
+                {
+                    reward = stack.displayName + " ×" + stack.quantity;
+                    bag.Receive(stack);
+                }
             }
-            if (rng.Next(100) < 10 + rewardBonus) Prize = TreasureChest.Create(rng.Next(3), ChestSize.Small, Rank, rng);
+            if (rng.NextDouble() * 100 < ArtisanGrowth.ChestChance(10, team)) Prize = TreasureChest.Create(rng.Next(3), ChestSize.Small, Rank, rng);
         }
         if (Prize != null)
         {
-            reward += (reward.Length > 0 ? "、" : "") + Prize.displayName;
-            bag.Receive(Prize);
+            reward += (reward.Length > 0 ? "、" : "") + TreasureChest.Award(bag, Prize, blessing);
         }
         Finish(state);
         return "击败守卫，获得" + reward;
@@ -231,7 +227,7 @@ public sealed partial class GamePlaceholder
     {
         int seed = settings.seed ^ (location.tile.x * 7919) ^ (location.tile.y * 104729);
         return location.events ??= new LocationEventState(seed, location.gathering,
-            location.gathering?.Definition.rank ?? Mathf.RoundToInt(SiteEquipmentProgress()));
+            location.gathering?.Definition.EncounterRank ?? Mathf.RoundToInt(SiteEquipmentProgress()));
     }
 
     private void VisitLandmark(WorldLocation location, PlayerTeam team)
@@ -324,8 +320,8 @@ public sealed partial class GamePlaceholder
             if (challenge) BeginEventBattle(team, location);
             else
             {
-                ev.Decide(location.gathering, team.Bag, true);
-                notice = seam ? "已标记隐藏资源。" : "宝箱已交给" + team.Name;
+                string received = ev.Decide(location.gathering, team.Bag, true, craftBlessing);
+                notice = seam ? "已标记隐藏资源。" : $"{team.Name}获得{received}。";
             }
         }
     }

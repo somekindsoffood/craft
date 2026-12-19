@@ -1,0 +1,163 @@
+using UnityEngine;
+
+// 顺序与科技页及存档一致。六种工艺的顺序与 BlacksmithFunction 相同。
+public enum Technology
+{
+    Teams, Combat, Heroes, Craftsmen,
+    Forging, Crafting, Processing, Socketing, Enchanting, Decoration, Counter,
+    // 只在末尾追加。每位神明的第三项同时提升充能速度和储量。
+    ForgeQuality, ForgeUses, ForgeCharge,
+    BattleUses, BattlePower, BattleCharge,
+    AbundanceDuration, AbundancePrice, AbundanceCharge,
+    LuckDuration, LuckChance, LuckCharge,
+    Construction
+}
+
+public sealed class GlobalTechnology
+{
+    public const int Count = (int)Technology.Construction + 1;
+    public const int DivineCount = (int)Technology.LuckCharge - (int)Technology.ForgeQuality + 1;
+    public static Technology ChargeTech(BlessingKind kind) => kind switch
+    {
+        BlessingKind.Forge => Technology.ForgeCharge,
+        BlessingKind.Battle => Technology.BattleCharge,
+        BlessingKind.Abundance => Technology.AbundanceCharge,
+        BlessingKind.Luck => Technology.LuckCharge,
+        _ => throw new System.ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    private readonly int[] capacity = new int[Count];
+    public GlobalTechnology()
+    {
+        for (int i = 0; i < Count; i++) capacity[i] = Initial((Technology)i);
+    }
+
+    public static Technology Station(BlacksmithFunction function) => Technology.Forging + (int)function;
+    internal static int Initial(Technology tech) => tech switch
+    {
+        Technology.Combat => 5,
+        Technology.Processing or Technology.Socketing or Technology.Enchanting or Technology.Decoration => 0,
+        _ when tech >= Technology.ForgeQuality => 0,
+        _ => 1
+    };
+    public static bool IsTeamCapacity(Technology tech) =>
+        tech is Technology.Combat or Technology.Heroes or Technology.Craftsmen;
+
+    // 全局数组保留三项旧索引以兼容存档，实际容量只读写目标队伍。
+    public int this[Technology tech] => Level(tech);
+    public int Level(Technology tech, PlayerTeam team = null) => tech switch
+    {
+        Technology.Combat => team?.CombatCapacity ?? 0,
+        Technology.Heroes => team?.HeroCapacity ?? 0,
+        Technology.Craftsmen => team?.CraftsmanCapacity ?? 0,
+        _ => capacity[(int)tech]
+    };
+
+    public static int Limit(Technology tech) => tech switch
+    {
+        Technology.Teams => 4,
+        Technology.Combat => WarbandLimits.Combat,
+        Technology.Heroes => WarbandLimits.Heroes,
+        Technology.Craftsmen => WarbandLimits.Craftsmen,
+        Technology.Counter => BlacksmithCounter.Capacity,
+        _ when tech >= Technology.ForgeQuality => 2,
+        _ => BlacksmithWorkshopSystem.MaxWorkers
+    };
+
+    // 保留每格价格，旧档接近上限时只收剩余名额的费用。
+    private static readonly int[] combatCosts =
+    {
+        1_000, 1_500,  2_000,
+        2_500, 3_000,  3_500,
+        4_000, 5_000,  6_000,
+        6_500, 7_500,  8_000,
+        9_000, 10_000, 11_000
+    };
+
+    // 按已开放的栏位数索引。柜台开局已有一个，首个工位仅锻造和制作免费。
+    private static readonly int[] stationCosts = { 1_000, 5_000, 20_000, 50_000 };
+    private static readonly int[] counterCosts = { 0, 5_000, 10_000, 20_000, 40_000, 80_000 };
+
+    internal static int Step(Technology tech) => tech == Technology.Combat ? 3 : 1;
+
+    public int ResearchGain(Technology tech, PlayerTeam team = null)
+    {
+        if (IsTeamCapacity(tech) && (team == null || team.IsBase)) return 0;
+        return Mathf.Min(Step(tech), Limit(tech) - Level(tech, team));
+    }
+
+    public int ResearchCost(Technology tech, PlayerTeam team = null)
+    {
+        int gain = ResearchGain(tech, team);
+        if (gain == 0) return 0;
+        int current = Level(tech, team);
+        if (tech == Technology.Combat)
+        {
+            int cost = 0;
+            for (int i = 0; i < gain; i++)
+                cost += combatCosts[current - Initial(tech) + i];
+            return cost;
+        }
+        return tech switch
+        {
+            Technology.Teams => current switch { 1 => 1_000, 2 => 5_000, _ => 10_000 },
+            Technology.Heroes => current == 1 ? 10_000 : 30_000,
+            Technology.Craftsmen => current == 1 ? 5_000 : 15_000,
+            Technology.Counter => counterCosts[current],
+            _ when tech >= Technology.ForgeQuality => current == 0 ? 20_000 : 50_000,
+            _ => stationCosts[current]
+        };
+    }
+
+    public bool Research(Technology tech, ref int gold, PlayerTeam team = null)
+    {
+        if ((uint)tech >= Count) return false;
+        int cost = ResearchCost(tech, team);
+        if (cost == 0 || gold < cost) return false;
+        gold -= cost;
+        int gain = ResearchGain(tech, team);
+        switch (tech)
+        {
+            case Technology.Combat: team.CombatCapacity += gain; break;
+            case Technology.Heroes: team.HeroCapacity += gain; break;
+            case Technology.Craftsmen: team.CraftsmanCapacity += gain; break;
+            default: capacity[(int)tech] += gain; break;
+        }
+        return true;
+    }
+
+    internal void Maximize(Technology tech) => capacity[(int)tech] = Limit(tech);
+    internal int[] Capture() => (int[])capacity.Clone();
+
+    internal static int LoadCapacity(Technology tech, int local, PlayerTeamSystem.Snapshot save)
+    {
+        // 旧存档从共享科技数组或更早版本的独立字段迁移到每一支已有队伍。
+        int value = local > 0 ? local : (int)tech < (save.technology?.Length ?? 0)
+            ? save.technology[(int)tech] : tech switch
+            {
+                Technology.Combat => save.combat,
+                Technology.Heroes => save.heroes,
+                _ => save.craftsmen
+            };
+        return Mathf.Clamp(value, Initial(tech), Limit(tech));
+    }
+
+    internal void Restore(PlayerTeamSystem.Snapshot save)
+    {
+        for (int i = 0; i < Count; i++)
+        {
+            var tech = (Technology)i;
+            if (IsTeamCapacity(tech)) continue;
+            int value = i < (save.technology?.Length ?? 0) ? save.technology[i] : tech switch
+            {
+                Technology.Teams => save.teamCapacity,
+                // 没有科技记录的旧版本已开放所有工艺的首个工位及全部柜台。
+                Technology.Counter => BlacksmithCounter.Capacity,
+                Technology.Processing or Technology.Socketing or Technology.Enchanting or Technology.Decoration => 1,
+                _ => Initial(tech)
+            };
+            int floor = tech == Technology.Teams ? save.rosters.Count - 1 : Initial(tech);
+            capacity[i] = Mathf.Clamp(value, floor, Limit(tech));
+        }
+    }
+}

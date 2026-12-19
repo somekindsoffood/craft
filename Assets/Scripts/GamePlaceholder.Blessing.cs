@@ -29,7 +29,7 @@ public sealed partial class GamePlaceholder
         int index = (int)kind;
         if (blessingIcons[index] == null)
             blessingIcons[index] = Resources.Load<Texture2D>("UI/Blessings/" + kind);
-        float fraction = (float)craftBlessing.ChargeFor(kind) / CraftBlessing.Capacity;
+        float fraction = (float)craftBlessing.ChargeFor(kind) / craftBlessing.CapacityFor(kind);
         if (fraction > 0f)
             GUI.DrawTexture(ShopInset(rect, -rect.width * 0.28f), navigationGlowTexture,
                 ScaleMode.ScaleToFit, true, 0f, new Color(1f, 1f, 1f, fraction), 0f, 0f);
@@ -39,7 +39,7 @@ public sealed partial class GamePlaceholder
         else GUI.Label(rect, BlessingName(kind), mapLabelStyle);
     }
 
-    private string BlessingMeterText => $"{craftBlessing.Charge}/{CraftBlessing.Capacity}";
+    private string BlessingMeterText => $"{craftBlessing.Charge}/{craftBlessing.CapacityFor(BlessingKind.Forge)}";
     private bool blessingPanelOpen;
     private PlayerTeam blessingTarget;
 
@@ -72,7 +72,7 @@ public sealed partial class GamePlaceholder
             FantasyUITheme.DrawPanel(panel);
             FantasyUITheme.DrawPageBackground(panel);
             GUI.Label(new Rect(24, 14, 160, 32), "神明赐福", headingStyle);
-            GUI.Label(new Rect(172, 19, 360, 26), "各自充能，满 100 点可开启，效果可同时生效", labelStyle);
+            GUI.Label(new Rect(172, 19, 485, 26), "生效期间仅该神明暂停充能   ·   在全局科技中升级", labelStyle);
             GUI.DrawTexture(new Rect(24, 56, w - 48, 1), navigationDividerTexture);
             if (PageCloseButton(panel)) blessingPanelOpen = false;
 
@@ -82,40 +82,32 @@ public sealed partial class GamePlaceholder
                 DrawBlessingIcon(new Rect(30, y + 10, 56, 56), kind);
                 int charge = craftBlessing.ChargeFor(kind);
                 GUI.Label(new Rect(98, y + 9, 122, 29), BlessingName(kind) + "之神", headingStyle);
-                GUI.Label(new Rect(97, y + 36, 104, 20), $"{charge} / {CraftBlessing.Capacity}", mapLabelStyle);
-                DrawProgressBar(new Rect(97, y + 58, 104, 4), (float)charge / CraftBlessing.Capacity);
-                bool ready = craftBlessing.IsFull(kind) && status == null;
-                string action = status ?? (ready ? "开启" : "充能不足");
-                GUI.Label(new Rect(224, y + 13, 380, 44), effect, labelStyle);
+                GUI.Label(new Rect(97, y + 36, 104, 20), $"{charge} / {craftBlessing.CapacityFor(kind)}", mapLabelStyle);
+                DrawProgressBar(new Rect(97, y + 58, 104, 4), (float)charge / craftBlessing.CapacityFor(kind));
+                bool ready = craftBlessing.Ready(kind) && status == null;
+                int cost = CraftBlessing.Cost(kind);
+                string action = status ?? (ready ? $"开启一次" : "充能不足");
+                GUI.Label(new Rect(224, y + 9, 380, 30), effect, labelStyle);
                 GUI.Label(new Rect(225, y + 43, 380, 23), detail, smallStyle);
                 bool enabled = GUI.enabled;
                 GUI.enabled = enabled && ready;
-                bool clicked = GUI.Button(new Rect(w - 134, y + 20, 98, 36), action, mapInfoButtonStyle);
+                bool clicked = GUI.Button(new Rect(w - 134, y + 9, 98, 36), action, mapInfoButtonStyle);
                 GUI.enabled = enabled;
+                GUI.Label(new Rect(w - 138, y + 47, 106, 20), $"每次 {cost} 点", mapLabelStyle);
                 return clicked;
             }
 
             var b = craftBlessing;
-            if (Row(74, BlessingKind.Forge, $"接下来 {CraftBlessing.UsesPerActivation} 件装备的品质评分 +{b.ForgeBonus:0.#}",
-                $"全工位共享    ·    可用 {b.Available} 次    ·    预留 {b.Reserved} 次",
+            if (Row(74, BlessingKind.Forge, $"接下来 {b.ForgeUses} 件装备的品质评分 +{b.ForgeBonus:0.##}",
+                $"精良及以上每件 +{b.ChargeRate(BlessingKind.Forge):0.##} 点   ·   可用 {b.Available} 次，预留 {b.Reserved} 次",
                 b.Remaining > 0 ? "生效中" : null) && b.TryActivate())
-                notice = $"锻造之神已赐福，接下来 {CraftBlessing.UsesPerActivation} 件装备品质评分 +{b.ForgeBonus:0.#}。";
-
-            Rect upgrade = new Rect(w - 266, 94, 120, 36);
-            if (b.ForgeUpgraded)
-                GUI.Label(upgrade, "已满级", mapLabelStyle);
-            else if (settings.IsTestScenario)
-            {
-                if (GUI.Button(upgrade, "测试升级至 +1", mapInfoButtonStyle) && b.TryUpgradeForge())
-                    notice = "锻造之神赐福已升级，新入队的受赐福装备评分 +1。";
-            }
-            else GUI.Label(upgrade, "升级后 +1", mapLabelStyle);
+                notice = $"锻造之神已赐福，接下来 {b.ForgeUses} 件装备品质评分 +{b.ForgeBonus:0.##}。";
 
             bool pending = b.BattleTeamNumber > 0;
             bool eligible = blessingTarget != null && blessingTarget.CanFight && blessingTarget.encounter == null;
-            if (Row(158, BlessingKind.Battle, "下一场战斗中，暴击率 +15%，暴击伤害 +20%",
-                pending ? $"已指定队伍{b.BattleTeamNumber}，下次开战时生效" : "指定一支未交战且有可出战单位的玩家队伍",
-                pending ? "等待开战" : !eligible ? "请选择队伍" : null, 106)
+            if (Row(158, BlessingKind.Battle, $"接下来 {(pending ? b.BattlesLeft : b.BattleUses)} 场暴击率 +{b.CritChance}%，暴击伤害 +{b.CritDamage}%",
+                pending ? $"队伍{b.BattleTeamNumber}   ·   还可生效 {b.BattlesLeft} 场" : $"胜利时击败战力 ×0.015，最多 50 点 ×{b.ChargeRate(BlessingKind.Battle):0.##}",
+                pending ? "生效中" : !eligible ? "请选择队伍" : null, 106)
                 && b.TryActivateBattle(blessingTarget))
                 notice = $"战斗之神已赐福于{blessingTarget.Name}。";
 
@@ -130,15 +122,15 @@ public sealed partial class GamePlaceholder
                 GUI.enabled = enabled;
             }
 
-            if (Row(272, BlessingKind.Abundance, "铁匠铺顾客来访速度 ×1.5，出售价格 ×1.2",
-                "持续 2 分钟    ·    按成交时的价格结算",
+            if (Row(272, BlessingKind.Abundance, $"铁匠铺顾客来访速度 ×1.5，售价 +{b.SaleBonus}%",
+                $"持续 {b.AbundanceDuration} 秒   ·   售卖充能 ×{b.ChargeRate(BlessingKind.Abundance):0.##}，每件最多 3 点",
                 b.AbundanceSeconds > 0 ? BlessingTime(b.AbundanceSeconds) : null) && b.TryActivateAbundance())
-                notice = "丰饶之神已赐福，铁匠铺加成持续 2 分钟。";
-            if (Row(356, BlessingKind.Luck, "奖励事件触发概率提高 5 个百分点",
-                "持续 2 分钟    ·    采集发现、守卫与营地额外宝箱、地下城层奖",
+                notice = $"丰饶之神已赐福，铁匠铺加成持续 {b.AbundanceDuration} 秒。";
+            if (Row(356, BlessingKind.Luck, $"获得宝箱时有 {b.DoubleChestChance}% 概率获得双倍宝箱",
+                $"持续 {b.LuckDuration} 秒   ·   每获得一个新宝箱 +{CraftBlessing.ChargePerChest * b.ChargeRate(BlessingKind.Luck):0.##} 点",
                 b.LuckSeconds > 0 ? BlessingTime(b.LuckSeconds) : null)
                 && b.TryActivateLuck())
-                notice = "幸运之神已赐福，奖励事件加成持续 2 分钟。";
+                notice = $"幸运之神已赐福，{b.LuckDuration} 秒内获得宝箱有 {b.DoubleChestChance}% 概率获得双倍。";
         }
         finally
         {
@@ -154,7 +146,7 @@ public sealed partial class GamePlaceholder
         bool ready = craftBlessing.CanActivate;
         bool hover = ready && GUI.enabled && area.Contains(Event.current.mousePosition);
         ShopFill(area, hover ? new Color32(96, 64, 30, 255) : new Color32(24, 28, 36, 235), 5f);
-        string text = ready ? $"开启后 {CraftBlessing.UsesPerActivation} 次 +{craftBlessing.ForgeBonus:0.#}" :
+        string text = ready ? $"开启后 {craftBlessing.ForgeUses} 次 +{craftBlessing.ForgeBonus:0.##}" :
             craftBlessing.Remaining == 0 ? $"充能 {BlessingMeterText}" :
             $"可用 {craftBlessing.Available}  预留 {craftBlessing.Reserved}";
         GUI.Label(area, $"锻造之神  ·  {text}", ready ? activeTabStyle : mapLabelStyle);
@@ -181,15 +173,17 @@ public sealed partial class GamePlaceholder
             GUI.Label(new Rect(plate.x, plate.y, plate.width, 18), BlessingStatus(kind), mapLabelStyle);
             int charge = craftBlessing.ChargeFor(kind);
             DrawProgressBar(new Rect(plate.x + 5, plate.yMax - 6, plate.width - 10, 3),
-                (float)charge / CraftBlessing.Capacity);
+                (float)charge / craftBlessing.CapacityFor(kind));
             if (GUI.enabled && cell.Contains(Event.current.mousePosition))
             {
-                float top = Mathf.Max(area.yMax, GetTechnologyButtonRect(viewport).yMax) + 6;
+                float top = area.yMax + 6;
                 Rect tip = new Rect(area.xMax - 222, top, 222, 48);
                 ShopFill(tip, new Color32(17, 22, 32, 246), 6f);
                 GUI.Label(new Rect(tip.x, tip.y + 3, tip.width, 21),
-                    $"{BlessingName(kind)}之神  ·  充能 {charge}/{CraftBlessing.Capacity}", mapLabelStyle);
-                GUI.Label(new Rect(tip.x, tip.y + 23, tip.width, 21), "点击查看与开启赐福", mapLabelStyle);
+                    $"{BlessingName(kind)}之神  ·  充能 {charge}/{craftBlessing.CapacityFor(kind)}", mapLabelStyle);
+                GUI.Label(new Rect(tip.x, tip.y + 23, tip.width, 21),
+                    craftBlessing.InEffect(kind) ? "生效中 · 暂停充能" :
+                    $"已储备 {charge / CraftBlessing.Cost(kind)} 次 · 点击查看", mapLabelStyle);
             }
         }
     }

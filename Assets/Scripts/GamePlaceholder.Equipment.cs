@@ -98,6 +98,12 @@ public sealed partial class GamePlaceholder
         }
     }
 
+    private static string GearGems(EquipmentItem equipment)
+    {
+        if (equipment.socketedGems == null || equipment.socketedGems.Count == 0) return "";
+        return "  宝石技能 " + string.Join("、", equipment.GemSkills.ConvertAll(s => s.Ability.art.ToString()));
+    }
+
     private void DrawEquipmentPicker(Rect view)
     {
         TeamMember member = InspectedMember;
@@ -128,11 +134,10 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(left, panel.y + 14f, panel.width - 158f, 32f),
             $"{member.Name}   /   {slot.CategoryLabel}", headingStyle);
         string detail = issuing
-            ? $"{slot.minRank}–{slot.maxRank}阶   最低{EquipmentQualityRules.Label(slot.minimumQuality)}   " +
-              $"满武装基准 {slot.rank}阶{EquipmentQualityRules.Label(slot.fullArmamentQuality)}   " +
-              $"已配发 {slot.equippedQuantity}/{unit.formationCount}   还可配发 {remaining} 件"
+            ? $"{slot.minRank}–{slot.maxRank}阶   品质不限   已配发 {slot.equippedQuantity}/{unit.formationCount}   还可配发 {remaining} 件\n" +
+              $"{slot.rank}阶{EquipmentQualityRules.Label(slot.fullArmamentQuality)}贡献 100%，位阶和品质每差一级各增减 {EquipmentQualityRules.ArmamentStep} 个百分点"
             : slot.equippedItem == null ? "当前为空，选择背包内符合职业要求的装备。" :
-              $"已穿戴  {slot.equippedItem.displayName}   {slot.equippedItem.rank}阶  {slot.equippedItem.QualityLabel}    " +
+              $"已穿戴  {slot.equippedItem.displayName}   {slot.equippedItem.rank}阶  {slot.equippedItem.QualityLabel}   {slot.equippedItem.DecorationStyle?.displayName}{GearGems(slot.equippedItem)}    " +
               string.Join("   ", slot.equippedItem.CombatStats.FormatParts());
         GUI.Label(new Rect(left, panel.y + 52f, panel.width - 48f, 42f), detail, smallStyle);
 
@@ -158,8 +163,9 @@ public sealed partial class GamePlaceholder
                 GUI.DrawTexture(new Rect(row.x + 8f, row.y + 6f, 50f, 50f),
                     GetEquipmentIcon(EquipmentRegistry.Find(equipment.definitionId)), ScaleMode.ScaleToFit);
                 string listed = inventory.Counter?.IsListed(entry) == true ? "   待售" : "";
+                string contribution = issuing ? $"    武装贡献 {slot.Contribution(equipment):0}%" : "";
                 GUI.Label(new Rect(row.x + 68f, row.y + 4f, row.width - 150f, 24f),
-                    $"{entry.displayName}    {equipment.rank}阶   {equipment.QualityLabel}{listed}", labelStyle);
+                    $"{entry.displayName}    {equipment.rank}阶   {equipment.QualityLabel}{contribution}{listed}   {equipment.DecorationStyle?.displayName}{(issuing ? "" : GearGems(equipment))}", labelStyle);
                 GUI.Label(new Rect(row.x + 68f, row.y + 28f, row.width - 154f, 32f),
                     string.Join("   ", equipment.CombatStats.FormatParts()), smallStyle);
                 GUI.Label(new Rect(row.xMax - 86f, row.y, 80f, row.height),

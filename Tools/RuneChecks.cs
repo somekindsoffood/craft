@@ -165,13 +165,12 @@ public static class RuneChecks
         try
         {
             var smith = new BlacksmithWorkshopSystem(false);
+            int budget = 1_000;
+            Check(smith.TechnologyTree.Research(Technology.Enchanting, ref budget), "解锁魔法工位");
             var gear = Gear("渡鸦 双狼 神驹 女武神");
             gear.processingPoints = 0;
             Check(bag.AddItem(gear.ToInventoryItem()), "测试护甲");
-            string toolId = BlacksmithFunctionRules.ToolId(station, 7);
-            Check(bag.AddItem(ItemRegistry.CreateInstance(toolId).ToInventoryItem()), "附魔工具");
             Check(smith.AssignWorker(station, CharacterRegistry.CreateInstance("character_004"), out var msg), msg);
-            Check(smith.SelectTool(station, toolId, bag, out msg), msg);
             foreach (var rune in Items("雷神 龙牙 虹桥"))
                 Check(bag.AddItem(rune.ToInventoryItem()), "测试符文");
 

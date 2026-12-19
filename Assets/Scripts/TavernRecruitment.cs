@@ -27,7 +27,7 @@ public sealed class TavernRecruit
 
 /// <summary>
 /// 酒馆招募系统：为某座城市生成并管理可招募的英雄与工匠。
-/// 英雄使用城市种族 1-3 阶战斗职业；工匠从制作学徒起步，只学习生产技能。
+/// 英雄使用城市种族 1-3 阶战斗职业；工匠从 1 级起步，只学习生产技能。
 /// </summary>
 public sealed class TavernRecruitmentSystem
 {
@@ -62,6 +62,22 @@ public sealed class TavernRecruitmentSystem
         return true;
     }
 
+    public static int HeroCost(GameCharacter hero) =>
+        hero.heroRecruitPrice > 0 ? hero.heroRecruitPrice : 200 + hero.rank * 300 + (Math.Max(1, hero.level) - 1) * 120;
+
+    private TavernRecruitmentSystem(SettlementRace race, System.Random random)
+    {
+        CityRace = race;
+        rng = random;
+    }
+
+    internal static GameCharacter RecruitNpcHero(SettlementRace race, int tier, System.Random random)
+    {
+        var tavern = new TavernRecruitmentSystem(race, random);
+        var p = tavern.PickHeroProfession(tier);
+        return p == null ? null : tavern.CreateBaseCharacter(p.id, p.name, p.tier, 1 + random.Next(5));
+    }
+
     private void AddHero()
     {
         ProfessionDefinition profession = PickHeroProfession();
@@ -69,7 +85,7 @@ public sealed class TavernRecruitmentSystem
         int level = 1 + rng.Next(5);
         GameCharacter character = CreateBaseCharacter(profession.id, profession.name, profession.tier, level);
         if (character == null) return;
-        int cost = 200 + profession.tier * 300 + (level - 1) * 120;
+        int cost = HeroCost(character);
         recruits.Add(new TavernRecruit { character = character, cost = cost });
     }
 
@@ -84,7 +100,7 @@ public sealed class TavernRecruitmentSystem
         {
             foreach (ProductionSkillTreeBranch branch in page.branches)
             {
-                branches.Add(branch);
+                if (!ArtisanGrowth.IsTalentBranch(branch.id)) branches.Add(branch);
             }
         }
 
@@ -126,13 +142,13 @@ public sealed class TavernRecruitmentSystem
         return character.GetSkillLevel(target.id, SkillType.Production) > 0;
     }
 
-    private ProfessionDefinition PickHeroProfession()
+    private ProfessionDefinition PickHeroProfession(int tier = 3)
     {
         UnitRace race = ToUnitRace(CityRace);
         var weighted = new List<ProfessionDefinition>();
         foreach (ProfessionDefinition profession in ProfessionRegistry.Professions)
         {
-            if (profession.race != race || profession.tier < 1 || profession.tier > 3) continue;
+            if (profession.race != race || profession.tier < 1 || profession.tier > Math.Min(3, tier)) continue;
             int weight = profession.tier == 1 ? 50 : profession.tier == 2 ? 35 : 15;
             for (int index = 0; index < weight; index++) weighted.Add(profession);
         }
@@ -163,9 +179,8 @@ public sealed class TavernRecruitmentSystem
                 0.35f + (float)rng.NextDouble() * 0.5f)
         };
         CharacterRegistry.ApplyProfessionEquipment(character, professionId);
-        CharacterRegistry.ApplyProfessionStats(character, professionId);
-        character.level = Mathf.Max(1, level);
-        character.Normalize();
+        CharacterRegistry.ApplyProfessionStats(character, professionId, rng);
+        character.heroRecruitPrice = HeroCost(character);
         return character;
     }
 

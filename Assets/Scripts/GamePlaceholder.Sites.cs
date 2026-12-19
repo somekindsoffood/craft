@@ -31,7 +31,7 @@ public sealed partial class GamePlaceholder
             militia.formationCount = 8;
             militia.injuredCount = 2;
             var sword = EquipmentRegistry.Find("iron_sword_001").CreateInstance();
-            sword.SetQuality(EquipmentQuality.Poor);
+            sword.SetQuality(EquipmentQuality.Fine);
             militia.EquipEquipment(0, sword, 4);
             activeTeam.Units.AddUnit(militia);
             // 样箱放在行旅测试镇的仓库，给队伍留出原有的交易物资格子。
@@ -62,12 +62,13 @@ public sealed partial class GamePlaceholder
             foreach (var kind in kinds)
             {
                 AdventureSite site = null;
-                for (int i = 0; i < Mathf.Max(1, AdventureSite.WonderCount(kind)); i++)
+                int copies = kind == SiteKind.Dungeon ? DungeonThemes.Count : Mathf.Max(1, AdventureSite.WonderCount(kind));
+                for (int i = 0; i < copies; i++)
                 {
                     int index = tiles.FindIndex(tile => Fits(kind, tile));
                     if (index < 0)
                         throw new System.InvalidOperationException($"地点测试地图没有合适地形可放置 {kind}。");
-                    site = AddSite(kind, 0, tiles[index]).site;
+                    site = AddSite(kind, 0, tiles[index], kind == SiteKind.Dungeon ? (DungeonTheme)i : null).site;
                     tiles.RemoveAt(index);
                 }
                 if (site.kind == SiteKind.Exchange)
@@ -115,19 +116,22 @@ public sealed partial class GamePlaceholder
     // 开局已赠送 1–7 阶普通兵种，不能用玩家的最高兵种位阶衡量进度。
     private static int SiteProfessionRank(GameCharacter person)
     {
-        int tier = person.HasProductionProfession ? person.ProductionProfessionTier : person.rank;
-        return EquipmentQualityRules.ClampRank(2 * tier - 1);
+        return person.HasProductionProfession ? ArtisanGrowth.RecipeRank(person.level) :
+            EquipmentQualityRules.ClampRank(2 * person.rank - 1);
     }
 
     private float SiteEquipmentProgress()
     {
-        // 四类队伍科技每增加一个名额计一次研究。
-        int researched = playerTeams.TeamCapacity - 1 + playerTeams.CombatCapacity - 5
-            + playerTeams.HeroCapacity - 1 + playerTeams.CraftsmanCapacity - 1;
-        int total = PlayerTeamSystem.Limit(TeamTechnology.Teams) - 1
-            + PlayerTeamSystem.Limit(TeamTechnology.Combat) - 5
-            + PlayerTeamSystem.Limit(TeamTechnology.Heroes) - 1
-            + PlayerTeamSystem.Limit(TeamTechnology.Craftsmen) - 1;
+        // 只取编制投入最多的一支队伍，切换队伍和组建新队都不会拉低地点档位。
+        int best = 0;
+        foreach (var team in playerTeams.Teams)
+            if (!team.IsBase)
+                best = Mathf.Max(best, team.CombatCapacity - 5 + team.HeroCapacity - 1 + team.CraftsmanCapacity - 1);
+        int researched = playerTeams.TeamCapacity - 1 + best;
+        int total = GlobalTechnology.Limit(Technology.Teams) - 1
+            + GlobalTechnology.Limit(Technology.Combat) - 5
+            + GlobalTechnology.Limit(Technology.Heroes) - 1
+            + GlobalTechnology.Limit(Technology.Craftsmen) - 1;
         float player = Mathf.Lerp(1f, 7f, researched / (float)total);
         foreach (var team in playerTeams.Teams)
             foreach (var person in team.Characters.Members)
@@ -142,7 +146,7 @@ public sealed partial class GamePlaceholder
 
     private float AverageCityStrength(float fallback)
     {
-        // 每座 NPC 城市只计一次，排除野怪营地、开局掠夺团和重复的巡逻队。
+        // 每座 NPC 城市只计一次，排除野怪营地、野战队和巡逻队。
         int sum = 0, cities = 0;
         foreach (var city in world.regionCities)
         {
@@ -176,11 +180,11 @@ public sealed partial class GamePlaceholder
         return Mathf.Clamp(target, Mathf.Max(1, craft - 1), Mathf.Min(7, craft + 1));
     }
 
-    private WorldLocation AddSite(SiteKind kind, int day, Vector2Int tile)
+    private WorldLocation AddSite(SiteKind kind, int day, Vector2Int tile, DungeonTheme? theme = null)
     {
         if (!AdventureSite.TerrainFor(kind).Allows(world.terrain[tile.y * world.width + tile.x]))
             throw new System.InvalidOperationException($"{kind} 不允许放置在 {tile} 的地形上。");
-        var site = new AdventureSite(kind, day, siteRandom.Next(), SiteEquipmentProgress, EnemyStrength, MerchantProgress);
+        var site = new AdventureSite(kind, day, siteRandom.Next(), SiteEquipmentProgress, MerchantProgress, theme);
         var location = new WorldLocation { name = site.Name, type = WorldLocationType.Adventure,
             tile = tile, site = site };
         adventureSites.Add(location);
@@ -280,9 +284,10 @@ public sealed partial class GamePlaceholder
             siteDrawOrder.Remove(loc);
             world.locations.Remove(loc);
             int day = Mathf.FloorToInt(now);
-            if (SiteTest) AddSite(site.kind, day, loc.tile);
+            if (SiteTest) AddSite(site.kind, day, loc.tile, site.kind == SiteKind.Dungeon ? site.Theme : null);
             else SpawnSite(site.kind, day, loc.tile);
         }
+        if (battleViewOpen && visitedSite?.site.kind == SiteKind.Dungeon) return;
         if (visitedSite != null && (!CanVisit(visitedSite) || Input.GetKeyDown(KeyCode.Escape))) CloseSite();
     }
 
@@ -307,7 +312,11 @@ public sealed partial class GamePlaceholder
         contextActionOptions.Clear();
         dragging = false;
         visitedSite = loc;
-        if (loc.site.kind == SiteKind.Watchtower) exploration?.Reveal(loc.tile, 5, ClearFogTile);
+        if (loc.site.kind == SiteKind.Watchtower && exploration != null)
+        {
+            exploration.Reveal(loc.tile, 5, PaintFogTile);
+            RecordIntel(loc.tile);
+        }
         siteNotice = null;
         SetSiteMode(loc.site.kind == SiteKind.Caravan);
     }
@@ -325,12 +334,18 @@ public sealed partial class GamePlaceholder
 
     private void CloseSite()
     {
+        if (visitedSite?.site.kind == SiteKind.Dungeon && visitedSite.site.AttemptActive)
+        {
+            visitedSite.site.LeaveDungeon();
+            notice = $"已离开{visitedSite.site.Name}，{visitedSite.site.DungeonStatus}。";
+        }
         visitedSite = null;
         siteSales.Clear();
     }
 
     private Texture2D LocationIcon(WorldLocation loc)
     {
+        if (loc.construction != null) return BuildingIcon(ConstructionIcon);
         if (loc.building != null) return BuildingIcon(loc.building);
         if (loc.site == null) return loc.IsSettlement ? cityTexture :
             loc.type == WorldLocationType.Gathering ? gatheringTexture : landmarkTexture;
@@ -392,10 +407,10 @@ public sealed partial class GamePlaceholder
             FantasyUITheme.DrawPanel(panel);
             FantasyUITheme.DrawPageBackground(panel);
             GUI.DrawTexture(new Rect(22, 14, 68, 68), LocationIcon(location));
-            GUI.Label(new Rect(102, 15, 200, 32), site.Name, siteTitle);
+            GUI.Label(new Rect(102, 15, small ? 200 : 340, 32), site.Name, siteTitle);
             GUI.Label(new Rect(103, 47, w - 138, 25), site.Description, siteCaption);
             GUI.Label(new Rect(w - 315, 16, 207, 30), $"金币  {gold:N0}", sitePrice);
-            if (GUI.Button(new Rect(w - 88, 15, 68, 32), "关闭", mapInfoButtonStyle))
+            if (GUI.Button(new Rect(w - 88, 15, 68, 32), site.AttemptActive ? "离开" : "关闭", mapInfoButtonStyle))
             {
                 CloseSite();
                 return;
@@ -408,7 +423,8 @@ public sealed partial class GamePlaceholder
             else if (site.IsMerchant) DrawSiteMarket(site);
             else DrawSiteService(site);
             GUI.Label(new Rect(26, h - 50, w - 52, 36),
-                siteNotice ?? $"{activeTeam.Name}  ·  {location.tile.x}, {location.tile.y}", siteCaption);
+                siteNotice ?? (site.kind == SiteKind.Dungeon ? "悬停楼层查看守军。查看入口不消耗次数，点击进入后立即开战。" :
+                    $"{activeTeam.Name}  ·  {location.tile.x}, {location.tile.y}"), siteCaption);
         }
         finally
         {
@@ -501,7 +517,7 @@ public sealed partial class GamePlaceholder
         {
             if (sellingAtSite)
             {
-                if (site.Sell(current, SiteTime, TeamBag, ref gold, out siteNotice))
+                if (site.Sell(current, SiteTime, TeamBag, ref gold, out siteNotice, craftBlessing))
                 {
                     missionManager?.NotifySiteAction(site);
                     SetSiteMode(true);
@@ -536,7 +552,7 @@ public sealed partial class GamePlaceholder
         if (gear != null)
         {
             icon = GetEquipmentIcon(EquipmentRegistry.Find(gear.definitionId));
-            info = $"{gear.category}   强化点 {gear.processingPoints}   凹槽 {gear.socketCount}\n{gear.CombatStats.Format()}";
+            info = $"{gear.category}   强化点 {gear.processingPoints}   {gear.SocketLabel}\n{gear.CombatStats.Format()}";
         }
         else if (EquipmentBlueprintItemRules.TryGetEquipmentDefinitionId(item.definitionId, out string id))
         {
@@ -551,7 +567,7 @@ public sealed partial class GamePlaceholder
         else if (item.type == ItemType.Gem)
         {
             icon = GetItemIcon(item.definitionId);
-            info = item.gemAttributes?.Format();
+            info = item.gemAttributes?.Format() + "\n" + BoundGemSkill.DescribeItem(item);
         }
         else if (item.type == ItemType.RawGem)
         {

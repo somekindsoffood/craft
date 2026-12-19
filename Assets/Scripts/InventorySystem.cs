@@ -36,7 +36,7 @@ public sealed class InventoryItem
     {
         if (CraftRelic.Find(item?.definitionId) is CraftRelic relic)
             displayName = relic.displayName;
-        else if (item != null && (item.type is ItemType.Gem or ItemType.RawGem or ItemType.Rune ||
+        else if (item != null && (CitySupply.Basic(item.type) || item.type is ItemType.Gem or ItemType.RawGem or ItemType.Rune ||
             GemBlueprintItemRules.IsBlueprintItem(item.definitionId))) displayName = item.displayName;
     }
 
@@ -115,9 +115,9 @@ public sealed partial class InventorySystem
     private InventoryItem saleAnchor;
     private Vector2? saleMenuPosition;
 
-    public void EnableBlacksmithCounter()
+    public void EnableBlacksmithCounter(GlobalTechnology technology = null)
     {
-        Counter ??= new BlacksmithCounter(this);
+        Counter ??= new BlacksmithCounter(this, technology);
         saleSelection ??= new HashSet<InventoryItem>();
     }
 
@@ -1537,7 +1537,7 @@ public sealed partial class InventorySystem
     private void SeedDemoItems()
     {
         GameItem ironOre = ItemRegistry.CreateInstance("iron_ore_001");
-        GameItem hardwood = ItemRegistry.CreateInstance("hardwood_001");
+        GameItem hardwood = ItemRegistry.CreateInstance(ItemRegistry.GetMaterialId("橡木"));
         pages[0][0] = ironOre?.ToInventoryItem(5);
         pages[0][1] = hardwood?.ToInventoryItem(8);
     }
@@ -1611,15 +1611,16 @@ public sealed partial class InventorySystem
             int statsStart = lines.Count;
             lines.AddRange(stats);
             lines.Add(string.Empty);
-            // 剩余加工次数紧邻镶嵌槽的上一行。
+            // 剩余加工次数紧邻宝石凹槽的上一行。
             lines.Add($"剩余加工次数：{equipment.processingPoints}");
-            lines.Add($"镶嵌槽：{equipment.GetUsedSocketCount()}/{equipment.socketCount}");
+            lines.Add(equipment.SocketLabel);
             lines.Add($"魔力：{equipment.magicValue}/{equipment.magicCapacity}");
             lines.Add($"符文槽：{equipment.runeSlotUsed}/{equipment.runeSlotCount}");
             // 已镶嵌符文紧跟“符文槽”逐行显示，随后是共鸣，最后是装饰。
             AddRuneLines(lines, equipment);
             AddResonanceLines(lines, equipment);
             lines.Add($"装饰：{equipment.DecorationStyleLabel}");
+            equipment.DecorationStyle?.AppendBonuses(lines);
             if (equipment.socketedGems != null)
             {
                 foreach (GameItem gem in equipment.socketedGems)
@@ -1628,9 +1629,11 @@ public sealed partial class InventorySystem
                     lines.Add($"宝石：{gem.displayName}  " +
                         $"质量{gem.gemAttributes.quality} 光泽{gem.gemAttributes.luster} " +
                         $"花纹{gem.gemAttributes.pattern} " +
-                        $"占用{gem.gemAttributes.sourceStoneCount}槽");
+                        $"需{gem.gemAttributes.sourceStoneCount}级凹槽");
                 }
             }
+            if (equipment.socketedGems?.Count > 0)
+                foreach (var skill in equipment.GemSkills) lines.Add(skill.Describe());
             // 满槽装备可能同时有多组共鸣。高度不足时合并短属性，保留每枚符文及每组共鸣。
             if (stats.Count > 1 && 38f + lines.Count * 20f > Screen.height - 16f)
             {
@@ -1675,6 +1678,7 @@ public sealed partial class InventorySystem
             if (gameItem.type == ItemType.Gem && gameItem.gemAttributes != null)
             {
                 lines.Add(gameItem.gemAttributes.Format());
+                lines.Add(BoundGemSkill.DescribeItem(gameItem));
             }
             if (gameItem.type == ItemType.Rune && gameItem.runeAttributes != null)
             {
@@ -1713,6 +1717,7 @@ public sealed partial class InventorySystem
             else if (GemBlueprintItemRules.TryGetGemDefinitionId(
                 gameItem.definitionId, out string gemId))
             {
+                lines.Add(GemRegistry.Find(gemId).ability.Describe());
                 lines.Add(BlueprintIsUnlocked?.Invoke(gemId) ?? false
                     ? "该宝石图纸已经学习。"
                     : "双击图纸即可学习。");

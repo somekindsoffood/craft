@@ -5,8 +5,6 @@ using System.Runtime.Serialization.Json;
 using System.Text;
 using UnityEngine;
 
-public enum TeamTechnology { Teams, Combat, Heroes, Craftsmen }
-
 // 兵牌保留原始成员引用，同兵种的不同编队可以单独调动。
 public readonly struct TeamMember : IEquatable<TeamMember>
 {
@@ -73,6 +71,9 @@ public sealed class PlayerTeam
     public string Name => IsBase ? "基地" : $"队伍{Number}";
     public CharacterPartySystem Characters { get; } = new(null);
     public PartySystem Units { get; } = new(false);
+    public int CombatCapacity { get; internal set; } = 5;
+    public int HeroCapacity { get; internal set; } = 1;
+    public int CraftsmanCapacity { get; internal set; } = 1;
     public int CombatCount => Units.Members.Count + Characters.HeroCount;
     public bool IsDeployed => !IsBase && CombatCount + Characters.CraftsmanCount > 0;
     public bool CanFight
@@ -165,10 +166,21 @@ public sealed class PlayerTeamSystem
         return true;
     }
     public int TeamCount => teams.Count - (Base == null ? 0 : 1);
-    public int TeamCapacity { get; private set; } = 1;
-    public int CombatCapacity { get; private set; } = 5;
-    public int HeroCapacity { get; private set; } = 1;
-    public int CraftsmanCapacity { get; private set; } = 1;
+    public GlobalTechnology TechnologyTree { get; } = new();
+    public int TeamCapacity => TechnologyTree[Technology.Teams];
+    private bool fullTeamTest;
+
+    private PlayerTeam CreateFieldTeam(int number, Vector2Int tile, Vector2 position)
+    {
+        var team = new PlayerTeam(number, tile, position);
+        if (fullTeamTest)
+        {
+            team.CombatCapacity = WarbandLimits.Combat;
+            team.HeroCapacity = WarbandLimits.Heroes;
+            team.CraftsmanCapacity = WarbandLimits.Craftsmen;
+        }
+        return team;
+    }
 
     private PlayerTeamSystem(Vector2Int tile)
     {
@@ -179,7 +191,7 @@ public sealed class PlayerTeamSystem
         PartySystem units) : this(tile)
     {
         teams.Add(new PlayerTeam(0, tile, position));
-        var first = new PlayerTeam(1, tile, position);
+        var first = CreateFieldTeam(1, tile, position);
         teams.Add(first);
         foreach (var character in characters.Members) RosterWithRoom(first, character.Role).Characters.Add(character);
         foreach (var unit in units.Members) RosterWithRoom(first, null).Units.AddUnit(unit);
@@ -190,15 +202,10 @@ public sealed class PlayerTeamSystem
 
     public static PlayerTeamSystem CreateTeamTest(Vector2Int tile, Vector2 position)
     {
-        // 先开放全部名额，再编入成员。出生时没有基地，第二至第五支队伍按需组建。
-        var system = new PlayerTeamSystem(tile)
-        {
-            TeamCapacity = Limit(TeamTechnology.Teams),
-            CombatCapacity = Limit(TeamTechnology.Combat),
-            HeroCapacity = Limit(TeamTechnology.Heroes),
-            CraftsmanCapacity = Limit(TeamTechnology.Craftsmen)
-        };
-        var team = new PlayerTeam(1, tile, position);
+        // 先开放全部名额，再编入成员。出生时没有基地，第二至第四支队伍按需组建。
+        var system = new PlayerTeamSystem(tile) { fullTeamTest = true };
+        system.TechnologyTree.Maximize(Technology.Teams);
+        var team = system.CreateFieldTeam(1, tile, position);
         system.teams.Add(team);
         var people = new CharacterPartySystem();
         people.Add(CharacterRegistry.CreateCraftsman("team_test_elf", UnitRace.Elf));
@@ -223,8 +230,11 @@ public sealed class PlayerTeamSystem
     public sealed class Snapshot
     {
         public int combat, heroes, craftsmen, activeNumber, gold;
+        [System.Runtime.Serialization.OptionalField] public int[] technology;
+        [System.Runtime.Serialization.OptionalField] public string[] stationWorkers;
         [System.Runtime.Serialization.OptionalField] public List<CityDevelopmentSave> cities;
         [System.Runtime.Serialization.OptionalField] public float buildingDays;
+        [System.Runtime.Serialization.OptionalField] public NpcWorldSave npcWorld;
         [System.Runtime.Serialization.OptionalField] public CampaignProgress campaign;
         [System.Runtime.Serialization.OptionalField] public CraftBlessing blessing;
         [System.Runtime.Serialization.OptionalField] public List<InventoryItem> bag;
@@ -243,7 +253,34 @@ public sealed class PlayerTeamSystem
         public static Snapshot Deserialize(string json)
         {
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-            return (Snapshot)new DataContractJsonSerializer(typeof(Snapshot)).ReadObject(stream);
+            var snapshot = (Snapshot)new DataContractJsonSerializer(typeof(Snapshot)).ReadObject(stream);
+            snapshot?.RestoreGemSockets();
+            return snapshot;
+        }
+
+        private void RestoreGemSockets()
+        {
+            void Restore(List<InventoryItem> items, List<GameCharacter> people)
+            {
+                // 加入退还物时不再枚举新增的背包格。
+                int original = items.Count;
+                for (int i = 0; i < original; i++) items[i]?.equipment?.RestoreGemSocket(items);
+                if (people == null) return;
+                foreach (var person in people)
+                    if (person?.equipmentSlots != null)
+                        foreach (var slot in person.equipmentSlots) slot?.equippedItem?.RestoreGemSocket(items);
+            }
+            var warehouse = bag ?? new List<InventoryItem>();
+            Restore(warehouse, null);
+            if (rosters != null)
+                for (int i = 0; i < rosters.Count; i++)
+                {
+                    var roster = rosters[i];
+                    if (roster == null) continue;
+                    if (i == 0) Restore(warehouse, roster.people);
+                    else Restore(roster.supplies ??= new List<InventoryItem>(), roster.people);
+                }
+            if (warehouse.Count > 0) bag = warehouse;
         }
     }
 
@@ -255,13 +292,14 @@ public sealed class PlayerTeamSystem
         public List<GameUnit> units;
         [System.Runtime.Serialization.OptionalField] public List<InventoryItem> supplies;
         [System.Runtime.Serialization.OptionalField] public int bagCapacity;
+        [System.Runtime.Serialization.OptionalField] public int combat, heroes, craftsmen;
     }
 
     public Snapshot Capture(int activeNumber, int gold)
     {
         var save = new Snapshot
         {
-            combat = CombatCapacity, heroes = HeroCapacity, craftsmen = CraftsmanCapacity,
+            technology = TechnologyTree.Capture(),
             activeNumber = activeNumber, gold = gold, hasBaseCity = BaseCity != null, teamCapacity = TeamCapacity
         };
         foreach (PlayerTeam team in teams)
@@ -269,6 +307,7 @@ public sealed class PlayerTeamSystem
             save.rosters.Add(new Roster
             {
                 tile = team.currentTile,
+                combat = team.CombatCapacity, heroes = team.HeroCapacity, craftsmen = team.CraftsmanCapacity,
                 bagCapacity = team.IsBase ? 0 : team.Bag.Capacity,
                 supplies = team.IsBase ? null : team.Bag.GetItems(),
                 people = new List<GameCharacter>(team.Characters.Members),
@@ -283,12 +322,23 @@ public sealed class PlayerTeamSystem
     public bool Restore(Snapshot save, Func<Vector2Int, Vector2> center, List<WorldLocation> locations = null)
     {
         if (save?.rosters == null || save.rosters.Count < 2 ||
-            save.rosters.Count > Limit(TeamTechnology.Teams) + 1 ||
             save.rosters.Exists(r => r?.people == null || r.units == null)) return false;
-        CombatCapacity = Mathf.Clamp(save.combat, 5, Limit(TeamTechnology.Combat));
-        HeroCapacity = Mathf.Clamp(save.heroes, 1, Limit(TeamTechnology.Heroes));
-        CraftsmanCapacity = Mathf.Clamp(save.craftsmen, 1, Limit(TeamTechnology.Craftsmen));
-        TeamCapacity = Mathf.Clamp(save.teamCapacity, save.rosters.Count - 1, Limit(TeamTechnology.Teams));
+        int limit = GlobalTechnology.Limit(Technology.Teams);
+        // 旧存档可能已有第五队。其背包快照包含待领取物品，一并转回基地。
+        if (save.rosters.Count > limit + 1)
+        {
+            if (save.rosters.Count != 6) return false;
+            Roster fifth = save.rosters[5];
+            save.rosters[0].people.AddRange(fifth.people);
+            save.rosters[0].units.AddRange(fifth.units);
+            if (fifth.supplies?.Count > 0)
+                (save.bag ??= new List<InventoryItem>()).AddRange(fifth.supplies);
+            save.rosters.RemoveAt(5);
+            if (save.activeNumber == 5) save.activeNumber = 1;
+            save.blessing?.RefundRemovedTeam(5);
+        }
+        TechnologyTree.Restore(save);
+        save.blessing?.BindTechnology(TechnologyTree);
         BaseCity = null;
         foreach (var old in teams) if (!old.IsBase) old.Bag?.Dispose();
         teams.Clear();
@@ -297,7 +347,14 @@ public sealed class PlayerTeamSystem
             Vector2Int tile = teams.Count == 0 ? spawnTile : roster.tile;
             var team = new PlayerTeam(teams.Count, tile, center(tile));
             teams.Add(team);
-            if (!team.IsBase) team.Bag.RestoreCapacity(roster.bagCapacity);
+            // 先恢复该队科技，再校验成员，避免满编旧队被误调回基地。
+            if (!team.IsBase)
+            {
+                team.CombatCapacity = GlobalTechnology.LoadCapacity(Technology.Combat, roster.combat, save);
+                team.HeroCapacity = GlobalTechnology.LoadCapacity(Technology.Heroes, roster.heroes, save);
+                team.CraftsmanCapacity = GlobalTechnology.LoadCapacity(Technology.Craftsmen, roster.craftsmen, save);
+                team.Bag.RestoreCapacity(roster.bagCapacity);
+            }
             if (!team.IsBase && roster.supplies != null)
                 foreach (var entry in roster.supplies) team.Bag.Receive(entry);
             foreach (GameCharacter person in roster.people)
@@ -335,52 +392,9 @@ public sealed class PlayerTeamSystem
     public PlayerTeam CreateTeam(PlayerTeam commander)
     {
         if (!CanCreateTeam(commander)) return null;
-        var team = new PlayerTeam(TeamCount + 1, Base.currentTile, Base.displayPos);
+        var team = CreateFieldTeam(TeamCount + 1, Base.currentTile, Base.displayPos);
         teams.Add(team);
         return team;
-    }
-
-    public static int Limit(TeamTechnology tech) => tech switch
-    {
-        TeamTechnology.Teams => 5,
-        TeamTechnology.Combat => WarbandLimits.Combat,
-        TeamTechnology.Heroes => WarbandLimits.Heroes,
-        TeamTechnology.Craftsmen => WarbandLimits.Craftsmen,
-        _ => 0
-    };
-
-    public int Capacity(TeamTechnology tech) => tech switch
-    {
-        TeamTechnology.Teams => TeamCapacity,
-        TeamTechnology.Combat => CombatCapacity,
-        TeamTechnology.Heroes => HeroCapacity,
-        TeamTechnology.Craftsmen => CraftsmanCapacity,
-        _ => 0
-    };
-
-    public int ResearchCost(TeamTechnology tech) => tech switch
-    {
-        TeamTechnology.Teams => 200 * TeamCapacity,
-        TeamTechnology.Combat => 50 * (CombatCapacity - 4),
-        TeamTechnology.Heroes => 150 * HeroCapacity,
-        TeamTechnology.Craftsmen => 100 * CraftsmanCapacity,
-        _ => 0
-    };
-
-    public bool Research(TeamTechnology tech, ref int gold)
-    {
-        int cost = ResearchCost(tech);
-        if (Capacity(tech) >= Limit(tech) || gold < cost) return false;
-        switch (tech)
-        {
-            case TeamTechnology.Teams: TeamCapacity++; break;
-            case TeamTechnology.Combat: CombatCapacity++; break;
-            case TeamTechnology.Heroes: HeroCapacity++; break;
-            case TeamTechnology.Craftsmen: CraftsmanCapacity++; break;
-            default: return false;
-        }
-        gold -= cost;
-        return true;
     }
 
     // 正数为净调入，负数为净调出。英雄同时占用战斗和英雄名额。
@@ -389,9 +403,9 @@ public sealed class PlayerTeamSystem
         if (target == null || !teams.Contains(target)) return "队伍尚未解锁。";
         if (target.IsBase) return null;
         if (target.encounter != null) return "交战中的队伍暂时不能调整编制。";
-        if (target.Characters.CraftsmanCount + workers > CraftsmanCapacity) return $"{target.Name}工匠名额不足。";
-        if (target.Characters.HeroCount + heroes > HeroCapacity) return $"{target.Name}英雄名额不足。";
-        if (target.CombatCount + combat > CombatCapacity) return $"{target.Name}战斗名额不足。";
+        if (target.Characters.CraftsmanCount + workers > target.CraftsmanCapacity) return $"{target.Name}工匠名额不足。";
+        if (target.Characters.HeroCount + heroes > target.HeroCapacity) return $"{target.Name}英雄名额不足。";
+        if (target.CombatCount + combat > target.CombatCapacity) return $"{target.Name}战斗名额不足。";
         return null;
     }
 

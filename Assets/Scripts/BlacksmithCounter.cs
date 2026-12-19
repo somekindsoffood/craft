@@ -23,7 +23,7 @@ public sealed class BlacksmithCounter
         public float Age { get; internal set; }
         private readonly BlacksmithCounter counter;
         public int Price => counter.Blessing?.AbundanceSeconds > 0f
-            ? (int)Math.Round(Item.equipment.SalePrice * 1.2) : Item.equipment.SalePrice;
+            ? (int)Math.Round(Item.equipment.SalePrice * (100d + counter.Blessing.SaleBonus) / 100d) : Item.equipment.SalePrice;
 
         internal Request(BlacksmithCounter counter, int slotIndex, InventoryItem item, string guestId)
         {
@@ -42,11 +42,14 @@ public sealed class BlacksmithCounter
     public Request this[int index] => slots[index];
     public int ListedCount => listings.Count;
     public int WaitingCount { get; private set; }
-    public bool CanVisit => WaitingCount < Capacity && WaitingCount < ListedCount;
+    private readonly GlobalTechnology technology;
+    public int OpenSlots => technology[Technology.Counter];
+    public bool CanVisit => WaitingCount < OpenSlots && WaitingCount < ListedCount;
 
-    internal BlacksmithCounter(InventorySystem inventory)
+    internal BlacksmithCounter(InventorySystem inventory, GlobalTechnology technology)
     {
         this.inventory = inventory;
+        this.technology = technology ?? new GlobalTechnology();
         for (int i = 0; i < Capacity; i++) visitDelays[i] = RollVisitDelay();
     }
 
@@ -83,11 +86,11 @@ public sealed class BlacksmithCounter
         while (seconds > 0f && CanVisit)
         {
             int next = -1;
-            for (int i = 0; i < Capacity; i++)
+            for (int i = 0; i < OpenSlots; i++)
                 if (slots[i] == null && (next < 0 || visitDelays[i] < visitDelays[next])) next = i;
 
             float elapsed = Math.Min(seconds, visitDelays[next]);
-            for (int i = 0; i < Capacity; i++)
+            for (int i = 0; i < OpenSlots; i++)
                 if (slots[i] == null) visitDelays[i] -= elapsed;
             seconds -= elapsed;
             if (visitDelays[next] > 0f) break;
@@ -136,6 +139,7 @@ public sealed class BlacksmithCounter
         // 普通装备扣完会由背包撤下，堆叠装备则只结束本次需求。
         if (request.Item.quantity > 0) Dismiss(request);
         price = request.Price;
+        Blessing?.RecordSale(request.Item.equipment, 1);
         return true;
     }
 }

@@ -1,13 +1,61 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using Random = System.Random;
 
-// 每座生产建筑按等级补货，只计算新增的等级，不能通过升级反复刷新市场。
+// 基础材料整批轮换，建筑副产品另行逐日上架。
 public static class CitySupply
 {
-    public static bool Basic(ItemType type) =>
-        Array.Exists(CityBuildingPlan.All, p => Array.IndexOf(p.materials, type) >= 0);
+    public const int MaterialPeriod = 3;
+    private static readonly ItemType[] materials = CityBuildingPlan.All
+        .SelectMany(plan => plan.materials).Distinct().ToArray();
+
+    public static bool Basic(ItemType type) => Array.IndexOf(materials, type) >= 0;
+
+    // 概率以整组为单位。首批在开局上架，之后按城市序号错开补货日。
+    public static void RefreshMaterials(WorldLocation city, int day, int cityIndex, int highestCraft, int seed)
+    {
+        if (day < city.nextMaterialDay) return;
+        city.nextMaterialDay = day + MaterialPeriod - (day + cityIndex) % MaterialPeriod;
+        int level = Mathf.Clamp(city.prosperity / 1000, 1, 7);
+        int tier = Mathf.Clamp(Math.Max(level, highestCraft), 1, 7);
+        var rng = new Random(unchecked(seed ^ city.tile.x * 7919 ^ city.tile.y * 104729 ^
+            city.nextMaterialDay * 48611 ^ 0x5d281f));
+        var batch = new List<MarketGood>();
+        void Add(ItemType type, string source, int productionLevel = 0)
+        {
+            int roll = rng.Next(100);
+            int rank = Mathf.Clamp(tier + (roll < 10 ? -2 : roll < 35 ? -1 : roll < 90 ? 0 : 1), 1, 7);
+            var item = Pick(type, ItemRegistry.MaterialTier(rank), rng);
+            if (item == null) return;
+            var (normal, pure) = productionLevel switch
+            {
+                1 => (60, 7), 2 => (50, 10), 3 => (40, 15), _ => (65, 5)
+            };
+            int quality = rng.Next(100);
+            item.SetQuality(quality < normal ? ItemQuality.Normal :
+                quality >= 100 - pure ? ItemQuality.Pure : ItemQuality.Fine);
+            int amount = productionLevel == 0 ? rng.Next(4, 9) : 2 + 2 * productionLevel;
+            float markup = productionLevel == 0 ? 1.35f : 1.20f;
+            batch.Add(new MarketGood
+            {
+                materialSource = source, definitionId = item.definitionId, displayName = item.displayName,
+                rank = item.rank, quality = (int)item.quality, quantity = amount,
+                price = Mathf.Max(1, Mathf.RoundToInt(item.value * amount * markup))
+            });
+        }
+        foreach (var type in materials) Add(type, "常规供货");
+        for (int i = 0; i < level; i++) Add(materials[rng.Next(materials.Length)], "常规供货");
+        if (CityBuilding.Has(city, CityBuildingKind.Exchange))
+            for (int i = 0; i < 2; i++) Add(materials[rng.Next(materials.Length)], "万国商会");
+        foreach (var building in city.buildings)
+            foreach (var type in building.Plan.materials)
+                Add(type, building.Name, building.level);
+
+        city.marketGoods.RemoveAll(g => g.BatchMaterial);
+        city.marketGoods.InsertRange(0, batch);
+    }
 
     private static void Offer(WorldLocation city, GameItem item, int quantity, float markup)
     {
@@ -21,7 +69,7 @@ public static class CitySupply
         });
     }
 
-    private static GameItem Pick(ItemType type, int rank, Random random)
+    internal static GameItem Pick(ItemType type, int rank, Random random)
     {
         // 加工材料、装饰品和原石使用各自的阶位表。
         ItemDefinition chosen = null;
@@ -37,18 +85,13 @@ public static class CitySupply
         return chosen?.CreateInstance();
     }
 
-    public static void Restock(CityBuilding building, int tier, float markup, Random random, int previous = 0)
+    // 建成和升级当日只上架新增等级的副产品，基础材料等下一批。
+    public static void RestockExtras(CityBuilding building, int tier, float markup, Random random, int previous = 0)
     {
         if (!building.Plan.Production) return;
         var city = building.city;
         for (int level = previous + 1; level <= building.level; level++)
         {
-            foreach (var type in building.Plan.materials)
-            {
-                var material = Pick(type, tier, random);
-                material?.SetQuality((ItemQuality)random.Next(level - 1, level + 1));
-                Offer(city, material, level * 2, markup);
-            }
             GameItem extra;
             switch (building.kind)
             {

@@ -80,7 +80,7 @@ public sealed partial class AdventureSite
         [SiteKind.Gate] = ("永恒之门", "两扇相连的远古传送门", 0, true, Ground.AllLand),
         [SiteKind.Abyss] = ("深渊裂口", "深藏于地下的超级地下城", 0, true, Ground.Highlands | Ground.Marsh | Ground.Desert),
         [SiteKind.Caravan] = ("收购商队", "按正常售价的 150% 收购指定类别的装备", 4, false, Ground.Open | Ground.HillTypes | Ground.Oasis),
-        [SiteKind.Dungeon] = ("地下城", "仅限英雄逐层挑战，中间层概率奖励，末层必奖", 7, false, Ground.AllLand),
+        [SiteKind.Dungeon] = ("地下城", "仅英雄参战。各队共享两次进入机会，离开即结束本次挑战，再入从未通过层继续。", 7, false, Ground.AllLand),
         [SiteKind.DwarfExpedition] = ("矮人远征营", "招募远征途中的矮人编队", 5, false, Ground.Highlands),
         [SiteKind.ElfRetreat] = ("精灵隐居地", "招募林间隐居的精灵编队", 5, false, Ground.Woods),
         [SiteKind.HumanExiles] = ("人类流放地", "招募流亡的人类编队", 5, false, Ground.Open | Ground.Forest | Ground.HillTypes | Ground.Oasis),
@@ -105,7 +105,7 @@ public sealed partial class AdventureSite
     private readonly Random random;
     private readonly Func<float> equipmentProgress;
     public readonly SiteKind kind;
-    public string Name => rules[kind].name;
+    public string Name => kind == SiteKind.Dungeon ? $"地下城 · {DungeonThemes.Name(Theme)}" : rules[kind].name;
     public string Description => rules[kind].description;
     public int Period => rules[kind].days;
     public bool Permanent => IsPermanent(kind);
@@ -123,14 +123,14 @@ public sealed partial class AdventureSite
         or SiteKind.Jeweler or SiteKind.Blueprint or SiteKind.Exchange or SiteKind.Caravan;
 
     public AdventureSite(SiteKind kind, int day, int seed, Func<float> equipmentProgress = null,
-        Func<float> enemyStrength = null, Func<float> merchantProgress = null)
+        Func<float> merchantProgress = null, DungeonTheme? dungeonTheme = null)
     {
         this.kind = kind;
         this.equipmentProgress = IsMerchant ? merchantProgress ?? equipmentProgress : equipmentProgress;
         random = new Random(seed);
         Expires = Permanent ? int.MaxValue : day + Period;
         if (IsRecruitment) StockRecruits(day);
-        else if (kind == SiteKind.Dungeon) CreateDungeon(enemyStrength?.Invoke());
+        else if (kind == SiteKind.Dungeon) CreateDungeon(seed, dungeonTheme);
         else if (IsYield) RollReward();
         else if (IsMerchant) StockShop();
     }
@@ -142,7 +142,7 @@ public sealed partial class AdventureSite
         var choices = new List<ItemDefinition>();
         foreach (ItemDefinition d in ItemRegistry.Definitions)
         {
-            if (d.rank != rank || d.id == exclude || !d.IsStackable) continue;
+            if (d.rank != ItemRegistry.MaterialTier(rank) || d.id == exclude || !d.IsStackable) continue;
             if (mineral ? d.type == ItemType.Mineral :
                 d.type is ItemType.Mineral or ItemType.Wood or ItemType.Leather or ItemType.Bone
                 or ItemType.MagicStone or ItemType.Fur or ItemType.Blood or ItemType.Soul)
@@ -251,7 +251,7 @@ public sealed partial class AdventureSite
                     Add(GemRegistry.CreateInstance(d.id, new GemAttributes
                     {
                         quality = random.Next(60, 301), luster = random.Next(60, 301),
-                        pattern = random.Next(60, 301), sourceStoneCount = d.SocketCost
+                        pattern = random.Next(60, 301), sourceStoneCount = d.RequiredSocketLevel
                     }).ToInventoryItem(), 1.2f);
                 }
                 break;
@@ -333,13 +333,15 @@ public sealed partial class AdventureSite
         return 0;
     }
 
-    public bool Sell(InventoryItem item, float now, InventorySystem bag, ref int gold, out string message)
+    public bool Sell(InventoryItem item, float now, InventorySystem bag, ref int gold, out string message,
+        CraftBlessing blessing = null)
     {
         int price = Quote(item);
         if (now >= Expires || price <= 0 || !bag.RemoveItem(item))
         { message = "收购已结束或物品已不在背包。"; return false; }
         if (kind == SiteKind.Caravan) RemainingOrders--;
         gold += price;
+        blessing?.RecordSale(item.equipment, item.quantity);
         message = $"已出售 {item.displayName} ×{item.quantity}，获得 {price} 金币。";
         return true;
     }

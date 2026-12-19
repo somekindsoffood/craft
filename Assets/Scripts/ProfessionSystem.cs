@@ -519,85 +519,12 @@ public static class ProfessionRegistry
     }
 }
 
-[Serializable]
-public sealed class ProductionProfessionDefinition
-{
-    public string id;
-    public string name;
-    public int tier;
-    public int requiredExperience;
-    public string description;
-    public List<string> promotionIds = new();
-
-    public ProductionProfessionDefinition(string definitionId, string definitionName,
-        int definitionTier, int experienceRequired, string definitionDescription)
-    {
-        id = definitionId;
-        name = definitionName;
-        tier = Mathf.Clamp(definitionTier, 1, 4);
-        requiredExperience = Mathf.Max(0, experienceRequired);
-        description = definitionDescription ?? "";
-    }
-}
-
-/// <summary>生产职业只表示制作师的职业阶段，不限制生产技能树的学习和解锁。</summary>
+// 旧职业 ID 和名称只用于恢复历史角色，招募和展示统一为工匠。
 public static class ProductionProfessionRegistry
 {
-    private static readonly List<ProductionProfessionDefinition> professions = new();
-
-    static ProductionProfessionRegistry()
-    {
-        RegisterProduction("production_apprentice", "制作学徒", 1, 0,
-            "掌握基础生产知识，可以学习并使用低阶生产技能。", "production_adept");
-        RegisterProduction("production_adept", "熟练工匠", 2, 1000,
-            "能够独立完成稳定的锻造、加工、采集和建造工作。", "production_master");
-        RegisterProduction("production_master", "大师工匠", 3, 5000,
-            "精通多种生产技艺，能够承担高阶制作和大型工程。", "production_legend");
-        RegisterProduction("production_legend", "传奇制作师", 4, 20000,
-            "生产技艺登峰造极，可以完成最高阶配方和传奇工程。");
-    }
-
-    public static IReadOnlyList<ProductionProfessionDefinition> Professions => professions;
-
-    public static ProductionProfessionDefinition Find(string id)
-    {
-        if (string.IsNullOrWhiteSpace(id)) return null;
-        foreach (ProductionProfessionDefinition profession in professions)
-        {
-            if (profession.id == id) return profession;
-        }
-        return null;
-    }
-
-    public static ProductionProfessionDefinition FindByName(string name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return null;
-        foreach (ProductionProfessionDefinition profession in professions)
-        {
-            if (profession.name == name) return profession;
-        }
-        return null;
-    }
-
-    public static List<ProductionProfessionDefinition> FindPromotions(string id)
-    {
-        var result = new List<ProductionProfessionDefinition>();
-        ProductionProfessionDefinition current = Find(id);
-        if (current == null) return result;
-        foreach (string promotionId in current.promotionIds)
-        {
-            ProductionProfessionDefinition promotion = Find(promotionId);
-            if (promotion != null) result.Add(promotion);
-        }
-        return result;
-    }
-
-    private static void RegisterProduction(string id, string name, int tier,
-        int requiredExperience, string description, params string[] promotionIds)
-    {
-        var profession = new ProductionProfessionDefinition(id, name, tier,
-            requiredExperience, description);
-        if (promotionIds != null) profession.promotionIds.AddRange(promotionIds);
-        professions.Add(profession);
-    }
+    public const string Id = "production_artisan";
+    public const string Name = "工匠";
+    public static bool Matches(string id, string name) =>
+        id is Id or "production_apprentice" or "production_adept" or "production_master" or "production_legend" ||
+        name is Name or "制作学徒" or "熟练工匠" or "大师工匠" or "传奇制作师";
 }

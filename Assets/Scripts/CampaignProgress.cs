@@ -20,7 +20,7 @@ public sealed class CampaignProgress
         return tier;
     }
 
-    public void Gather(int rank) => activity += EconomyRules.MiningSeconds(rank) / 60d;
+    public void Gather(float seconds) => activity += Mathf.Max(0, seconds) / 60d;
     public void Win(int rank) => activity += 3d * Relevance(rank);
     public void Deliver(int rank, float ratio) => activity += 4d * Relevance(rank) * Mathf.Clamp01(ratio);
     private double Relevance(int rank) => 1d / (1 + Mathf.Max(0, Tier - rank));

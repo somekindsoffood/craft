@@ -19,22 +19,10 @@ public static class BlacksmithFunctionRules
         "锻造", "制作", "加工", "科学", "魔法", "装饰"
     };
 
-    private static readonly ToolCapability[] capabilities =
-    {
-        ToolCapability.BlacksmithForging,
-        ToolCapability.BlacksmithCrafting,
-        ToolCapability.BlacksmithProcessing,
-        ToolCapability.BlacksmithSocketing,
-        ToolCapability.BlacksmithEnchanting,
-        ToolCapability.BlacksmithDecoration
-    };
-
     public static string Label(BlacksmithFunction function) => names[(int)function];
 
-    public static ToolCapability Capability(BlacksmithFunction function) => capabilities[(int)function];
-
     /// <summary>
-    /// 返回该工艺可对成品装备执行的操作方式。加工为精锻/开槽/宝石加工，
+    /// 返回该工艺可对成品装备执行的操作方式。加工为精锻/凹槽升级/宝石加工，
     /// 附魔为刻印；其余工艺不支持成品装备操作。
     /// </summary>
     public static EquipmentProcessingOption[] GetEquipmentProcessingOptions(
@@ -128,25 +116,23 @@ public static class BlacksmithFunctionRules
                requiredFunction == function;
     }
 
-    public static string ToolId(BlacksmithFunction function, int rank)
-    {
-        return $"tool_blacksmith_{(int)function + 1}_{EquipmentQualityRules.ClampRank(rank)}";
-    }
 }
 
 [Serializable]
 public sealed class BlacksmithJob
 {
     public string id;
+    internal int order;
     public BlacksmithFunction function;
     public EquipmentItem equipment;
     public string blueprintId;
     public string gemBlueprintId;
     public GameItem gem;
+    [System.Runtime.Serialization.OptionalField] public string gemResult;
     // 附魔=符文镶嵌：入队时从背包扣除的符文实例，取消时随材料一并返还。
     public List<GameItem> runes = new();
     public GameCharacter worker;
-    public int toolRank;
+    [NonSerialized] internal GameCharacter gemSkillsAtStart;
     public float elapsedSeconds;
     public float durationSeconds;
     public List<InventoryItem> consumedMaterials = new();
@@ -217,7 +203,7 @@ public sealed class EquipmentCraftQualityPreview
 
 /// <summary>
 /// 铁匠铺六类工坊的运行时状态：每类功能独立拥有工匠栏和加工队列。
-/// 初始每类功能解锁一个人物栏，最多可扩展至四个。
+/// 锻造、制作初始各有一个工位，其他工艺先研究首个工位，各自最多四个。
 /// </summary>
 public sealed class BlacksmithWorkshopSystem
 {
@@ -234,21 +220,23 @@ public sealed class BlacksmithWorkshopSystem
 
     private readonly List<GameCharacter>[] workers = new List<GameCharacter>[FunctionCount];
     private readonly List<BlacksmithJob>[] queues = new List<BlacksmithJob>[FunctionCount];
-    private readonly int[] unlockedWorkerSlots = new int[FunctionCount];
-    // 每项功能独立保存玩家选择的工具定义。工具不会被消耗，选择只影响该功能后续加入队列的加工。
-    private readonly string[] selectedToolIds = new string[FunctionCount];
+    private readonly HashSet<GameCharacter> busy = new();
+    private readonly List<BlacksmithJob> waiting = new();
+    private readonly HashSet<BlacksmithJob> running = new();
+    private readonly List<int> completed = new();
+    public GlobalTechnology TechnologyTree { get; }
     private readonly BlueprintProficiencyTracker blueprintProficiency;
     private readonly Queue<string> completionMessages = new();
     private int serial;
 
-    public BlacksmithWorkshopSystem(bool persistBlueprintProgress = true)
+    public BlacksmithWorkshopSystem(bool persistBlueprintProgress = true, GlobalTechnology technology = null)
     {
+        TechnologyTree = technology ?? new GlobalTechnology();
         blueprintProficiency = new BlueprintProficiencyTracker(persistBlueprintProgress);
         for (int index = 0; index < FunctionCount; index++)
         {
             workers[index] = new List<GameCharacter>();
             queues[index] = new List<BlacksmithJob>();
-            unlockedWorkerSlots[index] = 1;
         }
     }
 
@@ -264,7 +252,18 @@ public sealed class BlacksmithWorkshopSystem
 
     public int GetUnlockedWorkerSlots(BlacksmithFunction function)
     {
-        return unlockedWorkerSlots[(int)function];
+        return TechnologyTree[GlobalTechnology.Station(function)];
+    }
+
+    private bool StationUnlocked(BlacksmithFunction function, out string message)
+    {
+        if (GetUnlockedWorkerSlots(function) > 0)
+        {
+            message = string.Empty;
+            return true;
+        }
+        message = $"请先在「科技 → 铁匠铺」解锁{BlacksmithFunctionRules.Label(function)}工位。";
+        return false;
     }
 
     public BlueprintProficiencyTracker BlueprintProficiency => blueprintProficiency;
@@ -289,6 +288,7 @@ public sealed class BlacksmithWorkshopSystem
             message = "没有选择可制造的图纸。";
             return false;
         }
+        if (!StationUnlocked(function, out message)) return false;
         if (!BlacksmithFunctionRules.CanCraftBlueprint(function, definition))
         {
             message = "图纸不属于当前工艺。";
@@ -323,8 +323,9 @@ public sealed class BlacksmithWorkshopSystem
             return false;
         }
 
-        preview = EquipmentCraftQualityRules.Evaluate(definition, worker, blueprintProficiency,
+        preview = EquipmentCraftQualityRules.Evaluate(definition, StationSkills(function), blueprintProficiency,
             materialScore, options, Blessing.ActiveForgeBonus);
+        preview.worker = worker;
         preview.probabilities = EquipmentCraftQualityRules.GetEffectiveProbabilities(
             preview.totalScore, materialScore, preview.proficiencyScore, upgrades.PromoteLowGrades);
         message = string.Empty;
@@ -342,17 +343,30 @@ public sealed class BlacksmithWorkshopSystem
         return false;
     }
 
-    public bool UnlockWorkerSlot(BlacksmithFunction function)
+    internal string[] CaptureWorkers()
     {
-        int index = (int)function;
-        if (unlockedWorkerSlots[index] >= MaxWorkers) return false;
-        unlockedWorkerSlots[index]++;
-        return true;
+        var ids = new string[FunctionCount * MaxWorkers];
+        for (int f = 0; f < FunctionCount; f++)
+            for (int i = 0; i < workers[f].Count; i++)
+                ids[f * MaxWorkers + i] = workers[f][i].id;
+        return ids;
+    }
+
+    internal void RestoreWorkers(string[] ids, PlayerTeamSystem teams)
+    {
+        if (ids == null) return;
+        var people = new Dictionary<string, GameCharacter>();
+        foreach (var team in teams.Teams)
+            foreach (var person in team.Characters.Members)
+                if (person.CanWork && !string.IsNullOrEmpty(person.id)) people[person.id] = person;
+        for (int i = 0; i < Mathf.Min(ids.Length, FunctionCount * MaxWorkers); i++)
+            if (ids[i] != null && people.TryGetValue(ids[i], out var person))
+                AssignWorker((BlacksmithFunction)(i / MaxWorkers), person, out _);
     }
 
     public bool AssignWorker(BlacksmithFunction function, GameCharacter character, out string message)
     {
-        message = string.Empty;
+        if (!StationUnlocked(function, out message)) return false;
         if (character == null)
         {
             message = "没有选择人物。";
@@ -378,7 +392,7 @@ public sealed class BlacksmithWorkshopSystem
             return false;
         }
 
-        if (list.Count >= unlockedWorkerSlots[(int)function])
+        if (list.Count >= GetUnlockedWorkerSlots(function))
         {
             message = "该功能的人物栏已满，请先解锁新的栏位。";
             return false;
@@ -426,7 +440,7 @@ public sealed class BlacksmithWorkshopSystem
     public bool ReplaceWorker(BlacksmithFunction function, int slotIndex, GameCharacter character,
         out string message)
     {
-        message = string.Empty;
+        if (!StationUnlocked(function, out message)) return false;
         if (character == null)
         {
             message = "没有选择人物。";
@@ -444,7 +458,7 @@ public sealed class BlacksmithWorkshopSystem
         }
 
         List<GameCharacter> list = workers[(int)function];
-        if (slotIndex < 0 || slotIndex >= unlockedWorkerSlots[(int)function])
+        if (slotIndex < 0 || slotIndex >= GetUnlockedWorkerSlots(function))
         {
             message = "人物栏位无效。";
             return false;
@@ -505,123 +519,6 @@ public sealed class BlacksmithWorkshopSystem
         return true;
     }
 
-    public int GetHighestToolRank(BlacksmithFunction function, InventorySystem inventory)
-    {
-        return GetHighestTool(function, inventory)?.rank ?? 0;
-    }
-
-    public GameItem GetHighestTool(BlacksmithFunction function, InventorySystem inventory)
-    {
-        if (inventory == null) return null;
-        GameItem highest = null;
-        ToolCapability capability = BlacksmithFunctionRules.Capability(function);
-        foreach (InventoryItem item in inventory.GetItems())
-        {
-            if (item?.item == null || item.quantity <= 0 || !item.item.IsTool ||
-                !item.item.Supports(capability)) continue;
-            if (highest == null || item.item.rank > highest.rank) highest = item.item;
-        }
-
-        return highest;
-    }
-
-    /// <summary>返回玩家为该功能选择的工具；工具离开背包后会视为未选择。</summary>
-    public GameItem GetSelectedTool(BlacksmithFunction function, InventorySystem inventory)
-    {
-        if (inventory == null) return null;
-        string selectedId = selectedToolIds[(int)function];
-        if (string.IsNullOrWhiteSpace(selectedId)) return null;
-
-        InventoryItem selected = inventory.FindItem(selectedId);
-        if (selected?.item == null || selected.quantity <= 0 ||
-            !selected.item.Supports(BlacksmithFunctionRules.Capability(function)))
-        {
-            return null;
-        }
-
-        return selected.item;
-    }
-
-    /// <summary>返回背包中可用于该功能的工具，按阶位从低到高排列并按定义去重。</summary>
-    public IReadOnlyList<GameItem> GetAvailableTools(BlacksmithFunction function,
-        InventorySystem inventory)
-    {
-        var result = new List<GameItem>();
-        if (inventory == null) return result;
-
-        ToolCapability capability = BlacksmithFunctionRules.Capability(function);
-        var seen = new HashSet<string>();
-        foreach (InventoryItem item in inventory.GetItems())
-        {
-            if (item?.item == null || item.quantity <= 0 || !item.item.Supports(capability)) continue;
-            if (!seen.Add(item.item.definitionId)) continue;
-            result.Add(item.item);
-        }
-
-        result.Sort((left, right) =>
-        {
-            int rankCompare = left.rank.CompareTo(right.rank);
-            return rankCompare != 0
-                ? rankCompare
-                : string.Compare(left.displayName, right.displayName, StringComparison.Ordinal);
-        });
-        return result;
-    }
-
-    /// <summary>选择一个背包中的工具作为该功能当前使用的工具。</summary>
-    public bool SelectTool(BlacksmithFunction function, string toolId,
-        InventorySystem inventory, out string message)
-    {
-        message = string.Empty;
-        if (inventory == null || string.IsNullOrWhiteSpace(toolId))
-        {
-            message = "没有选择工具。";
-            return false;
-        }
-
-        InventoryItem item = inventory.FindItem(toolId);
-        if (item?.item == null || item.quantity <= 0 ||
-            !item.item.Supports(BlacksmithFunctionRules.Capability(function)))
-        {
-            message = $"背包中没有可用于{BlacksmithFunctionRules.Label(function)}的该工具。";
-            return false;
-        }
-
-        selectedToolIds[(int)function] = item.item.definitionId;
-        message = $"已选择{item.item.displayName}（{item.item.rank}阶）用于{BlacksmithFunctionRules.Label(function)}。";
-        return true;
-    }
-
-    /// <summary>在该功能的可用工具中循环选择，供界面左右切换按钮使用。</summary>
-    public bool CycleSelectedTool(BlacksmithFunction function, InventorySystem inventory,
-        int direction, out string message)
-    {
-        message = string.Empty;
-        IReadOnlyList<GameItem> available = GetAvailableTools(function, inventory);
-        if (available.Count == 0)
-        {
-            selectedToolIds[(int)function] = null;
-            message = $"背包中没有可用于{BlacksmithFunctionRules.Label(function)}的工具。";
-            return false;
-        }
-
-        int current = -1;
-        string selectedId = selectedToolIds[(int)function];
-        for (int index = 0; index < available.Count; index++)
-        {
-            if (available[index].definitionId == selectedId)
-            {
-                current = index;
-                break;
-            }
-        }
-
-        int next = current < 0
-            ? (direction < 0 ? available.Count - 1 : 0)
-            : (current + (direction < 0 ? -1 : 1) + available.Count) % available.Count;
-        return SelectTool(function, available[next].definitionId, inventory, out message);
-    }
-
     public bool TryEnqueue(BlacksmithFunction function, EquipmentItem equipment,
         InventorySystem inventory, out string message)
     {
@@ -657,6 +554,86 @@ public sealed class BlacksmithWorkshopSystem
         InventorySystem inventory, EquipmentProcessingOption processingOption,
         IReadOnlyList<GameItem> runes, DecorationRace decorationRace,
         out string message)
+        => EnqueueEquipment(function, equipment, inventory, processingOption, runes, decorationRace, null, out message);
+
+    public bool TryEnqueueGemSocket(EquipmentItem equipment, InventoryItem gem, InventorySystem inventory,
+        out string message) => EnqueueEquipment(BlacksmithFunction.Socketing, equipment, inventory,
+            EquipmentProcessingOption.None, null, DecorationRace.Human, gem, out message);
+
+    // 同一工位可能同时负责制造和成品加工。这里只检查后者，按装备阶位选技能节点。
+    // 拆卸只处理仓库里的原实例，不修改装备加工次数，也不重新随机宝石属性。
+    public bool TryRemoveGem(EquipmentItem equipment, InventorySystem inventory, out string message)
+    {
+        var gem = equipment?.SocketedGem;
+        if (gem == null || inventory == null || !inventory.GetItems().Exists(i => i.equipment == equipment))
+        {
+            message = "请选择仓库中已镶嵌宝石的装备。";
+            return false;
+        }
+        if (!TrySelectProcessor(BlacksmithFunction.Socketing, equipment, out _, out message)) return false;
+        var item = gem.ToInventoryItem();
+        if (!inventory.Limited) inventory.EnsureCapacityFor(item);
+        if (!inventory.AddItem(item))
+        {
+            message = "背包空间不足，宝石仍在装备上。";
+            return false;
+        }
+        equipment.socketedGems.Remove(gem);
+        equipment.socketedCount = equipment.GetUsedSocketCount();
+        message = $"已拆下{gem.displayName}，凹槽等级不变。";
+        return true;
+    }
+
+    public bool CanProcessEquipment(BlacksmithFunction function, EquipmentItem equipment,
+        InventorySystem inventory, out string message) =>
+        TrySelectProcessor(function, equipment, out _, out message);
+
+    private bool TrySelectProcessor(BlacksmithFunction function, EquipmentItem equipment,
+        out GameCharacter worker, out string message)
+    {
+        worker = null;
+        if (equipment == null || equipment.rank < 1 || equipment.rank > EquipmentQualityRules.MaxRank)
+        {
+            message = "请选择有效装备";
+            return false;
+        }
+        if (!StationUnlocked(function, out message)) return false;
+        var assigned = workers[(int)function];
+        if (assigned.Count == 0)
+        {
+            message = "请先指定工匠";
+            return false;
+        }
+        string branchId = function switch
+        {
+            BlacksmithFunction.Processing => "craftsmanship",
+            BlacksmithFunction.Socketing => "gem",
+            BlacksmithFunction.Enchanting => "runes",
+            BlacksmithFunction.Decoration => "art",
+            _ => null
+        };
+        var branch = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing)
+            .branches.Find(b => b.id == branchId);
+        if (branchId != null && branch == null)
+        {
+            message = "未找到对应加工技能";
+            return false;
+        }
+        var node = branch?.nodes[equipment.rank - 1];
+        var skills = StationSkills(function);
+        if (skills != null && (node == null || skills.GetSkillLevel(node.id, SkillType.Production) > 0))
+        {
+            worker = NextWorker(function);
+            message = string.Empty;
+            return worker != null;
+        }
+        message = node == null ? "没有可用工匠" : $"需要{node.tier}阶{branch.displayName}技能";
+        return false;
+    }
+
+    private bool EnqueueEquipment(BlacksmithFunction function, EquipmentItem equipment,
+        InventorySystem inventory, EquipmentProcessingOption processingOption, IReadOnlyList<GameItem> runes,
+        DecorationRace decorationRace, InventoryItem gem, out string message)
     {
         message = string.Empty;
         if (equipment == null || inventory == null)
@@ -667,10 +644,11 @@ public sealed class BlacksmithWorkshopSystem
 
         if (BlacksmithFunctionRules.SupportsEquipmentProcessing(function))
         {
-            if (!BlacksmithFunctionRules.IsValidEquipmentProcessingOption(function, processingOption))
+            if (processingOption == EquipmentProcessingOption.GemCraft ||
+                !BlacksmithFunctionRules.IsValidEquipmentProcessingOption(function, processingOption))
             {
                 message = function == BlacksmithFunction.Processing
-                    ? "请选择精锻、开槽或宝石加工。"
+                    ? "请选择精锻或凹槽升级，宝石加工请使用宝石图纸。"
                     : "请选择刻印或附魔。";
                 return false;
             }
@@ -682,6 +660,12 @@ public sealed class BlacksmithWorkshopSystem
             else if (equipment.processingPoints <= 0)
             {
                 message = "该装备已没有剩余强化次数。";
+                return false;
+            }
+            if (processingOption == EquipmentProcessingOption.Socket &&
+                equipment.SocketLevel >= EquipmentProcessingRules.MaxSocketLevel)
+            {
+                message = "宝石凹槽已满级。";
                 return false;
             }
             if (processingOption == EquipmentProcessingOption.Polish &&
@@ -697,26 +681,9 @@ public sealed class BlacksmithWorkshopSystem
             }
         }
 
-        List<GameCharacter> functionWorkers = workers[(int)function];
-        if (functionWorkers.Count == 0)
-        {
-            message = "请先为该功能指定至少一名工匠。";
-            return false;
-        }
-
-        GameItem selectedTool = GetSelectedTool(function, inventory);
-        if (selectedTool == null)
-        {
-            message = $"请先选择用于{BlacksmithFunctionRules.Label(function)}的工具。";
-            return false;
-        }
-
-        int toolRank = selectedTool.rank;
-        if (toolRank < equipment.rank)
-        {
-            message = $"已选择的工具只有{toolRank}阶，装备需要至少{equipment.rank}阶{BlacksmithFunctionRules.Label(function)}工具。";
-            return false;
-        }
+        if (!TrySelectProcessor(function, equipment, out var worker, out message)) return false;
+        if (function == BlacksmithFunction.Socketing &&
+            !GemCraftingSystem.CanSocketGem(equipment, gem, out message)) return false;
 
         InventoryItem inventoryItem = null;
         foreach (InventoryItem item in inventory.GetItems())
@@ -775,6 +742,16 @@ public sealed class BlacksmithWorkshopSystem
             consumedMaterials.AddRange(decorationConsumed);
         }
 
+        if (function == BlacksmithFunction.Socketing)
+        {
+            if (!inventory.TryRemoveItemQuantity(gem, 1))
+            {
+                message = "宝石已经不在背包中。";
+                return false;
+            }
+            consumedMaterials.Add(gem.item.ToInventoryItem());
+        }
+
         var queuedRunes = new List<GameItem>();
         if (processingOption == EquipmentProcessingOption.Enchant && runes != null)
         {
@@ -819,19 +796,18 @@ public sealed class BlacksmithWorkshopSystem
             return false;
         }
 
-        int workerIndex = queues[(int)function].Count % functionWorkers.Count;
         bool equipmentProcessing = BlacksmithFunctionRules.IsValidEquipmentProcessingOption(
             function, processingOption);
         float duration = equipmentProcessing
-            ? CalculateProcessingDuration(equipment, toolRank, processingOption)
-            : CalculateLegacyEquipmentOperationDuration(equipment, toolRank);
+            ? CalculateProcessingDuration(equipment, processingOption)
+            : EquipmentOperationDuration(equipment.value / 20f, equipment.rank);
         queues[(int)function].Add(new BlacksmithJob
         {
+            order = serial,
             id = $"blacksmith_job_{serial++:D5}",
             function = function,
             equipment = queuedEquipment,
-            worker = functionWorkers[workerIndex],
-            toolRank = toolRank,
+            worker = worker,
             processingOption = processingOption,
             decorationRace = decorationRace,
             runes = queuedRunes,
@@ -885,8 +861,7 @@ public sealed class BlacksmithWorkshopSystem
             consumedMaterials.AddRange(consumed);
         }
 
-        GameItem selectedTool = GetSelectedTool(function, inventory);
-        float duration = CalculateBlueprintDuration(definition, selectedTool.rank);
+        float duration = CalculateBlueprintDuration(function, definition);
         float materialScore = EquipmentCraftQualityRules.CalculateMaterialScore(consumedMaterials);
         if (!options.TakeRelic(inventory, consumedMaterials))
         {
@@ -895,10 +870,11 @@ public sealed class BlacksmithWorkshopSystem
             return false;
         }
         bool blessed = Blessing.Reserve();
-        var score = EquipmentCraftQualityRules.Evaluate(definition, worker, blueprintProficiency,
+        var score = EquipmentCraftQualityRules.Evaluate(definition, StationSkills(function), blueprintProficiency,
             materialScore, options, blessed ? Blessing.ForgeBonus : 0f);
         queues[(int)function].Add(new BlacksmithJob
         {
+            order = serial,
             id = $"blacksmith_job_{serial++:D5}",
             function = function,
             blueprintId = definition.id,
@@ -906,7 +882,6 @@ public sealed class BlacksmithWorkshopSystem
             blessed = blessed,
             upgrades = upgrades,
             worker = worker,
-            toolRank = selectedTool.rank,
             durationSeconds = duration,
             consumedMaterials = consumedMaterials,
             blueprintProficiencyScoreAtStart = score.proficiencyScore,
@@ -934,15 +909,15 @@ public sealed class BlacksmithWorkshopSystem
             return false;
         }
 
-        GameItem selectedTool = GetSelectedTool(BlacksmithFunction.Processing, inventory);
-        float duration = CalculateGemBlueprintDuration(definition, selectedTool.rank);
+        float duration = definition.craftTimeSeconds;
         queues[(int)BlacksmithFunction.Processing].Add(new BlacksmithJob
         {
+            order = serial,
             id = $"blacksmith_job_{serial++:D5}",
             function = BlacksmithFunction.Processing,
             gemBlueprintId = definition.id,
+            gemSkillsAtStart = SnapshotGemSkills(),
             worker = worker,
-            toolRank = selectedTool.rank,
             processingOption = EquipmentProcessingOption.GemCraft,
             durationSeconds = duration,
             consumedMaterials = consumedMaterials
@@ -958,7 +933,7 @@ public sealed class BlacksmithWorkshopSystem
             out message, out _);
     }
 
-    private bool CanEnqueueGemBlueprint(GemDefinition definition, InventorySystem inventory,
+    public bool CanEnqueueGemBlueprint(GemDefinition definition, InventorySystem inventory,
         out int craftableCount, out string message, out GameCharacter worker)
     {
         worker = null;
@@ -968,6 +943,7 @@ public sealed class BlacksmithWorkshopSystem
             message = "没有选择可加工的宝石图纸。";
             return false;
         }
+        if (!StationUnlocked(BlacksmithFunction.Processing, out message)) return false;
         if (!blueprintProficiency.IsUnlocked(definition.id))
         {
             message = "尚未学习该宝石图纸。";
@@ -979,48 +955,21 @@ public sealed class BlacksmithWorkshopSystem
             return false;
         }
 
-        GameItem selectedTool = GetSelectedTool(BlacksmithFunction.Processing, inventory);
-        if (selectedTool == null)
-        {
-            message = "请先选择宝石加工工具。";
-            return false;
-        }
-        if (selectedTool.rank < definition.rank)
-        {
-            message = $"工具阶位不足，需要{definition.rank}阶。";
-            return false;
-        }
-
         List<GameCharacter> functionWorkers = workers[(int)BlacksmithFunction.Processing];
         if (functionWorkers.Count == 0)
         {
             message = "请先为宝石加工指定至少一名人物。";
             return false;
         }
-        int start = queues[(int)BlacksmithFunction.Processing].Count % functionWorkers.Count;
-        for (int offset = 0; offset < functionWorkers.Count; offset++)
-        {
-            GameCharacter candidate = functionWorkers[(start + offset) % functionWorkers.Count];
-            if (candidate == null || !candidate.IsAlive) continue;
-            bool qualified = true;
-            foreach (GemSkillRequirement requirement in definition.skillRequirements)
+        var skills = StationSkills(BlacksmithFunction.Processing);
+        if (skills == null) { message = "没有可用工匠。"; return false; }
+        foreach (var requirement in definition.skillRequirements)
+            if (requirement == null || skills.GetSkillLevel(requirement.id, SkillType.Production) < requirement.level)
             {
-                if (requirement == null || candidate.GetSkillLevel(
-                    requirement.id, SkillType.Production) < requirement.level)
-                {
-                    qualified = false;
-                    break;
-                }
+                message = "加工工位的共享宝石技能不满足要求。";
+                return false;
             }
-            if (!qualified) continue;
-            worker = candidate;
-            break;
-        }
-        if (worker == null)
-        {
-            message = "已指定人物的宝石技能不满足要求。";
-            return false;
-        }
+        worker = NextWorker(BlacksmithFunction.Processing);
         message = string.Empty;
         return true;
     }
@@ -1067,6 +1016,7 @@ public sealed class BlacksmithWorkshopSystem
             message = "没有选择可制造的图纸。";
             return false;
         }
+        if (!StationUnlocked(function, out message)) return false;
         if (!BlacksmithFunctionRules.CanCraftBlueprint(function, definition))
         {
             message = $"该图纸的主要技能不属于{BlacksmithFunctionRules.Label(function)}。";
@@ -1092,18 +1042,6 @@ public sealed class BlacksmithWorkshopSystem
         if (functionWorkers.Count == 0)
         {
             message = "请先为该工艺指定至少一名人物。";
-            return false;
-        }
-
-        GameItem selectedTool = GetSelectedTool(function, inventory);
-        if (selectedTool == null)
-        {
-            message = $"请先选择用于{BlacksmithFunctionRules.Label(function)}的工具。";
-            return false;
-        }
-        if (selectedTool.rank < definition.rank)
-        {
-            message = $"工具阶位不足，需要{definition.rank}阶。";
             return false;
         }
 
@@ -1150,93 +1088,32 @@ public sealed class BlacksmithWorkshopSystem
         EquipmentDefinition definition, InventorySystem inventory)
     {
         if (definition == null) return 0f;
-        GameItem selectedTool = GetSelectedTool(function, inventory);
-        int toolRank = selectedTool?.rank ?? definition.rank;
-        return CalculateBlueprintDuration(definition, toolRank);
+        return CalculateBlueprintDuration(function, definition);
     }
 
-    public float GetGemBlueprintDurationSeconds(GemDefinition definition,
-        InventorySystem inventory)
-    {
-        if (definition == null) return 0f;
-        GameItem selectedTool = GetSelectedTool(BlacksmithFunction.Processing, inventory);
-        int toolRank = selectedTool?.rank ?? definition.rank;
-        return CalculateGemBlueprintDuration(definition, toolRank);
-    }
+    public float GetGemBlueprintDurationSeconds(GemDefinition definition, InventorySystem inventory) =>
+        definition?.craftTimeSeconds ?? 0;
 
     public float GetProcessingDurationSeconds(EquipmentItem equipment, InventorySystem inventory,
-        EquipmentProcessingOption processingOption = EquipmentProcessingOption.Polish)
+        EquipmentProcessingOption processingOption = EquipmentProcessingOption.Polish) =>
+        equipment == null ? 0f : CalculateProcessingDuration(equipment, processingOption);
+
+    private float CalculateBlueprintDuration(BlacksmithFunction function, EquipmentDefinition definition)
     {
-        if (equipment == null) return 0f;
-        BlacksmithFunction function = BlacksmithFunction.Processing;
-        foreach (BlacksmithFunction candidate in new[]
-        {
-            BlacksmithFunction.Processing, BlacksmithFunction.Enchanting
-        })
-        {
-            if (BlacksmithFunctionRules.IsValidEquipmentProcessingOption(candidate, processingOption))
-            {
-                function = candidate;
-                break;
-            }
-        }
-        GameItem selectedTool = GetSelectedTool(function, inventory);
-        int toolRank = selectedTool?.rank ?? equipment.rank;
-        return CalculateProcessingDuration(equipment, toolRank, processingOption);
+        var options = OptionsFor(definition.id);
+        return definition.craftTimeSeconds * blueprintProficiency.GetUpgrades(definition.id).DurationFactor
+            * options.DurationFactor * ArtisanGrowth.CraftFactor(StationSkills(function), function, options.precise);
     }
 
-    private float CalculateBlueprintDuration(EquipmentDefinition definition, int toolRank)
-    {
-        if (definition == null) return 0f;
-        float factor = 1f - Mathf.Clamp(toolRank - definition.rank, 0, 6) * 0.05f;
-        return definition.craftTimeSeconds * factor * blueprintProficiency.GetUpgrades(definition.id).DurationFactor
-            * OptionsFor(definition.id).DurationFactor;
-    }
+    private static float CalculateProcessingDuration(EquipmentItem equipment, EquipmentProcessingOption option) =>
+        option == EquipmentProcessingOption.Socket ? EquipmentProcessingRules.SocketingDurationSeconds :
+        EquipmentOperationDuration(equipment.craftTimeSeconds, equipment.rank) / 3f;
 
-    private static float CalculateGemBlueprintDuration(GemDefinition definition, int toolRank)
+    // 成品加工保留原来同阶工时曲线，只由目标装备决定。
+    private static float EquipmentOperationDuration(float seconds, int rank)
     {
-        if (definition == null) return 0f;
-        // 同阶工具按配方秒数加工，超出图纸位阶的每一阶缩短 5%。
-        return definition.craftTimeSeconds * (1f - Mathf.Clamp(toolRank - definition.rank, 0, 6) * 0.05f);
-    }
-
-    private static float CalculateEquipmentManufacturingDuration(EquipmentItem equipment,
-        int toolRank)
-    {
-        if (equipment == null) return 0f;
-        return CalculateManufacturingDuration(equipment.craftTimeSeconds,
-            equipment.rank, toolRank);
-    }
-
-    private static float CalculateProcessingDuration(EquipmentItem equipment, int toolRank,
-        EquipmentProcessingOption processingOption)
-    {
-        if (processingOption == EquipmentProcessingOption.Socket)
-        {
-            return EquipmentProcessingRules.SocketingDurationSeconds;
-        }
-        return CalculateEquipmentManufacturingDuration(equipment, toolRank) / 3f;
-    }
-
-    private static float CalculateLegacyEquipmentOperationDuration(EquipmentItem equipment,
-        int toolRank)
-    {
-        if (equipment == null) return 0f;
-        float baseDuration = Mathf.Max(6f, equipment.value / 20f);
-        float toolSpeed = Mathf.Lerp(1.15f, 0.62f,
-            Mathf.InverseLerp(1f, EquipmentQualityRules.MaxRank, toolRank));
-        return Mathf.Clamp(baseDuration * (1f + equipment.rank * 0.08f) * toolSpeed,
-            4f, 600f);
-    }
-
-    private static float CalculateManufacturingDuration(float craftTimeSeconds, int rank,
-        int toolRank)
-    {
-        float baseDuration = Mathf.Max(6f, craftTimeSeconds);
-        float toolSpeed = Mathf.Lerp(1.15f, 0.62f,
-            Mathf.InverseLerp(1f, EquipmentQualityRules.MaxRank, toolRank));
-        return Mathf.Clamp(baseDuration * (1f + rank * 0.08f) * toolSpeed,
-            4f, 600f);
+        float factor = Mathf.Lerp(1.15f, 0.62f, Mathf.InverseLerp(1f, EquipmentQualityRules.MaxRank, rank));
+        return Mathf.Clamp(Mathf.Max(6f, seconds) * (1f + rank * 0.08f) * factor, 4f, 600f);
     }
 
     private static bool WorkerMeetsRequirements(GameCharacter worker,
@@ -1256,18 +1133,55 @@ public sealed class BlacksmithWorkshopSystem
         EquipmentDefinition definition, out GameCharacter worker)
     {
         worker = null;
-        List<GameCharacter> functionWorkers = workers[(int)function];
-        if (functionWorkers.Count == 0) return false;
+        if (!WorkerMeetsRequirements(StationSkills(function), definition)) return false;
+        worker = NextWorker(function);
+        return worker != null;
+    }
 
-        int start = queues[(int)function].Count % functionWorkers.Count;
-        for (int offset = 0; offset < functionWorkers.Count; offset++)
+    // 仅供技能查询。GetSkillLevel 会逐个技能 ID 取最大值，绝不把技能写回实际工匠。
+    private readonly GameCharacter[] skillViews = new GameCharacter[FunctionCount];
+    internal GameCharacter StationSkills(BlacksmithFunction function)
+    {
+        var view = skillViews[(int)function] ??= new GameCharacter
         {
-            GameCharacter candidate = functionWorkers[(start + offset) % functionWorkers.Count];
-            if (!WorkerMeetsRequirements(candidate, definition)) continue;
-            worker = candidate;
-            return true;
+            displayName = BlacksmithFunctionRules.Label(function) + "工位共享技能",
+            productionProfessionId = ProductionProfessionRegistry.Id, health = 1
+        };
+        view.skills.Clear();
+        bool available = false;
+        foreach (var person in workers[(int)function])
+        {
+            if (person?.CanWork != true) continue;
+            available = true;
+            view.skills.AddRange(person.skills);
         }
-        return false;
+        return available ? view : null;
+    }
+
+    private GameCharacter SnapshotGemSkills()
+    {
+        var snapshot = new GameCharacter { productionProfessionId = ProductionProfessionRegistry.Id, health = 1 };
+        foreach (var skill in StationSkills(BlacksmithFunction.Processing).skills)
+            if (skill?.id?.StartsWith("production_processing_gem_", StringComparison.Ordinal) == true)
+                snapshot.skills.Add(skill.Copy());
+        return snapshot;
+    }
+
+    private GameCharacter NextWorker(BlacksmithFunction function)
+    {
+        GameCharacter best = null;
+        float shortest = float.PositiveInfinity;
+        foreach (var candidate in workers[(int)function])
+        {
+            if (candidate?.CanWork != true) continue;
+            float pending = 0;
+            foreach (var job in queues[(int)function])
+                if (job.worker == candidate) pending += Mathf.Max(0, job.durationSeconds - job.elapsedSeconds);
+            if (pending >= shortest) continue;
+            best = candidate;
+            shortest = pending;
+        }
+        return best;
     }
 
     private static bool TryCalculatePreviewMaterialScore(EquipmentDefinition definition,
@@ -1367,18 +1281,48 @@ public sealed class BlacksmithWorkshopSystem
         materials.Clear();
     }
 
+    // 已开工的任务固定执行人。其余按全局入队先后占用空闲工匠，允许补入的新工匠分担积压。
+    private void Schedule()
+    {
+        busy.Clear();
+        waiting.Clear();
+        running.Clear();
+        foreach (var queue in queues)
+            foreach (var job in queue)
+            {
+                if (job == null || job.Progress >= 1f) continue;
+                if (job.elapsedSeconds <= 0) waiting.Add(job);
+                else if (job.worker?.CanWork == true && busy.Add(job.worker)) running.Add(job);
+            }
+        waiting.Sort((a, b) => a.order.CompareTo(b.order));
+        foreach (var job in waiting)
+        {
+            var person = job.worker;
+            if (person?.CanWork != true || busy.Contains(person))
+            {
+                person = workers[(int)job.function].Find(w => w?.CanWork == true && !busy.Contains(w));
+                if (person == null) continue;
+                job.worker = person;
+            }
+            busy.Add(person);
+            running.Add(job);
+        }
+    }
+
     public void Tick(float deltaSeconds, InventorySystem inventory)
     {
         if (deltaSeconds <= 0f || inventory == null) return;
+        Schedule();
         for (int functionIndex = 0; functionIndex < FunctionCount; functionIndex++)
         {
             List<GameCharacter> functionWorkers = workers[functionIndex];
             if (functionWorkers.Count == 0) continue;
 
             List<BlacksmithJob> queue = queues[functionIndex];
-            int activeJobs = 0;
-            var completed = new List<int>();
-            for (int jobIndex = 0; jobIndex < queue.Count && activeJobs < functionWorkers.Count; jobIndex++)
+            // 同一工艺每名在岗工匠并行处理一件。
+            if (queue.Count == 0) continue;
+            completed.Clear();
+            for (int jobIndex = 0; jobIndex < queue.Count; jobIndex++)
             {
                 BlacksmithJob job = queue[jobIndex];
                 if (job == null || (!job.IsBlueprintJob && job.equipment == null) ||
@@ -1391,9 +1335,8 @@ public sealed class BlacksmithWorkshopSystem
                 }
 
                 if (job.Progress >= 1f) continue;
-                if (job.worker == null || !job.worker.IsAlive) continue;
+                if (!running.Contains(job)) continue;
 
-                activeJobs++;
                 job.elapsedSeconds += deltaSeconds;
                 if (job.Progress < 1f) continue;
 
@@ -1403,8 +1346,8 @@ public sealed class BlacksmithWorkshopSystem
                     if (definition != null)
                     {
                         GemCraftingSystem.TryCreate(definition, job.consumedMaterials,
-                            job.worker, out job.gem, out string gemMessage);
-                        if (job.gem == null) completionMessages.Enqueue(gemMessage);
+                            job.gemSkillsAtStart, out job.gem, out job.gemResult);
+                        if (job.gem == null) completionMessages.Enqueue(job.gemResult);
                     }
                 }
                 else if (!job.IsGemBlueprintJob && job.IsBlueprintJob && job.equipment == null)
@@ -1436,7 +1379,7 @@ public sealed class BlacksmithWorkshopSystem
                 bool stored;
                 if (job.IsBlueprintJob && !job.IsGemBlueprintJob)
                 {
-                    stored = EquipmentCraftingSystem.StoreOutput(inventory, job.equipment, job.doubleOutput);
+                    stored = EquipmentCraftingSystem.StoreOutput(inventory, job.equipment, job.doubleOutput, Blessing);
                 }
                 else
                 {
@@ -1454,10 +1397,8 @@ public sealed class BlacksmithWorkshopSystem
                 {
                     float masteryGained = blueprintProficiency.RegisterCraft(
                         job.gemBlueprintId, job.gem.quality);
-                    completionMessages.Enqueue(
-                        $"{job.DisplayName} 加工完成：{job.gem.QualityLabel}品质，" +
-                        $"质量 {job.gem.gemAttributes?.quality ?? 0} / 光泽 {job.gem.gemAttributes?.luster ?? 0} / " +
-                        $"花纹 {job.gem.gemAttributes?.pattern ?? 0}（图纸熟练度 +{masteryGained:0.##}）。");
+                    string result = job.gemResult ?? $"{job.DisplayName} 加工完成，{job.gem.gemAttributes?.Format()}。";
+                    completionMessages.Enqueue($"{result} 图纸熟练度 +{masteryGained:0.##}。");
                 }
                 else if (job.IsBlueprintJob)
                 {
@@ -1465,10 +1406,15 @@ public sealed class BlacksmithWorkshopSystem
                         job.blueprintId, job.equipment.quality, job.doubleOutput);
                     if (job.blessed) Blessing.Release(true);
                     CraftCompleted?.Invoke(job.equipment, job.durationSeconds);
-                    CraftExperience?.Invoke(job.worker, job.equipment.rank * 10);
+                    int experience = ArtisanGrowth.CraftExperience(job.equipment.rank);
+                    CraftExperience?.Invoke(job.worker, experience);
                     completionMessages.Enqueue(
                         $"{job.DisplayName}{(job.doubleOutput ? " ×2" : "")} 制造完成：{job.equipment.QualityLabel}品质" +
-                        $"（评分 {job.QualityScoreLabel}），图纸熟练度 +{masteryGained:0.##}。");
+                        $"（评分 {job.QualityScoreLabel}），工匠经验 +{experience}，图纸熟练度 +{masteryGained:0.##}。");
+                }
+                else if (job.function == BlacksmithFunction.Socketing)
+                {
+                    completionMessages.Enqueue($"{job.DisplayName} 镶嵌完成：{job.processingResultLabel}。");
                 }
                 else if (job.processingOption == EquipmentProcessingOption.Enchant)
                 {
@@ -1499,7 +1445,7 @@ public sealed class BlacksmithWorkshopSystem
     private static string ApplyProcessing(BlacksmithJob job)
     {
         EquipmentItem equipment = job.equipment;
-        int rank = Mathf.Clamp(job.toolRank, 1, EquipmentQualityRules.MaxRank);
+        int rank = EquipmentQualityRules.ClampRank(equipment.rank);
         string result = string.Empty;
         switch (job.function)
         {
@@ -1525,21 +1471,13 @@ public sealed class BlacksmithWorkshopSystem
                         }
                         break;
                     case EquipmentProcessingOption.Socket:
-                        if (equipment.socketCount >= EquipmentProcessingRules.MaxSocketCount)
+                        if (equipment.SocketLevel < EquipmentProcessingRules.MaxSocketLevel &&
+                            UnityEngine.Random.value < EquipmentProcessingRules.Chance)
                         {
-                            result = $"装备已经达到最大凹槽数（{EquipmentProcessingRules.MaxSocketCount}）";
+                            equipment.socketCount = equipment.SocketLevel + 1;
+                            result = $"宝石凹槽已升至{equipment.SocketLevel}级";
                         }
-                        else if (UnityEngine.Random.value < EquipmentProcessingRules.Chance)
-                        {
-                            equipment.socketCount = Mathf.Min(
-                                EquipmentProcessingRules.MaxSocketCount,
-                                equipment.socketCount + 1);
-                            result = "成功获得1个镶嵌槽";
-                        }
-                        else
-                        {
-                            result = "没有获得镶嵌槽";
-                        }
+                        else result = $"升级失败，宝石凹槽仍为{equipment.SocketLevel}级";
                         break;
                     case EquipmentProcessingOption.Engrave:
                         // 刻印由附魔工艺执行，见 BlacksmithFunction.Enchanting 分支。
@@ -1547,8 +1485,15 @@ public sealed class BlacksmithWorkshopSystem
                 }
                 break;
             case BlacksmithFunction.Socketing:
-                equipment.socketedCount = Mathf.Min(equipment.socketCount, equipment.socketedCount + 1);
+            {
+                GameItem gem = job.consumedMaterials[0].item;
+                equipment.socketedGems ??= new List<GameItem>();
+                equipment.socketedGems.Add(gem);
+                equipment.socketedCount = equipment.GetUsedSocketCount();
+                result = gem.displayName;
+                job.consumedMaterials.Clear();
                 break;
+            }
             case BlacksmithFunction.Enchanting:
                 if (job.processingOption == EquipmentProcessingOption.Enchant)
                 {
@@ -1606,8 +1551,7 @@ public sealed class BlacksmithWorkshopSystem
             }
         }
 
-        if (!BlacksmithFunctionRules.SupportsEquipmentProcessing(job.function) &&
-            job.function != BlacksmithFunction.Decoration)
+        if (job.function is BlacksmithFunction.Forging or BlacksmithFunction.Crafting)
         {
             equipment.value = Mathf.Max(equipment.value,
                 Mathf.RoundToInt(equipment.value * (1f + rank * 0.03f)));

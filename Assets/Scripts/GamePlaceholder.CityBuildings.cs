@@ -8,15 +8,18 @@ public sealed partial class GamePlaceholder
     private CityBuilding visitingBuilding;
     private string serviceNotice;
     private readonly Dictionary<(CityBuildingKind, int), Texture2D> cityBuildingIcons = new();
+    private static readonly CityBuilding ConstructionIcon = new() { level = 0 };
 
     private Texture2D BuildingIcon(CityBuilding building)
     {
+        if (building.marker?.construction != null || building.level == 0) building = ConstructionIcon;
         var key = (building.kind, building.level);
         if (!cityBuildingIcons.TryGetValue(key, out var icon))
         {
             icon = new Texture2D(48, 48, TextureFormat.RGBA32, true)
             {
-                name = building.Name, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
+                name = building.level == 0 ? "施工工地" : building.Name,
+                filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
             };
             icon.SetPixels32(SiteIcons.Pixels(default, building.Plan, building.level));
             icon.Apply(true, true);
@@ -45,10 +48,20 @@ public sealed partial class GamePlaceholder
         string status = $"繁荣度 {city.prosperity}    城外名额 {CityBuilding.Used(city)} / {CityBuilding.Limit(city)}    每 400 点增加 1 个，军营和奇观不计";
         GUI.Label(new Rect(rect.x + 20, rect.y + 148, rect.width - 40, 24), status, smallStyle);
         var project = city.project;
-        string progress = project == null ? "由城市领主规划建设，目前没有在办工程" :
-            $"{project.Title}  ({project.x}, {project.y})    {project.Requirements}    {(project.accepted ? "已接取" : "可协建")}";
-        GUI.Label(new Rect(rect.x + 20, rect.y + 176, rect.width - 192, 36), progress, smallStyle);
-        if (project != null && GUI.Button(new Rect(rect.xMax - 166, rect.y + 174, 146, 32), "前往领主大厅", mapInfoButtonStyle))
+        if (project == null)
+            GUI.Label(new Rect(rect.x + 20, rect.y + 176, rect.width - 40, 36), "由城市领主规划建设，目前没有在办工程", smallStyle);
+        else
+        {
+            GUI.DrawTexture(new Rect(rect.x + 20, rect.y + 169, 42, 42), BuildingIcon(ConstructionIcon));
+            GUI.Label(new Rect(rect.x + 68, rect.y + 170, rect.width - 242, 24),
+                $"{project.Title}  ({project.x}, {project.y})  ·  {project.Status(WorldDays)}", smallStyle);
+            if (project.Building)
+                DrawProgressBar(new Rect(rect.x + 68, rect.y + 199, rect.width - 246, 6), project.Progress(WorldDays));
+            else
+                GUI.Label(new Rect(rect.x + 68, rect.y + 193, rect.width - 242, 22), project.Requirements, smallStyle);
+        }
+        if (project != null && (project.accepted || !project.Building && project.deadline >= BuildingDay) &&
+            GUI.Button(new Rect(rect.xMax - 166, rect.y + 174, 146, 32), "前往领主大厅", mapInfoButtonStyle))
         {
             activeBuildingIndex = 2;
             selectedMission = missionManager.GetAccepted(city).Find(m => m.project == project) ??
@@ -94,6 +107,7 @@ public sealed partial class GamePlaceholder
 
     private string BuildingStatus(CityBuilding b)
     {
+        if (b.marker?.construction is CityProject work) return work.Status(WorldDays);
         if (b.kind == CityBuildingKind.Barracks)
             return b.garrison == null ? "等待调防" : $"驻军  {b.garrison.displayName} ×{b.garrison.formationCount}";
         if (b.Plan.Wonder) return "全局唯一";

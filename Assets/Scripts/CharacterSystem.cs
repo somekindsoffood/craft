@@ -14,6 +14,8 @@ public sealed class GameCharacter
     public string id;
     public string displayName;
     public int rank;
+    [System.Runtime.Serialization.OptionalField] internal int heroBalanceVersion;
+    [System.Runtime.Serialization.OptionalField] public int heroRecruitPrice;
     public UnitRace race;
     public int level = 1;
     public int experience = 0;
@@ -44,10 +46,10 @@ public sealed class GameCharacter
     public int attackEfficiency = 100;
 
     public int meleeCounterCount = 1;
-    public int meleeCounterTargetCount = 1;
+    public int meleeCounterTargetCount => 1;
     public int meleeCounterEfficiency = 50;
     public int rangedCounterCount = 0;
-    public int rangedCounterTargetCount = 0;
+    public int rangedCounterTargetCount => 1;
     public int rangedCounterEfficiency = 0;
 
     public int breakthroughEfficiency = 0;
@@ -62,11 +64,14 @@ public sealed class GameCharacter
     [System.Runtime.Serialization.OnDeserialized]
     private void RestoreCombatDefaults(System.Runtime.Serialization.StreamingContext context)
     {
+        AttackRules.Normalize(ref attackMethod, ref attackType, attackRange, attackPower, magicPower);
         // 英雄保留装备实例，旧存档中的装备汇总需要按当前符文定义刷新。
         if (equipmentSlots != null)
             foreach (var slot in equipmentSlots)
                 if (slot?.equippedItem?.socketedRunes?.Count > 0) slot.SetHeroItem(slot.equippedItem);
 
+        CharacterRegistry.RefreshHeroStats(this);
+        HeroSkills.Restore(this);
         // 旧档缺少暴击伤害，不能把缺失字段当作玩家主动设置的 0% 回复率。
         if (criticalDamage != 0) return;
         morale = maxMorale = 100;
@@ -86,35 +91,58 @@ public sealed class GameCharacter
     public bool CanWork => HasProductionProfession && IsAlive;
     public bool CanFight => Role == CharacterRole.Hero && IsAlive && !IsInjured;
     public bool IsInjured => isInjured;
-    public int CombatPower
+    public int CombatPower => CanFight
+        ? BattleActor.FromCharacter(this, BattleTeam.Left, 0).EstimateCombatPower()
+        : 0;
+    public int EquipmentSlotCount => equipmentSlots.Count;
+    // 宝石能力随穿戴变化，不写入职业技能列表或占用技能抽取名额。
+    public List<BoundGemSkill> GemSkills
     {
         get
         {
-            if (HasProductionProfession) return 0;
-            EquipmentCombatStats equipment = GetEquipmentCombatStats();
-            return Mathf.Max(0,
-                maxHealth + equipment.health + maxMorale + equipment.morale +
-                attackPower + equipment.attackPower + magicPower + equipment.magicPower +
-                physicalDefense + equipment.physicalDefense +
-                magicDefense + equipment.magicDefense + shield + equipment.shield);
+            var result = new List<BoundGemSkill>();
+            if (!HasProductionProfession && equipmentSlots != null)
+                foreach (var slot in equipmentSlots) BoundGemSkill.Collect(slot?.equippedItem, result);
+            return result;
         }
     }
-    public int EquipmentSlotCount => equipmentSlots.Count;
-    public EquipmentCombatStats GetEquipmentCombatStats()
+
+    public EquipmentCombatStats GetEquipmentCombatStats() => GetEquipmentCombatStats(out _);
+
+    public EquipmentCombatStats GetEquipmentCombatStats(out DecorationBonus resonance) =>
+        GetEquipmentCombatStats(out resonance, GemSkills);
+
+    internal EquipmentCombatStats GetEquipmentCombatStats(out DecorationBonus resonance, List<BoundGemSkill> gems)
     {
+        resonance = DecorationRegistry.EvaluateResonance(equipmentSlots);
         var result = new EquipmentCombatStats();
         if (equipmentSlots == null) return result;
-        var equippedStyles = new List<DecorationStyle>();
-        foreach (UnitEquipmentSlot slot in equipmentSlots)
-        {
-            if (slot == null) continue;
-            result.Add(slot.GetWeightedCombatStats(1));
-            DecorationStyle style = slot.equippedItem?.DecorationStyle;
-            if (style != null) equippedStyles.Add(style);
-        }
-        result.Add(DecorationRegistry.EvaluateResonance(equippedStyles));
+        foreach (var slot in equipmentSlots)
+            if (slot != null) result.Add(slot.GetWeightedCombatStats(1));
+        result.Add(EquipmentMasteryBonus());
+        resonance.ApplyTo(result, this);
+        foreach (var skill in gems)
+            if (skill.Ability.kind == HeroSkillKind.Attribute)
+            {
+                result.Add(skill.Ability.stat, skill.value);
+                if (skill.secondary > 0) result.Add(skill.Ability.secondaryStat, skill.secondary);
+            }
         return result;
     }
+
+    // 同类别的多件装备先合计，再按属性各取整一次。跨装备装饰共鸣不属于某件装备。
+    public EquipmentCombatStats EquipmentMasteryBonus()
+    {
+        var mastery = HeroSkills.Mastery(this);
+        if (mastery == null || equipmentSlots == null) return null;
+        var mastered = new EquipmentCombatStats();
+        foreach (var slot in equipmentSlots)
+            if (slot?.equippedItem != null && (mastery.art == HeroArt.装备大师 ||
+                slot.equippedItem.category == mastery.category))
+                mastered.Add(slot.GetWeightedCombatStats(1));
+        return mastered.Scaled(mastery.Value(rank) / 100f);
+    }
+
     public float TotalArmamentPercent
     {
         get
@@ -134,16 +162,6 @@ public sealed class GameCharacter
     public bool HasProductionProfession =>
         !string.IsNullOrWhiteSpace(productionProfessionId) ||
         !string.IsNullOrWhiteSpace(productionProfession);
-    public int ProductionProfessionTier
-    {
-        get
-        {
-            ProductionProfessionDefinition definition =
-                ProductionProfessionRegistry.Find(productionProfessionId) ??
-                ProductionProfessionRegistry.FindByName(productionProfession);
-            return definition?.tier ?? 0;
-        }
-    }
     public string RaceLabel => race switch
     {
         UnitRace.Human => "人类",
@@ -158,14 +176,12 @@ public sealed class GameCharacter
     {
         AttackMethod.Melee => "近战",
         AttackMethod.Ranged => "远程",
-        AttackMethod.Mixed => "混合",
         _ => attackMethod.ToString()
     };
     public string AttackTypeLabel => attackType switch
     {
         AttackType.Physical => "物理",
         AttackType.Magic => "魔法",
-        AttackType.Mixed => "混合",
         _ => attackType.ToString()
     };
     public string PositionLabel => position switch
@@ -180,13 +196,11 @@ public sealed class GameCharacter
 
     public void Normalize()
     {
+        AttackRules.Normalize(ref attackMethod, ref attackType, attackRange, attackPower, magicPower);
         level = Mathf.Max(1, level);
         experience = Mathf.Max(0, experience);
         productionExperience = Mathf.Max(0, productionExperience);
-        ProductionProfessionDefinition productionDefinition =
-            ProductionProfessionRegistry.Find(productionProfessionId) ??
-            ProductionProfessionRegistry.FindByName(productionProfession);
-        if (productionDefinition == null)
+        if (!ProductionProfessionRegistry.Matches(productionProfessionId, productionProfession))
         {
             if (string.IsNullOrWhiteSpace(profession)) profession = "无职业";
             productionExperience = 0;
@@ -201,8 +215,9 @@ public sealed class GameCharacter
             rank = 0;
             experience = 0;
             equipmentSlots?.Clear();
-            productionProfession = productionDefinition.name;
-            productionProfessionId = productionDefinition.id;
+            productionProfession = ProductionProfessionRegistry.Name;
+            productionProfessionId = ProductionProfessionRegistry.Id;
+            level = ArtisanGrowth.Level(productionExperience);
         }
         health = Mathf.Clamp(health, 0, Mathf.Max(0, maxHealth));
         maxRecoveryRate = Mathf.Clamp(maxRecoveryRate, 0, 100);
@@ -213,10 +228,8 @@ public sealed class GameCharacter
         attackTargetCount = Mathf.Max(0, attackTargetCount);
         attackEfficiency = Mathf.Max(0, attackEfficiency);
         meleeCounterCount = Mathf.Max(0, meleeCounterCount);
-        meleeCounterTargetCount = Mathf.Max(0, meleeCounterTargetCount);
         meleeCounterEfficiency = Mathf.Max(0, meleeCounterEfficiency);
         rangedCounterCount = Mathf.Max(0, rangedCounterCount);
-        rangedCounterTargetCount = Mathf.Max(0, rangedCounterTargetCount);
         rangedCounterEfficiency = Mathf.Max(0, rangedCounterEfficiency);
         attackRange = Mathf.Clamp(attackRange, 1, 3);
         speed = Mathf.Max(0, speed);
@@ -242,17 +255,32 @@ public sealed class GameCharacter
         for (int index = skills.Count - 1; index >= 0; index--)
         {
             GameSkill skill = skills[index];
-            if (skill == null || skill.type != RoleSkillType)
+            // 旧版通用提速、增产节点退出技能树，点数由剩余技能自动重算。
+            if (skill == null || skill.type != RoleSkillType || skill.id is "artisan_craft" or "artisan_speed" or "artisan_yield" ||
+                skill.id?.StartsWith("production_gathering", StringComparison.Ordinal) == true)
             {
                 skills.RemoveAt(index);
                 continue;
             }
 
+            // 旧存档允许提前点满提速。保留已解锁的等级，超出部分自动退回可用点数。
+            if (skill.type == SkillType.Production && ProductionSkillTreeRegistry.FindNode(skill.id)?.speedPrerequisites != null)
+            {
+                int cap = ArtisanGrowth.UnlockedCap(this, skill.id);
+                if (cap == 0)
+                {
+                    skills.RemoveAt(index);
+                    continue;
+                }
+                skill.level = Mathf.Min(skill.level, cap);
+            }
             skill.level = EquipmentSpecializationRules.IsSpecializationSkill(skill.id)
                 ? EquipmentSpecializationRules.ClampLevel(skill.level)
                 : Mathf.Max(1, skill.level);
         }
 
+        CharacterRegistry.RefreshHeroStats(this);
+        HeroSkills.Restore(this);
         foreach (UnitEquipmentSlot slot in equipmentSlots)
         {
             if (slot == null) continue;
@@ -381,9 +409,15 @@ public sealed class GameCharacter
             return false;
         }
 
+        var d = HeroSkills.Find(skill.id);
+        if (d != null && d.IsMastery && (HeroSkills.Mastery(this) != null ||
+            !System.Linq.Enumerable.Contains(HeroSkills.Candidates(professionId), d))) return false;
+
         if (skill.type == SkillType.Production)
         {
             ProductionSkillTreeNode node = ProductionSkillTreeRegistry.FindNode(skill.id);
+            if (node?.speedPrerequisites != null && skill.level > ArtisanGrowth.UnlockedCap(this, skill.id))
+                return false;
             if (node != null && !string.IsNullOrWhiteSpace(node.prerequisiteId) &&
                 GetSkillLevel(node.prerequisiteId, SkillType.Production) <= 0)
             {
@@ -421,70 +455,57 @@ public sealed class GameCharacter
 
     public bool AssignProductionProfession(string productionProfessionDefinitionId)
     {
-        ProductionProfessionDefinition definition =
-            ProductionProfessionRegistry.Find(productionProfessionDefinitionId);
-        if (definition == null) return false;
+        if (!ProductionProfessionRegistry.Matches(productionProfessionDefinitionId, null)) return false;
         if (!string.IsNullOrWhiteSpace(professionId) ||
             (!string.IsNullOrWhiteSpace(profession) && profession != "无职业")) return false;
-        productionProfessionId = definition.id;
-        productionProfession = definition.name;
+        productionProfessionId = ProductionProfessionRegistry.Id;
+        productionProfession = ProductionProfessionRegistry.Name;
         Normalize();
         return true;
     }
 
-    public bool PromoteProductionProfession(string promotionId)
-    {
-        ProductionProfessionDefinition current =
-            ProductionProfessionRegistry.Find(productionProfessionId);
-        if (current == null || string.IsNullOrWhiteSpace(promotionId)) return false;
-        foreach (string candidateId in current.promotionIds)
-        {
-            if (candidateId == promotionId) return AssignProductionProfession(promotionId);
-        }
-        return false;
-    }
-
-    // 职业晋升只补齐基础制造节点，保留招募时自带的高阶技能和专精。
+    // 等级补齐制造和成品加工资格，不消耗技能点，保留招募时的专精。
     public void LearnProfessionSkills()
     {
         if (!HasProductionProfession) return;
-        int tier = ProductionProfessionTier * 2 - 1;
+        int tier = ArtisanGrowth.RecipeRank(level);
         var page = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Forging);
         foreach (var branch in page.branches)
         {
-            if (branch.id == "equipment_specialization") continue;
+            if (branch.id == "equipment_specialization" || ArtisanGrowth.IsTalentBranch(branch.id)) continue;
             foreach (var node in branch.nodes)
                 if (node.tier <= tier && GetSkillLevel(node.id, SkillType.Production) == 0)
                     AddSkill(SkillRegistry.CreateInstance(node.id));
+        }
+        LearnProcessingSkills(tier);
+    }
+
+    internal void LearnProcessingSkills(int tier, params string[] branches)
+    {
+        if (!HasProductionProfession) return;
+        foreach (var branch in ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing).branches)
+        {
+            if (ArtisanGrowth.IsTalentBranch(branch.id)) continue;
+            if (branches.Length > 0 && Array.IndexOf(branches, branch.id) < 0) continue;
+            foreach (var node in branch.nodes)
+            {
+                if (node.tier > tier) break;
+                if (GetSkillLevel(node.id, SkillType.Production) == 0)
+                    AddSkill(SkillRegistry.CreateInstance(node.id, node.tier));
+            }
         }
     }
 
     public bool AddProductionExperience(int amount)
     {
         if (!HasProductionProfession || amount <= 0) return false;
-        productionExperience += amount;
-        bool promoted = false;
-        while (true)
-        {
-            List<ProductionProfessionDefinition> promotions =
-                ProductionProfessionRegistry.FindPromotions(productionProfessionId);
-            if (promotions.Count == 0) break;
-            ProductionProfessionDefinition next = promotions[0];
-            if (productionExperience < next.requiredExperience) break;
-            if (!PromoteProductionProfession(next.id)) break;
-            promoted = true;
-        }
-        if (promoted) LearnProfessionSkills();
-        return promoted;
+        int previous = level;
+        productionExperience = (int)Math.Min(int.MaxValue, (long)productionExperience + amount);
+        level = ArtisanGrowth.Level(productionExperience);
+        if (level <= previous) return false;
+        LearnProfessionSkills();
+        return true;
     }
-}
-
-/// <summary>人物战斗定位：近战 / 法系 / 远程。</summary>
-public enum CharacterArchetype
-{
-    Melee,
-    Magic,
-    Ranged
 }
 
 /// <summary>角色使用的西幻风格名字池。名字与职业分离，避免人物列表只显示职业名称。</summary>
@@ -537,12 +558,17 @@ public static class CharacterNameRegistry
             if (usedNames.Add(candidate)) return candidate;
         }
 
-        string fallback;
-        do
+        for (int attempt = 0; attempt < 64; attempt++)
         {
-            fallback = pool[random.Next(pool.Length)] + " " + random.Next(10, 100);
-        } while (!usedNames.Add(fallback));
-        return fallback;
+            string candidate = pool[random.Next(pool.Length)] + " " + random.Next(10, 100);
+            if (usedNames.Add(candidate)) return candidate;
+        }
+
+        // 长局反复招募可能用尽所有两位数字后缀。保留旧名字，改用可延伸的序号。
+        string prefix = pool[random.Next(pool.Length)] + " ";
+        int suffix = 100;
+        while (!usedNames.Add(prefix + suffix)) suffix++;
+        return prefix + suffix;
     }
 }
 
@@ -571,13 +597,11 @@ public sealed class CharacterStatTemplate
     public int maxRecoveryRate = 50;
     public int criticalChance = 5;
     public int criticalDamage = 150;
-    public List<string> skillIds = new();
 }
 
 public static class CharacterRegistry
 {
     private static readonly List<GameCharacter> registeredCharacters = new();
-    private static readonly Dictionary<(CharacterArchetype, int), CharacterStatTemplate> templates = new();
     private static readonly Dictionary<string, CharacterStatTemplate> professionTemplates = new();
 
     static CharacterRegistry()
@@ -595,161 +619,11 @@ public static class CharacterRegistry
         RegisterProfessionTemplate("elf_nomad", NomadTemplate());
         RegisterProfessionTemplate("dwarf_nomad", NomadTemplate());
 
-        RegisterTemplate(CharacterArchetype.Melee, 1,
-            Template(200, 32, 0, 26, 12, 0, 6, 105, 1, 60, 0, 0, 12, 25,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "combat_basic_training", "survival_1", "bravery_1"));
-        RegisterTemplate(CharacterArchetype.Magic, 1,
-            Template(165, 12, 40, 16, 26, 0, 5, 115, 0, 0, 1, 50, 25, 20,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "combat_basic_training", "arcane_blast_1", "escape_1"));
-        RegisterTemplate(CharacterArchetype.Ranged, 1,
-            Template(180, 36, 0, 18, 12, 0, 9, 115, 0, 0, 1, 50, 30, 18,
-                AttackMethod.Ranged, AttackType.Physical, UnitPosition.Middle, 3,
-                "combat_basic_training", "ranged_attack_1", "swift_1"));
-
-        RegisterTemplate(CharacterArchetype.Melee, 2,
-            Template(255, 44, 0, 34, 18, 0, 8, 120, 1, 60, 0, 0, 38, 35,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "bravery_2", "shield_1", "charge_1"));
-        RegisterTemplate(CharacterArchetype.Magic, 2,
-            Template(210, 15, 55, 22, 40, 8, 5, 120, 0, 0, 1, 60, 45, 30,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "magic_blade_1", "battlefield_aid_1", "magic_reduction_1"));
-        RegisterTemplate(CharacterArchetype.Ranged, 2,
-            Template(220, 50, 0, 22, 16, 0, 12, 125, 0, 0, 1, 50, 50, 22,
-                AttackMethod.Ranged, AttackType.Physical, UnitPosition.Middle, 3,
-                "hidden_1", "melee_counter_eff_1", "ranged_first_strike"));
-
-        RegisterTemplate(CharacterArchetype.Melee, 3,
-            Template(330, 48, 8, 42, 34, 0, 9, 115, 1, 60, 0, 0, 52, 38,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "glory_1", "melee_counter_eff_2", "sword_master_1"));
-        RegisterTemplate(CharacterArchetype.Magic, 3,
-            Template(285, 14, 62, 26, 46, 8, 5, 125, 0, 0, 1, 60, 55, 32,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "magic_blade_2", "resistance_break_1", "battlefield_aid_2"));
-        RegisterTemplate(CharacterArchetype.Ranged, 3,
-            Template(290, 58, 0, 34, 28, 0, 13, 130, 1, 50, 0, 0, 60, 25,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Middle, 3,
-                "execute_1", "hidden_2", "wind_blade_1"));
-
-        RegisterTemplate(CharacterArchetype.Melee, 4,
-            Template(460, 66, 12, 52, 30, 0, 11, 130, 2, 70, 0, 0, 92, 65,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "glory_2", "trample_1", "physical_reduction_1"));
-        RegisterTemplate(CharacterArchetype.Magic, 4,
-            Template(410, 18, 70, 24, 46, 10, 6, 135, 0, 0, 1, 100, 110, 60,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "resistance_break_2", "battlefield_aid_3", "magic_reduction_1"));
-        RegisterTemplate(CharacterArchetype.Ranged, 4,
-            Template(400, 72, 0, 40, 34, 0, 14, 135, 1, 60, 0, 0, 90, 55,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Middle, 3,
-                "execute_1", "hit_and_run_1", "wind_blade_1"));
-
-        // 人类 3 阶职业独立属性（同一 2 阶转职而来的职业各有不同侧重）
-        RegisterProfessionTemplate("human_legion_commander",
-            Template(340, 44, 6, 46, 36, 0, 8, 115, 1, 60, 0, 0, 50, 50,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "glory_1", "morale_boost_1", "ally_guard_2"));
-        RegisterProfessionTemplate("human_duel_master",
-            Template(310, 54, 0, 38, 26, 0, 11, 120, 1, 70, 0, 0, 48, 30,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "sword_master_1", "melee_counter_eff_2", "swift_2"));
-        RegisterProfessionTemplate("human_shock_knight",
-            Template(325, 52, 0, 40, 30, 10, 10, 120, 1, 60, 0, 0, 68, 32,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "charge_1", "glory_1", "bravery_3"));
-        RegisterProfessionTemplate("human_beast_knight",
-            Template(360, 50, 4, 48, 40, 20, 7, 110, 1, 60, 0, 0, 45, 44,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "trample_1", "survival_2", "shield_1"));
-        RegisterProfessionTemplate("human_elemental_mage",
-            Template(275, 12, 66, 24, 44, 6, 5, 125, 0, 0, 1, 60, 65, 30,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "arcane_blast_1", "magic_blade_2", "resistance_break_1"));
-        RegisterProfessionTemplate("human_arcane_mage",
-            Template(290, 10, 60, 26, 52, 12, 6, 125, 0, 0, 1, 60, 48, 34,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "magic_interference_2", "magic_reduction_1", "escape_2"));
-        RegisterProfessionTemplate("human_archbishop",
-            Template(300, 8, 58, 28, 50, 8, 5, 120, 0, 0, 1, 60, 42, 52,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "battlefield_aid_2", "divine_light_1", "morale_boost_1"));
-        RegisterProfessionTemplate("human_saint",
-            Template(285, 10, 64, 24, 46, 6, 6, 125, 0, 0, 1, 60, 55, 36,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "divine_light_2", "morale_strike_1", "battlefield_aid_1"));
-        RegisterProfessionTemplate("human_monster_hunter",
-            Template(300, 60, 0, 30, 24, 0, 12, 130, 0, 0, 1, 60, 56, 22,
-                AttackMethod.Ranged, AttackType.Physical, UnitPosition.Middle, 3,
-                "execute_1", "ranged_attack_1", "swift_2"));
-        RegisterProfessionTemplate("human_royal_guard",
-            Template(340, 44, 0, 48, 38, 10, 8, 115, 1, 60, 0, 0, 40, 56,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "ally_guard_2", "shield_2", "survival_2"));
-        RegisterProfessionTemplate("human_phantom_thief",
-            Template(275, 52, 0, 28, 24, 0, 14, 130, 1, 50, 0, 0, 62, 18,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Middle, 1,
-                "hidden_2", "execute_1", "swift_2"));
-        RegisterProfessionTemplate("human_death_master",
-            Template(280, 58, 0, 30, 26, 0, 13, 130, 1, 50, 0, 0, 60, 20,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Middle, 1,
-                "execute_1", "hidden_2", "wind_blade_1"));
-
-        // 人类 4 阶职业独立属性（对应 3 阶各职业的 4 阶转职各有不同侧重）
-        RegisterProfessionTemplate("human_empire_marshal",
-            Template(470, 62, 10, 54, 34, 0, 10, 130, 2, 70, 0, 0, 88, 78,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "glory_2", "morale_boost_2", "ally_guard_3"));
-        RegisterProfessionTemplate("human_hero",
-            Template(440, 72, 0, 46, 28, 0, 13, 135, 2, 80, 0, 0, 85, 55,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "sword_master_1", "glory_2", "melee_counter_eff_2"));
-        RegisterProfessionTemplate("human_templar_knight",
-            Template(480, 60, 12, 56, 36, 20, 9, 125, 1, 70, 0, 0, 70, 70,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "shield_2", "physical_reduction_1", "divine_light_1"));
-        RegisterProfessionTemplate("human_dragon_knight",
-            Template(520, 66, 8, 52, 30, 10, 10, 125, 2, 70, 0, 0, 80, 60,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "trample_2", "survival_2", "charge_1"));
-        RegisterProfessionTemplate("human_flame_archmage",
-            Template(400, 16, 76, 24, 44, 8, 6, 135, 0, 0, 1, 100, 115, 55,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "magic_blade_2", "resistance_break_2", "arcane_blast_1"));
-        RegisterProfessionTemplate("human_grand_archmage",
-            Template(415, 14, 70, 26, 52, 14, 6, 135, 0, 0, 1, 100, 95, 62,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "magic_interference_2", "magic_reduction_1", "escape_2"));
-        RegisterProfessionTemplate("human_pope",
-            Template(420, 10, 66, 28, 50, 10, 5, 130, 0, 0, 1, 100, 80, 80,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "revive_1", "battlefield_aid_4", "morale_boost_2"));
-        RegisterProfessionTemplate("human_proxy",
-            Template(405, 12, 72, 24, 48, 8, 6, 135, 0, 0, 1, 100, 105, 60,
-                AttackMethod.Ranged, AttackType.Magic, UnitPosition.Back, 3,
-                "divine_light_2", "morale_strike_2", "battlefield_aid_3"));
-        RegisterProfessionTemplate("human_dragonslayer",
-            Template(410, 74, 0, 38, 30, 0, 13, 135, 0, 0, 1, 70, 88, 45,
-                AttackMethod.Ranged, AttackType.Physical, UnitPosition.Middle, 3,
-                "execute_1", "ranged_attack_1", "swift_2"));
-        RegisterProfessionTemplate("human_empire_wall",
-            Template(500, 56, 0, 62, 44, 30, 7, 120, 2, 60, 0, 0, 60, 85,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Front, 1,
-                "ally_guard_3", "shield_2", "survival_2"));
-        RegisterProfessionTemplate("human_ethereal_thief",
-            Template(390, 68, 0, 34, 28, 0, 16, 135, 1, 60, 0, 0, 95, 35,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Middle, 1,
-                "hidden_2", "hit_and_run_1", "swift_2"));
-        RegisterProfessionTemplate("human_death",
-            Template(400, 76, 0, 38, 30, 0, 14, 140, 1, 70, 0, 0, 90, 40,
-                AttackMethod.Melee, AttackType.Physical, UnitPosition.Middle, 1,
-                "execute_1", "hit_and_run_1", "wind_blade_1"));
+        foreach (var p in ProfessionRegistry.Professions)
+            if (p.tier > 0) RegisterProfessionTemplate(p.id, HeroBalance.Build(p));
     }
 
-    // 空格分隔六个独立栏位，竖线分隔同一栏的可选类别。双持占两个栏位。
-    private static string HeroLoadout(string professionId) => professionId switch
+    internal static string HeroLoadout(string professionId) => professionId switch
     {
         "human_warrior" or "human_elite_swordsman" or "human_legion_commander" or
             "human_empire_marshal" =>
@@ -839,11 +713,6 @@ public static class CharacterRegistry
         return true;
     }
 
-    private static void RegisterTemplate(CharacterArchetype archetype, int tier, CharacterStatTemplate template)
-    {
-        templates[(archetype, Mathf.Clamp(tier, 1, 4))] = template;
-    }
-
     private static void RegisterProfessionTemplate(string professionId, CharacterStatTemplate template)
     {
         if (string.IsNullOrWhiteSpace(professionId) || template == null) return;
@@ -854,8 +723,7 @@ public static class CharacterRegistry
         int physicalDefense, int magicDefense, int shield, int speed, int attackEfficiency,
         int meleeCounterCount, int meleeCounterEfficiency, int rangedCounterCount,
         int rangedCounterEfficiency, int breakthroughEfficiency, int guardEfficiency,
-        AttackMethod attackMethod, AttackType attackType, UnitPosition position, int attackRange,
-        params string[] skillIds)
+        AttackMethod attackMethod, AttackType attackType, UnitPosition position, int attackRange)
     {
         var template = new CharacterStatTemplate
         {
@@ -876,8 +744,7 @@ public static class CharacterRegistry
             attackMethod = attackMethod,
             attackType = attackType,
             position = position,
-            attackRange = attackRange,
-            skillIds = new List<string>(skillIds ?? Array.Empty<string>())
+            attackRange = attackRange
         };
         return template;
     }
@@ -889,21 +756,66 @@ public static class CharacterRegistry
             AttackMethod.Melee, AttackType.Physical, UnitPosition.Back, 1);
     }
 
-    /// <summary>按职业应用对应的人物战斗属性模板（优先职业专属模板，其次按阶位/系兜底）。</summary>
-    public static bool ApplyProfessionStats(GameCharacter character, string professionId)
+    public static bool TryPromoteHero(GameCharacter hero, string nextId, out string message, System.Random random = null)
     {
-        if (character == null || character.HasProductionProfession || string.IsNullOrWhiteSpace(professionId)) return false;
-        CharacterArchetype archetype = GetArchetype(professionId);
-        int tier = 1;
-        ProfessionDefinition profession = ProfessionRegistry.Find(professionId);
-        if (profession != null) tier = Mathf.Clamp(profession.tier, 0, 4);
-        CharacterStatTemplate template = professionTemplates.TryGetValue(professionId, out CharacterStatTemplate specific)
-            ? specific
-            : templates.TryGetValue((archetype, tier), out CharacterStatTemplate fallback)
-                ? fallback
-                : null;
-        if (template == null) return false;
+        message = "无法转入该职业。";
+        if (hero == null || hero.HasProductionProfession) return false;
+        var current = ProfessionRegistry.Find(hero.professionId);
+        var next = ProfessionRegistry.Find(nextId);
+        if (current == null || next == null || current.race != next.race || hero.race != next.race ||
+            next.tier != current.tier + 1 || !current.promotionIds.Contains(nextId)) return false;
+        if (current.tier > 0 && hero.level < HeroGrowth.MaxLevel)
+        {
+            message = $"当前职业达到 {HeroGrowth.MaxLevel} 级后才能转职。";
+            return false;
+        }
+        var previousMastery = HeroSkills.Mastery(hero);
+        var preview = new GameCharacter();
+        ApplyProfessionEquipment(preview, nextId);
+        foreach (var slot in hero.equipmentSlots)
+        {
+            var item = slot?.equippedItem;
+            if (item == null) continue;
+            var target = preview.equipmentSlots.Find(x => x.equippedItem == null && x.Accepts(item));
+            if (target == null)
+            {
+                message = $"请先卸下与{next.name}不兼容的装备（{slot.CategoryLabel}）。";
+                return false;
+            }
+            target.SetHeroItem(item);
+        }
+        int missing = hero.maxHealth - hero.health, morale = hero.morale;
+        bool alive = hero.health > 0;
+        hero.equipmentSlots = preview.equipmentSlots;
+        hero.rank = next.tier;
+        hero.level = 1;
+        hero.experience = 0;
+        hero.professionId = next.id;
+        hero.profession = next.name;
+        ApplyProfessionStats(hero, next.id, random);
+        hero.health = alive ? Mathf.Clamp(hero.maxHealth - missing, 1, hero.maxHealth) : 0;
+        hero.morale = Mathf.Min(morale, hero.maxMorale);
+        message = $"{hero.displayName} 已转职为{next.name}，获得「{hero.skills[0].displayName}」" +
+            (next.tier > 1 ? $"和「{hero.skills[hero.skills.Count - 1].displayName}」。" : "。");
+        if (previousMastery != null && previousMastery != HeroSkills.Mastery(hero))
+            message += $"「{previousMastery.art}」已转为通用装备大师。";
+        return true;
+    }
 
+    // 仅迁移已登记职业的旧存档。保留生命比例、战损、士气、装备和原技能，不触发重新抽取。
+    internal static void RefreshHeroStats(GameCharacter h)
+    {
+        if (h.heroBalanceVersion >= HeroBalance.Version || h.HasProductionProfession ||
+            string.IsNullOrEmpty(h.professionId) || !professionTemplates.TryGetValue(h.professionId, out var template)) return;
+        int hp = h.health, maxHp = Mathf.Max(1, h.maxHealth), morale = h.morale;
+        ApplyBase(h, template);
+        h.health = hp <= 0 ? 0 : Mathf.Clamp(Mathf.RoundToInt(hp * (float)h.maxHealth / maxHp), 1, h.maxHealth);
+        h.morale = Mathf.Clamp(morale, 0, h.maxMorale);
+    }
+
+    private static void ApplyBase(GameCharacter character, CharacterStatTemplate template)
+    {
+        character.heroBalanceVersion = HeroBalance.Version;
         character.maxHealth = template.health;
         character.health = template.health;
         character.maxMorale = template.morale;
@@ -928,59 +840,28 @@ public static class CharacterRegistry
         character.maxRecoveryRate = template.maxRecoveryRate;
         character.criticalChance = template.criticalChance;
         character.criticalDamage = template.criticalDamage;
-        character.physicalDamageReduction = 0;
-        character.magicDamageReduction = 0;
+        character.physicalDamageReduction = HeroBalance.Reduction;
+        character.magicDamageReduction = HeroBalance.Reduction;
         character.meleeDamageReduction = 0;
         character.rangedDamageReduction = 0;
-
-        character.skills = new List<GameSkill>();
-        foreach (string skillId in template.skillIds)
+        if (character.rank > 0)
         {
-            GameSkill skill = SkillRegistry.CreateInstance(skillId);
-            if (skill != null) character.skills.Add(skill);
+            character.level = Mathf.Clamp(character.level, 1, HeroGrowth.MaxLevel);
+            character.experience = Mathf.Clamp(character.experience, 0,
+                Mathf.Max(0, HeroGrowth.Required(character.rank, character.level) - 1));
+            HeroGrowth.ApplyGrowth(character, character.level - 1);
         }
-        character.Normalize();
-        return true;
     }
 
-    private static CharacterArchetype GetArchetype(string professionId)
+    public static bool ApplyProfessionStats(GameCharacter character, string professionId, System.Random random = null)
     {
-        if (string.IsNullOrWhiteSpace(professionId)) return CharacterArchetype.Melee;
-        string id = professionId;
-        if (id.StartsWith("human_mage") || id.EndsWith("_mage") ||
-            id.StartsWith("human_priest") ||
-            id.StartsWith("human_archbishop") || id.StartsWith("human_saint") ||
-            id.StartsWith("human_pope") || id.StartsWith("human_proxy") ||
-            id.StartsWith("human_flame_archmage") || id.StartsWith("human_grand_archmage"))
-        {
-            return CharacterArchetype.Magic;
-        }
-        if (id.StartsWith("human_ranger") || id.StartsWith("human_sharpshooter") ||
-            id.StartsWith("human_stalker") || id.StartsWith("human_monster_hunter") ||
-            id.StartsWith("human_dragonslayer"))
-        {
-            return CharacterArchetype.Ranged;
-        }
-        if (id.StartsWith("elf_chanter") || id.StartsWith("elf_druid") ||
-            id.StartsWith("elf_nature_mage") || id.StartsWith("elf_soul_druid") ||
-            id.StartsWith("elf_beast_druid") || id.StartsWith("elf_life_shepherd") ||
-            id.StartsWith("elf_thorn_herald") || id.StartsWith("elf_dream_walker") ||
-            id.StartsWith("elf_forest_calamity") || id.StartsWith("elf_song_of_life") ||
-            id.StartsWith("elf_thorn_king") || id.StartsWith("elf_tree_guardian") ||
-            id.StartsWith("elf_tree_elder"))
-        {
-            return CharacterArchetype.Magic;
-        }
-        if (id.StartsWith("elf_ranger") || id.StartsWith("elf_windstrider") ||
-            id.StartsWith("elf_windwalker") || id.StartsWith("elf_wind_god_archer"))
-        {
-            return CharacterArchetype.Ranged;
-        }
-        if (id.StartsWith("elf_"))
-        {
-            return CharacterArchetype.Melee;
-        }
-        return CharacterArchetype.Melee;
+        if (character == null || character.HasProductionProfession || string.IsNullOrWhiteSpace(professionId) ||
+            !professionTemplates.TryGetValue(professionId, out var template)) return false;
+        ApplyBase(character, template);
+        if (HeroSkills.Signature(professionId) != null) HeroSkills.Assign(character, professionId, random);
+        else character.skills.Clear();
+        character.Normalize();
+        return true;
     }
 
     public static IReadOnlyList<GameCharacter> Characters => registeredCharacters;
@@ -1050,11 +931,11 @@ public static class CharacterRegistry
         List<ProfessionDefinition> pool = exact.Count > 0 ? exact : fallback;
         if (pool.Count == 0) return null;
         ProfessionDefinition chosen = pool[random.Next(pool.Count)];
-        return CreateProfessionInstance(chosen.id, race, instanceId);
+        return CreateProfessionInstance(chosen.id, race, instanceId, random);
     }
 
     public static GameCharacter CreateProfessionInstance(string professionId, UnitRace race,
-        string instanceId = null)
+        string instanceId = null, System.Random random = null)
     {
         ProfessionDefinition chosen = ProfessionRegistry.Find(professionId);
         if (chosen == null || chosen.race != race) return null;
@@ -1066,7 +947,7 @@ public static class CharacterRegistry
             displayName = CharacterNameRegistry.Next(race),
             rank = chosen.tier,
             race = race,
-            level = Mathf.Max(1, chosen.tier * 5),
+            level = 1,
             profession = chosen.name,
             professionId = chosen.id,
             accentColor = race switch
@@ -1077,7 +958,7 @@ public static class CharacterRegistry
             }
         };
         ApplyProfessionEquipment(character, chosen.id);
-        ApplyProfessionStats(character, chosen.id);
+        ApplyProfessionStats(character, chosen.id, random);
         character.Normalize();
         return character;
     }
@@ -1118,7 +999,9 @@ public static class CharacterRegistry
             maxHealth = 1,
             accentColor = new Color(0.82f, 0.58f, 0.28f)
         };
-        return character.AssignProductionProfession("production_apprentice") ? character : null;
+        if (!character.AssignProductionProfession(ProductionProfessionRegistry.Id)) return null;
+        character.LearnProcessingSkills(1);
+        return character;
     }
 
     private static GameCharacter CreateCraftsmanCharacter()
@@ -1129,8 +1012,6 @@ public static class CharacterRegistry
         AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Forging, "crafting", 3, 3);
         AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Forging, "forging", 2, 2);
         AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Processing, "craftsmanship", 3, 3);
-        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Gathering, "mining", 2, 2);
-        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Gathering, "biological", 2, 2);
         AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Construction, "construction", 2, 2);
         character.Normalize();
         return character;
@@ -1182,7 +1063,7 @@ public sealed class CharacterPartySystem
 {
     private static readonly string[] StartingCharacterIds =
     {
-        "character_004", // 制作学徒
+        "character_004", // 工匠
         "character_001", // 战士
         "character_002", // 法师学徒
         "character_003"  // 游侠

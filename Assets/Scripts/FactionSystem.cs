@@ -18,6 +18,34 @@ public sealed class Faction
     public bool isPlayer;
     public bool isEvil;
     public long treasury;
+    public bool isCityFaction, defeated;
+    public NpcStyle style;
+    public int upkeepRemainder;
+    public int PlayerReputation { get; private set; }
+    public Standing PlayerStanding => !ActiveCity ? Standing.Stranger :
+        PlayerReputation >= 500 ? Standing.Respected : PlayerReputation >= 200 ? Standing.Trusted :
+        PlayerReputation >= 50 ? Standing.Friendly : Standing.Stranger;
+    public string StandingLabel => PlayerStanding switch
+    {
+        Standing.Respected => "尊敬", Standing.Trusted => "信赖",
+        Standing.Friendly => "友善", _ => "陌生"
+    };
+    public int StandingTarget => PlayerStanding switch
+    {
+        Standing.Stranger => 50, Standing.Friendly => 200, Standing.Trusted => 500, _ => 1000
+    };
+    public string StandingText => $"{StandingLabel} · 声望 {PlayerReputation}/{StandingTarget}";
+    public int GainReputation(int amount)
+    {
+        if (!ActiveCity) return 0;
+        int gain = Mathf.Clamp(amount, 0, 1000 - PlayerReputation);
+        PlayerReputation += gain;
+        return gain;
+    }
+
+    public bool ActiveCity => isCityFaction && !defeated;
+    public string StyleLabel => NpcPolicy.Label(style);
+    internal void ResetRelations() => relations.Clear();
     private readonly Dictionary<string, FactionRelation> relations = new();
 
     public Faction(string factionId, string name, Color factionColor, bool player = false, bool evil = false)
@@ -74,6 +102,11 @@ public sealed class MapWarband
 
     // 巡逻小队：由城市驻军派出，在城周随机游荡
     public bool isPatrolSquad;
+    public bool isFieldArmy;
+    public bool Mobile => isPatrolSquad || isFieldArmy;
+    [NonSerialized] public WorldLocation objective;
+    [NonSerialized] public MapWarband pursuit;
+    public int idleUntilDay;
     public bool isGarrison;
     public WorldLocation homeLocation;
     public List<Vector2Int> patrolPath = new();
@@ -133,6 +166,13 @@ public sealed class MapWarband
 
         characters.Add(character);
         return true;
+    }
+
+    // 原位换编，保持队伍容量和编队顺序，军营存档也引用新的守军。
+    internal void ReplaceUnitAt(int index, GameUnit replacement)
+    {
+        members[index] = replacement;
+        if (homeLocation?.building is CityBuilding post) post.garrison = replacement;
     }
 
     internal void RemoveUnitAt(int index) => members.RemoveAt(index);
@@ -204,6 +244,7 @@ public static class FactionRegistry
         var faction = new Faction($"faction_city_{factions.Count}",
             string.IsNullOrWhiteSpace(cityName) ? $"城市势力 {factions.Count}" : $"{cityName}领",
             color);
+        faction.isCityFaction = true;
         factions.Add(faction);
         return faction;
     }
@@ -219,7 +260,8 @@ public static class FactionRegistry
 
         IReadOnlyList<WorldLocation> locations = world.locations;
 
-        var cityFactions = new List<Faction>();
+        factions.RemoveAll(f => f.isCityFaction);
+        foreach (var f in factions) f.ResetRelations();
         foreach (WorldLocation location in locations)
         {
             if (location == null || location.type != WorldLocationType.City) continue;
@@ -230,21 +272,7 @@ public static class FactionRegistry
             // 初始国库：按繁荣度给予启动资金，保证开局即可招募士兵
             faction.treasury = 300 + location.prosperity * 3;
             location.ownerFactionId = faction.id;
-            cityFactions.Add(faction);
-        }
-
-        // 每个势力之间可能发生战斗：随机使部分城市势力之间敌对
-        foreach (Faction a in cityFactions)
-        {
-            foreach (Faction b in cityFactions)
-            {
-                if (a == b) continue;
-                if (random.NextDouble() < 0.12)
-                {
-                    a.SetRelation(b.id, FactionRelation.Enemy);
-                    b.SetRelation(a.id, FactionRelation.Enemy);
-                }
-            }
+            faction.style = (NpcStyle)((location.tile.x * 31 + location.tile.y * 17 + factions.Count) % 6);
         }
 
         // 邪恶势力与所有势力（含玩家）敌对

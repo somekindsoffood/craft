@@ -83,34 +83,57 @@ public enum BlessingKind { Forge, Battle, Abundance, Luck }
 [Serializable]
 public sealed class CraftBlessing
 {
-    public const int Capacity = 100;
-    public const int UsesPerActivation = 5;
+    // 科技由队伍快照统一保存，神明只记录储量和剩余效果。
+    [NonSerialized] private GlobalTechnology tree;
+    [NonSerialized] private BattleSystem blessedBattle;
     [System.Runtime.Serialization.OptionalField] private bool forgeUpgraded;
-    public bool ForgeUpgraded => forgeUpgraded;
-    public float ForgeBonus => forgeUpgraded ? 1f : 0.5f;
-    public float ActiveForgeBonus => Active ? ForgeBonus : 0f;
-
-    public bool TryUpgradeForge()
-    {
-        if (forgeUpgraded) return false;
-        forgeUpgraded = true;
-        return true;
-    }
-
-    public const float Duration = 120f;
-    public const int LuckyBonus = 5;
     [System.Runtime.Serialization.OptionalField] private int battleTeam;
+    [System.Runtime.Serialization.OptionalField] private int battleUses;
     [System.Runtime.Serialization.OptionalField] private float abundance;
     [System.Runtime.Serialization.OptionalField] private float luck;
-
-    public int BattleTeamNumber => battleTeam;
-    public float AbundanceSeconds => abundance;
-    public float LuckSeconds => luck;
-    public int RewardBonus => luck > 0f ? LuckyBonus : 0;
     [System.Runtime.Serialization.OptionalField] private int charge;
     [System.Runtime.Serialization.OptionalField] private int battleCharge;
     [System.Runtime.Serialization.OptionalField] private int abundanceCharge;
     [System.Runtime.Serialization.OptionalField] private int luckCharge;
+    [System.Runtime.Serialization.OptionalField] private double[] fractions;
+
+    public void BindTechnology(GlobalTechnology technology)
+    {
+        tree = technology;
+        if (forgeUpgraded)
+        {
+            tree.Maximize(Technology.ForgeQuality);
+            forgeUpgraded = false;
+        }
+    }
+
+    private int Level(Technology tech) => tree?[tech] ?? 0;
+    public float ForgeBonus => forgeUpgraded ? 1f : 0.5f + 0.25f * Level(Technology.ForgeQuality);
+    public float ActiveForgeBonus => Active ? ForgeBonus : 0f;
+    public int ForgeUses => 5 + 3 * Level(Technology.ForgeUses);
+    public int BattleUses => 1 + Level(Technology.BattleUses);
+    public int CritChance => 15 + 5 * Level(Technology.BattlePower);
+    public int CritDamage => 20 + 10 * Level(Technology.BattlePower);
+    public int AbundanceDuration => 120 + 60 * Level(Technology.AbundanceDuration);
+    public int SaleBonus => 20 + 15 * Level(Technology.AbundancePrice);
+    public int LuckDuration => 120 + 60 * Level(Technology.LuckDuration);
+    public int DoubleChestChance => 5 + 5 * Level(Technology.LuckChance);
+    public int BattleTeamNumber => battleTeam;
+    public int BattlesLeft => battleTeam == 0 ? 0 : Math.Max(1, battleUses);
+    public float AbundanceSeconds => abundance;
+    public float LuckSeconds => luck;
+
+    public static int Cost(BlessingKind kind) => kind == BlessingKind.Abundance ? 300 : 100;
+    public int CapacityFor(BlessingKind kind) => Cost(kind) * (1 + Level(GlobalTechnology.ChargeTech(kind)));
+    public double ChargeRate(BlessingKind kind) => 1 + 0.25 * Level(GlobalTechnology.ChargeTech(kind));
+    public bool InEffect(BlessingKind kind) => kind switch
+    {
+        BlessingKind.Forge => remaining > 0, // 全部已预留时仍在生效
+        BlessingKind.Battle => battleTeam != 0,
+        BlessingKind.Abundance => abundance > 0f,
+        BlessingKind.Luck => luck > 0f,
+        _ => false
+    };
 
     private ref int Meter(BlessingKind kind)
     {
@@ -125,13 +148,48 @@ public sealed class CraftBlessing
     }
 
     public int ChargeFor(BlessingKind kind) => Meter(kind);
-    public bool IsFull(BlessingKind kind) => ChargeFor(kind) == Capacity;
+    public bool IsFull(BlessingKind kind) => ChargeFor(kind) >= CapacityFor(kind);
+    public bool Ready(BlessingKind kind) => !InEffect(kind) && ChargeFor(kind) >= Cost(kind);
 
-    public void AddCharge(BlessingKind kind, int amount)
+    // 保留小数，避免单次 +1 在 1.25 倍时每次都被取整。满储量不留溢出。
+    public void AddCharge(BlessingKind kind, double amount) => Accumulate(kind, amount * ChargeRate(kind));
+
+    private void Accumulate(BlessingKind kind, double amount)
     {
-        if (amount <= 0) return;
+        if (amount <= 0 || InEffect(kind) || IsFull(kind)) return;
         ref int value = ref Meter(kind);
-        value += Math.Min(amount, Capacity - value);
+        int index = (int)kind;
+        fractions ??= new double[4];
+        double total = fractions[index] + amount;
+        int whole = (int)Math.Min(CapacityFor(kind) - value, Math.Floor(total + 1e-9));
+        value += whole;
+        fractions[index] = IsFull(kind) ? 0 : Math.Max(0, total - whole);
+    }
+
+    public const int ChargePerChest = 5;
+
+    public void RecordCraft(EquipmentQuality quality, int count)
+    {
+        if (quality >= EquipmentQuality.Excellent) AddCharge(BlessingKind.Forge, count);
+    }
+
+    public static int SaleCharge(EquipmentQuality quality) =>
+        quality >= EquipmentQuality.Legendary ? 3 : quality >= EquipmentQuality.Excellent ? 2 : 1;
+
+    public void RecordSale(EquipmentItem equipment, int count)
+    {
+        if (equipment == null || count <= 0) return;
+        // 售卖逐件封顶，批量成交不能把整批压到 3 点。
+        double perItem = Math.Min(3d, SaleCharge(equipment.quality) * ChargeRate(BlessingKind.Abundance));
+        Accumulate(BlessingKind.Abundance, perItem * count);
+    }
+
+    internal void RefundRemovedTeam(int number)
+    {
+        if (battleTeam != number) return;
+        battleTeam = 0;
+        battleUses = 0;
+        battleCharge = Math.Min(CapacityFor(BlessingKind.Battle), battleCharge + Cost(BlessingKind.Battle));
     }
 
     public void Tick(float seconds)
@@ -143,25 +201,26 @@ public sealed class CraftBlessing
 
     public bool TryActivateAbundance()
     {
-        if (!IsFull(BlessingKind.Abundance) || abundance > 0f) return false;
-        abundanceCharge = 0;
-        abundance = Duration;
+        if (!Ready(BlessingKind.Abundance)) return false;
+        abundanceCharge -= Cost(BlessingKind.Abundance);
+        abundance = AbundanceDuration;
         return true;
     }
 
     public bool TryActivateLuck()
     {
-        if (!IsFull(BlessingKind.Luck) || luck > 0f) return false;
-        luckCharge = 0;
-        luck = Duration;
+        if (!Ready(BlessingKind.Luck)) return false;
+        luckCharge -= Cost(BlessingKind.Luck);
+        luck = LuckDuration;
         return true;
     }
 
     public bool TryActivateBattle(PlayerTeam team)
     {
-        if (!IsFull(BlessingKind.Battle) || battleTeam != 0 || team == null || !team.CanFight || team.encounter != null)
+        if (!Ready(BlessingKind.Battle) || team == null || !team.CanFight || team.encounter != null)
             return false;
-        battleCharge = 0;
+        battleCharge -= Cost(BlessingKind.Battle);
+        battleUses = BattleUses;
         battleTeam = team.Number;
         return true;
     }
@@ -169,14 +228,37 @@ public sealed class CraftBlessing
     // 在首回合技能触发前，仅修改本场战斗的临时角色。
     public void ApplyToBattle(int teamNumber, BattleSystem battle)
     {
-        if (battleTeam == 0 || battleTeam != teamNumber || battle.Status != BattleStatus.Running) return;
+        if (battleTeam == 0 || battleTeam != teamNumber || blessedBattle != null ||
+            battle.Status != BattleStatus.Running) return;
+        blessedBattle = battle;
         foreach (var actor in battle.Actors)
         {
             if (actor.team != BattleTeam.Left) continue;
-            actor.criticalChance = Mathf.Min(100, actor.criticalChance + 15);
-            actor.criticalDamage += 20;
+            actor.criticalChance = Mathf.Min(100, actor.criticalChance + CritChance);
+            actor.criticalDamage += CritDamage;
         }
-        battleTeam = 0;
+    }
+
+    // 由玩家遭遇战的统一结算入口调用。最后一场也要先屏蔽充能，再结束赐福。
+    public void SettleBattle(BattleSystem battle)
+    {
+        if (battle == null || battle.Status is BattleStatus.NotStarted or BattleStatus.Running) return;
+        if (battle == blessedBattle)
+        {
+            blessedBattle = null;
+            battleUses = BattlesLeft - 1;
+            if (battleUses == 0) battleTeam = 0;
+            return;
+        }
+        if (battle.Status != BattleStatus.LeftVictory || InEffect(BlessingKind.Battle)) return;
+        double power = 0;
+        foreach (var actor in battle.Actors)
+        {
+            if (actor.team != BattleTeam.Right || actor.StartingHealth <= 0 || actor.stackCount <= 0) continue;
+            int defeated = actor.stackCount - actor.RemainingStackCount;
+            power += (double)actor.StartingPower * defeated / actor.stackCount;
+        }
+        AddCharge(BlessingKind.Battle, Math.Min(50d, power * 0.015));
     }
 
     // 锻造专用接口，所有工位共用同一批预留次数。
@@ -184,21 +266,20 @@ public sealed class CraftBlessing
     [NonSerialized] private int reserved;
 
     public int Charge => charge;
-    public float Fraction => (float)charge / Capacity;
+    public float Fraction => (float)charge / CapacityFor(BlessingKind.Forge);
     public int Remaining => remaining;
     public int Reserved => reserved;
     public int Available => remaining - reserved;
     public bool Active => Available > 0;
-    public bool CanActivate => IsFull(BlessingKind.Forge) && remaining == 0;
+    public bool CanActivate => Ready(BlessingKind.Forge);
 
-    // 预留给任务等系统。允许在上一轮生效期间积攒下一轮，不叠加激活。
     public void AddCharge(int amount) => AddCharge(BlessingKind.Forge, amount);
 
     public bool TryActivate()
     {
         if (!CanActivate) return false;
-        charge = 0;
-        remaining = UsesPerActivation;
+        charge -= Cost(BlessingKind.Forge);
+        remaining = ForgeUses;
         return true;
     }
 

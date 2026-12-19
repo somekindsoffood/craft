@@ -119,7 +119,7 @@ public sealed class GemAttributes
     public int quality;
     public int luster;
     public int pattern;
-    // 为兼容存档保留字段名。此数值为成品的凹槽占用，与原石总数无关。
+    // 为兼容存档保留字段名。此数值为成品要求的最低凹槽等级。
     public int sourceStoneCount;
 
     public GemAttributes Copy()
@@ -133,7 +133,7 @@ public sealed class GemAttributes
         };
     }
 
-    public string Format() => $"质量：{quality}，光泽：{luster}，花纹：{pattern}，占用凹槽：{sourceStoneCount}";
+    public string Format() => $"质量：{quality}，光泽：{luster}，花纹：{pattern}，所需凹槽：{sourceStoneCount}级";
 }
 
 /// <summary>原石的公共规则与展示文本，供后续切割、镶嵌系统复用。</summary>
@@ -208,7 +208,8 @@ public sealed class GemDefinition
     public List<GemMaterialRequirement> materialRequirements = new();
     public List<GemSkillRequirement> skillRequirements = new();
 
-    public int SocketCost => rank;
+    public int RequiredSocketLevel => rank;
+    public GemAbility ability;
     public int totalSeconds;
     public int totalMaterialValue;
     public int totalOperations;
@@ -235,7 +236,7 @@ public static class GemRegistry
             ColorUtility.TryParseHtmlString(colors[rawIndex], out Color baseColor);
             var gem = new GemDefinition
             {
-                id = $"gem_{number}", displayName = name, rank = rank,
+                id = $"gem_{number}", displayName = name, rank = rank, ability = GemAbility.ForNumber(number),
                 value = 80 * rank, craftTimeSeconds = seconds,
                 totalSeconds = seconds, totalOperations = 1,
                 color = Color.Lerp(baseColor, Color.white, (rank - 1) * 0.06f)
@@ -355,7 +356,7 @@ public static class GemRegistry
             luster = RawGemRules.MinAttributeValue,
             pattern = RawGemRules.MinAttributeValue
         };
-        item.gemAttributes.sourceStoneCount = definition.SocketCost;
+        item.gemAttributes.sourceStoneCount = definition.RequiredSocketLevel;
         return item;
     }
 }
@@ -408,10 +409,34 @@ public static class GemBlueprintItemRules
     }
 }
 
+public readonly struct GemCutRisk
+{
+    public readonly int tier;
+    public int Chance => 34 - 4 * tier;
+    public int MinLoss => 9 - tier;
+    public int MaxLoss => 3 * MinLoss;
+    public string Label => $"宝石{tier}阶 · 每项{Chance}%损耗{MinLoss}–{MaxLoss}点";
+
+    public GemCutRisk(GameCharacter worker)
+    {
+        tier = 1;
+        if (worker == null) return;
+        for (int i = 7; i >= 1; i--)
+        {
+            int level = worker.GetSkillLevel("production_processing_gem_" + i, SkillType.Production);
+            if (level >= i) { tier = i; break; }
+        }
+    }
+
+    public int Roll(int original, Func<int, int, int> range) => range(0, 100) < Chance
+        ? Mathf.Max(RawGemRules.MinAttributeValue, original - range(MinLoss, MaxLoss + 1))
+        : original;
+}
+
 public static class GemCraftingSystem
 {
     public static bool TryCreate(GemDefinition definition, IReadOnlyList<InventoryItem> consumed,
-        GameCharacter worker, out GameItem gem, out string message)
+        GameCharacter worker, out GameItem gem, out string message, Func<int, int, int> range = null)
     {
         gem = null;
         message = "宝石配方与投入材料不符。";
@@ -455,8 +480,21 @@ public static class GemCraftingSystem
                 RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue),
             pattern = Mathf.Clamp(Mathf.RoundToInt(pattern / count + skillBonus),
                 RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue),
-            sourceStoneCount = definition.SocketCost
+            sourceStoneCount = definition.RequiredSocketLevel
         };
+        // 每次合成都只对最终的三个数值分别判定一次，不按投入物数量重复判定。
+        var risk = new GemCutRisk(worker);
+        range ??= UnityEngine.Random.Range;
+        var losses = new List<string>();
+        int Cut(string label, int original)
+        {
+            int final = risk.Roll(original, range);
+            if (final < original) losses.Add($"{label}−{original - final}");
+            return final;
+        }
+        attributes.quality = Cut("质量", attributes.quality);
+        attributes.luster = Cut("光泽", attributes.luster);
+        attributes.pattern = Cut("花纹", attributes.pattern);
         gem = GemRegistry.CreateInstance(definition.id, attributes);
         if (gem == null)
         {
@@ -464,38 +502,33 @@ public static class GemCraftingSystem
             return false;
         }
         gem.SetGemAttributes(attributes);
-        message = $"获得{definition.displayName}（质量{attributes.quality}，光泽{attributes.luster}，花纹{attributes.pattern}）。";
+        string loss = losses.Count == 0 ? "无损耗" : "加工损耗 " + string.Join("、", losses);
+        message = $"获得{definition.displayName}（质量{attributes.quality}，光泽{attributes.luster}，花纹{attributes.pattern}）。{loss}。";
         return true;
     }
 
-    public static bool TrySocketGem(EquipmentItem equipment, InventoryItem gemItem,
-        InventorySystem inventory, out string message)
+    public static bool CanSocketGem(EquipmentItem equipment, InventoryItem gemItem,
+        out string message)
     {
         message = string.Empty;
         if (equipment == null || gemItem?.item == null || gemItem.item.type != ItemType.Gem ||
-            gemItem.item.gemAttributes == null || inventory == null)
+            gemItem.item.gemAttributes == null || gemItem.quantity <= 0)
         {
             message = "请选择装备和宝石。";
             return false;
         }
 
-        int requiredSlots = Mathf.Max(1, gemItem.item.gemAttributes.sourceStoneCount);
-        int usedSlots = equipment.GetUsedSocketCount();
-        if (equipment.socketCount - usedSlots < requiredSlots)
+        if (equipment.SocketedGem != null)
         {
-            message = $"凹槽不足：需要{requiredSlots}个，剩余{Mathf.Max(0, equipment.socketCount - usedSlots)}个。";
+            message = "每件装备只能镶嵌一颗宝石，请先拆下原宝石。";
             return false;
         }
-        if (!inventory.TryRemoveItemQuantity(gemItem, 1))
+        var gem = GemRegistry.Find(gemItem.item.definitionId);
+        if (gem == null || equipment.SocketLevel < gem.rank)
         {
-            message = "宝石已经不在背包中。";
+            message = gem == null ? "未知宝石。" : $"需要{gem.rank}级宝石凹槽，当前{equipment.SocketLevel}级。";
             return false;
         }
-
-        equipment.socketedGems ??= new List<GameItem>();
-        equipment.socketedGems.Add(gemItem.item.Copy());
-        equipment.socketedCount = equipment.GetUsedSocketCount();
-        message = $"已将{gemItem.item.displayName}镶嵌到{equipment.displayName}。";
         return true;
     }
 
@@ -865,7 +898,14 @@ public sealed class GameItem
     {
         if (definitionId == EquipmentBlueprintItemRules.ItemIdPrefix + EquipmentRegistry.LegacyHunterBowId)
             definitionId = EquipmentBlueprintItemRules.GetItemId(EquipmentRegistry.HunterBowId);
-        if (CraftRelic.Find(definitionId) is CraftRelic relic)
+        if (CitySupply.Basic(type) && ItemRegistry.Find(definitionId) is ItemDefinition material)
+        {
+            definitionId = material.id;
+            displayName = material.displayName;
+            rank = material.rank;
+            SetQuality(quality);
+        }
+        else if (CraftRelic.Find(definitionId) is CraftRelic relic)
         {
             displayName = relic.displayName;
             type = ItemType.Special;
@@ -890,7 +930,7 @@ public sealed class GameItem
         {
             displayName = gem.displayName;
             rank = gem.rank;
-            if (gemAttributes != null) gemAttributes.sourceStoneCount = gem.SocketCost;
+            if (gemAttributes != null) gemAttributes.sourceStoneCount = gem.RequiredSocketLevel;
         }
         else if (GemBlueprintItemRules.TryGetGemDefinitionId(definitionId, out var id))
             displayName = $"图纸：{GemRegistry.Find(id).displayName}";
@@ -978,6 +1018,13 @@ public static class ItemRegistry
 {
     private static readonly List<ItemDefinition> definitions = new();
 
+    private static readonly Dictionary<string, string> legacyMaterials = new();
+
+    // 装备、怪物和营地仍为七阶。采集点和材料使用四阶，只在系统边界换算。
+    public const int MaterialTiers = 4;
+    public static int MaterialTier(int equipmentRank) => (Mathf.Clamp(equipmentRank, 1, 7) + 1) / 2;
+    public static int EquipmentTier(int materialRank) => Mathf.Clamp(materialRank, 1, MaterialTiers) * 2 - 1;
+
     static ItemRegistry()
     {
         Register(new ItemDefinition
@@ -1000,8 +1047,6 @@ public static class ItemRegistry
                 value = relic.Value
             });
         }
-        Register(CreateHardwood());
-        Register(CreateLeather());
         Register(CreateAnvil());
         Register(CreateWorkbench());
         Register(CreateConstructionTools());
@@ -1015,26 +1060,38 @@ public static class ItemRegistry
 
     private static void RegisterCampMaterials()
     {
-        string[][] minerals =
+        // 奇数档名称和 ID 继续使用。旧偶数档只做存档迁移，不进物品池。
+        void Family(ItemType type, string[] active, string[] retired)
         {
-            new[] { "铁矿", "铜矿" }, new[] { "青铜矿", "锡矿" },
-            new[] { "黑铁矿", "秘银矿" }, new[] { "精金矿", "月银矿" },
-            new[] { "龙血铁", "星陨铁" }, new[] { "山之心", "寒霜精铁" },
-            new[] { "永恒精金", "坍缩之核" }
-        };
-        string[][] woods =
-        {
-            new[] { "松木", "橡木" }, new[] { "桦木", "山毛榉木" },
-            new[] { "白蜡木", "紫杉木" }, new[] { "黑檀木", "铁木" },
-            new[] { "月桂木", "龙骨木" }, new[] { "精灵古木", "寒霜白木" },
-            new[] { "时光古木", "不朽古木" }
-        };
-        string[] leather = { "生鞣兽皮", "夜狼毛皮", "白鹿软革", "岩熊厚革", "翼龙翼膜", "梦魇之革", "芬里尔之皮" };
-        string[] bone = { "碎兽骨", "尖狼牙", "盘羊角", "龙鳞骨", "猛犸巨骨", "利维坦骸骨", "贝希摩斯之骨" };
-        string[] magicStone = { "魔晶碎片", "元素石", "魔力结晶", "星辉魔石", "龙息魔石", "深渊魔石", "混沌魔石" };
-        string[] fur = { "野鼬绒", "银狐绒", "霜隼羽", "雪狮鬃", "狮鹫羽", "梦魇鬃", "不死鸟羽" };
-        string[] blood = { "兽血", "狼心血", "狮王之血", "龙血", "狮鹫之血", "海德拉之血", "泰坦之血" };
-        string[] soul = { "荧火残灵", "林间低语", "幽蓝冷焰", "誓约余烬", "星坠之忆", "古龙之梦", "万象回响" };
+            for (int i = 0; i < active.Length; i++)
+            {
+                RegisterMaterial(active[i], type, i + 1, 10 << (2 * i));
+                if (i < retired.Length) legacyMaterials[GetMaterialId(retired[i])] = GetMaterialId(active[i]);
+            }
+        }
+        Family(ItemType.Mineral, new[] { "铁矿", "黑铁矿", "龙血铁", "永恒精金" },
+            new[] { "青铜矿", "精金矿", "山之心" });
+        Family(ItemType.Mineral, new[] { "铜矿", "秘银矿", "星陨铁", "坍缩之核" },
+            new[] { "锡矿", "月银矿", "寒霜精铁" });
+        Family(ItemType.Wood, new[] { "松木", "白蜡木", "月桂木", "时光古木" },
+            new[] { "桦木", "黑檀木", "精灵古木" });
+        Family(ItemType.Wood, new[] { "橡木", "紫杉木", "龙骨木", "不朽古木" },
+            new[] { "山毛榉木", "铁木", "寒霜白木" });
+        Family(ItemType.Leather, new[] { "生鞣兽皮", "白鹿软革", "翼龙翼膜", "芬里尔之皮" },
+            new[] { "夜狼毛皮", "岩熊厚革", "梦魇之革" });
+        Family(ItemType.Bone, new[] { "碎兽骨", "盘羊角", "猛犸巨骨", "贝希摩斯之骨" },
+            new[] { "尖狼牙", "龙鳞骨", "利维坦骸骨" });
+        Family(ItemType.MagicStone, new[] { "魔晶碎片", "魔力结晶", "龙息魔石", "混沌魔石" },
+            new[] { "元素石", "星辉魔石", "深渊魔石" });
+        Family(ItemType.Fur, new[] { "野鼬绒", "霜隼羽", "狮鹫羽", "不死鸟羽" },
+            new[] { "银狐绒", "雪狮鬃", "梦魇鬃" });
+        Family(ItemType.Blood, new[] { "兽血", "狮王之血", "狮鹫之血", "泰坦之血" },
+            new[] { "狼心血", "龙血", "海德拉之血" });
+        Family(ItemType.Soul, new[] { "荧火残灵", "幽蓝冷焰", "星坠之忆", "万象回响" },
+            new[] { "林间低语", "誓约余烬", "古龙之梦" });
+        legacyMaterials["hardwood_001"] = GetMaterialId("橡木");
+        legacyMaterials["leather_001"] = GetMaterialId("生鞣兽皮");
+
         string[][] building =
         {
             new[] { "粗石", "黏土", "茅草" }, new[] { "灰岩", "硬砖", "木方" },
@@ -1046,14 +1103,6 @@ public static class ItemRegistry
         for (int rank = 1; rank <= 7; rank++)
         {
             int value = 10 << (rank - 1);
-            foreach (string name in minerals[rank - 1]) RegisterMaterial(name, ItemType.Mineral, rank, value);
-            foreach (string name in woods[rank - 1]) RegisterMaterial(name, ItemType.Wood, rank, value);
-            RegisterMaterial(leather[rank - 1], ItemType.Leather, rank, value);
-            RegisterMaterial(bone[rank - 1], ItemType.Bone, rank, value);
-            RegisterMaterial(magicStone[rank - 1], ItemType.MagicStone, rank, value);
-            RegisterMaterial(fur[rank - 1], ItemType.Fur, rank, value);
-            RegisterMaterial(blood[rank - 1], ItemType.Blood, rank, value);
-            RegisterMaterial(soul[rank - 1], ItemType.Soul, rank, value);
             foreach (string name in building[rank - 1]) RegisterMaterial(name, ItemType.BuildingMaterial, rank, value);
         }
     }
@@ -1222,6 +1271,7 @@ public static class ItemRegistry
 
     public static ItemDefinition Find(string itemId)
     {
+        if (itemId != null && legacyMaterials.TryGetValue(itemId, out var current)) itemId = current;
         foreach (ItemDefinition definition in definitions)
         {
             if (definition.id == itemId)
@@ -1236,45 +1286,6 @@ public static class ItemRegistry
     public static GameItem CreateInstance(string itemId)
     {
         return Find(itemId)?.CreateInstance();
-    }
-
-    private static ItemDefinition CreateIronOre()
-    {
-        return new ItemDefinition
-        {
-            id = "iron_ore_001",
-            displayName = "铁矿",
-            type = ItemType.Mineral,
-            rank = 1,
-            quality = ItemQuality.Normal,
-            value = 10
-        };
-    }
-
-    private static ItemDefinition CreateHardwood()
-    {
-        return new ItemDefinition
-        {
-            id = "hardwood_001",
-            displayName = "硬木",
-            type = ItemType.Wood,
-            rank = 1,
-            quality = ItemQuality.Normal,
-            value = 8
-        };
-    }
-
-    private static ItemDefinition CreateLeather()
-    {
-        return new ItemDefinition
-        {
-            id = "leather_001",
-            displayName = "皮革",
-            type = ItemType.Leather,
-            rank = 1,
-            quality = ItemQuality.Normal,
-            value = 10
-        };
     }
 
     private static ItemDefinition CreateAnvil()

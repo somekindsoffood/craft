@@ -4,9 +4,9 @@ public sealed partial class GamePlaceholder
 {
     private void DrawSiteRecruits(AdventureSite site)
     {
-        int slots = playerTeams.CombatCapacity - activeTeam.CombatCount;
+        int slots = activeTeam.CombatCapacity - activeTeam.CombatCount;
         GUI.Label(new Rect(320, 95, 440, 32),
-            $"{activeTeam.Name}  ·  可用战斗名额  {slots} / {playerTeams.CombatCapacity}", sitePrice);
+            $"{activeTeam.Name}  ·  可用战斗名额  {slots} / {activeTeam.CombatCapacity}", sitePrice);
         float start = (790 - site.recruits.Count * 250 + 12) * 0.5f;
         for (int i = 0; i < site.recruits.Count; i++)
         {
@@ -25,7 +25,7 @@ public sealed partial class GamePlaceholder
             string action = offer.hired ? "已招募" : slots <= 0 ? "战斗名额已满" :
                 gold < offer.Price ? "金币不足" : "招募整队";
             if (GUI.Button(new Rect(x + 14, 393, 210, 44), action, buttonStyle))
-                if (site.Hire(offer, SiteTime, playerTeams, activeTeam, ref gold, out siteNotice))
+                if (site.Hire(offer, SiteTime, activeTeam, ref gold, out siteNotice))
                     missionManager?.NotifySiteAction(site);
             GUI.enabled = enabled;
         }
@@ -49,53 +49,76 @@ public sealed partial class GamePlaceholder
         activeTeam.encounter = site.DungeonBattle;
         battleEncounters.Add(site.DungeonBattle);
         notice = siteNotice;
-        CloseSite();
+        // 战斗界面暂时遮住地点窗口。结算后仍在地下城内，可继续下一层。
         return true;
     }
 
     private void DrawDungeon(AdventureSite site)
     {
         GUI.Label(new Rect(312, 95, 448, 32),
-            $"探索进度  {site.ClearedStages} / {site.stages.Count} 层", sitePrice);
+            $"推荐 {site.RecommendedHeroTier} 阶英雄   ·   进度 {site.ClearedStages}/{site.stages.Count} 层  ·  {site.DungeonStatus}", sitePrice);
         DrawProgressBar(new Rect(26, 130, 738, 5), site.ClearedStages / (float)site.stages.Count);
         float height = Mathf.Min(72f, 304f / site.stages.Count);
+        int preview = Mathf.Min(site.ClearedStages, site.stages.Count - 1);
+        double chestChance = AdventureSite.IntermediateChestChance(activeTeam);
         for (int i = 0; i < site.stages.Count; i++)
         {
             var stage = site.stages[i];
             float y = 147 + i * height;
             bool current = stage == site.CurrentStage;
-            GUI.DrawTexture(new Rect(26, y, 414, height - 5),
-                current ? navigationActiveTexture : panelLightTexture);
+            var area = new Rect(26, y, 414, height - 5);
+            if (area.Contains(Event.current.mousePosition)) preview = i;
+            GUI.DrawTexture(area, current ? navigationActiveTexture : panelLightTexture);
             GUI.DrawTexture(new Rect(32, y + 3, 42, height - 11),
-                GetUnitPortrait(stage.guard), ScaleMode.ScaleToFit, true);
+                stage.enemyHero != null ? MemberPortrait(new TeamMember(stage.enemyHero)) :
+                GetUnitPortrait(stage.guards[0]), ScaleMode.ScaleToFit, true);
             bool last = i == site.stages.Count - 1;
-            string chance = last ? "必奖" : $"{AdventureSite.IntermediateRewardChance + craftBlessing.RewardBonus}%";
-            string status = stage.awarded.HasValue ? (stage.awarded.Value ? "已获奖" : "已通关")
-                : current ? "当前" : "未开启";
-            GUI.Label(new Rect(81, y, 340, 21),
-                $"第 {i + 1} 层  ·  {stage.guard.displayName} ×{stage.guard.formationCount}", siteText);
+            string status = stage.awardedSupplies.HasValue ? (stage.HasReward ? "已获奖" : "已通关")
+                : !site.CanProgress ? "已封闭" : current ? "当前" : "未开启";
+            GUI.Label(new Rect(81, y, 246, 21),
+                $"{i + 1}  {stage.name} · {stage.guards.Count} 队" + (stage.enemyHero == null ? "" : " + 英雄"), siteText);
             GUI.Label(new Rect(332, y, 96, 21), status, sitePrice);
-            string detail = stage.awarded == false ? "本层没有奖励" :
-                $"{(stage.awarded == true ? "已得" : chance)}  {stage.RewardLabel}";
+            string detail = stage.awardedSupplies.HasValue ? stage.RewardLabel :
+                last ? $"必得  {stage.SuppliesLabel}、{stage.chest.displayName}" :
+                $"{AdventureSite.IntermediateSupplyChance}% {stage.gold:N0}金币及{stage.reward.displayName} · {chestChance:0.##}% {stage.chest.displayName}";
             GUI.Label(new Rect(81, y + 19, 356, 20), detail, siteCaption);
         }
 
         FantasyUITheme.DrawPanel(new Rect(452, 147, 313, 299), true);
-        GUI.Label(new Rect(470, 160, 278, 30), $"{activeTeam.Name}  ·  出战英雄", siteTitle);
+        var shown = site.stages[preview];
+        GUI.Label(new Rect(468, 152, 80, 24), shown.name, siteText);
+        GUI.Label(new Rect(548, 152, 208, 24), $"攻防 {site.GuardTrainingPercent}%  生命与攻效 {shown.guardPercent}%", siteCaption);
+        int line = 0;
+        foreach (var guard in shown.guards)
+        {
+            float y = 176 + 24 * line++;
+            GUI.DrawTexture(new Rect(468, y, 24, 24), GetUnitPortrait(guard), ScaleMode.ScaleToFit, true);
+            GUI.Label(new Rect(498, y, 250, 24),
+                $"{guard.rank} 阶  {guard.displayName}  ×{guard.formationCount}", siteCaption);
+        }
+        if (shown.enemyHero != null)
+        {
+            var enemy = shown.enemyHero;
+            float y = 176 + 24 * line;
+            GUI.DrawTexture(new Rect(468, y, 24, 24), MemberPortrait(new TeamMember(enemy)), ScaleMode.ScaleToFit, true);
+            GUI.Label(new Rect(498, y, 250, 24), $"英雄  ·  {enemy.rank} 阶 {enemy.profession}", siteCaption);
+        }
+        GUI.Label(new Rect(460, 273, 302, 22), site.ThemeRule, siteCaption);
+        GUI.Label(new Rect(468, 299, 280, 24), $"{activeTeam.Name}  ·  出战英雄", siteText);
         int row = 0;
         foreach (var person in activeTeam.Characters.Members)
         {
             if (!person.CanFight) continue;
-            float y = 198 + row++ * 46;
-            GUI.DrawTexture(new Rect(468, y, 42, 42), MemberPortrait(new TeamMember(person)),
+            float y = 323 + row++ * 22;
+            GUI.DrawTexture(new Rect(468, y, 22, 22), MemberPortrait(new TeamMember(person)),
                 ScaleMode.ScaleToFit, true);
-            GUI.Label(new Rect(518, y, 230, 42), $"{person.displayName}  ·  {person.profession}", siteText);
+            GUI.Label(new Rect(498, y, 250, 22), $"{person.displayName}  ·  {person.profession}", siteCaption);
         }
-        GUI.Label(new Rect(469, 337, 278, 50), "普通编队与工匠留守。每层都要战斗，末层胜利必获奖励。", siteCaption);
         bool enabled = GUI.enabled;
-        GUI.enabled = enabled && site.CurrentStage != null && site.DungeonBattle == null && row > 0;
-        string action = site.CurrentStage == null ? "已通关" : site.DungeonBattle != null ? "其他队伍正在挑战" :
-            row == 0 ? "没有可出战的英雄" : $"挑战第 {site.ClearedStages + 1} 层";
+        GUI.enabled = enabled && site.CanProgress && site.DungeonBattle == null && row > 0;
+        string action = !site.CanProgress ? site.DungeonStatus : site.DungeonBattle != null ? "其他队伍正在挑战" :
+            row == 0 ? "没有可出战的英雄" : site.AttemptActive ? $"继续第 {site.ClearedStages + 1} 层" :
+            site.AttemptsUsed == 0 ? "进入地下城（消耗 1 次）" : $"再入第 {site.ClearedStages + 1} 层（最后一次）";
         if (GUI.Button(new Rect(470, 392, 278, 42), action, buttonStyle) && StartDungeonStage(visitedSite))
             OpenBattleView(activeTeam.encounter);
         GUI.enabled = enabled;

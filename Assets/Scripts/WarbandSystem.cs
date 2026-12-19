@@ -33,14 +33,9 @@ public sealed class WarbandEntry
     public bool IsAlive => character != null ? character.IsAlive : unit != null && unit.IsAlive;
     public bool IsInjured => character != null ? character.IsInjured : unit != null && unit.IsInjured;
     public bool IsCombatReady => character != null ? character.CanFight : IsAlive && !IsInjured;
-    public int CombatPower
-    {
-        get
-        {
-            int singlePower = character != null ? character.CombatPower : unit?.CombatPower ?? 0;
-            return Mathf.Max(0, quantity) * singlePower;
-        }
-    }
+    public int CombatPower => character != null
+        ? character.CombatPower
+        : unit?.EstimateFormationPower(quantity) ?? 0;
 
     private WarbandEntry()
     {
@@ -93,6 +88,7 @@ public sealed class GameWarband : IDisposable
 {
     public string id;
     public string displayName;
+    internal DungeonTheme? DungeonRule { get; set; }
     public int maxCombatFormationCount = WarbandLimits.Combat;
 
     // These values are intentionally configurable until movement balance is defined.

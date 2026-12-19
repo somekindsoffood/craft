@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using static EquipmentQuality;
 
 public enum UnitRace
 {
@@ -16,15 +15,25 @@ public enum UnitRace
 public enum AttackMethod
 {
     Melee,
-    Ranged,
-    Mixed
+    Ranged
 }
 
 public enum AttackType
 {
     Physical,
-    Magic,
-    Mixed
+    Magic
+}
+
+internal static class AttackRules
+{
+    // 旧档中数值 2 对应已取消的混合方式或类型。注册兵种读档时再以模板为准。
+    public static void Normalize(ref AttackMethod method, ref AttackType type, int range, int attack, int magic)
+    {
+        if (method != AttackMethod.Melee && method != AttackMethod.Ranged)
+            method = range > 1 ? AttackMethod.Ranged : AttackMethod.Melee;
+        if (type != AttackType.Physical && type != AttackType.Magic)
+            type = magic > attack ? AttackType.Magic : AttackType.Physical;
+    }
 }
 
 public enum UnitPosition
@@ -275,6 +284,19 @@ public sealed class UnitEquipmentSlot
         equippedArmamentTotal = saved.equippedArmamentTotal;
         equippedCombatStatTotal = saved.equippedCombatStatTotal?.Copy() ?? new EquipmentCombatStats();
         refining = saved.refining?.ConvertAll(group => group.Copy());
+        if (equippedQuantity <= 0 || (saved.rank == rank && saved.fullArmamentQuality == fullArmamentQuality))
+            return;
+
+        // 旧档未保存原物品，按贡献组平移基准，保留已精炼的增量并限制在 200% 内。
+        EnsureRefiningGroups();
+        int steps = saved.rank - rank + (int)saved.fullArmamentQuality - (int)fullArmamentQuality;
+        equippedArmamentTotal = 0;
+        foreach (var group in refining)
+        {
+            group.initial = Mathf.Clamp(group.initial + steps * EquipmentQualityRules.ArmamentStep, 0f, 200f);
+            group.bonus = Mathf.Min(group.bonus, 200f - group.initial);
+            equippedArmamentTotal += group.quantity * (group.initial + group.bonus);
+        }
     }
 
     public UnitEquipmentSlot Copy()
@@ -330,10 +352,10 @@ public sealed class GameUnit
     public int attackEfficiency = 100;
 
     public int meleeCounterCount = 1;
-    public int meleeCounterTargetCount = 1;
+    public int meleeCounterTargetCount => 1;
     public int meleeCounterEfficiency = 50;
     public int rangedCounterCount = 0;
-    public int rangedCounterTargetCount = 0;
+    public int rangedCounterTargetCount => 1;
     public int rangedCounterEfficiency = 0;
 
     public int breakthroughEfficiency = 0;
@@ -348,6 +370,7 @@ public sealed class GameUnit
     [System.Runtime.Serialization.OnDeserialized]
     private void RestoreCombatDefaults(System.Runtime.Serialization.StreamingContext context)
     {
+        AttackRules.Normalize(ref attackMethod, ref attackType, attackRange, attackPower, magicPower);
         // 旧档缺少暴击伤害，不能把缺失字段当作玩家主动设置的 0% 回复率。
         if (criticalDamage != 0) return;
         morale = maxMorale = 100;
@@ -358,6 +381,7 @@ public sealed class GameUnit
     public int formationCount = 1;   // 编队数量（可战斗）
     public int injuredCount;         // 负伤数量（进入城市后可回复）
     public int maxFormationCount = 1; // 最大编队数量（满编）
+    [NonSerialized] internal int restoredFormationLimit;
     public int recruitmentCost;      // 单个单位招募价格（未设置时按位阶自动推导）
     public bool isInjured;
     public Color accentColor;
@@ -366,17 +390,12 @@ public sealed class GameUnit
 
     public bool IsAlive => health > 0;
     public bool IsInjured => isInjured;
-    public int CombatPower
+    public int CombatPower => EstimateFormationPower(1);
+
+    public int EstimateFormationPower(int count)
     {
-        get
-        {
-            EquipmentCombatStats equipment = GetEquipmentCombatStats();
-            return Mathf.Max(0,
-                maxHealth + equipment.health + maxMorale + equipment.morale +
-                attackPower + equipment.attackPower + magicPower + equipment.magicPower +
-                physicalDefense + equipment.physicalDefense +
-                magicDefense + equipment.magicDefense + shield + equipment.shield);
-        }
+        if (count <= 0 || !IsAlive || IsInjured) return 0;
+        return BattleActor.FromUnitStack(this, BattleTeam.Left, 0, count).EstimateCombatPower();
     }
     /// <summary>
     /// 单个单位的招募价格。若未显式指定，则按位阶自动推导：
@@ -439,14 +458,12 @@ public sealed class GameUnit
     {
         AttackMethod.Melee => "近战",
         AttackMethod.Ranged => "远程",
-        AttackMethod.Mixed => "混合",
         _ => attackMethod.ToString()
     };
     public string AttackTypeLabel => attackType switch
     {
         AttackType.Physical => "物理",
         AttackType.Magic => "魔法",
-        AttackType.Mixed => "混合",
         _ => attackType.ToString()
     };
     public string PositionLabel => position switch
@@ -460,6 +477,10 @@ public sealed class GameUnit
 
     public void Normalize()
     {
+        AttackRules.Normalize(ref attackMethod, ref attackType, attackRange, attackPower, magicPower);
+        // 读档时保留旧编队超额士兵和伤员。阵亡造成的空缺只能补到新版上限。
+        if (restoredFormationLimit > 0)
+            maxFormationCount = Mathf.Max(restoredFormationLimit, TotalUnitCount);
         attackRange = Mathf.Clamp(attackRange, 1, 3);
         speed = Mathf.Max(0, speed);
         physicalDamageReduction = Mathf.Max(0, physicalDamageReduction);
@@ -537,7 +558,11 @@ public sealed class GameUnit
 
     public string SkillEffectLabel(GameSkill skill)
     {
-        string value = $"{SkillValue(skill)}→{Mathf.RoundToInt(skill.effectValue * 1.5f)}";
+        int current = SkillValue(skill);
+        int full = FullSkillValue(skill);
+        string value = current < full ? $"{current}→{full}" : current.ToString();
+        if (skill.armamentExtraValue > 0 && current < full + skill.armamentExtraValue)
+            value += $"→{full + skill.armamentExtraValue}";
         return skill.effect switch
         {
             BattleSkillEffect.Healing => $"回合末治疗一队 {value}%（基础概率55%）",
@@ -559,11 +584,18 @@ public sealed class GameUnit
         };
     }
 
+    private static int FullSkillValue(GameSkill skill) => skill.armamentFullValue > 0
+        ? skill.armamentFullValue : Mathf.RoundToInt(skill.effectValue * 1.5f);
+
     public int SkillValue(GameSkill skill)
     {
         if (skill.armamentThreshold == 0) return skill.effectValue;
-        float progress = Mathf.InverseLerp(skill.armamentThreshold, 100f, SkillArmament(skill));
-        return Mathf.RoundToInt(skill.effectValue * (1f + 0.5f * progress));
+        float armament = SkillArmament(skill);
+        int full = FullSkillValue(skill);
+        if (armament >= 100f)
+            return full + Mathf.FloorToInt(skill.armamentExtraValue * Mathf.InverseLerp(100f, 150f, armament));
+        float progress = Mathf.InverseLerp(skill.armamentThreshold, 100f, armament);
+        return Mathf.RoundToInt(Mathf.Lerp(skill.effectValue, full, progress));
     }
 
     public bool IsSkillUnlocked(GameSkill skill)
@@ -670,76 +702,76 @@ public static class UnitRegistry
         RegisterDwarfUnits();
     }
 
-    /// <summary>各单位的最大编队数量（对照 docs/units.txt「最大编队数量」字段）。</summary>
-    private static readonly Dictionary<string, int> MaxFormationCounts = new()
+    // 满编人数与基础攻击效率成对配置，装备和技能加成在战斗入场时计算。
+    private static readonly Dictionary<string, (int count, int efficiency)> Formations = new()
     {
-        { "human_militia", 30 },
-        { "human_skirmisher", 30 },
-        { "human_thug", 30 },
-        { "guard_001", 25 },
-        { "archer_001", 22 },
-        { "human_legion_infantry", 20 },
-        { "human_pikeman", 20 },
-        { "human_ranger", 15 },
-        { "human_musketeer", 16 },
-        { "human_crusader", 14 },
-        { "human_catapult", 12 },
-        { "human_royal_griffin", 10 },
-        { "human_priest", 10 },
-        { "human_spellblade", 10 },
-        { "human_shadow_assassin", 8 },
-        { "human_templar_knight", 6 },
-        { "human_artillery_mage", 4 },
-        { "human_champion_swordsman", 6 },
-        { "human_battle_angel", 2 },
-        { "human_arcane_guardian", 3 },
-        { "human_dragon_knight", 2 },
+        ["human_militia"] = (32, 105),
+        ["human_skirmisher"] = (32, 105),
+        ["human_thug"] = (30, 100),
+        ["guard_001"] = (23, 100),
+        ["archer_001"] = (25, 115),
+        ["human_legion_infantry"] = (21, 105),
+        ["human_pikeman"] = (16, 100),
+        ["human_ranger"] = (12, 110),
+        ["human_musketeer"] = (15, 120),
+        ["human_crusader"] = (13, 120),
+        ["human_catapult"] = (10, 135),
+        ["human_royal_griffin"] = (11, 145),
+        ["human_priest"] = (10, 135),
+        ["human_spellblade"] = (11, 145),
+        ["human_shadow_assassin"] = (9, 145),
+        ["human_templar_knight"] = (6, 165),
+        ["human_artillery_mage"] = (8, 155),
+        ["human_champion_swordsman"] = (6, 145),
+        ["human_battle_angel"] = (3, 165),
+        ["human_arcane_guardian"] = (3, 150),
+        ["human_dragon_knight"] = (3, 125),
 
         // 精灵
-        { "elf_scout", 30 },
-        { "elf_sprite", 40 },
-        { "elf_fairy", 30 },
-        { "elf_young_warrior", 20 },
-        { "elf_forest_wolf", 30 },
-        { "elf_charm_witch", 22 },
-        { "elf_centaur", 15 },
-        { "elf_warrior", 16 },
-        { "elf_huntress", 15 },
-        { "elf_treant", 10 },
-        { "elf_raven_prophet", 13 },
-        { "elf_nature_spirit", 12 },
-        { "elf_war_dancer", 9 },
-        { "elf_elementalist", 8 },
-        { "elf_stag_knight", 8 },
-        { "elf_mountain_giant", 4 },
-        { "elf_wind_guardian", 5 },
-        { "elf_unicorn", 6 },
-        { "elf_ancient_treant", 2 },
-        { "elf_moon_dragon", 2 },
-        { "elf_dream_guardian", 2 },
+        ["elf_scout"] = (32, 110),
+        ["elf_sprite"] = (35, 100),
+        ["elf_fairy"] = (34, 100),
+        ["elf_young_warrior"] = (19, 100),
+        ["elf_forest_wolf"] = (19, 105),
+        ["elf_charm_witch"] = (22, 125),
+        ["elf_centaur"] = (13, 100),
+        ["elf_warrior"] = (13, 110),
+        ["elf_huntress"] = (12, 105),
+        ["elf_treant"] = (11, 110),
+        ["elf_raven_prophet"] = (11, 115),
+        ["elf_nature_spirit"] = (12, 125),
+        ["elf_war_dancer"] = (9, 125),
+        ["elf_elementalist"] = (9, 145),
+        ["elf_stag_knight"] = (9, 135),
+        ["elf_mountain_giant"] = (8, 135),
+        ["elf_wind_guardian"] = (7, 140),
+        ["elf_unicorn"] = (8, 130),
+        ["elf_ancient_treant"] = (4, 145),
+        ["elf_moon_dragon"] = (4, 150),
+        ["elf_dream_guardian"] = (4, 130),
 
         // 矮人
-        { "dwarf_miner", 25 },
-        { "dwarf_probe_robot", 40 },
-        { "dwarf_hound", 30 },
-        { "dwarf_warrior", 20 },
-        { "dwarf_gunner", 17 },
-        { "dwarf_mine_cart", 18 },
-        { "dwarf_spider", 14 },
-        { "dwarf_cannon", 12 },
-        { "dwarf_balloon", 18 },
-        { "dwarf_longbeard", 12 },
-        { "dwarf_demolitionist", 10 },
-        { "dwarf_rune_warrior", 12 },
-        { "dwarf_giant_butcher", 8 },
-        { "dwarf_firework", 8 },
-        { "dwarf_nanobot", 10 },
-        { "dwarf_steam_tank", 5 },
-        { "dwarf_hammerer", 6 },
-        { "dwarf_steel_ram", 4 },
-        { "dwarf_airship", 2 },
-        { "dwarf_alchemy_giant", 4 },
-        { "dwarf_war_mountain", 1 }
+        ["dwarf_miner"] = (26, 100),
+        ["dwarf_probe_robot"] = (32, 100),
+        ["dwarf_hound"] = (29, 100),
+        ["dwarf_warrior"] = (17, 100),
+        ["dwarf_gunner"] = (18, 115),
+        ["dwarf_mine_cart"] = (16, 100),
+        ["dwarf_spider"] = (12, 105),
+        ["dwarf_cannon"] = (11, 120),
+        ["dwarf_balloon"] = (12, 100),
+        ["dwarf_longbeard"] = (11, 120),
+        ["dwarf_demolitionist"] = (10, 135),
+        ["dwarf_rune_warrior"] = (12, 120),
+        ["dwarf_giant_butcher"] = (9, 125),
+        ["dwarf_firework"] = (9, 140),
+        ["dwarf_nanobot"] = (10, 130),
+        ["dwarf_steam_tank"] = (7, 160),
+        ["dwarf_hammerer"] = (8, 150),
+        ["dwarf_steel_ram"] = (7, 155),
+        ["dwarf_airship"] = (3, 165),
+        ["dwarf_alchemy_giant"] = (4, 120),
+        ["dwarf_war_mountain"] = (3, 140)
     };
 
     private static void RegisterHumanUnits()
@@ -771,12 +803,13 @@ public static class UnitRegistry
         AttackMethod method, AttackType attackType, int attackPower,
         int magicPower, int physicalDefense, int magicDefense, int shield, int speed,
         int physicalReduction, int magicReduction, int meleeReduction, int rangedReduction,
-        int attackEfficiency, int meleeCounterCount, int meleeCounterEfficiency,
+        int meleeCounterCount, int meleeCounterEfficiency,
         int rangedCounterCount, int rangedCounterEfficiency, int breakthrough,
         int guardEfficiency, UnitPosition position, int attackRange,
         Color color,
         UnitRace unitRace = UnitRace.Human, int recruitCost = 0)
     {
+        var formation = Formations[id];
         var unit = new GameUnit
         {
             id = id,
@@ -800,12 +833,10 @@ public static class UnitRegistry
             attackType = attackType,
             attackCount = 1,
             attackTargetCount = 1,
-            attackEfficiency = attackEfficiency,
+            attackEfficiency = formation.efficiency,
             meleeCounterCount = meleeCounterCount,
-            meleeCounterTargetCount = 1,
             meleeCounterEfficiency = meleeCounterEfficiency,
             rangedCounterCount = rangedCounterCount,
-            rangedCounterTargetCount = rangedCounterCount > 0 ? 1 : 0,
             rangedCounterEfficiency = rangedCounterEfficiency,
             breakthroughEfficiency = breakthrough,
             guardEfficiency = guardEfficiency,
@@ -813,56 +844,94 @@ public static class UnitRegistry
             attackRange = attackRange,
             accentColor = color
         };
-        unit.maxFormationCount = MaxFormationCounts.TryGetValue(id, out int maxCount)
-            ? Mathf.Max(1, maxCount)
-            : 1;
+        unit.maxFormationCount = formation.count;
         unit.formationCount = unit.maxFormationCount;
         unit.Normalize();
         return unit;
     }
 
-    // docs/units.txt 每栏依次给出满武装位阶、可用位阶范围、最低品质、满武装品质和类别。
-    private static UnitEquipmentSlot Slot(int rank, int min, int max, EquipmentQuality minimum,
-        EquipmentQuality baseline, params string[] categories) =>
-        new UnitEquipmentSlot(UnitEquipmentSlot.CategoryType(categories[0]), rank, min, max,
-            minimum, baseline, categories);
+    // 普通编队每栏只指定一个类别，英雄仍使用职业配装规则。
+    private static List<UnitEquipmentSlot> FormationSlots(int rank, params string[] categories)
+    {
+        int expected = rank switch { 1 => 2, 2 => 3, 3 or 4 => 4, 5 or 6 => 5, 7 => 6, _ => 0 };
+        if (categories.Length != expected)
+            throw new ArgumentException($"{rank}阶编队需要 {expected} 个装备栏", nameof(categories));
+
+        var slots = new List<UnitEquipmentSlot>(expected);
+        foreach (string category in categories)
+        {
+            var type = UnitEquipmentSlot.CategoryType(category);
+            if (type == EquipmentType.Unassigned || slots.Exists(s => s.allowedNames.Contains(category)))
+                throw new ArgumentException($"未知或重复的编队装备类别 {category}", nameof(categories));
+            slots.Add(new UnitEquipmentSlot(type, rank, rank - 2, rank + 2,
+                EquipmentQuality.Damaged, EquipmentQuality.Fine, category));
+        }
+        return slots;
+    }
 
     public static IReadOnlyList<GameUnit> Units => registeredUnits;
 
-    // 读档时按当前兵种重新取栏位限制，旧档中的已配发数量和累计加成按栏位继承。
+    // 优先保留同类别的已配发装备。旧版只有汇总，取消的类别按原顺序转到剩余新栏。
     public static void RestoreEquipmentRules(GameUnit unit)
     {
         unit.Normalize();
         GameUnit template = registeredUnits.Find(candidate => candidate.id == unit.id);
         if (template == null) return;
+        unit.restoredFormationLimit = template.maxFormationCount;
+        unit.maxFormationCount = Mathf.Max(template.maxFormationCount, unit.TotalUnitCount);
+        unit.attackEfficiency = template.attackEfficiency;
+        unit.breakthroughEfficiency = template.breakthroughEfficiency;
+        unit.guardEfficiency = template.guardEfficiency;
+        unit.attackPower = template.attackPower;
+        unit.magicPower = template.magicPower;
+        unit.physicalDefense = template.physicalDefense;
+        unit.magicDefense = template.magicDefense;
+        unit.speed = template.speed;
+        unit.position = template.position;
+        unit.attackMethod = template.attackMethod;
+        unit.attackType = template.attackType;
+        unit.meleeCounterEfficiency = template.meleeCounterEfficiency;
+        unit.rangedCounterCount = template.rangedCounterCount;
+        unit.rangedCounterEfficiency = template.rangedCounterEfficiency;
+        unit.rangedDamageReduction = template.rangedDamageReduction;
         unit.skills = template.skills.ConvertAll(skill => skill.Copy());
-        var saved = unit.equipmentSlots;
-        unit.equipmentSlots = new List<UnitEquipmentSlot>(template.EquipmentSlotCount);
-        for (int i = 0; i < template.EquipmentSlotCount; i++)
+        var pending = unit.equipmentSlots.FindAll(s => s != null && s.equippedQuantity > 0);
+        unit.equipmentSlots = template.equipmentSlots.ConvertAll(s => s.Copy());
+        foreach (var slot in unit.equipmentSlots)
         {
-            var slot = template.equipmentSlots[i].Copy();
-            if (i < saved.Count && saved[i] != null)
+            var match = pending.Find(s => s.allowedNames?.Contains(slot.allowedNames[0]) == true);
+            if (match == null) continue;
+            slot.RestoreIssued(match);
+            pending.Remove(match);
+        }
+        foreach (var slot in unit.equipmentSlots)
+        {
+            if (slot.equippedQuantity == 0 && pending.Count > 0)
             {
-                slot.RestoreIssued(saved[i]);
-                slot.NormalizeFormation(unit.formationCount);
+                slot.RestoreIssued(pending[0]);
+                pending.RemoveAt(0);
             }
-            unit.equipmentSlots.Add(slot);
+            slot.NormalizeFormation(unit.formationCount);
         }
     }
 
-    // 每个技能只有一条曲线，同名等级不会重复累加。数值是刚激活时的强度。
+    // 按兵种位阶设定 100% 武装度的效果，解锁时获得约三分之二。
     private static void AssignFormationSkills(GameUnit unit)
     {
-        void Add(string name, BattleSkillEffect effect, int value, int slot, int gate)
+        int tierBonus = Mathf.Clamp(unit.rank - 3, 0, 4);
+        int standard = 6 + tierBonus;
+        int support = Mathf.RoundToInt(standard * 1.5f);
+        void Add(string name, BattleSkillEffect effect, int full, int slot, int gate, int extra = 0)
         {
             string requirement = slot == 0 ? "总武装度" : $"装备{slot}武装度";
             unit.skills.Add(new GameSkill($"formation_{unit.id}_{unit.skills.Count}", name, SkillType.Combat)
             {
-                effect = effect, effectValue = value,
+                effect = effect, effectValue = Mathf.RoundToInt(full * 2f / 3f),
+                armamentFullValue = full, armamentExtraValue = extra,
                 battleTriggerTiming = effect is BattleSkillEffect.Healing or BattleSkillEffect.GroupRecovery
                     ? BattleSkillTriggerTiming.RoundEnd : BattleSkillTriggerTiming.None,
                 armamentSlot = slot, armamentThreshold = gate,
-                unlockDescription = $"{requirement}达到{gate}%"
+                unlockDescription = $"{requirement}达到{gate}%，{(extra > 0 ? 150 : 100)}%满效"
             });
         }
         int weapon = Mathf.Max(1, unit.equipmentSlots.FindIndex(slot => slot.type == EquipmentType.Weapon) + 1);
@@ -871,46 +940,46 @@ public static class UnitRegistry
         switch (unit.id)
         {
             case "human_priest": case "elf_fairy": case "elf_nature_spirit": case "dwarf_nanobot":
-                Add("战地治疗", BattleSkillEffect.Healing, 6, weapon, 35);
+                Add("战地治疗", BattleSkillEffect.Healing, support, weapon, 35);
                 break;
             case "human_battle_angel": case "elf_dream_guardian":
-                Add("群体复苏", BattleSkillEffect.GroupRecovery, 10, 0, 40);
+                Add("群体复苏", BattleSkillEffect.GroupRecovery, 18, 0, 40);
                 break;
             case "human_thug": case "elf_charm_witch": case "dwarf_demolitionist":
-                Add("威慑", BattleSkillEffect.MoraleDamageOnAttack, 2, weapon, 40);
+                Add("威慑", BattleSkillEffect.MoraleDamageOnAttack, 3 + tierBonus, weapon, 40);
                 break;
             case "elf_scout": case "elf_forest_wolf": case "dwarf_hound": case "human_shadow_assassin":
-                Add("猎手直觉", BattleSkillEffect.CriticalChance, 4, weapon, 40);
+                Add("猎手直觉", BattleSkillEffect.CriticalChance, standard, weapon, 40);
                 break;
             case "human_militia": case "dwarf_miner": case "elf_treant": case "dwarf_steam_tank":
-                Add("坚韧", BattleSkillEffect.MaxHealthPercent, 4, 0, 25);
+                Add("坚韧", BattleSkillEffect.MaxHealthPercent, standard, 0, 25);
                 break;
             default:
                 if (unit.attackType == AttackType.Magic)
-                    Add("凝神", BattleSkillEffect.MagicPercent, 4, weapon, 40);
+                    Add("凝神", BattleSkillEffect.MagicPercent, standard, weapon, 40);
                 else if (unit.attackMethod == AttackMethod.Ranged)
-                    Add("瞄准", BattleSkillEffect.CriticalChance, 4, weapon, 40);
+                    Add("瞄准", BattleSkillEffect.CriticalChance, standard, weapon, 40);
                 else if (unit.physicalDefense >= unit.attackPower)
-                    Add("结阵", BattleSkillEffect.PhysicalReduction, 4, armor, 40);
+                    Add("结阵", BattleSkillEffect.PhysicalReduction, standard, armor, 40);
                 else
-                    Add("强击", BattleSkillEffect.AttackPercent, 4, weapon, 40);
+                    Add("强击", BattleSkillEffect.AttackPercent, standard, weapon, 40);
                 break;
         }
         if (unit.rank == 1) return;
         if (unit.skills[0].armamentSlot == 0)
-            Add("护体", BattleSkillEffect.ShieldPercent, 4, armor, 70);
+            Add("护体", BattleSkillEffect.ShieldPercent, standard, armor, 70);
         else if (unit.skills[0].effect == BattleSkillEffect.Healing)
-            Add("救护", BattleSkillEffect.MaxRecoveryRateBonus, 6, 0, 60);
-        else if (unit.attackMethod == AttackMethod.Ranged)
-            Add("要害打击", BattleSkillEffect.CriticalDamage, 12, 0, 60);
+            Add("救护", BattleSkillEffect.MaxRecoveryRateBonus, support, 0, 60);
+        else if (unit.attackMethod == AttackMethod.Ranged && unit.id != "elf_charm_witch" && unit.id != "elf_elementalist")
+            Add("要害打击", BattleSkillEffect.CriticalDamage, standard * 3, 0, 60);
         else if (unit.race == UnitRace.Elf)
-            Add("灵巧", BattleSkillEffect.RangedReduction, 4, 0, 60);
+            Add("灵巧", BattleSkillEffect.RangedReduction, standard, 0, 60);
         else if (unit.race == UnitRace.Dwarf)
-            Add("坚守", BattleSkillEffect.MoraleBonus, 4, 0, 60);
+            Add("坚守", BattleSkillEffect.MoraleBonus, standard, 0, 60);
         else
-            Add("格挡反击", BattleSkillEffect.MeleeCounterEfficiency, 6, 0, 60);
+            Add("格挡反击", BattleSkillEffect.MeleeCounterEfficiency, support, 0, 60);
         if (unit.id is "human_dragon_knight" or "elf_moon_dragon" or "dwarf_war_mountain")
-            Add("不屈", BattleSkillEffect.MagicReduction, 4, 0, 85);
+            Add("不屈", BattleSkillEffect.MagicReduction, standard, 0, 85, extra: 2);
     }
 
     public static bool Register(GameUnit unit)
@@ -951,13 +1020,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_militia", "武装民兵", 1, 80,
             AttackMethod.Melee, AttackType.Physical, 15, 0, 13, 13, 0, 5,
-            0, 0, 0, 0, 100, 1, 50, 0, 0, 10, 13,
+            0, 0, 0, 0, 1, 50, 0, 0, 10, 13,
             UnitPosition.Front, 1, new Color(0.65f, 0.55f, 0.45f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(1, 1, 1, Damaged, Poor, "剑", "长矛"),
-            Slot(1, 1, 1, Damaged, Poor, "帽子")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "剑", "帽子");
         unit.recruitmentCost = 150;
         return unit;
     }
@@ -966,13 +1031,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_skirmisher", "游猎散兵", 1, 70,
             AttackMethod.Melee, AttackType.Physical, 16, 0, 12, 3, 0, 7,
-            0, 0, 0, 0, 100, 1, 50, 0, 0, 15, 10,
+            0, 0, 0, 0, 1, 50, 0, 0, 15, 10,
             UnitPosition.Front, 1, new Color(0.55f, 0.62f, 0.45f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(1, 1, 1, Damaged, Poor, "手套"),
-            Slot(1, 1, 1, Damaged, Poor, "鞋子")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "匕首", "鞋子");
         unit.recruitmentCost = 130;
         return unit;
     }
@@ -981,13 +1042,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_thug", "黑帮打手", 1, 90,
             AttackMethod.Melee, AttackType.Physical, 20, 0, 12, 8, 0, 5,
-            0, 0, 0, 0, 100, 1, 80, 0, 0, 13, 13,
+            0, 0, 0, 0, 1, 80, 0, 0, 13, 13,
             UnitPosition.Front, 1, new Color(0.5f, 0.45f, 0.5f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(1, 1, 2, Damaged, Poor, "手套", "护手"),
-            Slot(1, 1, 2, Damaged, Poor, "皮甲")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "战锤", "皮甲");
         unit.recruitmentCost = 160;
         return unit;
     }
@@ -996,13 +1053,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("guard_001", "护卫", 2, 100,
             AttackMethod.Melee, AttackType.Physical, 20, 0, 20, 10, 0, 6,
-            10, 0, 0, 0, 100, 1, 50, 0, 0, 5, 20,
+            10, 0, 0, 0, 1, 50, 0, 0, 5, 20,
             UnitPosition.Front, 1, new Color(0.84f, 0.66f, 0.28f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(2, 1, 2, Damaged, Poor, "长矛"),
-            Slot(2, 1, 2, Damaged, Qualified, "铠甲")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "长矛", "铠甲", "盾牌");
         unit.recruitmentCost = 300;
         return unit;
     }
@@ -1011,13 +1064,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("archer_001", "弓箭手", 2, 60,
             AttackMethod.Ranged, AttackType.Physical, 18, 0, 6, 4, 0, 6,
-            0, 0, 0, 0, 100, 1, 30, 0, 0, 8, 12,
+            0, 0, 0, 0, 1, 30, 0, 0, 8, 12,
             UnitPosition.Middle, 2, new Color(0.46f, 0.67f, 0.42f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(2, 1, 2, Damaged, Fine, "弓", "弩"),
-            Slot(2, 1, 2, Damaged, Poor, "护身符")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "弓", "护身符", "手套");
         unit.recruitmentCost = 200;
         return unit;
     }
@@ -1026,14 +1075,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_legion_infantry", "军团步兵", 2, 120,
             AttackMethod.Melee, AttackType.Physical, 28, 0, 18, 14, 0, 5,
-            5, 0, 0, 0, 100, 1, 50, 0, 0, 16, 20,
+            5, 0, 0, 0, 1, 50, 0, 0, 16, 20,
             UnitPosition.Front, 1, new Color(0.7f, 0.35f, 0.3f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(2, 2, 3, Damaged, Qualified, "剑", "长矛"),
-            Slot(2, 2, 2, Damaged, Qualified, "皮甲", "铠甲"),
-            Slot(2, 1, 3, Damaged, Qualified, "盾牌")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "剑", "铠甲", "盾牌");
         unit.recruitmentCost = 340;
         return unit;
     }
@@ -1042,14 +1086,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_pikeman", "长枪方阵", 3, 180,
             AttackMethod.Melee, AttackType.Physical, 26, 0, 30, 10, 0, 4,
-            0, 0, 0, 0, 100, 2, 100, 0, 0, 8, 23,
+            0, 0, 0, 0, 2, 100, 0, 0, 8, 23,
             UnitPosition.Front, 1, new Color(0.55f, 0.58f, 0.68f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(3, 2, 3, Poor, Qualified, "长矛"),
-            Slot(2, 2, 3, Damaged, Poor, "护手"),
-            Slot(2, 1, 3, Damaged, Poor, "药剂")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "长矛", "护手", "头盔", "战靴");
         unit.recruitmentCost = 680;
         return unit;
     }
@@ -1058,13 +1097,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_ranger", "游骑兵", 3, 150,
             AttackMethod.Ranged, AttackType.Physical, 30, 0, 16, 10, 0, 10,
-            0, 0, 0, 0, 110, 1, 50, 0, 0, 30, 15,
+            0, 0, 0, 0, 1, 50, 0, 0, 30, 15,
             UnitPosition.Middle, 3, new Color(0.48f, 0.55f, 0.35f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(3, 2, 3, Damaged, Qualified, "弓"),
-            Slot(2, 2, 3, Damaged, Qualified, "战兽护甲")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "弓", "长矛", "战兽护甲", "皮甲");
         unit.recruitmentCost = 560;
         return unit;
     }
@@ -1073,14 +1108,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_musketeer", "火枪手", 3, 130,
             AttackMethod.Ranged, AttackType.Physical, 34, 0, 14, 8, 0, 6,
-            0, 0, 0, 0, 120, 0, 0, 0, 0, 30, 17,
+            0, 0, 0, 0, 0, 0, 0, 0, 30, 17,
             UnitPosition.Back, 2, new Color(0.4f, 0.45f, 0.5f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(3, 2, 3, Poor, Qualified, "火枪"),
-            Slot(2, 2, 3, Damaged, Qualified, "皮甲"),
-            Slot(1, 1, 3, Damaged, Qualified, "匕首")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "火枪", "皮甲", "护手", "帽子");
         unit.recruitmentCost = 520;
         return unit;
     }
@@ -1089,14 +1119,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_crusader", "十字军", 4, 220,
             AttackMethod.Melee, AttackType.Physical, 38, 0, 30, 16, 0, 6,
-            0, 0, 10, 0, 115, 1, 50, 0, 0, 33, 30,
+            0, 0, 10, 0, 1, 50, 0, 0, 33, 30,
             UnitPosition.Front, 1, new Color(0.75f, 0.75f, 0.75f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(3, 3, 4, Poor, Fine, "剑", "战斧"),
-            Slot(3, 3, 4, Poor, Fine, "铠甲", "皮甲"),
-            Slot(3, 3, 4, Poor, Fine, "战靴")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "战锤", "铠甲", "盾牌", "战靴");
         unit.recruitmentCost = 1200;
         return unit;
     }
@@ -1105,14 +1130,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_catapult", "投石车", 4, 200,
             AttackMethod.Ranged, AttackType.Physical, 44, 0, 18, 18, 20, 3,
-            0, 0, 0, 0, 115, 0, 0, 0, 0, 30, 23,
+            0, 0, 0, 0, 0, 0, 0, 0, 30, 23,
             UnitPosition.Back, 3, new Color(0.5f, 0.45f, 0.4f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(3, 2, 4, Damaged, Qualified, "大炮"),
-            Slot(3, 2, 4, Damaged, Qualified, "装甲"),
-            Slot(3, 2, 4, Damaged, Qualified, "科学部件")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "大炮", "装甲", "科学部件", "弩");
         unit.recruitmentCost = 1120;
         return unit;
     }
@@ -1121,14 +1141,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_royal_griffin", "皇家狮鹫", 4, 240,
             AttackMethod.Melee, AttackType.Physical, 40, 8, 30, 35, 0, 14,
-            0, 0, 0, 0, 120, 1, 50, 0, 0, 50, 30,
+            0, 0, 0, 0, 1, 50, 0, 0, 50, 30,
             UnitPosition.Middle, 1, new Color(0.85f, 0.8f, 0.5f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(3, 3, 4, Poor, Excellent, "战锤", "法杖"),
-            Slot(3, 2, 4, Poor, Fine, "战兽爪牙"),
-            Slot(3, 3, 4, Poor, Qualified, "战兽护甲")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "战兽爪牙", "战兽护甲", "护身符", "头盔");
         unit.recruitmentCost = 1440;
         return unit;
     }
@@ -1137,14 +1152,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_priest", "神圣祭司", 5, 260,
             AttackMethod.Ranged, AttackType.Magic, 10, 48, 25, 34, 5, 5,
-            0, 5, 0, 0, 120, 0, 0, 1, 50, 30, 27,
+            0, 5, 0, 0, 0, 0, 1, 50, 30, 27,
             UnitPosition.Back, 3, new Color(0.9f, 0.9f, 0.75f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(4, 3, 5, Poor, Excellent, "法杖"),
-            Slot(4, 3, 5, Poor, Fine, "法袍"),
-            Slot(4, 3, 5, Poor, Fine, "戒指")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "法杖", "法袍", "戒指", "帽子", "药剂");
         unit.recruitmentCost = 2720;
         return unit;
     }
@@ -1152,15 +1162,10 @@ public static class UnitRegistry
     private static GameUnit CreateSpellblade()
     {
         GameUnit unit = CreateUnit("human_spellblade", "魔剑士", 5, 300,
-            AttackMethod.Melee, AttackType.Mixed, 40, 30, 36, 40, 0, 8,
-            0, 0, 0, 0, 100, 1, 50, 0, 0, 45, 30,
+            AttackMethod.Melee, AttackType.Physical, 40, 30, 36, 40, 0, 8,
+            0, 0, 0, 0, 1, 50, 0, 0, 45, 30,
             UnitPosition.Front, 1, new Color(0.4f, 0.55f, 0.85f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(5, 4, 6, Qualified, Excellent, "剑"),
-            Slot(4, 3, 5, Poor, Fine, "强化石"),
-            Slot(4, 3, 5, Poor, Fine, "头盔")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "剑", "强化石", "帽子", "技能卷轴", "手套");
         unit.recruitmentCost = 3040;
         return unit;
     }
@@ -1169,15 +1174,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_shadow_assassin", "暗影刺客", 5, 240,
             AttackMethod.Melee, AttackType.Physical, 50, 0, 30, 25, 0, 11,
-            0, 0, 0, 0, 125, 1, 50, 0, 0, 50, 20,
+            0, 0, 0, 0, 1, 50, 0, 0, 50, 20,
             UnitPosition.Front, 1, new Color(0.25f, 0.25f, 0.3f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(4, 3, 6, Qualified, Fine, "匕首"),
-            Slot(4, 4, 6, Qualified, Excellent, "鞋子"),
-            Slot(4, 3, 5, Poor, Fine, "药剂"),
-            Slot(4, 3, 5, Poor, Fine, "技能卷轴")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "匕首", "鞋子", "药剂", "皮甲", "弩");
         unit.recruitmentCost = 2240;
         return unit;
     }
@@ -1186,16 +1185,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_templar_knight", "圣殿骑士", 6, 400,
             AttackMethod.Melee, AttackType.Physical, 58, 10, 45, 26, 0, 10,
-            8, 0, 0, 10, 125, 1, 70, 0, 0, 80, 60,
+            8, 0, 0, 10, 1, 70, 0, 0, 80, 60,
             UnitPosition.Middle, 1, new Color(0.85f, 0.8f, 0.6f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(5, 4, 6, Qualified, Excellent, "剑"),
-            Slot(5, 4, 6, Qualified, Excellent, "长矛"),
-            Slot(5, 4, 6, Qualified, Excellent, "铠甲"),
-            Slot(5, 4, 6, Qualified, Excellent, "战兽护甲"),
-            Slot(5, 4, 6, Qualified, Excellent, "头盔")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "长矛", "盾牌", "铠甲", "剑", "护手");
         unit.recruitmentCost = 5440;
         return unit;
     }
@@ -1204,14 +1196,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_artillery_mage", "魔法炮兵", 6, 360,
             AttackMethod.Ranged, AttackType.Magic, 15, 58, 20, 36, 5, 4,
-            0, 20, 0, 0, 130, 0, 0, 1, 100, 100, 60,
+            0, 20, 0, 0, 0, 0, 1, 100, 100, 60,
             UnitPosition.Back, 3, new Color(0.5f, 0.35f, 0.75f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(5, 4, 6, Qualified, Excellent, "大炮"),
-            Slot(5, 4, 6, Qualified, Excellent, "强化石"),
-            Slot(5, 4, 6, Qualified, Excellent, "科学部件")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "法杖", "大炮", "手套", "技能卷轴", "法袍");
         unit.recruitmentCost = 5120;
         return unit;
     }
@@ -1220,15 +1207,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_champion_swordsman", "冠军剑士", 6, 350,
             AttackMethod.Melee, AttackType.Physical, 62, 0, 56, 45, 50, 9,
-            0, 0, 0, 0, 125, 2, 60, 0, 0, 70, 70,
+            0, 0, 0, 0, 2, 60, 0, 0, 70, 70,
             UnitPosition.Front, 1, new Color(0.6f, 0.5f, 0.85f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(5, 4, 6, Qualified, Excellent, "剑"),
-            Slot(5, 4, 6, Qualified, Excellent, "手套"),
-            Slot(5, 4, 6, Qualified, Excellent, "皮甲"),
-            Slot(5, 4, 6, Qualified, Excellent, "鞋子")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "剑", "匕首", "皮甲", "战靴", "头盔");
         unit.recruitmentCost = 5440;
         return unit;
     }
@@ -1237,15 +1218,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_battle_angel", "战斗天使", 7, 1000,
             AttackMethod.Melee, AttackType.Physical, 80, 30, 80, 80, 0, 20,
-            10, 10, 0, 0, 150, 1, 80, 0, 0, 300, 250,
+            10, 10, 0, 0, 1, 80, 0, 0, 300, 250,
             UnitPosition.Front, 1, new Color(0.95f, 0.9f, 0.7f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(6, 5, 7, Fine, Epic, "剑", "战锤"),
-            Slot(6, 5, 7, Fine, Epic, "盾牌"),
-            Slot(6, 5, 7, Fine, Epic, "铠甲"),
-            Slot(6, 5, 7, Fine, Epic, "护身符")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "剑", "盾牌", "法袍", "护身符", "护手", "战靴");
         unit.recruitmentCost = 10880;
         return unit;
     }
@@ -1254,15 +1229,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_arcane_guardian", "秘法守护者", 7, 850,
             AttackMethod.Ranged, AttackType.Magic, 25, 85, 35, 70, 100, 8,
-            0, 15, 0, 0, 140, 0, 0, 1, 70, 110, 90,
+            0, 15, 0, 0, 0, 0, 1, 70, 110, 90,
             UnitPosition.Back, 3, new Color(0.45f, 0.4f, 0.9f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(6, 5, 7, Fine, Epic, "法杖"),
-            Slot(6, 5, 7, Fine, Epic, "技能卷轴"),
-            Slot(6, 5, 7, Fine, Epic, "法袍"),
-            Slot(6, 5, 7, Fine, Epic, "戒指")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "法杖", "技能卷轴", "法袍", "戒指", "手套", "鞋子");
         unit.recruitmentCost = 10240;
         return unit;
     }
@@ -1271,16 +1240,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateUnit("human_dragon_knight", "龙骑士", 7, 1200,
             AttackMethod.Melee, AttackType.Physical, 75, 20, 90, 100, 0, 12,
-            5, 5, 5, 5, 145, 1, 65, 0, 0, 280, 200,
+            5, 5, 5, 5, 1, 65, 0, 0, 280, 200,
             UnitPosition.Front, 1, new Color(0.75f, 0.2f, 0.2f));
-        unit.equipmentSlots = new List<UnitEquipmentSlot>
-        {
-            Slot(6, 5, 7, Fine, Epic, "剑", "长矛"),
-            Slot(6, 4, 7, Fine, Epic, "战兽爪牙"),
-            Slot(6, 4, 7, Fine, Epic, "头盔"),
-            Slot(6, 4, 7, Fine, Epic, "铠甲"),
-            Slot(6, 4, 7, Fine, Epic, "战靴")
-        };
+        unit.equipmentSlots = FormationSlots(unit.rank, "长矛", "战兽爪牙", "头盔", "铠甲", "战靴", "战兽护甲");
         unit.recruitmentCost = 12160;
         return unit;
     }
@@ -1315,10 +1277,9 @@ public static class UnitRegistry
     private static GameUnit CreateElfScout()
     {
         GameUnit unit = CreateRacialUnit("elf_scout", "精灵斥候", 1, UnitRace.Elf, 150,
-            70, AttackMethod.Melee, AttackType.Physical, 16, 0, 12, 8, 0, 8,
-            UnitPosition.Front, 1, new Color(0.45f, 0.7f, 0.4f),
-            Slot(1, 1, 1, Damaged, Poor, "匕首"),
-            Slot(1, 1, 1, Damaged, Poor, "鞋子"));
+            70, AttackMethod.Melee, AttackType.Physical, 18, 0, 12, 8, 0, 8,
+            17, 10, UnitPosition.Front, 1, new Color(0.45f, 0.7f, 0.4f),
+            "匕首", "药剂");
         return unit;
     }
 
@@ -1326,8 +1287,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_sprite", "小精灵", 1, UnitRace.Elf, 130,
             50, AttackMethod.Ranged, AttackType.Magic, 8, 14, 8, 10, 0, 6,
-            UnitPosition.Back, 2, new Color(0.6f, 0.85f, 0.55f),
-            Slot(1, 1, 1, Damaged, Poor, "强化石"));
+            12, 8, UnitPosition.Back, 2, new Color(0.6f, 0.85f, 0.55f),
+            "法杖", "戒指");
         return unit;
     }
 
@@ -1335,9 +1296,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_fairy", "妖精少女", 1, UnitRace.Elf, 140,
             60, AttackMethod.Melee, AttackType.Physical, 15, 0, 10, 14, 0, 6,
-            UnitPosition.Front, 1, new Color(0.7f, 0.5f, 0.8f),
-            Slot(1, 1, 1, Damaged, Poor, "手套"),
-            Slot(1, 1, 1, Damaged, Poor, "护身符"));
+            8, 13, UnitPosition.Front, 1, new Color(0.7f, 0.5f, 0.8f),
+            "匕首", "护身符");
         return unit;
     }
 
@@ -1345,9 +1305,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_young_warrior", "精灵青年战士", 2, UnitRace.Elf, 320,
             100, AttackMethod.Ranged, AttackType.Physical, 22, 0, 14, 10, 0, 9,
-            UnitPosition.Middle, 2, new Color(0.45f, 0.65f, 0.45f),
-            Slot(2, 1, 3, Poor, Qualified, "弓"),
-            Slot(1, 1, 2, Damaged, Qualified, "匕首"));
+            18, 11, UnitPosition.Middle, 2, new Color(0.45f, 0.65f, 0.45f),
+            "弓", "匕首", "鞋子");
         return unit;
     }
 
@@ -1355,19 +1314,17 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_forest_wolf", "森林狼", 2, UnitRace.Elf, 300,
             90, AttackMethod.Melee, AttackType.Physical, 24, 0, 16, 8, 0, 12,
-            UnitPosition.Front, 1, new Color(0.4f, 0.55f, 0.5f),
-            Slot(1, 1, 2, Damaged, Qualified, "战兽爪牙"),
-            Slot(1, 1, 2, Damaged, Qualified, "战兽护甲"));
+            25, 14, UnitPosition.Front, 1, new Color(0.4f, 0.55f, 0.5f),
+            "战兽爪牙", "战兽护甲", "药剂");
         return unit;
     }
 
     private static GameUnit CreateElfCharmWitch()
     {
         GameUnit unit = CreateRacialUnit("elf_charm_witch", "魅惑魔女", 2, UnitRace.Elf, 300,
-            80, AttackMethod.Mixed, AttackType.Magic, 12, 22, 10, 18, 0, 6,
-            UnitPosition.Middle, 2, new Color(0.65f, 0.45f, 0.75f),
-            Slot(1, 1, 2, Damaged, Qualified, "长矛"),
-            Slot(1, 1, 2, Damaged, Qualified, "技能卷轴"));
+            80, AttackMethod.Ranged, AttackType.Magic, 12, 22, 10, 18, 0, 6,
+            16, 13, UnitPosition.Middle, 2, new Color(0.65f, 0.45f, 0.75f),
+            "法杖", "技能卷轴", "法袍");
         return unit;
     }
 
@@ -1375,22 +1332,17 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_centaur", "半人马战士", 3, UnitRace.Elf, 680,
             160, AttackMethod.Melee, AttackType.Physical, 30, 0, 24, 12, 0, 11,
-            UnitPosition.Front, 1, new Color(0.5f, 0.6f, 0.4f),
-            Slot(2, 1, 3, Damaged, Qualified, "战斧", "长矛"),
-            Slot(2, 1, 3, Damaged, Qualified, "鞋子"),
-            Slot(2, 1, 3, Damaged, Qualified, "皮甲"));
+            28, 22, UnitPosition.Front, 1, new Color(0.5f, 0.6f, 0.4f),
+            "战斧", "弓", "皮甲", "战靴");
         return unit;
     }
 
     private static GameUnit CreateElfWarrior()
     {
         GameUnit unit = CreateRacialUnit("elf_warrior", "精灵战士", 3, UnitRace.Elf, 600,
-            140, AttackMethod.Ranged, AttackType.Physical, 32, 0, 18, 14, 0, 9,
-            UnitPosition.Middle, 2, new Color(0.4f, 0.6f, 0.5f),
-            Slot(3, 2, 4, Qualified, Fine, "弓"),
-            Slot(2, 1, 3, Poor, Qualified, "剑"),
-            Slot(2, 1, 3, Poor, Qualified, "帽子"),
-            Slot(2, 1, 3, Poor, Qualified, "皮甲"));
+            140, AttackMethod.Ranged, AttackType.Physical, 37, 0, 18, 14, 0, 9,
+            27, 16, UnitPosition.Middle, 2, new Color(0.4f, 0.6f, 0.5f),
+            "弓", "剑", "帽子", "皮甲");
         return unit;
     }
 
@@ -1398,10 +1350,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_huntress", "女猎手", 3, UnitRace.Elf, 560,
             130, AttackMethod.Ranged, AttackType.Physical, 30, 0, 16, 12, 0, 10,
-            UnitPosition.Back, 3, new Color(0.55f, 0.5f, 0.4f),
-            Slot(2, 1, 3, Damaged, Qualified, "头盔"),
-            Slot(2, 1, 3, Damaged, Qualified, "皮甲"),
-            Slot(2, 1, 3, Damaged, Qualified, "战兽护甲"));
+            36, 13, UnitPosition.Back, 3, new Color(0.55f, 0.5f, 0.4f),
+            "弩", "皮甲", "手套", "匕首");
         return unit;
     }
 
@@ -1409,9 +1359,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_treant", "树精卫士", 4, UnitRace.Elf, 1440,
             240, AttackMethod.Melee, AttackType.Physical, 38, 0, 32, 20, 0, 5,
-            UnitPosition.Front, 1, new Color(0.45f, 0.55f, 0.35f),
-            Slot(4, 2, 5, Qualified, Fine, "护手"),
-            Slot(4, 2, 5, Qualified, Fine, "装甲"));
+            14, 48, UnitPosition.Front, 1, new Color(0.45f, 0.55f, 0.35f),
+            "战锤", "盾牌", "铠甲", "战斧");
+        unit.meleeCounterEfficiency = 65;
         return unit;
     }
 
@@ -1419,57 +1369,44 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_raven_prophet", "渡鸦先知", 4, UnitRace.Elf, 1280,
             200, AttackMethod.Ranged, AttackType.Magic, 10, 44, 18, 30, 0, 7,
-            UnitPosition.Back, 3, new Color(0.3f, 0.4f, 0.5f),
-            Slot(3, 2, 4, Poor, Fine, "法杖"),
-            Slot(3, 2, 4, Poor, Fine, "法袍"),
-            Slot(3, 2, 4, Poor, Fine, "戒指"));
+            34, 23, UnitPosition.Back, 3, new Color(0.3f, 0.4f, 0.5f),
+            "法杖", "法袍", "戒指", "帽子");
         return unit;
     }
 
     private static GameUnit CreateElfNatureSpirit()
     {
         GameUnit unit = CreateRacialUnit("elf_nature_spirit", "自然之灵", 4, UnitRace.Elf, 1200,
-            180, AttackMethod.Mixed, AttackType.Physical, 34, 10, 22, 26, 0, 9,
-            UnitPosition.Middle, 2, new Color(0.5f, 0.7f, 0.45f),
-            Slot(3, 2, 4, Poor, Fine, "战兽爪牙"),
-            Slot(3, 2, 4, Poor, Fine, "护身符"),
-            Slot(3, 2, 4, Poor, Fine, "药剂"));
+            180, AttackMethod.Ranged, AttackType.Physical, 39, 10, 22, 26, 0, 9,
+            24, 30, UnitPosition.Middle, 2, new Color(0.5f, 0.7f, 0.45f),
+            "战兽爪牙", "护身符", "药剂", "强化石");
         return unit;
     }
 
     private static GameUnit CreateElfWarDancer()
     {
         GameUnit unit = CreateRacialUnit("elf_war_dancer", "精灵战舞者", 5, UnitRace.Elf, 2720,
-            280, AttackMethod.Melee, AttackType.Physical, 44, 0, 28, 24, 0, 13,
-            UnitPosition.Front, 1, new Color(0.6f, 0.4f, 0.7f),
-            Slot(4, 3, 5, Poor, Fine, "剑"),
-            Slot(4, 3, 5, Poor, Fine, "帽子"),
-            Slot(4, 3, 5, Poor, Fine, "鞋子"),
-            Slot(4, 3, 5, Poor, Fine, "技能卷轴"));
+            280, AttackMethod.Melee, AttackType.Physical, 50, 0, 28, 24, 0, 13,
+            65, 24, UnitPosition.Front, 1, new Color(0.6f, 0.4f, 0.7f),
+            "剑", "弓", "鞋子", "匕首", "手套");
         return unit;
     }
 
     private static GameUnit CreateElfElementalist()
     {
         GameUnit unit = CreateRacialUnit("elf_elementalist", "元素融合者", 5, UnitRace.Elf, 2880,
-            260, AttackMethod.Mixed, AttackType.Magic, 30, 46, 26, 34, 0, 7,
-            UnitPosition.Middle, 2, new Color(0.4f, 0.55f, 0.9f),
-            Slot(4, 3, 5, Poor, Fine, "战斧"),
-            Slot(4, 3, 5, Poor, Fine, "铠甲"),
-            Slot(4, 3, 6, Qualified, Fine, "强化石"),
-            Slot(4, 3, 5, Poor, Fine, "科学部件"));
+            260, AttackMethod.Ranged, AttackType.Magic, 30, 46, 26, 34, 0, 7,
+            50, 30, UnitPosition.Middle, 2, new Color(0.4f, 0.55f, 0.9f),
+            "法杖", "法袍", "戒指", "技能卷轴", "手套");
         return unit;
     }
 
     private static GameUnit CreateElfStagKnight()
     {
         GameUnit unit = CreateRacialUnit("elf_stag_knight", "巨鹿骑士", 5, UnitRace.Elf, 2880,
-            300, AttackMethod.Melee, AttackType.Physical, 46, 0, 30, 22, 0, 11,
-            UnitPosition.Front, 1, new Color(0.7f, 0.65f, 0.4f),
-            Slot(4, 3, 5, Poor, Fine, "长矛"),
-            Slot(4, 3, 5, Poor, Fine, "头盔"),
-            Slot(4, 3, 5, Poor, Fine, "盾牌"),
-            Slot(4, 3, 6, Qualified, Fine, "护身符"));
+            300, AttackMethod.Melee, AttackType.Physical, 50, 0, 30, 22, 0, 11,
+            46, 46, UnitPosition.Front, 1, new Color(0.7f, 0.65f, 0.4f),
+            "长矛", "头盔", "盾牌", "战兽护甲", "弓");
         return unit;
     }
 
@@ -1477,22 +1414,18 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_mountain_giant", "山岭巨人", 6, UnitRace.Elf, 5760,
             420, AttackMethod.Melee, AttackType.Physical, 56, 0, 46, 30, 0, 5,
-            UnitPosition.Front, 1, new Color(0.55f, 0.5f, 0.45f),
-            Slot(5, 4, 6, Qualified, Excellent, "战锤"),
-            Slot(5, 4, 6, Qualified, Excellent, "装甲"),
-            Slot(5, 4, 6, Qualified, Excellent, "强化石"));
+            40, 100, UnitPosition.Front, 1, new Color(0.55f, 0.5f, 0.45f),
+            "战锤", "装甲", "强化石", "头盔", "长矛");
+        unit.rangedDamageReduction = 15;
         return unit;
     }
 
     private static GameUnit CreateElfWindGuardian()
     {
         GameUnit unit = CreateRacialUnit("elf_wind_guardian", "逐风守护者", 6, UnitRace.Elf, 5440,
-            380, AttackMethod.Mixed, AttackType.Physical, 52, 10, 34, 36, 0, 14,
-            UnitPosition.Middle, 2, new Color(0.55f, 0.75f, 0.6f),
-            Slot(5, 4, 6, Qualified, Excellent, "剑"),
-            Slot(5, 4, 6, Qualified, Excellent, "手套"),
-            Slot(5, 4, 6, Qualified, Excellent, "帽子"),
-            Slot(5, 4, 6, Qualified, Excellent, "皮甲"));
+            380, AttackMethod.Ranged, AttackType.Physical, 52, 10, 38, 36, 0, 14,
+            110, 52, UnitPosition.Middle, 2, new Color(0.55f, 0.75f, 0.6f),
+            "剑", "弓", "皮甲", "护手", "鞋子");
         return unit;
     }
 
@@ -1500,11 +1433,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_unicorn", "独角神兽", 6, UnitRace.Elf, 5120,
             360, AttackMethod.Melee, AttackType.Physical, 54, 0, 32, 44, 0, 13,
-            UnitPosition.Middle, 1, new Color(0.9f, 0.9f, 0.95f),
-            Slot(5, 4, 6, Qualified, Excellent, "战兽爪牙"),
-            Slot(5, 4, 6, Qualified, Excellent, "战兽护甲"),
-            Slot(5, 4, 6, Qualified, Excellent, "鞋子"),
-            Slot(5, 4, 6, Qualified, Excellent, "护身符"));
+            70, 66, UnitPosition.Front, 1, new Color(0.9f, 0.9f, 0.95f),
+            "战兽爪牙", "战兽护甲", "戒指", "护身符", "药剂");
         return unit;
     }
 
@@ -1512,23 +1442,18 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_ancient_treant", "远古树灵", 7, UnitRace.Elf, 10240,
             950, AttackMethod.Melee, AttackType.Physical, 76, 0, 80, 60, 0, 5,
-            UnitPosition.Front, 1, new Color(0.4f, 0.5f, 0.3f),
-            Slot(6, 5, 7, Fine, Epic, "战锤"),
-            Slot(6, 5, 7, Fine, Epic, "装甲"),
-            Slot(6, 5, 7, Fine, Epic, "戒指"),
-            Slot(6, 5, 7, Fine, Epic, "技能卷轴"));
+            80, 300, UnitPosition.Front, 1, new Color(0.4f, 0.5f, 0.3f),
+            "战锤", "强化石", "戒指", "技能卷轴", "盾牌", "护身符");
+        unit.meleeCounterEfficiency = 65;
         return unit;
     }
 
     private static GameUnit CreateElfMoonDragon()
     {
         GameUnit unit = CreateRacialUnit("elf_moon_dragon", "月龙", 7, UnitRace.Elf, 11520,
-            1100, AttackMethod.Mixed, AttackType.Magic, 60, 50, 60, 80, 0, 12,
-            UnitPosition.Front, 1, new Color(0.7f, 0.8f, 0.9f),
-            Slot(6, 5, 7, Fine, Epic, "战兽爪牙"),
-            Slot(6, 5, 7, Fine, Epic, "战兽护甲"),
-            Slot(6, 5, 7, Fine, Epic, "护身符"),
-            Slot(6, 5, 7, Fine, Epic, "护手"));
+            1100, AttackMethod.Melee, AttackType.Magic, 60, 56, 60, 80, 0, 12,
+            290, 180, UnitPosition.Front, 1, new Color(0.7f, 0.8f, 0.9f),
+            "法杖", "战兽护甲", "护身符", "戒指", "技能卷轴", "战兽爪牙");
         return unit;
     }
 
@@ -1536,11 +1461,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("elf_dream_guardian", "梦境守护者", 7, UnitRace.Elf, 10880,
             1000, AttackMethod.Ranged, AttackType.Magic, 20, 84, 50, 90, 0, 8,
-            UnitPosition.Back, 3, new Color(0.6f, 0.6f, 0.95f),
-            Slot(6, 5, 7, Fine, Epic, "法杖"),
-            Slot(6, 5, 7, Fine, Epic, "法袍"),
-            Slot(6, 5, 7, Fine, Epic, "帽子"),
-            Slot(6, 5, 7, Fine, Epic, "戒指"));
+            120, 105, UnitPosition.Back, 3, new Color(0.6f, 0.6f, 0.95f),
+            "法杖", "法袍", "帽子", "戒指", "技能卷轴", "鞋子");
         return unit;
     }
 
@@ -1575,9 +1497,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_miner", "矮人矿工", 1, UnitRace.Dwarf, 180,
             90, AttackMethod.Melee, AttackType.Physical, 18, 0, 16, 8, 0, 4,
-            UnitPosition.Front, 1, new Color(0.6f, 0.5f, 0.35f),
-            Slot(1, 1, 2, Damaged, Poor, "战斧"),
-            Slot(1, 1, 2, Damaged, Poor, "头盔"));
+            8, 18, UnitPosition.Front, 1, new Color(0.6f, 0.5f, 0.35f),
+            "战斧", "头盔");
+        unit.meleeCounterEfficiency = 65;
         return unit;
     }
 
@@ -1585,9 +1507,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_probe_robot", "探矿机器人", 1, UnitRace.Dwarf, 160,
             70, AttackMethod.Ranged, AttackType.Physical, 14, 0, 14, 10, 0, 6,
-            UnitPosition.Back, 2, new Color(0.55f, 0.55f, 0.6f),
-            Slot(1, 1, 2, Damaged, Poor, "护手"),
-            Slot(1, 1, 2, Damaged, Poor, "科学部件"));
+            12, 12, UnitPosition.Back, 2, new Color(0.55f, 0.55f, 0.6f),
+            "弩", "科学部件");
         return unit;
     }
 
@@ -1595,9 +1516,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_hound", "狩猎狗狗", 1, UnitRace.Dwarf, 160,
             80, AttackMethod.Melee, AttackType.Physical, 17, 0, 12, 6, 0, 9,
-            UnitPosition.Front, 1, new Color(0.5f, 0.45f, 0.3f),
-            Slot(1, 1, 2, Damaged, Poor, "战兽爪牙"),
-            Slot(1, 1, 2, Damaged, Poor, "战兽护甲"));
+            18, 9, UnitPosition.Front, 1, new Color(0.5f, 0.45f, 0.3f),
+            "战兽爪牙", "战兽护甲");
         return unit;
     }
 
@@ -1605,9 +1525,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_warrior", "矮人战士", 2, UnitRace.Dwarf, 400,
             130, AttackMethod.Melee, AttackType.Physical, 26, 0, 24, 12, 0, 5,
-            UnitPosition.Front, 1, new Color(0.55f, 0.4f, 0.3f),
-            Slot(1, 1, 3, Damaged, Qualified, "战斧"),
-            Slot(1, 1, 3, Damaged, Qualified, "铠甲"));
+            9, 26, UnitPosition.Front, 1, new Color(0.55f, 0.4f, 0.3f),
+            "战锤", "铠甲", "战靴");
         return unit;
     }
 
@@ -1615,9 +1534,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_gunner", "矮人火力专家", 2, UnitRace.Dwarf, 340,
             100, AttackMethod.Ranged, AttackType.Physical, 30, 0, 14, 10, 0, 5,
-            UnitPosition.Back, 3, new Color(0.5f, 0.45f, 0.4f),
-            Slot(1, 1, 3, Damaged, Qualified, "弩", "火枪"),
-            Slot(1, 1, 3, Damaged, Qualified, "帽子"));
+            21, 14, UnitPosition.Back, 3, new Color(0.5f, 0.45f, 0.4f),
+            "火枪", "强化石", "手套");
         return unit;
     }
 
@@ -1625,32 +1543,26 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_mine_cart", "矮人战斗矿车", 2, UnitRace.Dwarf, 440,
             140, AttackMethod.Melee, AttackType.Physical, 28, 0, 28, 14, 0, 6,
-            UnitPosition.Front, 1, new Color(0.5f, 0.5f, 0.45f),
-            Slot(1, 1, 3, Damaged, Qualified, "长矛"),
-            Slot(1, 1, 3, Damaged, Qualified, "装甲"),
-            Slot(1, 1, 3, Damaged, Qualified, "盾牌"));
+            18, 24, UnitPosition.Front, 1, new Color(0.5f, 0.5f, 0.45f),
+            "长矛", "装甲", "弩");
         return unit;
     }
 
     private static GameUnit CreateDwarfSpider()
     {
         GameUnit unit = CreateRacialUnit("dwarf_spider", "机器八爪蜘蛛", 3, UnitRace.Dwarf, 720,
-            180, AttackMethod.Ranged, AttackType.Physical, 32, 0, 22, 18, 0, 8,
-            UnitPosition.Middle, 2, new Color(0.45f, 0.5f, 0.55f),
-            Slot(2, 1, 4, Damaged, Qualified, "火枪"),
-            Slot(2, 1, 4, Damaged, Qualified, "战靴"),
-            Slot(2, 1, 4, Damaged, Qualified, "科学部件"));
+            180, AttackMethod.Ranged, AttackType.Physical, 32, 0, 22, 18, 0, 12,
+            30, 22, UnitPosition.Middle, 2, new Color(0.45f, 0.5f, 0.55f),
+            "火枪", "弩", "科学部件", "装甲");
         return unit;
     }
 
     private static GameUnit CreateDwarfCannon()
     {
         GameUnit unit = CreateRacialUnit("dwarf_cannon", "矮人加农炮", 3, UnitRace.Dwarf, 800,
-            200, AttackMethod.Ranged, AttackType.Physical, 42, 0, 20, 16, 0, 3,
-            UnitPosition.Back, 3, new Color(0.4f, 0.42f, 0.45f),
-            Slot(2, 1, 4, Damaged, Qualified, "大炮"),
-            Slot(2, 1, 4, Damaged, Qualified, "装甲"),
-            Slot(2, 1, 4, Damaged, Qualified, "科学部件"));
+            200, AttackMethod.Ranged, AttackType.Physical, 42, 0, 20, 24, 0, 3,
+            32, 20, UnitPosition.Back, 3, new Color(0.4f, 0.42f, 0.45f),
+            "大炮", "装甲", "科学部件", "强化石");
         return unit;
     }
 
@@ -1658,10 +1570,10 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_balloon", "飞天热气球", 3, UnitRace.Dwarf, 680,
             160, AttackMethod.Ranged, AttackType.Physical, 30, 0, 16, 20, 0, 7,
-            UnitPosition.Back, 3, new Color(0.6f, 0.55f, 0.5f),
-            Slot(2, 1, 4, Damaged, Qualified, "帽子"),
-            Slot(2, 1, 4, Damaged, Qualified, "强化石"),
-            Slot(2, 1, 4, Damaged, Qualified, "科学部件"));
+            28, 18, UnitPosition.Back, 3, new Color(0.6f, 0.55f, 0.5f),
+            "火枪", "大炮", "帽子", "弓");
+        unit.rangedCounterCount = 1;
+        unit.rangedCounterEfficiency = 50;
         return unit;
     }
 
@@ -1669,10 +1581,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_longbeard", "矮人长须战士", 4, UnitRace.Dwarf, 1520,
             260, AttackMethod.Melee, AttackType.Physical, 40, 0, 36, 20, 0, 5,
-            UnitPosition.Front, 1, new Color(0.55f, 0.45f, 0.35f),
-            Slot(3, 2, 5, Poor, Fine, "战斧"),
-            Slot(3, 2, 5, Poor, Fine, "头盔"),
-            Slot(3, 2, 5, Poor, Fine, "铠甲"));
+            18, 52, UnitPosition.Front, 1, new Color(0.55f, 0.45f, 0.35f),
+            "战斧", "头盔", "铠甲", "护手");
         return unit;
     }
 
@@ -1680,45 +1590,35 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_demolitionist", "矮人爆破大师", 4, UnitRace.Dwarf, 1360,
             220, AttackMethod.Ranged, AttackType.Physical, 46, 0, 22, 18, 0, 5,
-            UnitPosition.Back, 3, new Color(0.55f, 0.4f, 0.3f),
-            Slot(3, 2, 5, Poor, Fine, "大炮"),
-            Slot(3, 2, 5, Poor, Fine, "头盔"),
-            Slot(3, 2, 5, Poor, Fine, "技能卷轴"));
+            44, 25, UnitPosition.Back, 3, new Color(0.55f, 0.4f, 0.3f),
+            "大炮", "火枪", "鞋子", "药剂");
         return unit;
     }
 
     private static GameUnit CreateDwarfRuneWarrior()
     {
         GameUnit unit = CreateRacialUnit("dwarf_rune_warrior", "矮人符文战士", 4, UnitRace.Dwarf, 1520,
-            240, AttackMethod.Mixed, AttackType.Physical, 40, 16, 30, 30, 0, 5,
-            UnitPosition.Front, 1, new Color(0.45f, 0.5f, 0.65f),
-            Slot(3, 2, 5, Poor, Fine, "剑", "战斧"),
-            Slot(3, 2, 5, Poor, Fine, "战靴"),
-            Slot(3, 2, 5, Poor, Fine, "护身符"),
-            Slot(3, 2, 5, Poor, Fine, "技能卷轴"));
+            240, AttackMethod.Melee, AttackType.Physical, 40, 16, 30, 30, 0, 5,
+            31, 39, UnitPosition.Front, 1, new Color(0.45f, 0.5f, 0.65f),
+            "战斧", "战靴", "法袍", "技能卷轴");
         return unit;
     }
 
     private static GameUnit CreateDwarfGiantButcher()
     {
         GameUnit unit = CreateRacialUnit("dwarf_giant_butcher", "巨人屠夫", 5, UnitRace.Dwarf, 3040,
-            320, AttackMethod.Melee, AttackType.Physical, 50, 0, 36, 20, 0, 6,
-            UnitPosition.Front, 1, new Color(0.6f, 0.35f, 0.3f),
-            Slot(5, 3, 6, Qualified, Excellent, "战斧"),
-            Slot(4, 3, 6, Poor, Fine, "鞋子"),
-            Slot(4, 3, 6, Poor, Fine, "药剂"));
+            320, AttackMethod.Melee, AttackType.Physical, 59, 0, 36, 20, 0, 6,
+            53, 32, UnitPosition.Front, 1, new Color(0.6f, 0.35f, 0.3f),
+            "战斧", "鞋子", "护手", "匕首", "弩");
         return unit;
     }
 
     private static GameUnit CreateDwarfFirework()
     {
         GameUnit unit = CreateRacialUnit("dwarf_firework", "矮人烟花炮", 5, UnitRace.Dwarf, 2720,
-            280, AttackMethod.Ranged, AttackType.Physical, 48, 0, 26, 20, 0, 5,
-            UnitPosition.Back, 3, new Color(0.7f, 0.5f, 0.3f),
-            Slot(4, 3, 6, Poor, Fine, "大炮"),
-            Slot(4, 3, 6, Poor, Fine, "大炮"),
-            Slot(4, 3, 6, Poor, Fine, "皮甲"),
-            Slot(4, 3, 6, Poor, Fine, "科学部件"));
+            280, AttackMethod.Ranged, AttackType.Physical, 56, 0, 26, 20, 0, 5,
+            48, 31, UnitPosition.Back, 3, new Color(0.7f, 0.5f, 0.3f),
+            "大炮", "火枪", "装甲", "科学部件", "强化石");
         return unit;
     }
 
@@ -1726,11 +1626,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_nanobot", "修理纳米机器人", 5, UnitRace.Dwarf, 2720,
             260, AttackMethod.Melee, AttackType.Physical, 44, 0, 30, 26, 0, 8,
-            UnitPosition.Middle, 1, new Color(0.4f, 0.6f, 0.6f),
-            Slot(4, 3, 6, Poor, Fine, "战兽爪牙"),
-            Slot(4, 3, 6, Poor, Fine, "护手"),
-            Slot(4, 3, 6, Poor, Fine, "科学部件"),
-            Slot(4, 3, 6, Poor, Fine, "科学部件"));
+            24, 41, UnitPosition.Middle, 1, new Color(0.4f, 0.6f, 0.6f),
+            "战兽爪牙", "护手", "科学部件", "药剂", "战锤");
         return unit;
     }
 
@@ -1738,11 +1635,8 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_steam_tank", "蒸汽坦克", 6, UnitRace.Dwarf, 5760,
             420, AttackMethod.Ranged, AttackType.Physical, 54, 0, 46, 28, 0, 4,
-            UnitPosition.Back, 3, new Color(0.45f, 0.45f, 0.5f),
-            Slot(5, 4, 7, Qualified, Excellent, "大炮"),
-            Slot(5, 4, 7, Qualified, Excellent, "火枪"),
-            Slot(5, 4, 7, Qualified, Excellent, "装甲"),
-            Slot(5, 4, 7, Qualified, Excellent, "科学部件"));
+            72, 88, UnitPosition.Back, 3, new Color(0.45f, 0.45f, 0.5f),
+            "大炮", "火枪", "装甲", "科学部件", "弩");
         return unit;
     }
 
@@ -1750,11 +1644,9 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_hammerer", "矮人铸锤者", 6, UnitRace.Dwarf, 5760,
             400, AttackMethod.Melee, AttackType.Physical, 58, 0, 44, 30, 0, 5,
-            UnitPosition.Front, 1, new Color(0.5f, 0.45f, 0.4f),
-            Slot(5, 4, 7, Qualified, Excellent, "战锤"),
-            Slot(5, 4, 7, Qualified, Excellent, "铠甲"),
-            Slot(5, 4, 7, Qualified, Excellent, "盾牌"),
-            Slot(5, 4, 7, Qualified, Excellent, "强化石"));
+            55, 95, UnitPosition.Front, 1, new Color(0.5f, 0.45f, 0.4f),
+            "战锤", "帽子", "盾牌", "强化石", "手套");
+        unit.meleeCounterEfficiency = 65;
         return unit;
     }
 
@@ -1762,63 +1654,52 @@ public static class UnitRegistry
     {
         GameUnit unit = CreateRacialUnit("dwarf_steel_ram", "矮人钢羊骑兵", 6, UnitRace.Dwarf, 5440,
             380, AttackMethod.Melee, AttackType.Physical, 60, 0, 40, 26, 0, 9,
-            UnitPosition.Middle, 1, new Color(0.55f, 0.5f, 0.45f),
-            Slot(5, 4, 7, Qualified, Excellent, "战锤"),
-            Slot(5, 4, 7, Qualified, Excellent, "战兽护甲"),
-            Slot(5, 4, 7, Qualified, Excellent, "头盔"),
-            Slot(5, 4, 7, Qualified, Excellent, "战靴"));
+            98, 62, UnitPosition.Middle, 1, new Color(0.55f, 0.5f, 0.45f),
+            "战斧", "战兽护甲", "头盔", "战靴", "火枪");
         return unit;
     }
 
     private static GameUnit CreateDwarfAirship()
     {
         GameUnit unit = CreateRacialUnit("dwarf_airship", "雷霆空艇", 7, UnitRace.Dwarf, 10240,
-            1000, AttackMethod.Ranged, AttackType.Physical, 72, 0, 60, 50, 0, 6,
-            UnitPosition.Back, 3, new Color(0.5f, 0.55f, 0.7f),
-            Slot(6, 5, 7, Fine, Epic, "大炮"),
-            Slot(6, 5, 7, Fine, Epic, "火枪"),
-            Slot(6, 5, 7, Fine, Epic, "科学部件"),
-            Slot(6, 5, 7, Fine, Epic, "科学部件"));
+            1000, AttackMethod.Ranged, AttackType.Physical, 78, 0, 60, 50, 0, 6,
+            155, 116, UnitPosition.Back, 3, new Color(0.5f, 0.55f, 0.7f),
+            "大炮", "火枪", "科学部件", "弩", "装甲", "强化石");
+        unit.rangedCounterCount = 1;
+        unit.rangedCounterEfficiency = 25;
         return unit;
     }
 
     private static GameUnit CreateDwarfAlchemyGiant()
     {
         GameUnit unit = CreateRacialUnit("dwarf_alchemy_giant", "混沌炼金巨怪", 7, UnitRace.Dwarf, 11520,
-            1100, AttackMethod.Mixed, AttackType.Physical, 70, 30, 66, 56, 0, 5,
-            UnitPosition.Front, 1, new Color(0.55f, 0.5f, 0.6f),
-            Slot(6, 5, 7, Fine, Epic, "剑", "战斧"),
-            Slot(6, 5, 7, Fine, Epic, "强化石"),
-            Slot(6, 5, 7, Fine, Epic, "强化石"),
-            Slot(6, 5, 7, Fine, Epic, "护身符"));
+            1100, AttackMethod.Melee, AttackType.Physical, 70, 30, 66, 56, 0, 5,
+            150, 206, UnitPosition.Front, 1, new Color(0.55f, 0.5f, 0.6f),
+            "战斧", "铠甲", "药剂", "护身符", "战兽爪牙", "护手");
         return unit;
     }
 
     private static GameUnit CreateDwarfWarMountain()
     {
         GameUnit unit = CreateRacialUnit("dwarf_war_mountain", "战争山脉", 7, UnitRace.Dwarf, 16000,
-            1600, AttackMethod.Mixed, AttackType.Physical, 78, 20, 80, 60, 0, 3,
-            UnitPosition.Front, 1, new Color(0.45f, 0.42f, 0.4f),
-            Slot(6, 5, 7, Fine, Epic, "大炮"),
-            Slot(6, 5, 7, Fine, Epic, "战斧"),
-            Slot(6, 5, 7, Fine, Epic, "装甲"),
-            Slot(6, 5, 7, Fine, Epic, "装甲"),
-            Slot(6, 5, 7, Fine, Epic, "科学部件"));
+            1600, AttackMethod.Melee, AttackType.Physical, 78, 20, 80, 48, 0, 3,
+            115, 320, UnitPosition.Front, 1, new Color(0.45f, 0.42f, 0.4f),
+            "大炮", "战斧", "装甲", "长矛", "科学部件", "战锤");
         return unit;
     }
 
     private static GameUnit CreateRacialUnit(string id, string name, int rank, UnitRace race,
         int cost, int health, AttackMethod method, AttackType attackType,
         int attackPower, int magicPower, int physicalDefense, int magicDefense,
-        int shield, int speed, UnitPosition position, int attackRange,
-        Color color, params UnitEquipmentSlot[] slots)
+        int shield, int speed, int breakthrough, int guard, UnitPosition position, int attackRange,
+        Color color, params string[] categories)
     {
         GameUnit unit = CreateUnit(id, name, rank, health, method, attackType,
             attackPower, magicPower, physicalDefense, magicDefense, shield, speed,
-            0, 0, 0, 0, 100, 1, 50, 0, 0, 0, 100,
+            0, 0, 0, 0, 1, 50, 0, 0, breakthrough, guard,
             position, attackRange, color,
             race, cost);
-        unit.equipmentSlots = new List<UnitEquipmentSlot>(slots);
+        unit.equipmentSlots = FormationSlots(unit.rank, categories);
         return unit;
     }
 }

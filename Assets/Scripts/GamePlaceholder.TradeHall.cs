@@ -1,0 +1,204 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+public sealed partial class GamePlaceholder
+{
+    private readonly List<TradeConvoy> convoys = new();
+    private readonly Dictionary<MarketGood, (int price, int quantity)> remoteCart = new();
+    private bool tradeHallOpen;
+    private WorldLocation remoteCity;
+    private Vector2 remoteCityScroll, remoteStockScroll, shipmentScroll;
+    private string orderNotice;
+    private int routeLength;
+    private float TradeDay => previousBuildingDays + SiteTime;
+
+    private static string TravelTime(float seconds)
+    {
+        if (seconds < 0) return "等待通路";
+        int t = Mathf.CeilToInt(seconds);
+        return $"{t / 60:00}:{t % 60:00}";
+    }
+
+    private void TickConvoys(float delta)
+    {
+        var home = playerTeams.BaseCity;
+        if (home == null) return;
+        for (int i = convoys.Count - 1; i >= 0; i--)
+        {
+            var cart = convoys[i];
+            if (!cart.Advance(delta, home.tile, FindPath)) continue;
+            foreach (var item in cart.cargo) inventory.Receive(item);
+            notice = $"{cart.originName}的车队已抵达{home.name}，{cart.cargo.Count} 组商品已入库。";
+            if (tradeHallOpen) orderNotice = notice;
+            convoys.RemoveAt(i);
+        }
+    }
+
+    private void DrawConvoys(Rect map, bool overview = false)
+    {
+        foreach (var cart in convoys)
+        {
+            var pos = TileCenter(cart.tile);
+            if (cart.route != null && cart.next < cart.route.Count)
+                pos = Vector2.Lerp(pos, TileCenter(cart.route[cart.next]), cart.elapsed / TradeConvoy.SecondsPerTile);
+            var p = MapPointToScreen(pos, map);
+            float size = Mathf.Clamp(map.width / world.width * .66f, overview ? 10 : 19, 56);
+            var rect = new Rect(p.x - size * .5f, p.y - size * .15f, size, size);
+            // 帆布篷、木车厢、双轮与发车势力的旗帜。
+            void Part(float x, float y, float w, float h, Color c, float rounding = 0) =>
+                ShopFill(new Rect(rect.x + size*x, rect.y + size*y, size*w, size*h), c, size*rounding);
+            var rim = new Color32(48, 30, 19, 255);
+            Part(.09f,.07f,.79f,.57f,rim,.18f);
+            Part(.14f,.11f,.69f,.5f,new Color32(249,220,167,255),.16f);
+            Part(.02f,.48f,.94f,.25f,rim,.04f);
+            Part(.06f,.51f,.85f,.12f,new Color32(190,112,47,255));
+            for (int w = 0; w < 2; w++)
+            {
+                float x = .1f + w*.48f;
+                Part(x,.59f,.30f,.30f,rim,.15f);
+                Part(x+.08f,.67f,.14f,.14f,Brass,.07f);
+            }
+            DrawFactionBanner(new Rect(rect.xMax-size*.24f,rect.y-size*.23f,size*.32f,size*.49f),
+                FactionRegistry.Find(cart.factionId));
+            if (!overview && rect.Contains(Event.current.mousePosition))
+                GUI.Label(new Rect(p.x-150,rect.yMax,300,24),
+                    $"{cart.originName} → 基地  ·  {cart.cargo.Count}组  {TravelTime(cart.Remaining)}", mapLabelStyle);
+        }
+    }
+
+    private void SelectSupplier(WorldLocation city)
+    {
+        remoteCity = city;
+        remoteCart.Clear();
+        remoteStockScroll = Vector2.zero;
+        orderNotice = null;
+        routeLength = city == null ? -1 : FindPath(city.tile, playerTeams.BaseCity.tile)?.Count ?? -1;
+        if (city != null) RefreshCityMarket(city);
+    }
+
+    private void OpenTradeHall()
+    {
+        tradeHallOpen = true;
+        remoteCityScroll = shipmentScroll = Vector2.zero;
+        SelectSupplier(world.regionCities.Find(c => TradeConvoy.Eligible(c, playerTeams.BaseCity)));
+    }
+
+    private void DrawTradeHall()
+    {
+        var prev = GUI.matrix;
+        float scale = Mathf.Min(Screen.width / 1160f, Screen.height / 680f);
+        GUIUtility.ScaleAroundPivot(Vector2.one * scale, Vector2.zero);
+        var panel = new Rect((Screen.width/scale-1140)/2, (Screen.height/scale-660)/2,1140,660);
+        FantasyUITheme.DrawPanel(panel);
+        FantasyUITheme.DrawPageBackground(panel);
+        GUI.BeginGroup(panel);
+        GUI.Label(new Rect(26,14,970,36), $"贸易大厅    ·    基地 {playerTeams.BaseCity.name}    ·    {gold:N0} 金币", headingStyle);
+        if (PageCloseButton(new Rect(0,0,1140,660))) tradeHallOpen = false;
+        GUI.Label(new Rect(26,52,1100,26),"友善及以上的外城可远程采购，每城独立冷却 5 天。按整组购买，车队每格 5 秒，到达后自动入库。",smallStyle);
+        var home = playerTeams.BaseCity;
+        if (remoteCity != null && !TradeConvoy.Eligible(remoteCity, home))
+        {
+            SelectSupplier(null);
+            orderNotice = "供应城市的关系已改变，请重新选择。";
+        }
+        int count = 0;
+        foreach (var city in world.regionCities) if (TradeConvoy.Eligible(city, home)) count++;
+        GUI.Label(new Rect(26,87,290,28), $"可采购城市  ·  {count}",labelStyle);
+        remoteCityScroll = GUI.BeginScrollView(new Rect(24,122,300,363), remoteCityScroll,
+            new Rect(0,0,278,Mathf.Max(360,count*67)));
+        int y = 0;
+        foreach (var city in world.regionCities)
+        {
+            if (!TradeConvoy.Eligible(city, home)) continue;
+            var row = new Rect(0,y,272,61);
+            if (city == remoteCity) GUI.DrawTexture(row,navigationActiveTexture);
+            if (GUI.Button(row,GUIContent.none,GUIStyle.none)) SelectSupplier(city);
+            var owner = LocationFaction(city);
+            DrawFactionBanner(new Rect(9,y+11,24,35),owner);
+            GUI.Label(new Rect(43,y+3,227,26),city.name,labelStyle);
+            string cd = city.nextRemoteOrder > TradeDay
+                ? $"冷却 {TravelTime((city.nextRemoteOrder-TradeDay)*CityEconomy.GameDayDurationSeconds)}" : "可采购";
+            GUI.Label(new Rect(43,y+29,227,24),$"{owner.StandingLabel} · {owner.PlayerReputation}    {cd}",smallStyle);
+            y += 67;
+        }
+        GUI.EndScrollView();
+        if (remoteCity != null) DrawSupplier();
+        else GUI.Label(new Rect(330,194,766,72),count == 0 ?
+            "暂无友好外城。为其他城市完成委托，势力声望达到 50 后即可远程采购。" : "选择左侧城市查看实时库存。", labelStyle);
+        GUI.Label(new Rect(26,493,1090,27),orderNotice ?? "",smallStyle);
+        GUI.DrawTexture(new Rect(24,525,1092,1),navigationDividerTexture);
+        GUI.Label(new Rect(26,530,1086,27),$"运输中  ·  {convoys.Count} 支车队",labelStyle);
+        shipmentScroll = GUI.BeginScrollView(new Rect(26,562,1088,82),shipmentScroll,new Rect(0,0,1060,convoys.Count*28));
+        for (int i=0; i<convoys.Count; i++)
+        {
+            var cart=convoys[i];
+            GUI.Label(new Rect(2,28*i,1052,26),
+                $"{cart.originName}  →  {home.name}     {cart.cargo.Count} 组    ·    {TravelTime(cart.Remaining)}    ·    " +
+                string.Join("、",cart.cargo.ConvertAll(x=>$"{x.displayName}×{x.quantity}")),smallStyle);
+        }
+        GUI.EndScrollView();
+        GUI.EndGroup();
+        GUI.matrix=prev;
+    }
+
+    private void DrawSupplier()
+    {
+        var goods = remoteCity.marketGoods;
+        bool outdated = false;
+        foreach (var entry in remoteCart)
+            if (!goods.Contains(entry.Key) || entry.Value != (entry.Key.price,entry.Key.quantity))
+            {
+                outdated = true;
+                break;
+            }
+        if (outdated)
+        {
+            remoteCart.Clear();
+            orderNotice = "库存发生变化，请重新选择。";
+        }
+        string route = routeLength < 0 ? "无陆路" : $"{routeLength} 格  ·  预计 {TravelTime(routeLength*TradeConvoy.SecondsPerTile)}";
+        GUI.Label(new Rect(346,87,770,26),$"{remoteCity.name}  ·  {LocationFaction(remoteCity).displayName}    {route}",labelStyle);
+        remoteStockScroll = GUI.BeginScrollView(new Rect(340,122,774,306),remoteStockScroll,new Rect(0,0,750,goods.Count*48));
+        for (int i=0; i<goods.Count; i++)
+        {
+            var good = goods[i];
+            var row = new Rect(0,i*48,748,46);
+            bool chosen = remoteCart.ContainsKey(good);
+            if (chosen || row.Contains(Event.current.mousePosition)) GUI.DrawTexture(row,navigationActiveTexture);
+            if (GUI.Button(row,GUIContent.none,GUIStyle.none))
+            {
+                if (chosen) remoteCart.Remove(good);
+                else remoteCart.Add(good,(good.price,good.quantity));
+                orderNotice = null;
+            }
+            var icon = new Rect(6,row.y+2,42,42);
+            if (good.isEquipment) GUI.DrawTexture(icon, GetEquipmentIcon(EquipmentRegistry.Find(good.definitionId)), ScaleMode.ScaleToFit);
+            else DrawTradingItemIcon(icon,good.definitionId,good.displayName,Color.white);
+            string grade = good.isEquipment ? EquipmentQualityRules.Label((EquipmentQuality)good.quality) :
+                ItemQualityRules.Label((ItemQuality)good.quality);
+            string attributes = good.soldGem?.rawGemAttributes is RawGemAttributes raw
+                ? $"质量 {raw.quality}   光泽 {raw.luster}   花纹 {raw.pattern}"
+                : good.soldGem?.gemAttributes is GemAttributes gem
+                    ? $"质量 {gem.quality}   光泽 {gem.luster}   花纹 {gem.pattern}" : null;
+            GUI.Label(new Rect(53,row.y+(attributes == null ? 9 : 0),355,25),good.displayName, labelStyle);
+            if (attributes != null) GUI.Label(new Rect(53,row.y+22,355,22),attributes,smallStyle);
+            GUI.Label(new Rect(410,row.y+10,170,25),$"{good.rank}阶 {grade} ×{good.quantity}",smallStyle);
+            GUI.Label(new Rect(580,row.y+10,160,25),$"{good.price:N0} 金  {(chosen ? "已选" : "")}",smallStyle);
+        }
+        GUI.EndScrollView();
+        long price=0;
+        foreach (var item in remoteCart.Values) price+=item.price;
+        GUI.Label(new Rect(346,447,408,30),$"已选 {remoteCart.Count} 组    共 {price:N0} 金币",labelStyle);
+        if (GUI.Button(new Rect(775,442,120,40),"清空选择",mapInfoButtonStyle)) remoteCart.Clear();
+        bool enabled=GUI.enabled;
+        bool cooling = remoteCity.nextRemoteOrder > TradeDay;
+        GUI.enabled = enabled && !cooling && routeLength>0 && remoteCart.Count>0 && price<=gold;
+        if (GUI.Button(new Rect(910,442,194,40),cooling ? "采购冷却中" : price > gold ? "金币不足" : "确认采购",mapInfoButtonStyle)
+            && TradeConvoy.Dispatch(remoteCity,playerTeams.BaseCity,TradeDay,remoteCart,ref gold,FindPath,convoys,out orderNotice))
+        {
+            remoteCart.Clear();
+            SavePlayerTeams();
+        }
+        GUI.enabled=enabled;
+    }
+}

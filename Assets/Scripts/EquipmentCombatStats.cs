@@ -24,7 +24,8 @@ public enum EquipmentCombatStatType
     RangedDamageReduction,
     EnemyMorale,
     CriticalChance,
-    CriticalDamage
+    CriticalDamage,
+    ShieldPercent
 }
 
 [Serializable]
@@ -55,6 +56,7 @@ public sealed class EquipmentCombatStats
     public int physicalDefense;
     public int magicDefense;
     public int shield;
+    [System.Runtime.Serialization.OptionalField] public int shieldPercent;
     public int speed;
     public int attackEfficiency;
     public int meleeCounterEfficiency;
@@ -75,7 +77,7 @@ public sealed class EquipmentCombatStats
 
     public bool IsEmpty =>
         health == 0 && morale == 0 && attackPower == 0 && magicPower == 0 &&
-        physicalDefense == 0 && magicDefense == 0 && shield == 0 && speed == 0 &&
+        physicalDefense == 0 && magicDefense == 0 && shield == 0 && shieldPercent == 0 && speed == 0 &&
         attackEfficiency == 0 && meleeCounterEfficiency == 0 &&
         rangedCounterEfficiency == 0 && breakthroughEfficiency == 0 &&
         guardEfficiency == 0 && maxRecoveryRate == 0 && physicalDamageReduction == 0 &&
@@ -98,6 +100,7 @@ public sealed class EquipmentCombatStats
         physicalDefense += other.physicalDefense * multiplier;
         magicDefense += other.magicDefense * multiplier;
         shield += other.shield * multiplier;
+        shieldPercent += other.shieldPercent * multiplier;
         speed += other.speed * multiplier;
         attackEfficiency += other.attackEfficiency * multiplier;
         meleeCounterEfficiency += other.meleeCounterEfficiency * multiplier;
@@ -125,6 +128,7 @@ public sealed class EquipmentCombatStats
             case EquipmentCombatStatType.PhysicalDefense: physicalDefense += value; break;
             case EquipmentCombatStatType.MagicDefense: magicDefense += value; break;
             case EquipmentCombatStatType.Shield: shield += value; break;
+            case EquipmentCombatStatType.ShieldPercent: shieldPercent += value; break;
             case EquipmentCombatStatType.Speed: speed += value; break;
             case EquipmentCombatStatType.AttackEfficiency: attackEfficiency += value; break;
             case EquipmentCombatStatType.MeleeCounterEfficiency: meleeCounterEfficiency += value; break;
@@ -153,6 +157,7 @@ public sealed class EquipmentCombatStats
             physicalDefense = ScaleValue(physicalDefense, multiplier),
             magicDefense = ScaleValue(magicDefense, multiplier),
             shield = ScaleValue(shield, multiplier),
+            shieldPercent = ScaleValue(shieldPercent, multiplier),
             speed = ScaleValue(speed, multiplier),
             attackEfficiency = ScaleValue(attackEfficiency, multiplier),
             meleeCounterEfficiency = ScaleValue(meleeCounterEfficiency, multiplier),
@@ -185,6 +190,7 @@ public sealed class EquipmentCombatStats
         AddPart(parts, "物防", physicalDefense);
         AddPart(parts, "魔防", magicDefense);
         AddPart(parts, "护盾", shield);
+        AddPart(parts, "初始护盾按生命上限", shieldPercent, "%");
         AddPart(parts, "速度", speed);
         AddPart(parts, "攻击效率", attackEfficiency, "%");
         AddPart(parts, "近战反击效率", meleeCounterEfficiency, "%");

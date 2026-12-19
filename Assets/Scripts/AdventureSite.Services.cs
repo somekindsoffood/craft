@@ -30,11 +30,13 @@ public sealed partial class AdventureSite
         return Target;
     }
 
+    internal void LoseHunt(MapWarband target) { if (Target == target) Target = null; }
+
     public string FinishHunt(MapWarband defeated, InventorySystem bag)
     {
         if (Target == null || defeated != Target || bag == null) return null;
         Target = null;
-        var material = GatheringLocationSystem.PickMaterial(HuntMaterial, HuntRank, random);
+        var material = GatheringLocationSystem.PickMaterial(HuntMaterial, ItemRegistry.MaterialTier(HuntRank), random);
         bag.Receive(material.CreateInstance().ToInventoryItem(HuntMaterialCount));
         return $"狩猎完成，额外获得{material.displayName} ×{HuntMaterialCount}。";
     }
@@ -55,9 +57,14 @@ public sealed partial class AdventureSite
         if (kind != SiteKind.Refinery || now >= Expires) return false;
         int price = RefinementPrice(unit);
         if (price == 0 || gold < price) return false;
-        foreach (var slot in unit.equipmentSlots) slot.RefinementGain(unit.formationCount, true);
+        ApplyRefinement(unit);
         gold -= price;
         return true;
+    }
+
+    internal static void ApplyRefinement(GameUnit unit)
+    {
+        foreach (var slot in unit.equipmentSlots) slot.RefinementGain(unit.formationCount, true);
     }
 
     public static int TreatmentPrice(TeamMember member)

@@ -57,7 +57,6 @@ public sealed class CampLootResult
     public int targetMaterialValue;
     public int actualMaterialValue;
     public int gold;
-    public int collectedStackCount;
     public readonly List<CampLootStack> materials = new();
 
     public int TotalItemCount
@@ -252,13 +251,12 @@ public static class CampRegistry
     }
 }
 
-public sealed class CampManager
+public sealed partial class CampManager
 {
     private readonly GeneratedWorld world;
     private readonly List<MapWarband> mapWarbands;
     private readonly System.Random random;
     private readonly List<CampInstance> camps = new();
-    private readonly Dictionary<int, int> lastClearedDayByRegion = new();
     public event Action<CampInstance> CampRemoved;
     public Func<Vector2Int, bool> IsPlayerTile;
     private int lastProcessedDay = -1;
@@ -273,12 +271,14 @@ public sealed class CampManager
         world = generatedWorld;
         mapWarbands = warbands;
         random = new System.Random(seed ^ unchecked((int)0x6c8e9cf5));
+        fieldRandom = new System.Random(seed ^ 0x19507ac);
     }
 
     public void InitializeStartingCamps(int currentDay = 0)
     {
         if (startingCampsInitialized || world?.regionCities == null) return;
         startingCampsInitialized = true;
+        PlanRefresh(currentDay);
 
         // Day zero is initialization, not a regular daily spawn roll.
         lastProcessedDay = Mathf.Max(lastProcessedDay, currentDay);
@@ -301,14 +301,11 @@ public sealed class CampManager
             lastProcessedDay++;
             ProcessExistingCamps(lastProcessedDay);
             if (!spawnNew) continue;
-            for (int region = 0; region < world.regionCities.Count; region++)
-            {
-                TrySpawnCamp(region, lastProcessedDay);
-            }
+            RefreshRegions(lastProcessedDay);
         }
     }
 
-    public CampLootResult ClearCamp(CampInstance camp, InventorySystem inventory, int currentDay)
+    public CampLootResult ClearCamp(CampInstance camp, BattleEncounter encounter, int currentDay)
     {
         if (camp == null || !camps.Contains(camp)) return null;
         CampLootResult result = GenerateLoot(camp, currentDay, random);
@@ -318,16 +315,17 @@ public sealed class CampManager
             GameItem item = stack.definition.CreateInstance();
             item.SetQuality(stack.quality);
             InventoryItem inventoryItem = item.ToInventoryItem(stack.quantity);
-            if (inventory != null)
-            {
-                inventory.Receive(inventoryItem);
-                result.collectedStackCount++;
-            }
+            encounter?.BonusDrops.Add(inventoryItem);
         }
 
         RemoveCamp(camp);
-        lastClearedDayByRegion[camp.regionIndex] = currentDay;
         return result;
+    }
+
+    internal void ClearByNpc(CampInstance camp, int day)
+    {
+        if (camp == null || camp.isEngaged || !camps.Contains(camp)) return;
+        RemoveCamp(camp);
     }
 
     private void RemoveCamp(CampInstance camp)
@@ -467,30 +465,6 @@ public sealed class CampManager
         }
     }
 
-    private void TrySpawnCamp(int regionIndex, int currentDay)
-    {
-        if (regionIndex < 0 || regionIndex >= world.regionCities.Count) return;
-        WorldLocation city = world.regionCities[regionIndex];
-        if (city == null) return;
-
-        int count = CountRegionCamps(regionIndex);
-        if (count >= 6) return;
-        int softLimit = GetSoftLimit(city.stability);
-        float chance = GetBaseSpawnChance(city.stability);
-        if (count == 0) chance += 0.02f;
-        chance = Mathf.Max(0f, chance - count * 0.01f);
-        if (lastClearedDayByRegion.TryGetValue(regionIndex, out int clearedDay) &&
-            currentDay - clearedDay <= 5)
-        {
-            chance *= 0.5f;
-        }
-        if (count >= softLimit) chance *= 0.2f;
-        chance = Mathf.Clamp(chance, 0f, 0.15f);
-        if (random.NextDouble() >= chance) return;
-
-        TryCreateCamp(regionIndex, currentDay, false);
-    }
-
     private bool TryCreateCamp(int regionIndex, int currentDay, bool isStartingCamp)
     {
         if (regionIndex < 0 || regionIndex >= world.regionCities.Count) return false;
@@ -503,27 +477,20 @@ public sealed class CampManager
             : FindSpawnCandidates(regionIndex);
         if (candidates.Count == 0) return false;
         Vector2Int tile = candidates[random.Next(candidates.Count)];
-        int cityDistance = NearestCityDistance(tile);
-        for (int threshold = 9; threshold <= cityDistance && rank < GetMaximumUnlockedRank(currentDay);
-             threshold += 8)
-        {
-            if (random.NextDouble() < 0.10) rank++;
-        }
-
         return CreateCamp(tile, regionIndex, currentDay, rank);
     }
 
     internal bool CreateTestCamp(Vector2Int tile) => CreateCamp(tile, 0, 0, 1);
 
-    private bool CreateCamp(Vector2Int tile, int regionIndex, int currentDay, int rank)
+    private bool CreateCamp(Vector2Int tile, int regionIndex, int currentDay, int rank, WildSave.Outpost saved = null)
     {
         TerrainType terrain = world.terrain[tile.y * world.width + tile.x];
         if (!LocationTerrainRules.For(WorldLocationType.Camp).Allows(terrain) || HasLocation(tile)) return false;
-        UnitRace race = RollRaceForTerrain(terrain, rank);
+        UnitRace race = saved?.race ?? RollRaceForTerrain(terrain, rank);
         CampDefinition definition = CampRegistry.Find(race, rank);
         if (definition == null) return false;
 
-        bool elite = random.NextDouble() < definition.eliteChance;
+        bool elite = saved?.elite ?? (random.NextDouble() < definition.eliteChance);
         var warband = new MapWarband($"camp_warband_{serial}", FactionRegistry.Wild, tile,
             FormatCampName(definition, elite))
         {
@@ -547,8 +514,21 @@ public sealed class CampManager
         {
             type = WorldLocationType.Camp, name = warband.displayName, tile = tile, camp = camp
         });
-        if (elite) AddEliteHeroes(camp);
-        EnsureGarrison(camp, currentDay, true);
+        if (saved != null)
+        {
+            camp.id = saved.id;
+            warband.id = saved.bandId;
+            camp.createdDay = currentDay - saved.age;
+            camp.lastReinforcementDay = currentDay - saved.sinceReinforcement;
+            camp.highestRankDefeatedDay = currentDay - saved.sinceDefeat;
+            foreach (var unit in saved.units) warband.TryAddUnit(unit);
+            foreach (var hero in saved.heroes) warband.TryAddCharacter(hero);
+        }
+        else
+        {
+            if (elite) AddEliteHeroes(camp);
+            EnsureGarrison(camp, currentDay, true);
+        }
         return true;
     }
 
@@ -794,7 +774,7 @@ public sealed class CampManager
         if (Strength != null)
         {
             int roll = random.Next(100);
-            int delta = roll < 25 ? -1 : roll < (stability < 20 ? 75 : 90) ? 0 : 1;
+            int delta = roll < 25 ? -1 : roll < (stability <= 20 ? 75 : 90) ? 0 : 1;
             return Mathf.Clamp(Strength() + delta, 1, 7);
         }
         float[] weights = GetRankWeights(day);
@@ -803,7 +783,7 @@ public sealed class CampManager
         {
             weights[index] = 0f;
         }
-        if (stability < 20)
+        if (stability <= 20)
         {
             int maximum = maximumUnlockedRank - 1;
             weights[maximum] += 10f;
@@ -960,7 +940,9 @@ public sealed class CampManager
         var allAtRank = new List<ItemDefinition>();
         foreach (ItemDefinition definition in ItemRegistry.Definitions)
         {
-            if (IsCampMaterial(definition) && definition.rank == rank) allAtRank.Add(definition);
+            if (IsCampMaterial(definition) && definition.rank ==
+                (CitySupply.Basic(definition.type) ? ItemRegistry.MaterialTier(rank) : rank))
+                allAtRank.Add(definition);
         }
         if (!primary && !secondary && !sameRankPrimary) return allAtRank;
 
@@ -976,8 +958,7 @@ public sealed class CampManager
     private static bool IsCampMaterial(ItemDefinition definition)
     {
         if (definition == null || definition.IsTool || definition.rank < 1 || definition.rank > 7) return false;
-        if (definition.type == ItemType.ProcessingSupply || CraftRelic.Tier(definition.id) > 0) return false;
-        return definition.displayName != "硬木" && definition.displayName != "皮革";
+        return definition.type != ItemType.ProcessingSupply && CraftRelic.Tier(definition.id) == 0;
     }
 
     private static ItemDefinition PickPreferUnused(List<ItemDefinition> candidates,
@@ -1075,24 +1056,6 @@ public sealed class CampManager
     private static float Lerp(System.Random rng, float minimum, float maximum)
     {
         return minimum + (maximum - minimum) * (float)rng.NextDouble();
-    }
-
-    private static float GetBaseSpawnChance(int stability)
-    {
-        if (stability >= 81) return 0.01f;
-        if (stability >= 61) return 0.02f;
-        if (stability >= 41) return 0.04f;
-        if (stability >= 21) return 0.07f;
-        return 0.11f;
-    }
-
-    private static int GetSoftLimit(int stability)
-    {
-        if (stability >= 81) return 1;
-        if (stability >= 61) return 2;
-        if (stability >= 41) return 3;
-        if (stability >= 21) return 4;
-        return 5;
     }
 
     private static string FormatCampName(CampDefinition definition, bool elite)
