@@ -229,6 +229,15 @@ public static class FactionRegistry
         factions.Add(Wild);
     }
 
+    internal static void RestoreFactions(List<Faction> saved)
+    {
+        factions.Clear();
+        factions.AddRange(saved);
+        Player = Find(PlayerFactionId);
+        Evil = Find(EvilFactionId);
+        Wild = Find(WildFactionId);
+    }
+
     public static Faction Find(string factionId)
     {
         foreach (Faction faction in factions)

@@ -62,7 +62,7 @@ public sealed class BlacksmithCounter
 
     public void SetListed(InventoryItem item, bool listed)
     {
-        if (!listed) Withdraw(item);
+        if (!listed || item?.equipment?.isLocked == true) Withdraw(item);
         else if (item?.equipment != null && item.quantity > 0 && inventory.ContainsItem(item))
             listings.Add(item);
     }
@@ -134,7 +134,8 @@ public sealed class BlacksmithCounter
     public bool TrySell(Request request, out int price)
     {
         price = 0;
-        if (request == null || slots[request.SlotIndex] != request || !IsListed(request.Item)) return false;
+        if (request == null || slots[request.SlotIndex] != request || !IsListed(request.Item) ||
+            request.Item.equipment.isLocked) return false;
         if (!inventory.TryRemoveItemQuantity(request.Item, 1)) return false;
         // 普通装备扣完会由背包撤下，堆叠装备则只结束本次需求。
         if (request.Item.quantity > 0) Dismiss(request);

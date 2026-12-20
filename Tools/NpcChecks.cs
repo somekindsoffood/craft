@@ -40,6 +40,11 @@ public static class NpcChecks
         Set("playerTeams", teams);
         Set("activeTeam", teams.FirstTeam);
         Set("gold", 0);
+        var builder = teams.FirstTeam.Characters.Members.First(person => person.HasProductionProfession);
+        builder.AddProductionExperience(540);
+        for (int rank = 1; rank <= 2; rank++)
+            Check(ArtisanGrowth.Train(builder, RecruitmentBuildingSystem.BuildSkillId(rank)),
+                "construction training");
         var tree = teams.TechnologyTree;
         int budget = 70000;
         Check(CityProject.Reduction(null, tree) == 0 && tree.Research(Technology.Construction, ref budget) &&
@@ -213,8 +218,6 @@ public static class NpcChecks
         Set("blacksmithWorkshop", new BlacksmithWorkshopSystem(false));
         Set("patrolRandom", new System.Random(72));
         Set("gatheringRandom", new System.Random(55));
-        EquipmentBlueprintItemRules.EnsureRegistered();
-        GemBlueprintItemRules.EnsureRegistered();
         Call("SetupFactionsAndWarbands", start);
         var bands = Get<List<MapWarband>>("mapWarbands");
         Check(bands.All(a => a.isGarrison && a.FormationCount == 8), "initial guards only");

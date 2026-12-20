@@ -272,7 +272,7 @@ public static class DecorationRegistry
         var counts = new Dictionary<DecorationStyle, int>();
         foreach (var slot in slots)
         {
-            var style = slot?.equippedItem?.DecorationStyle;
+            var style = slot?.ActiveItem?.DecorationStyle;
             if (style == null) continue;
             counts.TryGetValue(style, out int count);
             counts[style] = count + 1;

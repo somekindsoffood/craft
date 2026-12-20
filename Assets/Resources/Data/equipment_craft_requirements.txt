@@ -322,7 +322,7 @@ category	displayName	rank	skillId1	skillName1	skillId2	skillName2	skillId3	skill
 盾牌	皇帝盾	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_magic_7	起源魔法
 盾牌	不死者之盾	7	production_forging_forging_7	神明锻造	production_forging_crafting_7	神明制作	production_forging_science_7	无尽科学
 强化石	粗砾石	1	production_forging_forging_1	简单锻造
-强化石	磨刀石	1	production_forging_forging_1	简单锻造
+强化石	青燧石	1	production_forging_forging_1	简单锻造
 强化石	坚硬石	2	production_forging_forging_2	基础锻造
 强化石	淬火石	2	production_forging_forging_2	基础锻造
 强化石	精炼石	3	production_forging_forging_3	熟练锻造	production_forging_magic_2	基础魔法

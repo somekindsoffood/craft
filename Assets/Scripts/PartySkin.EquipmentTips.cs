@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+internal sealed partial class PartySkin
+{
+    readonly GUIStyle equipmentKey = Label(13, Teal, true);
+
+    // 用同一组行高计算布局和绘制，避免技能、共鸣或套装描述换行后被遮挡。
+    internal sealed class EquipmentTip
+    {
+        readonly PartySkin skin;
+        readonly EquipmentItem gear;
+        readonly Func<string, Texture2D> icons;
+        readonly bool expanded;
+        readonly string basics, stats, skill;
+        readonly GameItem gem;
+        readonly DecorationStyle style;
+        readonly List<RuneResonanceLevel> resonances;
+
+        internal EquipmentTip(PartySkin skin, EquipmentItem gear, Func<string, Texture2D> icons, bool expanded)
+        {
+            this.skin = skin;
+            this.gear = gear;
+            this.icons = icons;
+            this.expanded = expanded;
+            basics = InventorySystem.EquipmentBasics(gear, expanded);
+            stats = string.Join("    ", gear.CombatStats.FormatParts());
+            gem = gear.SocketedGem;
+            style = gear.DecorationStyle;
+            skill = BoundGemSkill.DescribeItem(gem);
+            if (expanded) resonances = gear.ActiveResonances;
+        }
+
+        // 高度为零时只测量。所有面板都在屏幕内定位后才绘制。
+        struct Rows
+        {
+            readonly Rect box;
+            public readonly bool paint;
+            float y;
+            public float Height => y - box.y + 10;
+            public Rows(PartySkin skin, Rect box, string title, string note = "")
+            {
+                this.box = box;
+                paint = box.height > 0;
+                y = box.y + 33;
+                if (paint)
+                {
+                    skin.Panel(box);
+                    skin.Banner(new Rect(box.x + 3, box.y + 3, box.width - 6, 30));
+                    float right = note.Length > 0 ? 125 : 12;
+                    GUI.Label(new Rect(box.x + 14, box.y + 5, box.width - 14 - right, 26), title, skin.onJade);
+                    if (note.Length > 0)
+                        GUI.Label(new Rect(box.xMax - 128, box.y + 5, 120, 26), note, skin.bright);
+                }
+                y += 8;
+            }
+
+            public Rect Take(float height)
+            {
+                var row = new Rect(box.x + 14, y, box.width - 28, height);
+                y += height;
+                return row;
+            }
+
+            public void Divide()
+            {
+                y += 6;
+                Rect line = Take(1);
+                if (paint) Fill(line, Rule);
+                y += 6;
+            }
+
+            public Rect Field(PartySkin skin, string key, string value, float indent, float min = 20)
+            {
+                Rect row = Text(value, skin.body, indent, min);
+                if (paint)
+                    GUI.Label(new Rect(row.x, row.y, indent - 2, min), key, skin.equipmentKey);
+                return row;
+            }
+
+            public Rect Text(string text, GUIStyle font, float indent = 0, float minHeight = 0)
+            {
+                var content = new GUIContent(text);
+                float height = Mathf.Ceil(font.CalcHeight(content, box.width - 28 - indent));
+                Rect row = Take(Mathf.Max(height, minHeight));
+                if (paint) GUI.Label(new Rect(row.x + indent, row.y, row.width - indent, row.height), content, font);
+                return row;
+            }
+        }
+
+        void Icon(Rect row, GameItem item, float size)
+        {
+            var icon = icons?.Invoke(item.definitionId);
+            if (icon) GUI.DrawTexture(new Rect(row.x, row.center.y - size/2, size, size), icon, ScaleMode.ScaleToFit);
+        }
+
+        void Slots(Rect row)
+        {
+            int count = gear.runeSlotCount;
+            GUI.Label(new Rect(row.x, row.y, 100, row.height), count > 0 ? $"符文槽位   {gear.runeSlotUsed}/{count}" : "符文槽未开启", skin.equipmentKey);
+            if (count == 0) return;
+            float size = Mathf.Min(30, Mathf.Floor((row.width - 100) / count) - 3);
+            for (int i = 0; i < count; ++i)
+            {
+                Rect slot = new Rect(row.x + 100 + i * (size + 3), row.center.y - size / 2, size, size);
+                GameItem rune = i < (gear.socketedRunes?.Count ?? 0) ? gear.socketedRunes[i] : null;
+                Fill(slot, rune != null ? Teal : Rule, 5);
+                Fill(Inset(slot, 1), rune != null ? Cream : new Color32(235, 222, 194, 255), 4);
+                if (rune != null) Icon(Inset(slot, 1), rune, size - 2);
+                else GUI.Label(slot, "空", skin.small);
+            }
+        }
+
+        public float Summary(Rect box)
+        {
+            var rows = new Rows(skin, box, gear.DecoratedName, expanded ? "松开 Alt 收起" : "按住 Alt 查看详情");
+            rows.Text(basics, skin.body);
+            rows.Divide();
+            rows.Field(skin, "属性加成", stats.Length > 0 ? stats : "无", 68);
+            rows.Divide();
+            if (gem == null) rows.Field(skin, "宝石", gear.SocketLabel, 68);
+            else
+            {
+                Rect line = rows.Text(gem.displayName + (skill.Length > 0 ? "\n" + skill : ""), skin.body, 42, 36);
+                if (rows.paint) Icon(line, gem, 36);
+            }
+            rows.Divide();
+            Rect sockets = rows.Take(gear.runeSlotCount > 0 ? 32 : 19);
+            if (rows.paint) Slots(sockets);
+            rows.Divide();
+            if (style == null) rows.Field(skin, "装饰", "无", 68);
+            else
+            {
+                Rect set = rows.Text("装饰    " + style.displayName, skin.body, 42, 28);
+                if (rows.paint) skin.DrawSetCrest(new Rect(set.x, set.y, 36, 28), style);
+            }
+            return rows.Height;
+        }
+
+        float GemDetails(Rect box)
+        {
+            var rows = new Rows(skin, box, "宝石详情");
+            if (gem == null) rows.Text(gear.SocketLabel, skin.body);
+            else
+            {
+                string description = $"{gem.displayName}    {gem.rank} 阶";
+                if (gem.gemAttributes is GemAttributes attr)
+                    description += $"\n质量 {attr.quality}    光泽 {attr.luster}    花纹 {attr.pattern}\n所需凹槽 {attr.sourceStoneCount} 级    当前凹槽 {gear.SocketLevel} 级";
+                Rect line = rows.Text(description, skin.body, 86, 76);
+                if (rows.paint) Icon(line, gem, 76);
+                rows.Divide();
+                rows.Field(skin, "宝石技能", skill, 68);
+            }
+            return rows.Height;
+        }
+
+        float RuneDetails(Rect box)
+        {
+            var rows = new Rows(skin, box, "符文详情", $"已用魔力 {gear.magicValue}/{gear.magicCapacity}");
+            if (gear.runeSlotUsed == 0) rows.Text(gear.runeSlotCount == 0 ? "尚未开启符文槽" : "尚未镶嵌符文", skin.body);
+            if (gear.socketedRunes != null)
+            {
+                foreach (GameItem rune in gear.socketedRunes)
+                {
+                    if (rune?.runeAttributes is not RuneDefinition def) continue;
+                    string type = RuneRules.TypeLabel(def.runeType) + " · " + RuneRules.OriginLabel(def.origin);
+                    Rect line = rows.Text($"{rune.displayName}    {type}    消耗 {def.magic} 魔力\n{def.BonusText}", skin.body, 48, 42);
+                    if (rows.paint) Icon(line, rune, 39);
+                }
+            }
+            if (resonances.Count > 0)
+            {
+                rows.Divide();
+                rows.Text("已激活共鸣", skin.section);
+                foreach (var resonance in resonances) rows.Text(resonance.DisplayText, skin.body);
+            }
+            return rows.Height;
+        }
+
+        float SetDetails(Rect box)
+        {
+            var rows = new Rows(skin, box, "装饰详情");
+            if (style == null) rows.Text("尚未装饰", skin.body);
+            else
+            {
+                Rect line = rows.Text($"{style.displayName}    {DecorationRegistry.RaceLabel(style.race)} · {style.rank} 阶\n{style.motif}",
+                    skin.body, 86, 74);
+                if (rows.paint) skin.DrawSetCrest(new Rect(line.x, line.y, 76, 74), style);
+                rows.Divide();
+                rows.Text("套装共鸣", skin.section);
+                rows.Field(skin, "2 件", style.resonance2.Describe(), 38, 24);
+                rows.Field(skin, "4 件", style.resonance4.Describe(), 38, 24);
+                rows.Field(skin, "6 件", style.resonance6.Describe(), 38, 24);
+            }
+            return rows.Height;
+        }
+
+        internal void Draw(Rect bounds)
+        {
+            const float gap = 8;
+            float width = Mathf.Max(376, skin.onJade.CalcSize(new GUIContent(gear.DecoratedName)).x + 150);
+            Rect summary = new Rect(0, 0, width, 0);
+            summary.height = Summary(summary);
+            Rect set = default, gemPanel = default, runes = default;
+            float height = summary.height;
+            if (expanded)
+            {
+                set = new Rect(0, summary.yMax + gap, width, 0);
+                set.height = SetDetails(set);
+                gemPanel = new Rect(width + gap, 0, 408, 0);
+                gemPanel.height = GemDetails(gemPanel);
+                runes = new Rect(gemPanel.x, gemPanel.yMax + gap, gemPanel.width, 0);
+                runes.height = RuneDetails(runes);
+                height = Mathf.Max(set.yMax, runes.yMax);
+                width = runes.xMax;
+            }
+            float scale = Mathf.Min(1, bounds.width / width, bounds.height / height);
+            Vector2 mouse = Event.current.mousePosition;
+            float x = mouse.x + 16, y = mouse.y + 14;
+            if (x + width * scale > bounds.xMax) x = mouse.x - width * scale - 16;
+            if (y + height * scale > bounds.yMax) y = mouse.y - height * scale - 14;
+            var pos = new Vector2(Mathf.Clamp(x, bounds.x, bounds.xMax - width * scale),
+                                  Mathf.Clamp(y, bounds.y, bounds.yMax - height * scale));
+            var previous = GUI.matrix;
+            try
+            {
+                if (scale < 1) GUIUtility.ScaleAroundPivot(Vector2.one * scale, pos);
+                summary.position += pos;
+                Summary(summary);
+                if (!expanded) return;
+                set.position += pos;
+                gemPanel.position += pos;
+                runes.position += pos;
+                SetDetails(set);
+                GemDetails(gemPanel);
+                RuneDetails(runes);
+            }
+            finally { GUI.matrix = previous; }
+        }
+    }
+
+    internal void DrawEquipmentTip(EquipmentItem gear, Rect bounds, Func<string, Texture2D> icons)
+    {
+        if (Event.current.type != EventType.Repaint) return;
+        new EquipmentTip(this, gear, icons, InventorySystem.EquipmentDetailsHeld).Draw(Inset(bounds, 8));
+    }
+}

@@ -13,7 +13,7 @@ public sealed partial class GamePlaceholder
             float x = start + 250 * i;
             var offer = site.recruits[i];
             var unit = offer.unit;
-            FantasyUITheme.DrawPanel(new Rect(x, 138, 238, 316), true);
+            partySkin.Panel(new Rect(x, 138, 238, 316), true);
             GUI.Label(new Rect(x + 15, 148, 208, 35), unit.displayName, siteTitle);
             GUI.Label(new Rect(x + 16, 183, 210, 24),
                 $"{unit.RaceLabel}  ·  {unit.rank} 阶  ·  {unit.formationCount} / {unit.maxFormationCount} 人", siteCaption);
@@ -43,13 +43,13 @@ public sealed partial class GamePlaceholder
         if (!CanVisit(location) || location.site.kind != SiteKind.Dungeon) return false;
         var site = location.site;
         if (!site.BeginStage(activeTeam, location.tile, SiteTime, CreateBattleRules(), out siteNotice,
-            battle => craftBlessing.ApplyToBattle(activeTeam.Number, battle))) return false;
+            craftBlessing.ApplyToBattle)) return false;
         activeTeam.StopGathering();
         activeTeam.ClearOrder();
         activeTeam.encounter = site.DungeonBattle;
         battleEncounters.Add(site.DungeonBattle);
         notice = siteNotice;
-        // 战斗界面暂时遮住地点窗口。结算后仍在地下城内，可继续下一层。
+        // 交战在后台推进，玩家可随时从地下城查看。
         return true;
     }
 
@@ -77,14 +77,22 @@ public sealed partial class GamePlaceholder
                 : !site.CanProgress ? "已封闭" : current ? "当前" : "未开启";
             GUI.Label(new Rect(81, y, 246, 21),
                 $"{i + 1}  {stage.name} · {stage.guards.Count} 队" + (stage.enemyHero == null ? "" : " + 英雄"), siteText);
-            GUI.Label(new Rect(332, y, 96, 21), status, sitePrice);
+            if (current && site.CanProgress && Event.current.type == EventType.Repaint)
+            {
+                var icon = new Rect(346, y, 19, 19);
+                int level = Outlook(heroPower, StagePower(stage));
+                DrawMapSymbol(icon, level, true);
+                if (icon.Contains(Event.current.mousePosition))
+                    GUI.Label(new Rect(369, y, 70, 20), outlookNames[level], siteCaption);
+            }
+            else GUI.Label(new Rect(332, y, 96, 21), status, sitePrice);
             string detail = stage.awardedSupplies.HasValue ? stage.RewardLabel :
                 last ? $"必得  {stage.SuppliesLabel}、{stage.chest.displayName}" :
                 $"{AdventureSite.IntermediateSupplyChance}% {stage.gold:N0}金币及{stage.reward.displayName} · {chestChance:0.##}% {stage.chest.displayName}";
             GUI.Label(new Rect(81, y + 19, 356, 20), detail, siteCaption);
         }
 
-        FantasyUITheme.DrawPanel(new Rect(452, 147, 313, 299), true);
+        partySkin.Panel(new Rect(452, 147, 313, 299), true);
         var shown = site.stages[preview];
         GUI.Label(new Rect(468, 152, 80, 24), shown.name, siteText);
         GUI.Label(new Rect(548, 152, 208, 24), $"攻防 {site.GuardTrainingPercent}%  生命与攻效 {shown.guardPercent}%", siteCaption);
@@ -115,12 +123,17 @@ public sealed partial class GamePlaceholder
             GUI.Label(new Rect(498, y, 250, 22), $"{person.displayName}  ·  {person.profession}", siteCaption);
         }
         bool enabled = GUI.enabled;
+        var actionRect = new Rect(470, 392, 278, 42);
+        if (site.DungeonBattle != null && activeTeam.encounter == site.DungeonBattle)
+        {
+            if (GUI.Button(actionRect, "查看战斗", buttonStyle)) OpenBattleView(site.DungeonBattle);
+            return;
+        }
         GUI.enabled = enabled && site.CanProgress && site.DungeonBattle == null && row > 0;
         string action = !site.CanProgress ? site.DungeonStatus : site.DungeonBattle != null ? "其他队伍正在挑战" :
             row == 0 ? "没有可出战的英雄" : site.AttemptActive ? $"继续第 {site.ClearedStages + 1} 层" :
             site.AttemptsUsed == 0 ? "进入地下城（消耗 1 次）" : $"再入第 {site.ClearedStages + 1} 层（最后一次）";
-        if (GUI.Button(new Rect(470, 392, 278, 42), action, buttonStyle) && StartDungeonStage(visitedSite))
-            OpenBattleView(activeTeam.encounter);
+        if (GUI.Button(actionRect, action, buttonStyle)) StartDungeonStage(visitedSite);
         GUI.enabled = enabled;
     }
 }

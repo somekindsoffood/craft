@@ -274,7 +274,7 @@ public sealed partial class CampManager
         fieldRandom = new System.Random(seed ^ 0x19507ac);
     }
 
-    public void InitializeStartingCamps(int currentDay = 0)
+    public void InitializeStartingCamps(int currentDay = 0, int homeRegion = -1)
     {
         if (startingCampsInitialized || world?.regionCities == null) return;
         startingCampsInitialized = true;
@@ -285,7 +285,7 @@ public sealed partial class CampManager
         for (int region = 0; region < world.regionCities.Count; region++)
         {
             if (world.regionCities[region] == null) continue;
-            int targetCount = random.Next(2, 5);
+            int targetCount = region == homeRegion ? 4 : random.Next(2, 5);
             while (CountRegionCamps(region) < targetCount)
             {
                 if (!TryCreateCamp(region, currentDay, true)) break;

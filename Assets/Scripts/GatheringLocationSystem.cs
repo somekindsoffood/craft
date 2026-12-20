@@ -258,19 +258,20 @@ public static class GatheringLocationSystem
         if (units > 0)
         {
             int multiplier = state.QuantityMultiplier;
-            var rolled = new List<(GatheringResourceType type, int rank, ItemQuality quality)>();
+            var quality = RollQuality(random, state.inExtraSeam ? state.extraQuality : 0);
+            var rolled = new List<(GatheringResourceType type, int rank)>();
             bool hasPrimary = false;
             for (int index = 0; index < units; index++)
             {
                 GatheringResourceType type = RollResourceType(definition.resourceType, random);
                 hasPrimary |= type == definition.resourceType;
-                rolled.Add((type, RollMaterialRank(definition.rank, random), RollQuality(random, state.inExtraSeam ? state.extraQuality : 0)));
+                rolled.Add((type, RollMaterialRank(definition.rank, random)));
             }
 
             if (!hasPrimary && rolled.Count > 0)
             {
                 var first = rolled[0];
-                rolled[0] = (definition.resourceType, first.rank, first.quality);
+                rolled[0] = (definition.resourceType, first.rank);
             }
 
             // 按采集点主资源匹配专长，按本轮总产量算，小数部分按概率补一件，均摊到本轮的实际产物。
@@ -279,7 +280,7 @@ public static class GatheringLocationSystem
             if (bonus % 100 > 0 && random.Next(100) < bonus % 100) extra++;
             int offset = extra > 0 ? random.Next(units) : 0;
             var stackByKey = new Dictionary<string, GatheringDropStack>();
-            foreach ((GatheringResourceType type, int rank, ItemQuality quality) in rolled)
+            foreach ((GatheringResourceType type, int rank) in rolled)
             {
                 ItemDefinition itemDefinition = PickMaterial(type, rank, random);
                 if (itemDefinition == null) continue;

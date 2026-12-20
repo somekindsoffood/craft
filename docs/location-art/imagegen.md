@@ -1,5 +1,15 @@
 # 地点地块 · ImageGen
 
+## 当前分层素材
+
+地图沿用 64 × 64 的扁六边形投影，格心间距 44 × 34，奇数列上移 17。以下两个目录均位于 `Assets/Resources/Images/plot/`，使用内置 ImageGen 逐张生成透明 PNG，右上方光源，约 32 度俯视，单个主体不附带底座。
+
+- `Features/` 收录 43 张地貌与地表细节。四组树丛用 `Grove_A` 至 `Grove_D`，其他地貌用 `Relief_` 加原地形名和变体序号。近景和远景共用相邻格判断、变体和偏移。
+- `Landmarks/` 收录 312 张前景。文件名末尾的 `_Grass`、`_Desert`、`_Snow` 由落点地形决定。城市使用 `City_种族`，建筑使用 `Building_类型` 并在二、三级时追加等级，施工使用 `Construction`。采集点使用 `Gather_资源类型位阶`，营地使用 `Camp_种族位阶`。一般冒险地点使用 SiteKind 名，地下城使用 `Dungeon_主题`，虚空回廊使用 `Dungeon`。
+- 城市为 512 × 512，其余素材为 320 × 320，开启透明度和 mipmap。地貌须开启 Read/Write。图层的显示尺寸、纵深和遮挡由渲染器处理，替换单张贴图时不需要重制其余层。
+
+## 旧版整格插画存档
+
 [混合地形预览](mixed-terrain.png) · [地点密铺预览](terrain-preview.png) · [逐格查看](../location-tiles.png)
 
 `Assets/Resources/Images/plot/Sites/` 中的 16 张 PNG 按 `SiteKind` 命名。每张使用 512 × 512 透明画布，平原和丘陵底图来自 `Assets/Resources/Images/plot/`。沿用参考地块的投影和底边，保留向上伸出的风帆、旗杆和树冠。地图以 64 × 64 为逻辑画布，中心间距为横向 44、纵向 34，奇数列上移 17。

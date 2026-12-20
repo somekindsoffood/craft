@@ -13,6 +13,34 @@ public static class CitySupply
 
     public static bool Basic(ItemType type) => Array.IndexOf(materials, type) >= 0;
 
+    // 普通货源只取当前物品表中的有效类别。卷轴与圣遗物另有供货和回购规则。
+    public static bool TradableItem(ItemDefinition def) => def != null &&
+        (Basic(def.type) || def.type is ItemType.BuildingMaterial or ItemType.RawGem or ItemType.Decoration
+            or ItemType.ProcessingSupply or ItemType.Potion or ItemType.Food);
+
+    public static bool TradableProduct(string id, GameItem instance)
+    {
+        if (string.IsNullOrEmpty(id) || (instance != null && instance.definitionId != id)) return false;
+        if (instance?.type == ItemType.Gem) return GemRegistry.Find(id) != null;
+        if (instance?.type == ItemType.Rune) return RuneRegistry.Find(id) != null;
+        var def = ItemRegistry.Find(id);
+        // Find 也解析已退役材料的旧编号，不能将它们作为新商品出售。
+        return def != null && def.id == id && (TradableItem(def) ||
+            id == EquipmentBlueprintItemRules.ScrollId || CraftRelic.Tier(id) > 0);
+    }
+
+    public static void CleanStock(WorldLocation city)
+    {
+        city.marketGoods.RemoveAll(g => g == null || !g.Tradable);
+        foreach (var good in city.marketGoods)
+        {
+            if (good.isEquipment || good.soldGem != null) continue;
+            var def = ItemRegistry.Find(good.definitionId);
+            good.displayName = def.displayName;
+            good.rank = def.rank;
+        }
+    }
+
     // 概率以整组为单位。首批在开局上架，之后按城市序号错开补货日。
     public static void RefreshMaterials(WorldLocation city, int day, int cityIndex, int highestCraft, int seed)
     {
@@ -23,11 +51,11 @@ public static class CitySupply
         var rng = new Random(unchecked(seed ^ city.tile.x * 7919 ^ city.tile.y * 104729 ^
             city.nextMaterialDay * 48611 ^ 0x5d281f));
         var batch = new List<MarketGood>();
-        void Add(ItemType type, string source, int productionLevel = 0)
+        void Add(ItemType type, string source, int productionLevel = 0, ItemDefinition staple = null)
         {
             int roll = rng.Next(100);
             int rank = Mathf.Clamp(tier + (roll < 10 ? -2 : roll < 35 ? -1 : roll < 90 ? 0 : 1), 1, 7);
-            var item = Pick(type, ItemRegistry.MaterialTier(rank), rng);
+            var item = staple?.CreateInstance() ?? Pick(type, ItemRegistry.MaterialTier(rank), rng);
             if (item == null) return;
             var (normal, pure) = productionLevel switch
             {
@@ -36,7 +64,8 @@ public static class CitySupply
             int quality = rng.Next(100);
             item.SetQuality(quality < normal ? ItemQuality.Normal :
                 quality >= 100 - pure ? ItemQuality.Pure : ItemQuality.Fine);
-            int amount = productionLevel == 0 ? rng.Next(4, 9) : 2 + 2 * productionLevel;
+            int amount = staple != null ? rng.Next(10, 17) :
+                productionLevel == 0 ? rng.Next(6, 11) : 4 + 4 * productionLevel;
             float markup = productionLevel == 0 ? 1.35f : 1.20f;
             batch.Add(new MarketGood
             {
@@ -45,6 +74,10 @@ public static class CitySupply
                 price = Mathf.Max(1, Mathf.RoundToInt(item.value * amount * markup))
             });
         }
+        // 同一类别的两种矿石和木材不能互相替代。先备齐当前档位的每一种材料，再生成随机小批次。
+        int materialTier = ItemRegistry.MaterialTier(tier);
+        foreach (var def in ItemRegistry.Definitions)
+            if (Basic(def.type) && def.rank == materialTier) Add(def.type, "常规供货", staple: def);
         foreach (var type in materials) Add(type, "常规供货");
         for (int i = 0; i < level; i++) Add(materials[rng.Next(materials.Length)], "常规供货");
         if (CityBuilding.Has(city, CityBuildingKind.Exchange))

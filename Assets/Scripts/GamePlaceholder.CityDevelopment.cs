@@ -113,6 +113,8 @@ public sealed partial class GamePlaceholder
                 if (data.miningGoods != null) city.marketGoods.AddRange(data.miningGoods);
                 if (data.battleGoods != null) city.marketGoods.AddRange(data.battleGoods);
             }
+            // 恢复日的库存不会再触发当日补货，合并完所有来源后立即清理。
+            CitySupply.CleanStock(city);
             if (data.project == null) continue;
             if (data.project.accepted) data.project.acceptedDays = data.remaining;
             data.project.city = city;
@@ -232,13 +234,6 @@ public sealed partial class GamePlaceholder
         if (building.city.marketRefreshDay == day)
             SupplyBuilding(building, new System.Random(settings.seed ^ BuildingDay ^ building.x * 751 ^ building.y),
                 building.level - 1);
-    }
-
-    private void DeliverProject(MissionInstance mission)
-    {
-        if (TeamBag == null || !missionManager.IsAccepted(mission) || mission.publisher != cityInterfaceLocation) return;
-        if (!mission.project.Start(world, WorldDays, TeamBag, ConstructionReduction, out missionNotice)) return;
-        mission.expiresDay = Mathf.CeilToInt(SiteTime + mission.project.durationDays);
     }
 
     private void Station(CityBuilding b, GameUnit unit)

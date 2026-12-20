@@ -322,6 +322,7 @@ public static class HeroChecks
     {
         GemInfluenceChecks();
         var worker = CharacterRegistry.CreateInstance("character_004");
+        worker.AddProductionExperience(20000);
         worker.skills.Clear();
         for (int tier = 1; tier <= 7; tier++)
         {
@@ -455,6 +456,13 @@ public static class HeroChecks
                 battle.ExecuteRound();
                 triggered = battle.Events.Any(e => e.description.Contains("发动「" + d.art + "」"));
                 if (!triggered) continue;
+                if (d.art == 潮返)
+                {
+                    var extras = battle.Events.Where(e => e.sourceId == hero.runtimeId &&
+                        e.type == BattleEventType.SkillTriggered && e.value > 0).ToList();
+                    Check(extras.Count == 2 && extras.All(e => e.targetId == battle.Actors[1].runtimeId),
+                        "both counter gem hits target the original attacker");
+                }
                 if (d.kind == HeroSkillKind.Active)
                     Check(battle.HeroSkillStatus(battle.Actors[0]).Contains(d.cooldown == 0 ? "下轮就绪" : $"冷却 {d.cooldown} 轮"), "gem cooldown " + d.art);
                 if (d.art == 凝冰 || d.art == 冬幕 || d.art == 授勋 || d.art == 王命 || d.art == 霜衣 || d.art == 溯时 || d.art == 梦种)

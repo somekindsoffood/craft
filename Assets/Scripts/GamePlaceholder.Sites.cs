@@ -16,6 +16,8 @@ public sealed partial class GamePlaceholder
     private bool sellingAtSite;
     private Vector2 siteScroll;
     private string siteNotice;
+    private InventoryItem collectedReward;
+    private int collectedGold;
     private float SiteTime => worldTimeSeconds / CityEconomy.GameDayDurationSeconds;
     private bool SiteTest => settings.testScenario == WorldGenerationSettings.SiteTest;
 
@@ -84,9 +86,11 @@ public sealed partial class GamePlaceholder
                             }
             }
             if (tiles.Count > 0) campManager.CreateTestCamp(tiles[0]);
+            PrepareSiteSamples();
             return;
         }
 
+        if (settings.tutorial) PlaceTutorialSites();
         int cities = world.regionCities.Count;
         if (cities == 0) return;
         siteCityIndex = siteRandom.Next(cities);
@@ -205,7 +209,8 @@ public sealed partial class GamePlaceholder
         foreach (var loc in world.locations) blocked.Add(loc.tile);
         foreach (var city in world.regionCities)
             if (city.project != null) blocked.Add(city.project.Tile);
-        foreach (var team in playerTeams.Teams) blocked.Add(team.currentTile);
+        if (playerTeams != null)
+            foreach (var team in playerTeams.Teams) blocked.Add(team.currentTile);
         foreach (var band in mapWarbands) blocked.Add(band.tile);
         var visited = new HashSet<Vector2Int> { origin };
         var queue = new Queue<(Vector2Int tile, int distance)>();
@@ -288,11 +293,12 @@ public sealed partial class GamePlaceholder
             else SpawnSite(site.kind, day, loc.tile);
         }
         if (battleViewOpen && visitedSite?.site.kind == SiteKind.Dungeon) return;
-        if (visitedSite != null && (!CanVisit(visitedSite) || Input.GetKeyDown(KeyCode.Escape))) CloseSite();
+        if (visitedSite != null && !CanVisit(visitedSite)) CloseSite();
     }
 
     private bool CanVisit(WorldLocation loc) => loc?.site != null && SiteTime < loc.site.Expires &&
-        world.locations.Contains(loc) && IsPlayerAtLocation(loc) && !activeTeam.isMoving &&
+        world.locations.Contains(loc) && (IsPlayerAtLocation(loc) ||
+            (visitedSite == loc && activeTeam.encounter != null && activeTeam.currentTile == loc.tile)) && !activeTeam.isMoving &&
         activeTeam.displayPos == TileCenter(loc.tile);
 
     private void VisitSite(WorldLocation loc, PlayerTeam team)
@@ -334,25 +340,54 @@ public sealed partial class GamePlaceholder
 
     private void CloseSite()
     {
-        if (visitedSite?.site.kind == SiteKind.Dungeon && visitedSite.site.AttemptActive)
+        if (visitedSite?.site.kind == SiteKind.Dungeon && visitedSite.site.AttemptActive && visitedSite.site.DungeonBattle == null)
         {
             visitedSite.site.LeaveDungeon();
             notice = $"已离开{visitedSite.site.Name}，{visitedSite.site.DungeonStatus}。";
         }
         visitedSite = null;
+        collectedReward = null;
+        collectedGold = 0;
         siteSales.Clear();
+    }
+
+    private readonly Dictionary<(WorldLocationType, int), Texture2D> locationLayers = new();
+
+    // 按地点种类缓存，施工、竣工、资源轮换时重新选择对应前景。
+    private Texture2D LocationLayer(WorldLocationType type, int variant = 0)
+    {
+        var key = (type, variant);
+        if (locationLayers.TryGetValue(key, out var layer)) return layer;
+        string name = type switch
+        {
+            WorldLocationType.CityBuilding when variant < 0 => "Construction",
+            WorldLocationType.CityBuilding => $"Building_{(CityBuildingKind)variant}",
+            WorldLocationType.Gathering => $"Gather_{(GatheringResourceType)variant}",
+            WorldLocationType.Camp => $"Camp_{(UnitRace)variant}",
+            _ => type.ToString()
+        };
+        return locationLayers[key] = Resources.Load<Texture2D>($"Images/plot/Landmarks/{name}");
     }
 
     private Texture2D LocationIcon(WorldLocation loc)
     {
         if (loc.construction != null) return BuildingIcon(ConstructionIcon);
         if (loc.building != null) return BuildingIcon(loc.building);
-        if (loc.site == null) return loc.IsSettlement ? cityTexture :
-            loc.type == WorldLocationType.Gathering ? gatheringTexture : landmarkTexture;
+        if (loc.IsSettlement) return CityLayer(loc.race);
+        if (loc.site == null)
+        {
+            if (loc.type == WorldLocationType.Gathering)
+                return loc.gathering?.Definition is { } def
+                    ? LocationLayer(loc.type, (int)def.resourceType) ?? gatheringTexture : gatheringTexture;
+            if (loc.camp?.definition is { } camp)
+                return LocationLayer(loc.type, (int)camp.race) ?? landmarkTexture;
+            return LocationLayer(loc.type) ?? landmarkTexture;
+        }
         SiteKind kind = loc.site.kind;
         if (!siteIcons.TryGetValue(kind, out Texture2D texture))
         {
             texture = Resources.Load<Texture2D>(ProceduralWorldGenerator.SiteResource(kind));
+            if (texture == null) texture = Resources.Load<Texture2D>($"Images/plot/Landmarks/{kind}");
             if (texture == null) texture = SiteIcons.Create(kind);
             siteIcons.Add(kind, texture);
         }
@@ -391,7 +426,7 @@ public sealed partial class GamePlaceholder
         siteText ??= new GUIStyle(labelStyle) { fontSize = 16, wordWrap = true, alignment = TextAnchor.MiddleLeft };
         siteCaption ??= new GUIStyle(smallStyle) { fontSize = 14, wordWrap = true, alignment = TextAnchor.MiddleLeft };
         sitePrice ??= new GUIStyle(siteText) { alignment = TextAnchor.MiddleRight,
-            normal = { textColor = new Color32(250, 209, 120, 255) } };
+            normal = { textColor = PartySkin.Teal } };
         GUI.DrawTexture(viewport, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f,
             new Color(0.02f, 0.04f, 0.05f, 0.55f), 0f, 0f);
         bool small = site.IsYield;
@@ -404,12 +439,12 @@ public sealed partial class GamePlaceholder
         try
         {
             Rect panel = new Rect(0, 0, w, h);
-            FantasyUITheme.DrawPanel(panel);
-            FantasyUITheme.DrawPageBackground(panel);
+            partySkin.Panel(panel);
             GUI.DrawTexture(new Rect(22, 14, 68, 68), LocationIcon(location));
             GUI.Label(new Rect(102, 15, small ? 200 : 340, 32), site.Name, siteTitle);
             GUI.Label(new Rect(103, 47, w - 138, 25), site.Description, siteCaption);
-            GUI.Label(new Rect(w - 315, 16, 207, 30), $"金币  {gold:N0}", sitePrice);
+            GUI.Label(new Rect(w - 315, 16, Teaching && small ? 151 : 207, 30), $"金币  {gold:N0}", sitePrice);
+            if (Teaching && visitedSite != Destination) Guide(new Rect(w-88,15,68,32),"领取成功，关闭地点窗口。");
             if (GUI.Button(new Rect(w - 88, 15, 68, 32), site.AttemptActive ? "离开" : "关闭", mapInfoButtonStyle))
             {
                 CloseSite();
@@ -417,7 +452,11 @@ public sealed partial class GamePlaceholder
             }
             GUI.DrawTexture(new Rect(22, 88, w - 44, 1), navigationDividerTexture);
             GUI.Label(new Rect(26, 95, 280, 32), SiteStatus(site), siteText);
-            if (site.IsRecruitment) DrawSiteRecruits(site);
+            if (activeTeam.encounter != null && activeTeam.encounter != site.DungeonBattle)
+            {
+                if (GUI.Button(new Rect(26, 154, 180, 40), "查看战斗", buttonStyle)) OpenBattleView(activeTeam.encounter);
+            }
+            else if (site.IsRecruitment) DrawSiteRecruits(site);
             else if (site.kind == SiteKind.Dungeon) DrawDungeon(site);
             else if (site.IsYield) DrawReward(site);
             else if (site.IsMerchant) DrawSiteMarket(site);
@@ -436,18 +475,50 @@ public sealed partial class GamePlaceholder
     private void DrawReward(AdventureSite site)
     {
         bool ready = SiteTime >= site.ReadyAt;
-        GUI.Label(new Rect(295, 95, 228, 32), $"每 {site.Period} 天补充", sitePrice);
-        FantasyUITheme.DrawPanel(new Rect(24, 137, 502, 90), true);
-        string reward = site.Reward == null ? $"{site.GoldReward} 金币" :
-            $"{site.Reward.displayName} ×{site.Reward.quantity}   ·   {site.Reward.item.rank} 阶";
-        GUI.Label(new Rect(48, 146, 430, 28), ready ? "本次可领取" : "下次补充", siteCaption);
-        GUI.Label(new Rect(48, 174, 430, 36), reward, siteTitle);
+        bool claimed = !ready && (collectedGold > 0 || collectedReward != null);
+        var reward = claimed ? collectedReward : site.Reward;
+        int coins = claimed ? collectedGold : site.GoldReward;
+        string state = ready ? "可领取" : claimed ? "已领取" : "下次补充";
+        GUI.Label(new Rect(295, 95, 228, 32), $"{state}  ·  每 {site.Period} 天", sitePrice);
+        partySkin.Panel(new Rect(24, 137, 502, 90), true);
+        if (reward == null)
+        {
+            DrawMapSymbol(new Rect(50, 145, 72, 72), (int)LocationSymbol.Economy, false);
+            GUI.Label(new Rect(144, 146, 340, 28), state, siteCaption);
+            GUI.Label(new Rect(144, 174, 340, 36), $"金币 ×{coins}", siteTitle);
+        }
+        else
+        {
+            var parts = EquipmentRegistry.Find("iron_sword_001").materialRequirements;
+            float stride = 490f / (1 + parts.Count);
+            for (int i = 0; i <= parts.Count; i++)
+            {
+                string id = i == 0 ? reward.item.definitionId : parts[i - 1].id;
+                int amount = i == 0 ? reward.quantity : 7 * parts[i - 1].amount;
+                var cell = new Rect(30 + i * stride, 141, stride - 3, 81);
+                partySkin.Tile(cell, false, false);
+                TeamBag.TryDrawItemIcon(new Rect(cell.center.x - 26, cell.y + 3, 52, 52), id);
+                GUI.Label(new Rect(cell.x, cell.yMax - 26, cell.width, 24),
+                    $"{ItemRegistry.Find(id).displayName} ×{amount}", partySkin.caption);
+            }
+        }
         DrawProgressBar(new Rect(26, 234, 498, 5), Mathf.Clamp01(1f - (site.ReadyAt - SiteTime) / site.Period));
         bool enabled = GUI.enabled;
         GUI.enabled = enabled && ready;
         string action = site.kind == SiteKind.Watermill ? "领取金币" : site.kind == SiteKind.Mine ? "取走矿物" : "领取材料";
+        if (Teaching && visitedSite == Destination) Guide(new Rect(150,256,250,42),action + "。");
         if (GUI.Button(new Rect(150, 256, 250, 42), ready ? action : "等待补充", buttonStyle))
-            if (site.Claim(SiteTime, TeamBag, ref gold, out siteNotice)) missionManager?.NotifySiteAction(site);
+        {
+            // 结算会立刻抽取下一轮产物，窗口关闭前继续展示刚领取的物品。
+            int count = reward?.quantity ?? 0;
+            if (site.Claim(SiteTime, TeamBag, ref gold, out siteNotice))
+            {
+                collectedReward = reward?.item.ToInventoryItem(count);
+                collectedGold = coins;
+                missionManager?.NotifySiteAction(site);
+                if (Teaching && visitedSite == Destination) AdvanceLesson();
+            }
+        }
         GUI.enabled = enabled;
     }
 
@@ -486,14 +557,14 @@ public sealed partial class GamePlaceholder
             }
             string price = sellingAtSite ? $"{site.Quote(item):N0} 金币" : offer.sold ? "已成交" :
                 offer.payment != null ? $"{offer.payment.displayName} ×3" : $"{offer.price:N0} 金币";
-            string title = item.displayName + (item.quantity > 1 ? $" ×{item.quantity}" : "");
+            string title = offer?.blueprint?.name ?? item.displayName + (item.quantity > 1 ? $" ×{item.quantity}" : "");
             GUI.Label(new Rect(13, y + 1, width - 26, 25), title, siteText);
-            GUI.Label(new Rect(13, y + 24, width - 169, 23), SiteItemType(item), siteCaption);
+            GUI.Label(new Rect(13, y + 24, width - 169, 23), offer?.blueprint?.Label ?? SiteItemType(item), siteCaption);
             GUI.Label(new Rect(width - 183, y + 23, 170, 24), price, sitePrice);
         }
         GUI.EndScrollView();
 
-        FantasyUITheme.DrawPanel(new Rect(418, 140, 348, 318), true);
+        partySkin.Panel(new Rect(418, 140, 348, 318), true);
         if (siteChoice < 0 || siteChoice >= count)
         {
             GUI.DrawTexture(new Rect(532, 192, 120, 120), LocationIcon(visitedSite));
@@ -503,11 +574,18 @@ public sealed partial class GamePlaceholder
         }
         AdventureSite.Offer chosen = sellingAtSite ? null : site.offers[siteChoice];
         InventoryItem current = sellingAtSite ? siteSales[siteChoice] : chosen.item;
-        DrawSiteItem(current, 435, 148, 314);
+        if (chosen?.blueprint is BlueprintOffer plan)
+        {
+            TeamBag.TryDrawItemIcon(new Rect(435, 156, 74, 74), plan.listingId);
+            GUI.Label(new Rect(520, 153, 229, 50), plan.name, siteText);
+            GUI.Label(new Rect(520, 201, 229, 34), plan.Label, siteCaption);
+            GUI.Label(new Rect(435, 249, 314, 84), $"购买后直接计入图纸页，当前持有 {TeamBag.Blueprints.Copies(plan.id)} 张。", siteCaption);
+        }
+        else DrawSiteItem(current, 435, 148, 314);
         bool paid = chosen?.payment != null;
         string detail = sellingAtSite ? (TeamBag.Counter?.IsListed(current) == true ? "出售后将撤销铁匠铺待售标记" : "确认后交付所选整组物品") :
             paid ? $"需普通{chosen.payment.displayName} ×3   持有 {TeamBag.GetQuantity(chosen.payment.id, ItemQuality.Normal)}" :
-            $"购买数量  ×{current.quantity}";
+            $"购买数量  ×{current?.quantity ?? 1}";
         GUI.Label(new Rect(435, 350, 314, 36), detail, siteCaption);
         string action = sellingAtSite ? $"确认出售   +{site.Quote(current):N0} 金币" :
             chosen.sold ? "已成交" : paid ? "确认兑换" : $"购买   {chosen.price:N0} 金币";
@@ -537,9 +615,7 @@ public sealed partial class GamePlaceholder
         if (entry.equipment != null) return $"{entry.equipment.rank} 阶  ·  {entry.equipment.QualityLabel}";
         GameItem item = entry.item;
         if (CraftRelic.Find(item.definitionId) is CraftRelic relic) return relic.Label;
-        if (item.type == ItemType.RawGem) return $"{item.rank} 阶  ·  原石";
-        if (EquipmentBlueprintItemRules.IsBlueprintItem(item.definitionId)) return $"{item.rank} 阶  ·  装备图纸";
-        if (GemBlueprintItemRules.IsBlueprintItem(item.definitionId)) return "宝石图纸";
+        if (item.quality == ItemQuality.None) return $"{item.rank} 阶  ·  {item.TypeLabel}";
         return $"{item.rank} 阶  ·  {item.QualityLabel}  ·  {item.TypeLabel}";
     }
 
@@ -553,16 +629,6 @@ public sealed partial class GamePlaceholder
         {
             icon = GetEquipmentIcon(EquipmentRegistry.Find(gear.definitionId));
             info = $"{gear.category}   强化点 {gear.processingPoints}   {gear.SocketLabel}\n{gear.CombatStats.Format()}";
-        }
-        else if (EquipmentBlueprintItemRules.TryGetEquipmentDefinitionId(item.definitionId, out string id))
-        {
-            icon = GetEquipmentIcon(EquipmentRegistry.Find(id));
-            info = "在背包中使用，学习对应装备的制造图纸。重复图纸可用于升级。";
-        }
-        else if (GemBlueprintItemRules.TryGetGemDefinitionId(item.definitionId, out string gem))
-        {
-            icon = GetItemIcon(gem);
-            info = "在背包中使用，解锁对应宝石的制作配方。";
         }
         else if (item.type == ItemType.Gem)
         {
@@ -585,7 +651,9 @@ public sealed partial class GamePlaceholder
             info = $"{relic.Effect}\n{relic.lore}";
         else if (item.definitionId == EquipmentBlueprintItemRules.ScrollId) info = "与同名图纸一起用于图纸升级。";
         else info = $"背包中同品质数量  {TeamBag.GetQuantity(item.definitionId, item.quality)}";
-        GUI.DrawTexture(new Rect(x, y + 8, 74, 74), icon ?? LocationIcon(visitedSite), ScaleMode.ScaleToFit, true);
+        var art = new Rect(x, y + 8, 74, 74);
+        if (icon || item == null || !ItemIconAtlas.TryDraw(art, item.definitionId))
+            GUI.DrawTexture(art, icon ?? LocationIcon(visitedSite), ScaleMode.ScaleToFit, true);
         GUI.Label(new Rect(x + 85, y + 5, width - 85, 50), entry.displayName, siteText);
         GUI.Label(new Rect(x + 85, y + 53, width - 85, 34), SiteItemType(entry), siteCaption);
         GUI.DrawTexture(new Rect(x, y + 94, width, 1), navigationDividerTexture);

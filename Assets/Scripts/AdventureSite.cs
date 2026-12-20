@@ -61,9 +61,9 @@ public sealed partial class AdventureSite
 {
     private static readonly Dictionary<SiteKind, (string name, string description, int days, bool permanent, LocationTerrain terrain)> rules = new()
     {
-        [SiteKind.Watermill] = ("水车", "领取水车积攒的金币", 7, true, Ground.Plains | Ground.Woods | Ground.Wetlands),
-        [SiteKind.Windmill] = ("风车", "领取一批随机材料", 7, true, Ground.Plains | Ground.HillTypes | Ground.Garden | Ground.Snow),
-        [SiteKind.Mine] = ("废弃矿井", "取走矿井中积存的矿物", 5, true, Ground.Highlands),
+        [SiteKind.Watermill] = ("水车", "领取水车积攒的金币", 5, true, Ground.Plains | Ground.Woods | Ground.Wetlands),
+        [SiteKind.Windmill] = ("风车", "领取随机材料与七份基础制装备料", 5, true, Ground.Plains | Ground.HillTypes | Ground.Garden | Ground.Snow),
+        [SiteKind.Mine] = ("废弃矿井", "取走矿物与七份基础制装备料", 5, true, Ground.Highlands),
         [SiteKind.Wanderer] = ("流浪商人", "买卖装备与材料，货物随行程更换", 5, false, Ground.AllLand),
         [SiteKind.BlackMarket] = ("黑市", "限量出售装备、升星卷轴与装备图纸", 3, false, Ground.Woods | Ground.HillTypes | Ground.Marsh | Ground.Oasis),
         [SiteKind.Goblin] = ("地精商店", "随机特卖，按标价七折出售", 3, false, Ground.Forest | Ground.Marsh | Ground.HillTypes),
@@ -97,13 +97,14 @@ public sealed partial class AdventureSite
     public sealed class Offer
     {
         public InventoryItem item;
+        public BlueprintOffer blueprint;
         public int price;
         public ItemDefinition payment;
         public bool sold;
     }
 
     private readonly Random random;
-    private readonly Func<float> equipmentProgress;
+    internal Func<float> equipmentProgress;
     public readonly SiteKind kind;
     public string Name => kind == SiteKind.Dungeon ? $"地下城 · {DungeonThemes.Name(Theme)}" : rules[kind].name;
     public string Description => rules[kind].description;
@@ -111,6 +112,7 @@ public sealed partial class AdventureSite
     public bool Permanent => IsPermanent(kind);
     public int Expires { get; }
     public float ReadyAt { get; private set; }
+    internal void RestoreRefill(float remainingDays) => ReadyAt = Mathf.Max(0, remainingDays);
     public int GoldReward { get; private set; }
     public InventoryItem Reward { get; private set; }
     public readonly List<Offer> offers = new();
@@ -172,15 +174,21 @@ public sealed partial class AdventureSite
         if (kind == SiteKind.Watermill)
             GoldReward = EconomyRules.WatermillGold(stage, random);
         else Reward = Material(Mathf.Max(1, stage - random.Next(2)), kind == SiteKind.Mine)
-            .CreateInstance().ToInventoryItem(random.Next(4, 9));
+            .CreateInstance().ToInventoryItem(random.Next(8, 15));
     }
 
     public bool Claim(float now, InventorySystem bag, ref int gold, out string message)
     {
         if (!IsYield || now < ReadyAt) { message = "奖励尚未备好。"; return false; }
         if (Reward != null && !bag.AddItem(Reward)) { message = "背包空间不足。"; return false; }
+        if (Reward != null)
+        {
+            // 保留随机产物，另按真实配方给齐辅料，避免只够主材。
+            foreach (var part in EquipmentRegistry.Find("iron_sword_001").materialRequirements)
+                bag.Receive(ItemRegistry.Find(part.id).CreateInstance().ToInventoryItem(7 * part.amount));
+        }
         gold += GoldReward;
-        message = Reward == null ? $"已领取 {GoldReward} 金币。" : $"已领取 {Reward.displayName} ×{Reward.quantity}。";
+        message = Reward == null ? $"已领取 {GoldReward} 金币。" : $"已领取 {Reward.displayName} ×{Reward.quantity}，另获七份铁剑备料。";
         ReadyAt = now + Period;
         RollReward();
         return true;
@@ -192,6 +200,12 @@ public sealed partial class AdventureSite
     private void Add(InventoryItem item, float factor)
     {
         offers.Add(new Offer { item = item, price = Mathf.Max(1, Mathf.RoundToInt(Value(item) * factor)) });
+    }
+
+    private void AddBlueprint(string listing, float factor)
+    {
+        var plan = BlueprintOffer.Find(listing);
+        if (plan != null) offers.Add(new Offer { blueprint = plan, price = Mathf.RoundToInt(plan.value * factor) });
     }
 
     private void StockShop()
@@ -233,7 +247,7 @@ public sealed partial class AdventureSite
                 int blueprintRank = Rank();
                 var advanced = new List<EquipmentDefinition>();
                 foreach (var d in EquipmentRegistry.Definitions) if (d.rank == blueprintRank) advanced.Add(d);
-                Add(ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.GetItemId(Pick(advanced).id)).ToInventoryItem(), 1.3f);
+                AddBlueprint(EquipmentBlueprintItemRules.GetItemId(Pick(advanced).id), 1.3f);
                 break;
             case SiteKind.Jeweler:
                 for (int i = 0; i < 4; i++)
@@ -274,7 +288,7 @@ public sealed partial class AdventureSite
                     ids.RemoveAll(used.Contains);
                     string id = Pick(ids);
                     used.Add(id);
-                    Add(ItemRegistry.CreateInstance(id).ToInventoryItem(), 1f);
+                    AddBlueprint(id, 1f);
                 }
                 break;
             case SiteKind.Exchange:
@@ -308,7 +322,8 @@ public sealed partial class AdventureSite
         if (offer.payment != null && !bag.TryConsumeItem(offer.payment.id, 3,
             ItemQualityRules.Bit(ItemQuality.Normal), false, out paid))
         { message = "需要 3 份指定的普通品质材料。"; return false; }
-        if (!bag.AddItem(offer.item))
+        bool granted = offer.blueprint != null ? bag.Blueprints.Grant(offer.blueprint.id) : bag.AddItem(offer.item);
+        if (!granted)
         {
             if (paid != null) foreach (var stack in paid) bag.AddItem(stack);
             message = "背包空间不足，未扣除费用。";
@@ -316,13 +331,15 @@ public sealed partial class AdventureSite
         }
         gold -= offer.price;
         offer.sold = true;
-        message = $"已获得 {offer.item.displayName} ×{offer.item.quantity}。";
+        message = offer.blueprint != null ? $"已获得{offer.blueprint.name} ×1。" :
+            $"已获得 {offer.item.displayName} ×{offer.item.quantity}。";
         return true;
     }
 
     public int Quote(InventoryItem item)
     {
-        if (item == null || item.quantity <= 0 || TreasureChest.IsChest(item.item?.definitionId)) return 0;
+        if (item == null || item.quantity <= 0 || item.equipment?.isLocked == true ||
+            TreasureChest.IsChest(item.item?.definitionId)) return 0;
         if (kind == SiteKind.Caravan)
             return RemainingOrders > 0 && item.equipment != null && wanted.Contains(item.equipment.category)
                 ? Mathf.RoundToInt(item.equipment.SalePrice * 1.5f) : 0;

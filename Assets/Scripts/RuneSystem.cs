@@ -450,7 +450,7 @@ public static class RuneSocketSystem
         }
 
         if (!TrySocketRuneDirect(equipment, runeItem.item, out message)) return false;
-        message = $"已将{runeItem.item.displayName}镶嵌到{equipment.displayName}。";
+        message = $"已将{runeItem.item.displayName}镶嵌到{equipment.DecoratedName}。";
         return true;
     }
 
@@ -544,7 +544,7 @@ public static class RuneSocketSystem
         equipment.magicValue = Mathf.Clamp(
             equipment.magicValue - Mathf.Max(1, rune.runeAttributes?.magic ?? 1), 0,
             equipment.magicCapacity);
-        message = $"已从{equipment.displayName}拆除{rune.displayName}。";
+        message = $"已从{equipment.DecoratedName}拆除{rune.displayName}。";
         return true;
     }
 }

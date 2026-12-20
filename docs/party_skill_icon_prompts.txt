@@ -1,0 +1,11 @@
+队伍管理页技能图集
+
+使用内置 ImageGen 生成透明 PNG，原图保存在 Assets/Resources/UI/Party/Skills.png。
+图标按行排列，顺序对应 Assets/Scripts/PartySkin.cs 中的 Emblem。
+
+Create a square sprite sheet of exactly SIXTEEN hand-painted fantasy strategy game skill icons on transparent alpha, 4 equal columns and 4 equal rows. One isolated subject per cell, uniform size occupying about 77% of each cell. Each icon precisely centered within its own square of this imaginary grid, centers x and y at 12.5%, 37.5%, 62.5%, 87.5% of canvas. No visible grid or frames, no background, no words, no lettering, no numbers. Cheerful medieval fantasy RPG inventory art. Clean dark brown ink outlines, bold chunky simple silhouettes, colored cel shading with a single glossy highlight, beautiful restrained warm gold edges and deep jewel colors. Readable at 32px. Draw in this exact order left to right:
+Row 1: two crossed steel swords with red handles; a blue kite shield with golden star; a green healing cross sprouting a leaf; a violet magic orb in a gold claw.
+Row 2: winged leather boot; wood bow with arrow; bright orange fireball; closed turquoise training manual with golden clasp.
+Row 3: waving crimson pennant; red bullseye target pierced by arrow; gold steel breastplate; vivid blue ice crystal cluster.
+Row 4: smith hammer and anvil; faceted cyan gem with chisel; small bunch of golden wheat and sickle; little wooden house under construction.
+Even spacing, no cropping, no text, transparent outside the subjects.

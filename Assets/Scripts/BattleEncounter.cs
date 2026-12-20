@@ -17,6 +17,7 @@ public sealed class BattleEncounter : IDisposable
 
     // 后台运行时的行动推进节奏
     private float nextActionTime;
+    private readonly int wearSeed;
     private readonly List<string> logLines = new();
 
     public IReadOnlyList<string> LogLines => logLines;
@@ -41,6 +42,7 @@ public sealed class BattleEncounter : IDisposable
         AdventureSite dungeon = null, WorldLocation eventLocation = null,
         Action<BattleSystem> beforeFirstRound = null)
     {
+        wearSeed = randomSeed ^ 0x46A92E7;
         leftName = left.displayName;
         rightName = right.displayName;
         tile = encounterTile;
@@ -62,7 +64,7 @@ public sealed class BattleEncounter : IDisposable
             Complete(Battle.Status);
         }
 
-        nextActionTime = Time.realtimeSinceStartup + 1f;
+        nextActionTime = Time.time + 1f;
     }
 
     /// <summary>
@@ -72,10 +74,17 @@ public sealed class BattleEncounter : IDisposable
     {
         if (finished || Battle == null) return;
 
-        if (Time.realtimeSinceStartup < nextActionTime) return;
+        if (Time.time < nextActionTime) return;
 
         StepOnce();
-        nextActionTime = Time.realtimeSinceStartup + 1f;
+        nextActionTime = Time.time + 1f;
+    }
+
+    internal void Resume(float clockShift)
+    {
+        nextActionTime += clockShift;
+        Battle.EventRaised += OnBattleEvent;
+        Battle.RestoreShieldHandlers();
     }
 
     internal void StepOnce()
@@ -133,6 +142,7 @@ public sealed class BattleEncounter : IDisposable
         logLines.Add($"== {resultText} ==");
         ResolvePlayerCasualties();
         if (status == BattleStatus.LeftVictory) AwardHeroExperience();
+        SettleEquipment(Battle, new System.Random(wearSeed), logLines.Add);
         SaveReport(resultText);
         // 地下城和地点事件临时战队持有各自的背包纹理。战报和战斗画面仍保留参战者数据。
         ReleaseTemporaryWarbands();
@@ -191,6 +201,32 @@ public sealed class BattleEncounter : IDisposable
             if (string.IsNullOrEmpty(actor.sourceId)) continue;
             var target = actor.team == BattleTeam.Left ? PlayerCasualties : RightCasualties;
             target[actor.sourceId] = (actor.RemainingStackCount, actor.WoundedCount);
+        }
+    }
+
+    // 只处理实际参战者，在战损缩编前按入场件数结算。模拟战本身不修改原队伍。
+    internal static void SettleEquipment(BattleSystem battle, System.Random rolls, Action<string> report = null)
+    {
+        if (battle.Round <= 0) return;
+        foreach (var actor in battle.Actors)
+        {
+            var entry = actor.SourceFormation;
+            if (entry == null || actor.StartingHealth <= 0) continue;
+            if (entry.unit != null)
+            {
+                var unit = entry.unit;
+                foreach (var slot in unit.equipmentSlots)
+                {
+                    int lost = slot.ApplyWear(battle.Round, unit.formationCount);
+                    if (lost > 0) report?.Invoke($"{actor.sideName} · {unit.displayName} 的{slot.CategoryLabel}损坏 {lost} 件，剩余 {slot.equippedQuantity} 件。");
+                }
+            }
+            else if (entry.character != null)
+            {
+                foreach (var slot in entry.character.equipmentSlots)
+                    if (slot.ActiveItem != null && slot.RollHeroBreakage(battle.Round, rolls.NextDouble()))
+                        report?.Invoke($"{actor.sideName} · {entry.character.displayName} 的{slot.equippedItem.DecoratedName}已损坏，修复需要 {slot.equippedItem.SalePrice:N0} 金币。");
+            }
         }
     }
 

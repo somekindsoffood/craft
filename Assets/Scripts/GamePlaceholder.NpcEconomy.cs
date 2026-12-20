@@ -118,11 +118,12 @@ public sealed partial class GamePlaceholder
             }
         }
         forces.Insert(0, home);
+        int heroLimit = TavernRecruitmentSystem.ProgressLimit(playerTeams, stage);
         foreach (var force in forces)
         {
             if (force.FreeCombatSlots == 0 || force.HeroCount >= WarbandLimits.Heroes ||
                 force.HeroCount > 0 && rng.Next(100) >= 25 + city.militaryTradition / 3) continue;
-            var hero = TavernRecruitmentSystem.RecruitNpcHero(city.race, stage, rng);
+            var hero = TavernRecruitmentSystem.RecruitNpcHero(city.race, heroLimit, rng);
             if (hero == null) continue;
             int price = TavernRecruitmentSystem.HeroCost(hero);
             if (price <= RecruitmentBudget(owner, city) && force.TryAddCharacter(hero)) owner.treasury -= price;

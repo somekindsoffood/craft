@@ -13,6 +13,33 @@ public sealed class TradeConvoy
     public string originName, factionId;
     public Vector2Int origin, tile, destination;
     public List<InventoryItem> cargo = new();
+    // 仅用于旧存档中已付款且尚未送达的图纸。
+    [System.Runtime.Serialization.OptionalField] public List<MarketGood> blueprints;
+    public int CargoCount => cargo.Count + (blueprints?.Count ?? 0);
+
+    public string Contents()
+    {
+        var names = cargo.ConvertAll(x => $"{x.displayName}×{x.quantity}");
+        if (blueprints != null)
+            foreach (var p in blueprints) names.Add($"{p.displayName}×{p.quantity}");
+        return string.Join("、", names);
+    }
+
+    public void Deliver(InventorySystem warehouse)
+    {
+        foreach (var item in cargo)
+        {
+            if (BlueprintOffer.Find(item.item?.definitionId) is BlueprintOffer plan)
+                warehouse.Blueprints.Grant(plan.id, item.quantity);
+            else warehouse.Receive(item);
+        }
+        if (blueprints != null)
+            foreach (var p in blueprints)
+                if (BlueprintOffer.Find(p.definitionId) is BlueprintOffer plan)
+                    warehouse.Blueprints.Grant(plan.id, p.quantity);
+        cargo.Clear();
+        blueprints?.Clear();
+    }
     public List<Vector2Int> route;
     public int next;
     public float elapsed;

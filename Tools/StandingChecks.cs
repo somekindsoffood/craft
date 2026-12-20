@@ -115,6 +115,46 @@ public static class StandingChecks
         List<Vector2Int> Path(Vector2Int a,Vector2Int b) => (List<Vector2Int>)Call("FindPath",a,b);
         var convoys=Get<List<TradeConvoy>>("convoys");
         bool Order(float day) => TradeConvoy.Dispatch(town,home,day,cart,ref gold,Path,convoys,out _);
+        // 旧货架混有图纸或失效材料时，整单拒绝，现有货物和已付款车队不受影响。
+        gold=500;
+        foreach (string id in new[] { EquipmentBlueprintItemRules.GetItemId(gear.definitionId),
+            GemBlueprintItemRules.GetItemId(GemRegistry.Definitions[0].id),
+            ItemRegistry.GetMaterialId("青铜矿"), "removed_material" })
+        {
+            var stale = new MarketGood { definitionId=id, price=1, quantity=1 };
+            town.marketGoods.Add(stale);
+            cart.Add(stale,(1,1));
+            Check(stale.Purchase()==null && !Order(0), "unavailable product "+id);
+            Check(gold==500 && convoys.Count==0 && town.nextRemoteOrder==0, "rejected before charge");
+            CitySupply.CleanStock(town);
+            Check(town.marketGoods.SequenceEqual(new[]{iron,sword}), "clean old shelves");
+            cart.Remove(stale);
+        }
+        var oldStock = new List<MarketGood>
+        {
+            new() { definitionId=ItemRegistry.GetMaterialId("青铜矿"), quantity=4, quality=(int)ItemQuality.Fine },
+            new() { definitionId=EquipmentBlueprintItemRules.GetItemId(gear.definitionId), quantity=1 },
+            new() { definitionId="doc_bow_hunter", isEquipment=true, quantity=1 },
+            new() { definitionId="unknown_supply", quantity=2 }
+        };
+        var save = new PlayerTeamSystem.Snapshot
+        {
+            cities=new List<CityDevelopmentSave>{ new() { regularStock=oldStock } }
+        };
+        var restored=City(20);
+        restored.marketGoods=PlayerTeamSystem.Snapshot.Deserialize(save.Serialize()).cities[0].regularStock;
+        CitySupply.CleanStock(restored);
+        Check(restored.marketGoods.Count==2 && restored.marketGoods[0].displayName=="铁矿" &&
+            restored.marketGoods[0].quantity==4 && restored.marketGoods[0].quality==(int)ItemQuality.Fine &&
+            restored.marketGoods[1].Purchase()?.equipment!=null, "migrate known IDs and remove obsolete offers");
+        for (int level=1; level<=7; level++)
+        {
+            var market=City(level+20);
+            market.prosperity=level*1000;
+            Call("RefreshCityMarket",market);
+            Check(market.marketGoods.Any(g=>g.IsBasicMaterial) &&
+                market.marketGoods.All(g=>g.Tradable && BlueprintOffer.Find(g.definitionId)==null), "city stock "+level);
+        }
         gold=382;
         Check(!Order(0),"short funds");
         gold=500;

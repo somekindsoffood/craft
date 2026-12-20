@@ -16,8 +16,15 @@ public enum InventoryCategory
 {
     Equipment,
     Materials,
+    Processing,
+    Decoration,
+    RawGems,
+    Gems,
+    Runes,
     Chests,
-    Special
+    Relics,
+    Special,
+    All // 追加枚举值，兼容旧存档中的分类编号。
 }
 
 [Serializable]
@@ -34,7 +41,9 @@ public sealed class InventoryItem
     [System.Runtime.Serialization.OnDeserialized]
     private void RestoreItemName(System.Runtime.Serialization.StreamingContext context)
     {
-        if (CraftRelic.Find(item?.definitionId) is CraftRelic relic)
+        if (equipment != null)
+            displayName = EquipmentRegistry.RestoreName(equipment.definitionId, displayName);
+        else if (CraftRelic.Find(item?.definitionId) is CraftRelic relic)
             displayName = relic.displayName;
         else if (item != null && (CitySupply.Basic(item.type) || item.type is ItemType.Gem or ItemType.RawGem or ItemType.Rune ||
             GemBlueprintItemRules.IsBlueprintItem(item.definitionId))) displayName = item.displayName;
@@ -69,8 +78,11 @@ public sealed partial class InventorySystem
 
     private InventoryItem[][] pages;
     private int currentPage;
-    private InventoryCategory activeCategory = InventoryCategory.Equipment;
-    private int categoryPage;
+    private InventoryCategory activeCategory = InventoryCategory.All;
+    private int categoryAnchor;
+    private string equipmentFilter;
+    private static readonly string[] categoryNames =
+        { "全部", "装备", "材料", "加工材料", "装饰材料", "原石", "宝石", "符文", "宝箱", "圣遗物", "特殊" };
     private InventorySortMode sortMode = InventorySortMode.Type;
     private int draggedPage = -1;
     private int draggedSlot = -1;
@@ -85,7 +97,6 @@ public sealed partial class InventorySystem
 
     private GUIStyle slotStyle;
     private GUIStyle itemStyle;
-    private GUIStyle relicStyle;
     private GUIStyle quantityStyle;
     private GUIStyle pageStyle;
     private GUIStyle tooltipStyle;
@@ -96,29 +107,57 @@ public sealed partial class InventorySystem
     private Texture2D slotHoverTexture;
     private Texture2D slotBorderTexture;
     private Texture2D itemTexture;
-    private Texture2D processingPointDotTexture;
-    private Texture2D tooltipTexture;
     private Rect lastBounds;
     private InventoryItem hoveredItem;
     private readonly System.Random chestRandom = new();
     private string chestResult;
 
-    /// <summary>由宿主处理图纸物品的学习；返回 true 时从背包移除该图纸。</summary>
-    public Func<InventoryItem, bool> BlueprintUseHandler { get; set; }
-    public Func<string, bool> BlueprintIsUnlocked { get; set; }
+    private BlueprintProficiencyTracker blueprints;
+    internal BlueprintProficiencyTracker Blueprints => blueprints ??= new BlueprintProficiencyTracker(false);
+
+    internal void BindBlueprints(BlueprintProficiencyTracker shared)
+    {
+        blueprints = shared;
+        // 旧档可能在仓库、任一行囊或待领取队列中存有图纸。只移除已成功入账的条目。
+        bool Migrate(InventoryItem entry) => BlueprintOffer.Find(entry?.item?.definitionId) is BlueprintOffer plan &&
+            shared.Grant(plan.id, entry.quantity);
+        foreach (var entry in GetItems())
+            if (Migrate(entry)) RemoveItem(entry);
+        pending.RemoveAll(Migrate);
+        CollectPending();
+    }
+
+    internal bool Back()
+    {
+        if (saleMenuPosition.HasValue) saleMenuPosition = null;
+        else if (draggedItem != null) CloseDrag();
+        else if (openingChest != null || showingRewards)
+        {
+            openingChest = null;
+            showingRewards = false;
+        }
+        else if (markingSales)
+        {
+            markingSales = false;
+            ClearSaleSelection();
+        }
+        else return false;
+        hoveredItem = null;
+        return true;
+    }
+
     public Func<EquipmentDefinition, Texture2D> EquipmentIconProvider { get; set; }
     public Func<string, Texture2D> ItemIconProvider { get; set; }
     public BlacksmithCounter Counter { get; private set; }
     private bool markingSales;
     // 选中只用于批量操作。顾客只能看到柜台中已经明确标记的实例。
-    private HashSet<InventoryItem> saleSelection;
+    private readonly HashSet<InventoryItem> saleSelection = new();
     private InventoryItem saleAnchor;
     private Vector2? saleMenuPosition;
 
     public void EnableBlacksmithCounter(GlobalTechnology technology = null)
     {
         Counter ??= new BlacksmithCounter(this, technology);
-        saleSelection ??= new HashSet<InventoryItem>();
     }
 
     public int PageCount => pages.Length;
@@ -137,7 +176,7 @@ public sealed partial class InventorySystem
         currentPage = (currentPage + delta + pages.Length) % pages.Length;
     }
 
-    public void OpenAtFirstPage()
+    public void OpenAtFirstPage(InventoryCategory category = InventoryCategory.All)
     {
         CloseDrag();
         ClearSaleSelection();
@@ -146,8 +185,9 @@ public sealed partial class InventorySystem
         showingRewards = false;
         openingChest = null;
         currentPage = 0;
-        activeCategory = InventoryCategory.Equipment;
-        categoryPage = 0;
+        activeCategory = category;
+        equipmentFilter = null;
+        categoryAnchor = 0;
     }
 
     public bool HasFreeSlot => CountFreeSlots() > 0;
@@ -205,7 +245,7 @@ public sealed partial class InventorySystem
 
     public bool AddItem(InventoryItem item)
     {
-        if (item == null || item.quantity <= 0) return false;
+        if (item == null || item.quantity <= 0 || item.item?.IsTool == true) return false;
         TreasureChest.EnsureKey(item);
         int requiredSlots = GetAdditionalSlotsRequired(item);
         if (CountFreeSlots() < requiredSlots) return false;
@@ -247,7 +287,7 @@ public sealed partial class InventorySystem
     /// <summary>追加物品到背包末尾（不参与排序），用于交易区购买后保持购买顺序。</summary>
     public bool AddItemToEnd(InventoryItem item)
     {
-        if (item == null || item.quantity <= 0) return false;
+        if (item == null || item.quantity <= 0 || item.item?.IsTool == true) return false;
 
         int lastIndex = -1;
         for (int page = 0; page < pages.Length; page++)
@@ -301,10 +341,13 @@ public sealed partial class InventorySystem
         return true;
     }
 
+    public const int MaterialStackLimit = 100;
+
     public static int GetMaxStackSize(InventoryItem item)
     {
         if (!CanStack(item)) return 1;
-        return item.item.maxStack > 0 ? item.item.maxStack : int.MaxValue;
+        if (item.item.maxStack > 0) return item.item.maxStack;
+        return IsMaterial(item.item.type) ? MaterialStackLimit : int.MaxValue;
     }
 
     private static bool CanStack(InventoryItem item)
@@ -319,9 +362,9 @@ public sealed partial class InventorySystem
             existing.item.quality == incoming.item.quality;
     }
 
-    private static bool IsForgingMaterialType(ItemType type)
+    internal static bool IsMaterial(ItemType type)
     {
-        return type == ItemType.Mineral || type == ItemType.Wood || type == ItemType.Metal ||
+        return type == ItemType.BuildingMaterial || type == ItemType.Mineral || type == ItemType.Wood || type == ItemType.Metal ||
             type == ItemType.Leather || type == ItemType.Bone || type == ItemType.MagicStone ||
             type == ItemType.Fur || type == ItemType.Blood || type == ItemType.Soul ||
             type == ItemType.Cloth;
@@ -545,35 +588,47 @@ public sealed partial class InventorySystem
         EquipmentItem previous = slot.equippedItem;
         if (replacement == null)
         {
-            if (previous == null || !AddItem(previous.ToInventoryItem())) return false;
+            if (previous == null || previous.isBroken || !AddItem(previous.ToInventoryItem())) return false;
         }
         else
         {
-            if (replacement.quantity != 1 || !slot.Accepts(replacement.equipment) ||
+            if (replacement.quantity != 1 || !slot.Accepts(replacement.equipment) || replacement.equipment.isBroken ||
                 !RemoveItem(replacement)) return false;
-            if (previous != null) AddItem(previous.ToInventoryItem());
+            if (previous != null && !previous.isBroken) AddItem(previous.ToInventoryItem());
         }
         slot.SetHeroItem(replacement?.equipment);
         return true;
     }
 
     // 装备不堆叠。先校验整批实例和剩余人数，避免部分扣除或同一件重复计入。
-    public bool TrySupplyFormation(GameUnit unit, int index, IReadOnlyList<InventoryItem> items)
+    public bool TrySupplyFormation(GameUnit unit, int index, IReadOnlyList<InventoryItem> items,
+        InventorySystem warehouse = null)
     {
         if (unit == null || index < 0 || index >= unit.EquipmentSlotCount || items == null ||
             items.Count == 0) return false;
         UnitEquipmentSlot slot = unit.equipmentSlots[index];
         if (items.Count > slot.Remaining(unit.formationCount)) return false;
         var available = new HashSet<InventoryItem>(GetItems());
+        if (warehouse != null && warehouse != this) available.UnionWith(warehouse.GetItems());
         foreach (InventoryItem item in items)
-            if (item?.quantity != 1 || !slot.Accepts(item.equipment) || !available.Remove(item)) return false;
+            if (item?.quantity != 1 || !slot.Accepts(item.equipment) || item.equipment.isBroken || !available.Remove(item)) return false;
 
+        // 一次配发可能覆盖整支编队。批量清格，避免每移除一件就重排整个仓库。
+        var issued = new HashSet<InventoryItem>(items);
+        RemoveIssued(issued);
+        if (issued.Count > 0) warehouse.RemoveIssued(issued);
         foreach (InventoryItem item in items)
-        {
-            RemoveItem(item);
             slot.AddEquipmentStack(item.equipment, 1, unit.formationCount);
-        }
         return true;
+    }
+
+    private void RemoveIssued(HashSet<InventoryItem> issued)
+    {
+        int before = issued.Count;
+        for (int page = 0; page < pages.Length; page++)
+            for (int cell = 0; cell < SlotsPerPage; cell++)
+                if (issued.Remove(pages[page][cell])) ClearOccupiedSlot(page, cell);
+        if (issued.Count != before) SortItems();
     }
 
     public bool HasItem(string definitionId, int requiredAmount = 1)
@@ -644,17 +699,6 @@ public sealed partial class InventorySystem
     public bool HasConsumableItem(string definitionId, int requiredAmount = 1)
     {
         return requiredAmount <= 0 || GetConsumableQuantity(definitionId) >= requiredAmount;
-    }
-
-    public bool HasTool(string toolId, ToolCapability capability = ToolCapability.None)
-    {
-        InventoryItem inventoryItem = FindItem(toolId);
-        if (inventoryItem?.item == null || inventoryItem.quantity <= 0 || !inventoryItem.item.IsTool)
-        {
-            return false;
-        }
-
-        return capability == ToolCapability.None || inventoryItem.item.Supports(capability);
     }
 
     public bool TryConsumeItem(string definitionId, int amount)
@@ -786,12 +830,38 @@ public sealed partial class InventorySystem
         CreateTextures();
     }
 
-    private static Rect GetSlotRect(Rect grid, int row, int column)
+    // 存档仍按每页 50 格存放。显示页按实际空间排布，缩放时保留当前页的首件物品。
+    internal readonly struct SlotGrid
     {
-        float cellWidth = (grid.width - 24f) / Columns;
-        float cellHeight = (grid.height - 24f) / Rows;
-        return new Rect(grid.x + 14f + column * cellWidth, grid.y + 14f + row * cellHeight,
-            cellWidth - 4f, cellHeight - 4f);
+        private readonly Vector2 origin;
+        private readonly float pitchX, pitchY;
+        public readonly int rows, columns;
+        public int Count => rows * columns;
+
+        public SlotGrid(Rect bounds, float target = 156f)
+        {
+            const float padding = 8f;
+            origin = bounds.position + Vector2.one * padding;
+            float width = Mathf.Max(1f, bounds.width - padding * 2f);
+            float height = Mathf.Max(1f, bounds.height - padding * 2f);
+            // 原单格目标为 104 像素。按 1.5 倍排满可见空间，并优先保证方形。
+            rows = Mathf.Max(1, Mathf.RoundToInt(height / target));
+            // 矮窗口只能放下一行时限制单格高度，避免格子膨胀到原来的两倍。
+            pitchY = Mathf.Min(height / rows, target * 1.1f);
+            origin += Vector2.up * ((height - pitchY * rows) * .5f);
+            columns = Mathf.Max(1, Mathf.RoundToInt(width / pitchY));
+            pitchX = width / columns;
+        }
+
+        public Rect Cell(int row, int column)
+        {
+            const float inset = 2f;
+            return Rect.MinMaxRect(
+                Mathf.Round(origin.x + column * pitchX) + inset,
+                Mathf.Round(origin.y + row * pitchY) + inset,
+                Mathf.Round(origin.x + (column + 1) * pitchX) - inset,
+                Mathf.Round(origin.y + (row + 1) * pitchY) - inset);
+        }
     }
 
     private void ClearSaleSelection()
@@ -811,7 +881,7 @@ public sealed partial class InventorySystem
         InventoryItem item = slots[index].item;
         if (control)
         {
-            Counter.Toggle(item);
+            Counter?.Toggle(item);
             return;
         }
 
@@ -833,9 +903,17 @@ public sealed partial class InventorySystem
         saleMenuPosition = null;
     }
 
+    public bool SetEquipmentLocked(InventoryItem item, bool locked)
+    {
+        if (item?.equipment == null || !ContainsItem(item)) return false;
+        if (locked) Counter?.Withdraw(item);
+        item.equipment.isLocked = locked;
+        return true;
+    }
+
     private void OpenSaleMenu(InventoryItem item, Vector2 position)
     {
-        if (item?.equipment == null || Counter == null) return;
+        if (item?.equipment == null) return;
         if (!saleSelection.Contains(item))
         {
             ClearSaleSelection();
@@ -845,9 +923,10 @@ public sealed partial class InventorySystem
         saleMenuPosition = position;
     }
 
-    private static Rect SaleMenuBounds(Rect panel, Vector2 point)
+    private Rect SaleMenuBounds(Rect panel, Vector2 point)
     {
-        const float width = 160f, height = 116f, gap = 4f;
+        const float width = 168f, gap = 4f;
+        float height = Counter == null ? 78f : 154f;
         float x = point.x + width + gap <= panel.xMax ? point.x + gap : point.x - width - gap;
         float y = point.y + height + gap <= panel.yMax ? point.y + gap : point.y - height - gap;
         return new Rect(Mathf.Clamp(x, panel.x, panel.xMax - width),
@@ -864,22 +943,34 @@ public sealed partial class InventorySystem
 
     private void DrawSaleMenu(Rect rect)
     {
-        FantasyUITheme.DrawPanel(rect);
+        skin.Panel(rect);
         GUI.Label(new Rect(rect.x + 8f, rect.y + 6f, rect.width - 44f, 26f),
             $"已选 {saleSelection.Count} 件", slotStyle);
         if (GUI.Button(new Rect(rect.xMax - 32f, rect.y + 6f, 24f, 24f), "×", pageStyle))
             saleMenuPosition = null;
-        DrawSaleActions(new Rect(rect.x + 9f, rect.y + 36f, rect.width - 18f, 33f),
-            new Rect(rect.x + 9f, rect.y + 74f, rect.width - 18f, 33f), true);
+        if (Counter != null)
+            DrawSaleActions(new Rect(rect.x + 9f, rect.y + 36f, rect.width - 18f, 33f),
+                new Rect(rect.x + 9f, rect.y + 74f, rect.width - 18f, 33f), true);
+        bool lockItems = false;
+        foreach (InventoryItem item in saleSelection)
+            if (!item.equipment.isLocked) { lockItems = true; break; }
+        if (GUI.Button(new Rect(rect.x + 9f, rect.yMax - 42f, rect.width - 18f, 33f),
+            lockItems ? (Counter == null ? "上锁装备" : "上锁并取消待售") : "解锁装备", pageStyle))
+        {
+            foreach (InventoryItem item in saleSelection) SetEquipmentLocked(item, lockItems);
+            saleMenuPosition = null;
+        }
     }
 
     private void DrawSaleActions(Rect list, Rect withdraw, bool menu)
     {
-        int listed = 0;
+        int listed = 0, available = 0;
         foreach (InventoryItem item in saleSelection)
             if (Counter.IsListed(item)) listed++;
+            else if (!item.equipment.isLocked) available++;
         bool enabled = GUI.enabled;
-        GUI.enabled = enabled && listed < saleSelection.Count;
+        GUI.enabled = enabled && available > 0;
+        if (GUI.enabled) TutorialHint?.Invoke(list,"待售",null);
         if (GUI.Button(list, menu ? "待售" : "设为待售", pageStyle))
             SetSelectionListed(true);
         GUI.enabled = enabled && listed > 0;
@@ -897,8 +988,13 @@ public sealed partial class InventorySystem
     }
 
     // 宿主统一绘制页面背景和标题，网格与鼠标判定共用同一套格子坐标。
-    public bool Draw(Rect panel, bool salePicker = false, InventorySystem transferTarget = null)
+    [System.NonSerialized] private PartySkin skin;
+
+    internal System.Action<Rect, string, InventoryItem> TutorialHint;
+    internal bool Draw(Rect panel, PartySkin theme, bool salePicker = false, InventorySystem transferTarget = null,
+        System.Action<Rect, InventoryItem> pickItem = null)
     {
+        skin = theme;
         EnsureStyles();
         lastBounds = panel;
         if (!salePicker && (openingChest != null || showingRewards)) return DrawChestPanel(panel);
@@ -906,20 +1002,16 @@ public sealed partial class InventorySystem
         bool enabled = GUI.enabled;
         if (saleMenuPosition.HasValue && enabled)
         {
-            if (current.type == EventType.KeyDown && current.keyCode == KeyCode.Escape)
-            {
-                saleMenuPosition = null;
-                current.Use();
-            }
-            else if (current.type == EventType.MouseDown && DismissSaleMenuOutside(panel, current.mousePosition))
+            if (current.type == EventType.MouseDown && DismissSaleMenuOutside(panel, current.mousePosition))
                 current.Use();
             // 弹出框最后绘制，先阻止下方的格子、翻页和排序按钮抢走点击。
             else if (current.isMouse) GUI.enabled = false;
         }
         float left = panel.x + 20f;
         float right = panel.xMax - 20f;
+        TutorialHint?.Invoke(new Rect(right-78,panel.y+12,78,32),"关闭",null);
         bool closeRequested = GUI.Button(
-            new Rect(right - 92f, panel.y + 12f, 92f, 32f), "关闭", pageStyle);
+            new Rect(right - 78f, panel.y + 12f, 78f, 32f), "关闭", skin.action);
         if (closeRequested)
         {
             CloseDrag();
@@ -929,19 +1021,18 @@ public sealed partial class InventorySystem
         }
 
         float tabTop = panel.y + 70f;
-        float tabWidth = Mathf.Min(110f, (panel.width - 80f) * 0.14f);
-        DrawCategoryButton(new Rect(left, tabTop, tabWidth, 30f), "装备", InventoryCategory.Equipment);
+        float gridTop = tabTop;
         if (!salePicker)
-            DrawCategoryButton(new Rect(left + tabWidth + 8f, tabTop, tabWidth, 30f),
-                "材料", InventoryCategory.Materials);
-        if (!salePicker)
-            DrawCategoryButton(new Rect(left + 2 * (tabWidth + 8f), tabTop, tabWidth, 30f),
-                "宝箱", InventoryCategory.Chests);
-        if (!salePicker)
-            DrawCategoryButton(new Rect(left + 3 * (tabWidth + 8f), tabTop, tabWidth, 30f),
-                "特殊道具", InventoryCategory.Special);
-        bool canMark = Counter != null && activeCategory == InventoryCategory.Equipment;
-        if (canMark && !salePicker && GUI.Button(new Rect(right - 230f, panel.y + 12f, 128f, 32f),
+        {
+            int columns = right - left >= 715 ? categoryNames.Length : 6;
+            float stride = (right - left + 5f) / columns;
+            for (int i = 0; i < categoryNames.Length; i++)
+                DrawCategoryButton(new Rect(left + i % columns * stride, tabTop + i / columns * 34,
+                    stride - 5, 30), categoryNames[i], i == 0 ? InventoryCategory.All : (InventoryCategory)(i - 1));
+            gridTop += 34 * ((categoryNames.Length + columns - 1) / columns);
+        }
+        bool canMark = pickItem == null && Counter != null && activeCategory == InventoryCategory.Equipment;
+        if (canMark && !salePicker && GUI.Button(new Rect(right - 194f, panel.y + 12f, 106f, 32f),
             markingSales ? "退出标记" : "标记待售", pageStyle))
         {
             CloseDrag();
@@ -950,38 +1041,45 @@ public sealed partial class InventorySystem
         }
         bool selectingSales = canMark && (salePicker || markingSales);
 
-        float step = Mathf.Min(100f, (right - left - 4f * tabWidth - 34f) / 4f);
-        DrawSortButton(new Rect(right - step * 4f, tabTop, step - 6f, 30f), "类型", InventorySortMode.Type);
-        DrawSortButton(new Rect(right - step * 3f, tabTop, step - 6f, 30f), "价值", InventorySortMode.Value);
-        DrawSortButton(new Rect(right - step * 2f, tabTop, step - 6f, 30f), "位阶", InventorySortMode.Rank);
-        DrawSortButton(new Rect(right - step, tabTop, step, 30f), "品质", InventorySortMode.Quality);
+        if (activeCategory == InventoryCategory.Equipment)
+            gridTop += DrawEquipmentFilters(left, gridTop, right - left);
+
+        float footer = panel.yMax - 48f;
+        float step = Mathf.Min(74f, (right - left - 254f) / 4f);
+        DrawSortButton(new Rect(left, footer, step - 4f, 32), "类型", InventorySortMode.Type);
+        DrawSortButton(new Rect(left + step, footer, step - 4f, 32), "价值", InventorySortMode.Value);
+        DrawSortButton(new Rect(left + step * 2, footer, step - 4f, 32), "位阶", InventorySortMode.Rank);
+        DrawSortButton(new Rect(left + step * 3, footer, step - 4f, 32), "品质", InventorySortMode.Quality);
 
         List<InventorySlotRef> categorySlots = GetCategorySlots(activeCategory);
         int visibleSlots = Limited ? categorySlots.Count + CountFreeSlots() : int.MaxValue;
-        int categoryPageCount = Mathf.Max(1,
-            Mathf.CeilToInt(categorySlots.Count / (float)SlotsPerPage));
-        categoryPage = Mathf.Clamp(categoryPage, 0, categoryPageCount - 1);
         GUI.Label(new Rect(left, panel.y + 44f, panel.width - 40f, 22f),
-            selectingSales ? "左键选中    Shift 连选    Ctrl + 左键切换待售    右键待售菜单" :
+            pickItem != null ? "高亮物品可交付，点击选择，再次点击取消。" :
+            selectingSales ? "左键选中    Shift 连选    Ctrl + 左键切换待售    右键上锁或待售" :
             (transferFailed ? "存取失败，请检查目标背包空间。  " : "") +
             $"已用 {Used}/{(Limited ? Capacity.ToString() : "不限")} 格   " +
             (transferTarget != null ? "按住 Alt 点击整组存取   " : Limited ? "回基地后可存取   " : "") +
             (pending.Count > 0 ? $"待领取 {pending.Count} 组，清出空间后自动领取   " : "") +
-            (activeCategory == InventoryCategory.Chests ? "双击查看钥匙 / 开箱" : ""), tooltipStyle);
+            (activeCategory == InventoryCategory.Equipment ? "右键上锁或解锁装备" :
+                activeCategory == InventoryCategory.Chests ? "双击查看钥匙 / 开箱" : ""), tooltipStyle);
 
-        Rect grid = new Rect(panel.x + 16f, panel.y + 112f, panel.width - 32f, panel.height - 174f);
+        Rect grid = Rect.MinMaxRect(panel.x + 16f, gridTop + 6f, panel.xMax - 16f, footer - 14);
         if (selectingSales)
         {
             float toolsRight = right - (salePicker ? 102f : 240f);
-            if (toolsRight - left >= 520f)
+            if (toolsRight - left >= 392f)
                 DrawSaleToolbar(new Rect(toolsRight - 392f, panel.y + 12f, 392f, 32f));
             else
             {
-                DrawSaleToolbar(new Rect(left, tabTop + 36f, right - left, 30f));
+                DrawSaleToolbar(new Rect(left, grid.y, right - left, 30f));
                 grid.yMin += 36f;
             }
         }
-        FantasyUITheme.DrawPanel(grid, true);
+        skin.Panel(grid, true);
+        var layout = new SlotGrid(grid);
+        int categoryPageCount = Mathf.Max(1, Mathf.CeilToInt(categorySlots.Count / (float)layout.Count));
+        categoryAnchor = Mathf.Clamp(categoryAnchor, 0, Mathf.Max(0, categorySlots.Count - 1));
+        int categoryPage = categoryAnchor / layout.Count;
         hoveredItem = null;
 
         if (draggedItem != null && current.type == EventType.MouseUp &&
@@ -991,25 +1089,36 @@ public sealed partial class InventorySystem
             current.Use();
         }
 
-        for (int row = 0; row < Rows; row++)
+        for (int row = 0; row < layout.rows; row++)
         {
-            for (int column = 0; column < Columns; column++)
+            for (int column = 0; column < layout.columns; column++)
             {
-                int slot = row * Columns + column;
-                Rect slotRect = GetSlotRect(grid, row, column);
-                int categoryIndex = categoryPage * SlotsPerPage + slot;
-                if (categoryIndex >= visibleSlots) continue;
+                Rect slotRect = layout.Cell(row, column);
+                int categoryIndex = categoryPage * layout.Count + row * layout.columns + column;
+                if (categoryIndex >= visibleSlots)
+                {
+                    // 用暗底区分背包容量之外的格子，避免与可用空格混淆。
+                    PartySkin.Fill(slotRect, new Color32(114, 87, 47, 28), 5f);
+                    continue;
+                }
                 InventorySlotRef slotRef = categoryIndex < categorySlots.Count
                     ? categorySlots[categoryIndex]
                     : null;
                 DrawSlot(slotRect, slotRef?.item);
 
+                if (slotRef?.item != null) TutorialHint?.Invoke(slotRect,"物品",slotRef.item);
                 if (draggedItem == null && slotRect.Contains(current.mousePosition) &&
                     slotRef?.item != null)
                 {
                     hoveredItem = slotRef.item;
                 }
 
+                // 交付使用相同的背包、分类、排序和悬浮详情，仅替换物品格的点击行为。
+                if (pickItem != null)
+                {
+                    if (slotRef != null) pickItem(slotRect, slotRef.item);
+                    continue;
+                }
                 if (!selectingSales && transferTarget != null && GUI.enabled && slotRef != null && current.alt &&
                     current.type == EventType.MouseDown && current.button == 0 &&
                     slotRect.Contains(current.mousePosition))
@@ -1020,7 +1129,7 @@ public sealed partial class InventorySystem
                     hoveredItem = null;
                     return false;
                 }
-                if (canMark && slotRef != null && draggedItem == null && GUI.enabled &&
+                if (slotRef?.item?.equipment != null && draggedItem == null && GUI.enabled &&
                     current.type == EventType.MouseDown && current.button == 1 && slotRect.Contains(current.mousePosition))
                 {
                     OpenSaleMenu(slotRef.item, current.mousePosition);
@@ -1041,14 +1150,6 @@ public sealed partial class InventorySystem
                 if (GUI.enabled && current.type == EventType.MouseDown && current.button == 0 && slotRect.Contains(current.mousePosition))
                 {
                     InventoryItem slotItem = slotRef?.item;
-                    string blueprintId = null;
-                    bool isBlueprint = slotItem?.item != null &&
-                        (EquipmentBlueprintItemRules.TryGetEquipmentDefinitionId(
-                            slotItem.item.definitionId, out blueprintId) ||
-                         GemBlueprintItemRules.TryGetGemDefinitionId(
-                            slotItem.item.definitionId, out blueprintId));
-                    bool isUnlearnedBlueprint = isBlueprint &&
-                        !(BlueprintIsUnlocked?.Invoke(blueprintId) ?? false);
                     if (TreasureChest.IsChest(slotItem?.item?.definitionId))
                     {
                         if (current.clickCount >= 2)
@@ -1056,10 +1157,6 @@ public sealed partial class InventorySystem
                             CloseDrag();
                             ShowChest(slotItem);
                         }
-                    }
-                    else if (isUnlearnedBlueprint)
-                    {
-                        if (current.clickCount >= 2) BlueprintUseHandler?.Invoke(slotItem);
                     }
                     else if (slotRef != null)
                     {
@@ -1088,26 +1185,30 @@ public sealed partial class InventorySystem
             current.Use();
         }
 
-        float footer = panel.yMax - 48f;
-        Rect previous = new Rect(panel.center.x - 174f, footer, 104f, 32f);
-        Rect next = new Rect(panel.center.x + 70f, footer, 104f, 32f);
-        GUI.Label(new Rect(panel.center.x - 70f, footer, 140f, 32f),
+        float pagerWidth = Mathf.Min(348, right - left - 4 * step - 8);
+        float pagerX = Mathf.Max(left + 4 * step + 8, panel.center.x - pagerWidth / 2);
+        float button = (pagerWidth - 124) / 2;
+        Rect previous = new Rect(pagerX, footer, button, 32);
+        Rect next = new Rect(pagerX + pagerWidth - button, footer, button, 32);
+        GUI.Label(new Rect(previous.xMax, footer, 124, 32),
             $"第 {categoryPage + 1} / {categoryPageCount} 页", slotStyle);
-        if (GUI.Button(previous, "‹ 上一页", pageStyle))
+        if (right - next.xMax >= 120)
+            GUI.Label(new Rect(right - 120, footer, 120, 32), $"本类 {categorySlots.Count} 格", skin.caption);
+        if (skin.Button(previous, "上一页"))
         {
             CloseDrag();
-            categoryPage = (categoryPage - 1 + categoryPageCount) % categoryPageCount;
+            categoryAnchor = ((categoryPage - 1 + categoryPageCount) % categoryPageCount) * layout.Count;
         }
-        if (GUI.Button(next, "下一页 ›", pageStyle))
+        if (skin.Button(next, "下一页"))
         {
             CloseDrag();
-            categoryPage = (categoryPage + 1) % categoryPageCount;
+            categoryAnchor = ((categoryPage + 1) % categoryPageCount) * layout.Count;
         }
 
         if (draggedItem != null && current.type == EventType.Repaint)
         {
-            Rect slot = GetSlotRect(grid, 0, 0);
-            float slotSize = Mathf.Min(80f, Mathf.Min(slot.width, slot.height));
+            Rect slot = layout.Cell(0, 0);
+            float slotSize = Mathf.Min(120f, Mathf.Min(slot.width, slot.height));
             Rect cursorRect = new Rect(current.mousePosition.x - slotSize * 0.5f,
                 current.mousePosition.y - slotSize * 0.5f, slotSize, slotSize);
             DrawItem(cursorRect, draggedItem);
@@ -1134,8 +1235,7 @@ public sealed partial class InventorySystem
 
     private void EnsureStyles()
     {
-        pageStyle ??= FantasyUITheme.CreateButtonStyle(14);
-        pageStyle.padding = new RectOffset(4, 4, 0, 0);
+        if (skin != null) pageStyle = skin.control;
         itemStyle ??= new GUIStyle(GUI.skin.label)
         {
             fontSize = 11,
@@ -1143,7 +1243,6 @@ public sealed partial class InventorySystem
             alignment = TextAnchor.MiddleCenter,
             normal = { textColor = Color.white }
         };
-        relicStyle ??= new GUIStyle(itemStyle) { wordWrap = false, padding = new RectOffset() };
         quantityStyle ??= new GUIStyle(GUI.skin.label)
         {
             fontSize = 11,
@@ -1156,7 +1255,7 @@ public sealed partial class InventorySystem
             fontSize = 15,
             fontStyle = FontStyle.Bold,
             alignment = TextAnchor.MiddleCenter,
-            normal = { textColor = FantasyUITheme.Text }
+            normal = { textColor = PartySkin.Teal }
         };
         // 提示框每行独立成条，若开启换行会因行高固定而被裁掉后半段文字。
         tooltipStyle ??= new GUIStyle(GUI.skin.label)
@@ -1164,20 +1263,21 @@ public sealed partial class InventorySystem
             fontSize = 12,
             wordWrap = false,
             clipping = TextClipping.Overflow,
-            normal = { textColor = new Color(0.88f, 0.88f, 0.82f) }
+            normal = { textColor = PartySkin.Ink }
         };
         tooltipTitleStyle ??= new GUIStyle(GUI.skin.label)
         {
             fontSize = 14,
             fontStyle = FontStyle.Bold,
-            normal = { textColor = new Color(0.97f, 0.84f, 0.45f) }
+            normal = { textColor = PartySkin.Teal }
         };
     }
 
     private void DrawSlot(Rect rect, InventoryItem item)
     {
         bool hovered = rect.Contains(Event.current.mousePosition);
-        FantasyUITheme.DrawSlot(rect, hovered);
+        if (item != null || hovered) skin.Tile(rect, false, hovered);
+        else PartySkin.Fill(rect, new Color32(255, 248, 224, 150), 5);
         if (item != null && item != draggedItem)
         {
             DrawItem(rect, item);
@@ -1186,13 +1286,17 @@ public sealed partial class InventorySystem
 
     public bool TryDrawItemIcon(Rect area, string itemId)
     {
-        if (ItemIconProvider == null || string.IsNullOrEmpty(itemId)) return false;
+        if (string.IsNullOrEmpty(itemId)) return false;
+        if (ItemIconAtlas.TryDraw(area, itemId)) return true;
+        if (ItemIconProvider == null) return false;
 
         bool blueprint = GemBlueprintItemRules.TryGetGemDefinitionId(itemId, out string gemId);
-        Texture2D icon = ItemIconProvider(blueprint ? gemId : itemId);
+        bool equipmentPaper = EquipmentBlueprintItemRules.TryGetEquipmentDefinitionId(itemId, out string gearId);
+        Texture2D icon = equipmentPaper ? EquipmentIconProvider?.Invoke(EquipmentRegistry.Find(gearId))
+            : ItemIconProvider(blueprint ? gemId : itemId);
         if (icon == null) return false;
         GUI.DrawTexture(area, icon, ScaleMode.ScaleToFit, true);
-        if (blueprint)
+        if (blueprint || equipmentPaper)
         {
             if (itemStyle == null) EnsureStyles();
             Rect badge = new Rect(area.x, area.y, 18f, 17f);
@@ -1203,83 +1307,79 @@ public sealed partial class InventorySystem
         return true;
     }
 
+    internal void DrawEquipmentSlot(PartySkin theme, Rect rect, EquipmentItem gear, Texture2D customIcon = null)
+    {
+        if (Event.current.type != EventType.Repaint) return;
+        theme.DrawQuality(rect, gear);
+        Texture2D icon = customIcon ?? EquipmentIconProvider?.Invoke(EquipmentRegistry.Find(gear.definitionId));
+        // 图片按格子中心定位，点数、镶嵌和装饰均为独立覆盖层。
+        Rect picture = PartySkin.Inset(rect, PartySkin.EquipmentPadding(rect) + 2);
+        if (icon != null) GUI.DrawTexture(picture, icon, ScaleMode.ScaleToFit);
+        theme.DrawEquipmentOverlay(rect, gear, false, ItemIconProvider);
+    }
+
+    internal void DrawStockItem(PartySkin theme, Rect rect, InventoryItem item)
+    {
+        skin = theme;
+        EnsureStyles();
+        DrawItem(rect, item);
+    }
+
     private void DrawItem(Rect rect, InventoryItem item)
     {
         if (Event.current.type != EventType.Repaint) return;
+        if (item.equipment != null)
+            DrawEquipmentSlot(skin, rect, item.equipment);
+        else
+            skin.DrawItemQuality(rect, item.item);
+        bool showCaption = rect.height >= 60f;
+        float iconHeight = rect.height - (showCaption ? 21f : 6f);
+        float iconSize = Mathf.Max(1f, Mathf.Min(rect.width - 6f, iconHeight));
+        Rect iconRect = new Rect(rect.center.x - iconSize * 0.5f, rect.y + 2f + (iconHeight - iconSize) * 0.5f,
+            iconSize, iconSize);
         if (CraftRelic.Find(item.item?.definitionId) is CraftRelic relic)
         {
-            Color tint = relic.race switch
+            skin.Relic(iconRect, relic);
+            if (rect.width > 86)
             {
-                UnitRace.Human => new Color32(116, 54, 52, 235),
-                UnitRace.Elf => new Color32(43, 92, 79, 235),
-                _ => new Color32(114, 78, 41, 235)
-            };
-            var inner = new Rect(rect.x + 3, rect.y + 3, rect.width - 6, rect.height - 6);
-            GUI.DrawTexture(inner, itemTexture, ScaleMode.StretchToFill, true, 0f, tint, 0f, 3f);
-            float row = inner.height / 3;
-            GUI.Label(new Rect(inner.x, inner.y, inner.width, row), $"{relic.tier}阶{relic.RaceLabel}", itemStyle);
-            relicStyle.fontSize = Mathf.Clamp(Mathf.FloorToInt((inner.width - 2) / relic.displayName.Length), 8, 12);
-            GUI.Label(new Rect(inner.x, inner.y + row, inner.width, row), relic.displayName, relicStyle);
-            GUI.Label(new Rect(inner.x, inner.y + row * 2, inner.width, row), $"×{item.quantity}", quantityStyle);
-            return;
-        }
-        Texture2D icon = item.equipment == null ? null :
-            EquipmentIconProvider?.Invoke(EquipmentRegistry.Find(item.equipment.definitionId));
-        bool showCaption = rect.height >= 64f;
-        float iconSize = Mathf.Max(1f, Mathf.Min(rect.width - 16f, rect.height - (showCaption ? 32f : 14f)));
-        Rect iconRect = new Rect(rect.center.x - iconSize * 0.5f, rect.y + 7f, iconSize, iconSize);
-        if (icon != null)
-        {
-            GUI.DrawTexture(iconRect, icon, ScaleMode.ScaleToFit, true);
-        }
-        else if (!TryDrawItemIcon(new Rect(rect.x + 3f, rect.y + 3f, rect.width - 6f,
-            rect.height - (showCaption ? 27f : 6f)), item.item?.definitionId))
-        {
-            Color oldColor = GUI.color;
-            GUI.color = item.color;
-            GUI.DrawTexture(iconRect, itemTexture);
-            GUI.color = oldColor;
-            string label = TreasureChest.IsChest(item.item?.definitionId) ? $"{item.item.rank}阶箱" :
-                item.item?.type is ItemType.RawGem or ItemType.Gem ? $"{item.item.rank}阶{item.item.TypeLabel}" :
-                showCaption && item.item != null
-                ? item.item.TypeLabel : item.displayName.Substring(0, Mathf.Min(3, item.displayName.Length));
-            GUI.Label(iconRect, label, itemStyle);
-        }
-        if (showCaption)
-        {
-            GUI.Label(new Rect(rect.x + 5f, rect.yMax - 24f, rect.width - 10f, 20f),
-                item.displayName, itemStyle);
-        }
-        if (item.quantity > 1)
-        {
-            GUI.Label(new Rect(rect.xMax - 55f, rect.y + 5f, 50f, 20f), item.quantity.ToString(), quantityStyle);
-        }
-        DrawMaterialQualityFrame(rect, item);
-        if (item.equipment != null)
-        {
-            DrawEquipmentProcessingPoints(rect, item.equipment);
-            if (Counter?.IsListed(item) == true)
-            {
-                Rect badge = new Rect(rect.x + 3f, rect.y + 3f, 34f, 18f);
-                GUI.DrawTexture(badge, itemTexture, ScaleMode.StretchToFill, true, 0f,
-                    new Color32(142, 77, 21, 250), 0f, 3f);
-                GUI.Label(badge, "待售", itemStyle);
+                Rect rank = new Rect(rect.x + 4, rect.y + 4, 24, 18);
+                PartySkin.Fill(rank, PartySkin.Gold, 4);
+                GUI.Label(rank, $"{relic.tier}阶", skin.caption);
             }
         }
-    }
-
-    public void DrawEquipmentProcessingPoints(Rect rect, EquipmentItem equipment)
-    {
-        int points = Mathf.Max(0, equipment.processingPoints);
-        if (points <= 0 || processingPointDotTexture == null) return;
-
-        const float diameter = 7f;
-        const float gap = 3f;
-        float left = rect.xMax - 6f - points * diameter - (points - 1) * gap;
-        for (int index = 0; index < points; index++)
+        else if (item.equipment == null && !TryDrawItemIcon(iconRect, item.item?.definitionId))
         {
-            GUI.DrawTexture(new Rect(left + index * (diameter + gap), rect.y + 5f,
-                diameter, diameter), processingPointDotTexture);
+            if (showCaption && item.item != null && !TreasureChest.IsChest(item.item.definitionId))
+                skin.ItemEmblem(iconRect, item.item.type);
+            else
+            {
+                Color oldColor = GUI.color;
+                GUI.color = item.color;
+                GUI.DrawTexture(iconRect, itemTexture);
+                GUI.color = oldColor;
+                string label = TreasureChest.IsChest(item.item?.definitionId) ? $"{item.item.rank}阶箱" :
+                    item.item?.type is ItemType.RawGem or ItemType.Gem ? $"{item.item.rank}阶{item.item.TypeLabel}" :
+                    showCaption && item.item != null
+                    ? item.item.TypeLabel : item.displayName.Substring(0, Mathf.Min(3, item.displayName.Length));
+                GUI.Label(iconRect, label, itemStyle);
+            }
+        }
+        if (showCaption && item.equipment == null)
+            GUI.Label(new Rect(rect.x + 5, rect.yMax - 21, rect.width - 10, 18), item.displayName, skin.caption);
+        if (item.quantity > 1)
+        {
+            string quantity = item.quantity.ToString();
+            float w = quantityStyle.CalcSize(new GUIContent(quantity)).x + 10;
+            var badge = new Rect(rect.xMax - w - 4, rect.y + 4, w, 18);
+            PartySkin.Fill(badge, PartySkin.Teal, 5);
+            GUI.Label(badge, quantity, quantityStyle);
+        }
+        if (item.equipment != null && Counter?.IsListed(item) == true)
+        {
+            float inset = PartySkin.EquipmentPadding(rect) + 2;
+            Rect badge = new Rect(rect.xMax - 34 - inset, rect.y + inset, 34, 18);
+            PartySkin.Fill(badge, new Color32(142, 77, 21, 250), 3);
+            GUI.Label(badge, "待售", itemStyle);
         }
     }
 
@@ -1309,28 +1409,7 @@ public sealed partial class InventorySystem
         }
     }
 
-    public void DrawMaterialQualityFrame(Rect rect, InventoryItem item)
-    {
-        if (item?.item == null ||
-            (!IsForgingMaterialType(item.item.type) && item.item.type != ItemType.BuildingMaterial &&
-             item.item.type != ItemType.Gem))
-        {
-            return;
-        }
-
-        Color frameColor = item.item.quality switch
-        {
-            ItemQuality.Impure => new Color(0.46f, 0.39f, 0.31f),
-            ItemQuality.Normal => new Color(0.72f, 0.75f, 0.74f),
-            ItemQuality.Fine => new Color(0.30f, 0.72f, 0.38f),
-            ItemQuality.Pure => new Color(0.27f, 0.58f, 0.92f),
-            ItemQuality.Perfect => new Color(0.96f, 0.73f, 0.20f),
-            _ => Color.white
-        };
-        DrawItemFrame(rect, frameColor);
-    }
-
-    private void DrawItemFrame(Rect rect, Color frameColor)
+    internal void DrawItemFrame(Rect rect, Color frameColor)
     {
         const float thickness = 3f;
         Color oldColor = GUI.color;
@@ -1378,6 +1457,73 @@ public sealed partial class InventorySystem
         CloseDrag();
     }
 
+    internal static InventoryCategory CategoryOf(InventoryItem slot)
+    {
+        if (slot.equipment != null) return InventoryCategory.Equipment;
+        var item = slot.item;
+        if (item == null) return InventoryCategory.Special;
+        if (IsMaterial(item.type)) return InventoryCategory.Materials;
+        return item.type switch
+        {
+            ItemType.ProcessingSupply => InventoryCategory.Processing,
+            ItemType.Decoration => InventoryCategory.Decoration,
+            ItemType.RawGem => InventoryCategory.RawGems,
+            ItemType.Gem => InventoryCategory.Gems,
+            ItemType.Rune => InventoryCategory.Runes,
+            ItemType.Special when CraftRelic.Find(item.definitionId) != null => InventoryCategory.Relics,
+            ItemType.Miscellaneous when TreasureChest.IsChest(item.definitionId) => InventoryCategory.Chests,
+            _ => InventoryCategory.Special
+        };
+    }
+
+    // 图标顺序与专精表一致。第一格恢复全部，类型名仅在悬停时贴着图标显示。
+    private float DrawEquipmentFilters(float left, float top, float width)
+    {
+        var types = EquipmentSpecializationRules.Definitions;
+        int count = types.Count + 1;
+        int columns = width < count * 21 ? (count + 1) / 2 : count;
+        float pitch = Mathf.Min(42f, width / columns);
+        float start = left + (width - pitch * columns) * .5f;
+        Rect hoveredCell = default;
+        float height = columns == count ? 34 : 68;
+        string hover = null;
+        for (int i = 0; i < count; i++)
+        {
+            string category = i == 0 ? null : types[i - 1].category;
+            Rect cell = new Rect(start + i % columns * pitch, top + i / columns * 34, pitch, 34);
+            bool over = GUI.enabled && cell.Contains(Event.current.mousePosition);
+            if (over)
+            {
+                hover = category ?? "全部";
+                hoveredCell = cell;
+            }
+            if (GUI.Button(cell, GUIContent.none, GUIStyle.none) && category != equipmentFilter)
+            {
+                CloseDrag();
+                ClearSaleSelection();
+                equipmentFilter = category;
+                categoryAnchor = 0;
+            }
+            if (Event.current.type != EventType.Repaint) continue;
+            if (equipmentFilter == category || over)
+                PartySkin.Fill(PartySkin.Inset(cell, 1), equipmentFilter == category ? PartySkin.Gold : PartySkin.Cream, 5);
+            float size = Mathf.Min(24, pitch - 4);
+            skin.EquipmentFilterIcon(new Rect(cell.center - Vector2.one * (size * .5f), Vector2.one * size), i);
+        }
+        if (hover != null && Event.current.type == EventType.Repaint)
+        {
+            var content = new GUIContent(hover);
+            float w = Mathf.Ceil(skin.onJade.CalcSize(content).x) + 18f;
+            float x = hoveredCell.xMax + 2f;
+            if (x + w > left + width) x = hoveredCell.xMin - w - 2f;
+            Rect tip = new Rect(x, hoveredCell.y + 3f, w, 28f);
+            PartySkin.Fill(tip, PartySkin.Gold, 6f);
+            PartySkin.Fill(PartySkin.Inset(tip, 1), PartySkin.Teal, 5f);
+            GUI.Label(tip, content, skin.onJade);
+        }
+        return height;
+    }
+
     private List<InventorySlotRef> GetCategorySlots(InventoryCategory category)
     {
         var result = new List<InventorySlotRef>();
@@ -1386,12 +1532,9 @@ public sealed partial class InventorySystem
             for (int slot = 0; slot < SlotsPerPage; slot++)
             {
                 InventoryItem item = pages[page][slot];
-                if (item == null || category != (item.equipment != null ? InventoryCategory.Equipment :
-                    item.item?.type == ItemType.Special ? InventoryCategory.Special :
-                    TreasureChest.IsChest(item.item?.definitionId) ? InventoryCategory.Chests : InventoryCategory.Materials))
-                {
-                    continue;
-                }
+                if (item == null || (category != InventoryCategory.All && category != CategoryOf(item))) continue;
+                if (category == InventoryCategory.Equipment && equipmentFilter != null &&
+                    item.equipment.category != equipmentFilter) continue;
 
                 result.Add(new InventorySlotRef
                 {
@@ -1407,29 +1550,28 @@ public sealed partial class InventorySystem
     private void DrawCategoryButton(Rect rect, string text, InventoryCategory category)
     {
         bool selected = activeCategory == category;
-        FantasyUITheme.DrawSelection(rect, selected, rect.Contains(Event.current.mousePosition));
-        bool clicked = GUI.Button(rect, GUIContent.none, GUIStyle.none);
-        GUI.Label(rect, text, slotStyle);
+        if (!selected && category == InventoryCategory.Equipment) TutorialHint?.Invoke(rect,"装备",null);
+        bool clicked = skin.Button(rect, text, false, selected);
         if (clicked && !selected)
         {
             CloseDrag();
             ClearSaleSelection();
             markingSales = false;
             activeCategory = category;
-            categoryPage = 0;
+            equipmentFilter = null;
+            categoryAnchor = 0;
         }
     }
 
     private void DrawSortButton(Rect rect, string text, InventorySortMode mode)
     {
         bool selected = sortMode == mode;
-        FantasyUITheme.DrawSelection(rect, selected, rect.Contains(Event.current.mousePosition));
-        bool clicked = GUI.Button(rect, GUIContent.none, GUIStyle.none);
-        GUI.Label(rect, text, slotStyle);
+        bool clicked = skin.Button(rect, text, false, selected);
         if (clicked && !selected)
         {
             CloseDrag();
             sortMode = mode;
+            categoryAnchor = 0;
             SortItems();
         }
     }
@@ -1542,39 +1684,14 @@ public sealed partial class InventorySystem
         pages[0][1] = hardwood?.ToInventoryItem(8);
     }
 
-    private void CreateTextures()
+    internal void CreateTextures()
     {
         panelTexture = MakeTexture(FantasyUITheme.Background);
-        gridTexture = MakeTexture(new Color(0.19f, 0.20f, 0.19f, 1f));
-        slotTexture = MakeTexture(new Color(0.27f, 0.28f, 0.27f, 1f));
-        slotHoverTexture = MakeTexture(new Color(0.36f, 0.34f, 0.27f, 1f));
-        slotBorderTexture = MakeTexture(new Color(0.11f, 0.12f, 0.11f, 1f));
+        gridTexture = MakeTexture(new Color32(232, 211, 173, 255));
+        slotTexture = MakeTexture(PartySkin.Cream);
+        slotHoverTexture = MakeTexture(PartySkin.Gold);
+        slotBorderTexture = MakeTexture(PartySkin.Rule);
         itemTexture = MakeTexture(Color.white);
-        tooltipTexture = MakeTexture(new Color(0.09f, 0.10f, 0.09f, 0.96f));
-        processingPointDotTexture = MakeDotTexture(new Color(0.25f, 0.92f, 0.38f, 1f));
-    }
-
-    private static Texture2D MakeDotTexture(Color color)
-    {
-        const int size = 16;
-        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
-        var pixels = new Color[size * size];
-        float center = (size - 1) * 0.5f;
-        float radius = size * 0.43f;
-        for (int y = 0; y < size; y++)
-        {
-            for (int x = 0; x < size; x++)
-            {
-                float dx = x - center;
-                float dy = y - center;
-                pixels[y * size + x] = dx * dx + dy * dy <= radius * radius
-                    ? color
-                    : new Color(0f, 0f, 0f, 0f);
-            }
-        }
-        texture.SetPixels(pixels);
-        texture.Apply();
-        return texture;
     }
 
     private static Texture2D MakeTexture(Color color)
@@ -1583,6 +1700,22 @@ public sealed partial class InventorySystem
         texture.SetPixel(0, 0, color);
         texture.Apply();
         return texture;
+    }
+
+    internal static bool EquipmentDetailsHeld => Event.current.alt ||
+        Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+
+    internal static string EquipmentBasics(EquipmentItem gear, bool details)
+    {
+        string text = $"{gear.QualityLabel}    {gear.rank} 阶    价值 {gear.value:N0} 金币    破损率 {gear.BreakageRate:0.##%}";
+        if (gear.isLocked) text += "\n已上锁 · 不参与一键装备和出售";
+        if (gear.isBroken) text += $"\n已损坏 · 加成停用　基地修复 {gear.SalePrice:N0} 金币";
+        if (details)
+            text += $"\n{GetEquipmentTypeLabel(gear.type)} · {gear.category}    售价 {gear.SalePrice:N0} 金币    属性倍率 {gear.AttributeMultiplier:0.##%}";
+        if (gear.processingPoints > 0) text += $"\n剩余加工次数 {gear.processingPoints}";
+        if (gear.decorationPoints > 0)
+            text += (gear.processingPoints > 0 ? "     " : "\n") + $"剩余装饰次数 {gear.decorationPoints}";
+        return text + $"\n已用魔力 {gear.magicValue}     剩余魔力 {gear.FreeMagicCapacity}";
     }
 
     private void DrawTooltip(InventoryItem item)
@@ -1596,62 +1729,8 @@ public sealed partial class InventorySystem
 
         if (item.equipment != null)
         {
-            EquipmentItem equipment = item.equipment;
-            title = equipment.displayName;
-            lines = new List<string>
-            {
-                $"品质：{equipment.QualityLabel}",
-                $"位阶：{equipment.rank}",
-                $"类型：{GetEquipmentTypeLabel(equipment.type)}",
-                $"价值：{equipment.value}    售价：{equipment.SalePrice}",
-                $"属性倍率：{equipment.AttributeMultiplier * 100f:0}%    破损率：{equipment.BreakageRate * 100f:0.##}%"
-            };
-            // 属性加成优先显示在数值区最前面，且不加前缀。
-            List<string> stats = equipment.CombatStats.FormatParts();
-            int statsStart = lines.Count;
-            lines.AddRange(stats);
-            lines.Add(string.Empty);
-            // 剩余加工次数紧邻宝石凹槽的上一行。
-            lines.Add($"剩余加工次数：{equipment.processingPoints}");
-            lines.Add(equipment.SocketLabel);
-            lines.Add($"魔力：{equipment.magicValue}/{equipment.magicCapacity}");
-            lines.Add($"符文槽：{equipment.runeSlotUsed}/{equipment.runeSlotCount}");
-            // 已镶嵌符文紧跟“符文槽”逐行显示，随后是共鸣，最后是装饰。
-            AddRuneLines(lines, equipment);
-            AddResonanceLines(lines, equipment);
-            lines.Add($"装饰：{equipment.DecorationStyleLabel}");
-            equipment.DecorationStyle?.AppendBonuses(lines);
-            if (equipment.socketedGems != null)
-            {
-                foreach (GameItem gem in equipment.socketedGems)
-                {
-                    if (gem?.gemAttributes == null) continue;
-                    lines.Add($"宝石：{gem.displayName}  " +
-                        $"质量{gem.gemAttributes.quality} 光泽{gem.gemAttributes.luster} " +
-                        $"花纹{gem.gemAttributes.pattern} " +
-                        $"需{gem.gemAttributes.sourceStoneCount}级凹槽");
-                }
-            }
-            if (equipment.socketedGems?.Count > 0)
-                foreach (var skill in equipment.GemSkills) lines.Add(skill.Describe());
-            // 满槽装备可能同时有多组共鸣。高度不足时合并短属性，保留每枚符文及每组共鸣。
-            if (stats.Count > 1 && 38f + lines.Count * 20f > Screen.height - 16f)
-            {
-                lines.RemoveRange(statsStart, stats.Count);
-                string row = string.Empty;
-                float maxWidth = Mathf.Min(496f, Screen.width - 40f);
-                foreach (string stat in stats)
-                {
-                    string next = row.Length == 0 ? stat : $"{row}    {stat}";
-                    if (row.Length > 0 && tooltipStyle.CalcSize(new GUIContent(next)).x > maxWidth)
-                    {
-                        lines.Insert(statsStart++, row);
-                        row = stat;
-                    }
-                    else row = next;
-                }
-                lines.Insert(statsStart, row);
-            }
+            skin.DrawEquipmentTip(item.equipment, new Rect(0, 0, Screen.width, Screen.height), ItemIconProvider);
+            return;
         }
         else if (item.item != null)
         {
@@ -1698,14 +1777,7 @@ public sealed partial class InventorySystem
                 lines.Add($"种族：{gameItem.decorationAttributes.RaceLabel}");
                 lines.Add($"装饰值：{gameItem.decorationAttributes.decorationValue}");
             }
-            if (EquipmentBlueprintItemRules.TryGetEquipmentDefinitionId(
-                gameItem.definitionId, out string equipmentId))
-            {
-                lines.Add(BlueprintIsUnlocked?.Invoke(equipmentId) ?? false
-                    ? "已学习，可在图纸页消耗此图纸进行升级。"
-                    : "双击图纸即可学习。");
-            }
-            else if (relic != null)
+            if (relic != null)
             {
                 lines.Add("可交易 · " + relic.Effect);
                 lines.Add(relic.lore);
@@ -1713,14 +1785,6 @@ public sealed partial class InventorySystem
             else if (gameItem.definitionId == EquipmentBlueprintItemRules.ScrollId)
             {
                 lines.Add("配合同名装备图纸，在图纸页升级。");
-            }
-            else if (GemBlueprintItemRules.TryGetGemDefinitionId(
-                gameItem.definitionId, out string gemId))
-            {
-                lines.Add(GemRegistry.Find(gemId).ability.Describe());
-                lines.Add(BlueprintIsUnlocked?.Invoke(gemId) ?? false
-                    ? "该宝石图纸已经学习。"
-                    : "双击图纸即可学习。");
             }
         }
         else
@@ -1757,7 +1821,7 @@ public sealed partial class InventorySystem
         tooltipY = Mathf.Clamp(tooltipY, screenMargin, Screen.height - height - screenMargin);
         Rect tooltipRect = new Rect(tooltipX, tooltipY, width, height);
 
-        FantasyUITheme.DrawPanel(tooltipRect);
+        skin.Panel(tooltipRect);
         GUI.Label(new Rect(tooltipRect.x + 10f, tooltipRect.y + 6f, width - 20f, 22f),
             title, tooltipTitleStyle);
         float lineTop = tooltipRect.y + 30f;
@@ -1776,7 +1840,6 @@ public sealed partial class InventorySystem
         Destroy(slotHoverTexture);
         Destroy(slotBorderTexture);
         Destroy(itemTexture);
-        Destroy(tooltipTexture);
     }
 
     private static void Destroy(UnityEngine.Object target)

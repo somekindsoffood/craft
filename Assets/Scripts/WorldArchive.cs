@@ -1,0 +1,187 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Serialization;
+using UnityEngine;
+
+// 世界、队伍、任务和工坊共享对象。编号按引用分配，先注册对象再填字段，环形引用也能恢复。
+// 只按程序声明的具体字段类型读写，文件不能指定要实例化的类型、构造函数或委托。
+internal sealed class WorldArchive
+{
+    private sealed class Identity : IEqualityComparer<object>
+    {
+        public new bool Equals(object a, object b) => ReferenceEquals(a, b);
+        public int GetHashCode(object value) => RuntimeHelpers.GetHashCode(value);
+    }
+
+    private readonly Dictionary<object, int> ids = new(new Identity());
+    private readonly List<object> objects = new() { null };
+    private readonly Dictionary<Type, FieldInfo[]> layouts = new();
+    private readonly BinaryReader input;
+    private readonly BinaryWriter output;
+    private const int MaxCount = 1000000;
+    private int budget = 4000000;
+
+    public WorldArchive(BinaryWriter writer) => output = writer;
+    public WorldArchive(BinaryReader reader) => input = reader;
+
+    private static bool Persistent(FieldInfo field)
+    {
+        Type t = field.FieldType;
+        if (typeof(Delegate).IsAssignableFrom(t) || typeof(UnityEngine.Object).IsAssignableFrom(t)
+            || t == typeof(GUIStyle) || t == typeof(PartySkin)) return false;
+        // 地形、变体和地点已保存，贴图与缩略图从这些数据重新绘制。
+        if (field.DeclaringType == typeof(GeneratedWorld) &&
+            field.Name is "features" or "thumbnails" or "crowns" or "regionMaskTextures" or "thumbnailForeground")
+            return false;
+        return true;
+    }
+
+    private FieldInfo[] Layout(Type t)
+    {
+        if (layouts.TryGetValue(t, out var fields)) return fields;
+        if (t.Assembly != typeof(GamePlaceholder).Assembly && t != typeof(System.Random) &&
+            !(t.IsValueType && (t.Assembly == typeof(Vector2).Assembly || t.FullName.StartsWith("System.ValueTuple"))))
+            throw new InvalidDataException("未支持的存档字段 " + t);
+        fields = t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Where(Persistent).OrderBy(f => f.Name, StringComparer.Ordinal).ToArray();
+        // 不依赖反射枚举顺序。结构变动时拒绝错位读取。
+        string signature = t + "|" + string.Join("|", fields.Select(f => f.Name + ":" + f.FieldType));
+        if (output != null) output.Write(signature);
+        else if (input.ReadString() != signature) throw new InvalidDataException("存档结构不兼容 " + t.Name);
+        layouts.Add(t, fields);
+        return fields;
+    }
+
+    private int Count(int size)
+    {
+        if (output != null) output.Write(size);
+        else size = input.ReadInt32();
+        if (size < 0 || size > MaxCount || (budget -= size) < 0) throw new InvalidDataException("存档长度异常");
+        return size;
+    }
+
+    public object Transfer(Type t, object value = null, int depth = 0)
+    {
+        if (depth > 512) throw new InvalidDataException("存档引用过深");
+        bool write = output != null;
+        if (t == typeof(int)) { if (!write) return input.ReadInt32(); output.Write((int)value); return value; }
+        if (t == typeof(float)) { if (!write) return input.ReadSingle(); output.Write((float)value); return value; }
+        if (t == typeof(bool)) { if (!write) return input.ReadBoolean(); output.Write((bool)value); return value; }
+        if (t == typeof(byte)) { if (!write) return input.ReadByte(); output.Write((byte)value); return value; }
+        if (t == typeof(uint)) { if (!write) return input.ReadUInt32(); output.Write((uint)value); return value; }
+        if (t == typeof(long)) { if (!write) return input.ReadInt64(); output.Write((long)value); return value; }
+        if (t == typeof(double)) { if (!write) return input.ReadDouble(); output.Write((double)value); return value; }
+        if (t.IsEnum)
+        {
+            if (!write) return Enum.ToObject(t, input.ReadInt32());
+            output.Write(Convert.ToInt32(value));
+            return value;
+        }
+        if (t == typeof(string))
+        {
+            if (!write) return input.ReadBoolean() ? input.ReadString() : null;
+            output.Write(value != null);
+            if (value != null) output.Write((string)value);
+            return value;
+        }
+        Type element = Nullable.GetUnderlyingType(t);
+        if (element != null)
+        {
+            if (write) output.Write(value != null);
+            if (write ? value == null : !input.ReadBoolean()) return null;
+            return Transfer(element, value, depth + 1);
+        }
+        if (!t.IsValueType)
+        {
+            if (write)
+            {
+                if (value == null) { output.Write(0); return null; }
+                if (ids.TryGetValue(value, out int existing)) { output.Write(existing); return value; }
+                if (value.GetType() != t) throw new InvalidDataException($"未支持的存档类型 {t} / {value.GetType()}");
+                ids.Add(value, ids.Count + 1);
+                output.Write(ids.Count);
+            }
+            else
+            {
+                int id = input.ReadInt32();
+                if (id < 0 || id > objects.Count || id > MaxCount) throw new InvalidDataException("存档引用异常");
+                if (id < objects.Count)
+                {
+                    if (id != 0 && !t.IsInstanceOfType(objects[id])) throw new InvalidDataException("引用类型错误");
+                    return objects[id];
+                }
+            }
+        }
+        if (t.IsArray)
+        {
+            if (t.GetArrayRank() != 1) throw new InvalidDataException(t.Name);
+            int count = Count(write ? ((Array)value).Length : 0);
+            element = t.GetElementType();
+            Array array = write ? (Array)value : Array.CreateInstance(element, count);
+            if (!write) objects.Add(array);
+            if (element == typeof(byte))
+            {
+                if (write) output.Write((byte[])array);
+                else if (input.Read((byte[])array, 0, count) != count) throw new EndOfStreamException();
+            }
+            else for (int i = 0; i < count; i++)
+            {
+                if (write) Transfer(element, array.GetValue(i), depth + 1);
+                else array.SetValue(Transfer(element, null, depth + 1), i);
+            }
+            return array;
+        }
+
+        var kind = t.IsGenericType ? t.GetGenericTypeDefinition() : null;
+        if (kind == typeof(Dictionary<,>) || kind == typeof(List<>) || kind == typeof(HashSet<>) || kind == typeof(Queue<>))
+        {
+            Type[] args = t.GetGenericArguments();
+            if (write)
+            {
+                Count((int)t.GetProperty("Count").GetValue(value));
+                if (value is IDictionary map)
+                {
+                    foreach (DictionaryEntry entry in map)
+                    {
+                        Transfer(args[0], entry.Key, depth + 1);
+                        Transfer(args[1], entry.Value, depth + 1);
+                    }
+                }
+                else foreach (object item in (IEnumerable)value) Transfer(args[0], item, depth + 1);
+            }
+            else
+            {
+                int count = Count(0);
+                value = Activator.CreateInstance(t);
+                objects.Add(value);
+                var add = t.GetMethod(kind == typeof(Queue<>) ? "Enqueue" : "Add", args);
+                for (int i = 0; i < count; i++)
+                {
+                    object key = Transfer(args[0], null, depth + 1);
+                    if (value is IDictionary map) map.Add(key, Transfer(args[1], null, depth + 1));
+                    else if (value is IList list) list.Add(key);
+                    else add.Invoke(value, new[] { key });
+                }
+            }
+            return value;
+        }
+
+        var fields = Layout(t);
+        if (!write)
+        {
+            value = t == typeof(GeneratedWorld) ? new GeneratedWorld() : FormatterServices.GetUninitializedObject(t);
+            if (!t.IsValueType) objects.Add(value);
+        }
+        foreach (FieldInfo field in fields)
+        {
+            if (write) Transfer(field.FieldType, field.GetValue(value), depth + 1);
+            else field.SetValue(value, Transfer(field.FieldType, null, depth + 1));
+        }
+        return value;
+    }
+}

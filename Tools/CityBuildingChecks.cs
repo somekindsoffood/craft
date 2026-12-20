@@ -35,28 +35,30 @@ public static class CityBuildingChecks
         var delivery = new MarketGood { fromMine = true, definitionId = "iron_ore_001", quantity = 1 };
         city.marketGoods.Add(delivery);
         CitySupply.RefreshMaterials(city, 0, 1, 5, 7);
-        Check(city.nextMaterialDay == 2 && city.marketGoods.Count == 14, "initial stock with wonder");
+        Check(city.nextMaterialDay == 2 && city.marketGoods.Count == 24, "initial stock with wonder");
         var lots = city.marketGoods.Where(g => g.BatchMaterial).ToList();
         Check(lots.Select(g => ItemRegistry.Find(g.definitionId).type).Distinct().Count() == 8, "eight categories");
+        foreach (var def in ItemRegistry.Definitions.Where(d => CitySupply.Basic(d.type) && d.rank == 3))
+            Check(lots.Any(g => g.definitionId == def.id && g.quantity >= 10), "staple " + def.id);
         Check(lots.All(g => g.rank >= 2 && g.rank <= 3), "highest craft");
-        Check(lots.Count(g => g.materialSource == mine.Name && g.quantity == 4) == 2, "mine supply");
+        Check(lots.Count(g => g.materialSource == mine.Name && g.quantity == 8) == 2, "mine supply");
         Check(lots.Count(g => g.materialSource == "万国商会") == 2, "exchange supply");
         city.marketGoods.RemoveAll(g => g.BatchMaterial);
         mine.level = 2;
         CitySupply.RefreshMaterials(city, 1, 1, 7, 7);
         Check(city.marketGoods.Count == 1 && city.marketGoods[0] == delivery, "sold out until batch");
         CitySupply.RefreshMaterials(city, 2, 1, 7, 7);
-        Check(city.nextMaterialDay == 5 && city.marketGoods.Count(g => g.materialSource == mine.Name && g.quantity == 6) == 2,
+        Check(city.nextMaterialDay == 5 && city.marketGoods.Count(g => g.materialSource == mine.Name && g.quantity == 12) == 2,
             "upgrade applies once on next batch");
         city.prosperity = 7000;
         mine.level = 3;
         city.buildings.Add(new CityBuilding { city = city, kind = K.Mine, level = 3 });
         CitySupply.RefreshMaterials(city, 5, 1, 1, 7);
-        Check(city.marketGoods.Count == 22 && city.marketGoods.Contains(delivery), "repeated buildings, no stale stock");
-        Check(city.marketGoods.Count(g => g.materialSource == mine.Name && g.quantity == 8) == 4, "tier 3");
+        Check(city.marketGoods.Count == 32 && city.marketGoods.Contains(delivery), "repeated buildings, no stale stock");
+        Check(city.marketGoods.Count(g => g.materialSource == mine.Name && g.quantity == 16) == 4, "tier 3");
         foreach (var g in city.marketGoods.Where(g => g.BatchMaterial))
         {
-            Check(g.rank >= 3 && g.rank <= 4 && g.quantity is >= 4 and <= 8, "clamp and quantity");
+            Check(g.rank >= 3 && g.rank <= 4 && g.quantity is >= 6 and <= 16, "clamp and quantity");
             Check(g.quality >= (int)ItemQuality.Normal && g.quality <= (int)ItemQuality.Pure, "quality");
             var item = ItemRegistry.CreateInstance(g.definitionId);
             item.SetQuality((ItemQuality)g.quality);
@@ -72,6 +74,8 @@ public static class CityBuildingChecks
         var defs = RecruitmentBuildingRegistry.FindByRace(SettlementRace.Human);
         var manual = new RecruitmentBuildingSystem(SettlementRace.Human);
         var worker = CharacterRegistry.CreateInstance("character_004");
+        Check(ArtisanGrowth.Train(worker, RecruitmentBuildingSystem.BuildSkillId(1)),
+            "manual construction training");
         var materials = InventorySystem.FieldBag();
         var first = defs.First(b => b.rank == 1);
         foreach (var need in first.materials)
@@ -119,7 +123,6 @@ public static class CityBuildingChecks
 
     public static void Run()
     {
-        EquipmentBlueprintItemRules.EnsureRegistered();
         Construction();
         MarketBatches();
         var w = World();
@@ -215,7 +218,17 @@ public static class CityBuildingChecks
         bag.Receive(project.First.CreateInstance().ToInventoryItem(project.Amount));
         Check(!project.Start(w, 9, bag, 0, out _) && bag.GetQuantity(project.First.id) == project.Amount, "atomic");
         bag.Receive(project.Second.CreateInstance().ToInventoryItem(project.Amount));
-        Check(project.Start(w, 9.5f, bag, 25, out _) && bag.GetQuantity(project.First.id) == 0 &&
+        var spare = project.First.CreateInstance();
+        spare.SetQuality(ItemQuality.Fine);
+        bag.Receive(spare.ToInventoryItem(project.Amount));
+        var selected = new Dictionary<InventoryItem, int>();
+        selected.Add(bag.GetItems().First(i => i.item == spare), project.Amount);
+        Check(!project.Start(w, 9.5f, bag, 25, out _, selected) &&
+            bag.GetQuantity(project.First.id) == 2 * project.Amount, "incomplete selection safe");
+        selected.Add(bag.GetItems().First(i => i.item?.definitionId == project.Second.id), project.Amount);
+        Check(project.Start(w, 9.5f, bag, 25, out _, selected) &&
+            bag.GetQuantity(project.First.id) == project.Amount &&
+            bag.GetQuantity(project.First.id, ItemQuality.Fine) == 0 &&
             !project.Start(w, 9.5f, bag, 25, out _) && !manager.Abandon(order, out _), "deliver once");
         Check(project.durationDays == project.Duration * 0.75f && project.Complete(w, 10, out _) == null &&
             project.Complete(w, 9.5f + project.durationDays, out _) != null, "timed player build");

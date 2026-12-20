@@ -29,27 +29,21 @@ public enum EquipmentCombatStatType
 }
 
 [Serializable]
-public sealed class EquipmentCombatStatRoll
-{
-    public EquipmentCombatStatType type;
-    public int value;
-
-    public EquipmentCombatStatRoll(EquipmentCombatStatType statType, int statValue)
-    {
-        type = statType;
-        value = Mathf.Max(0, statValue);
-    }
-
-    public EquipmentCombatStatRoll Copy()
-    {
-        return new EquipmentCombatStatRoll(type, value);
-    }
-}
-
-[Serializable]
 public sealed class EquipmentCombatStats
 {
-    public int health;
+    public int health; // 符文等独立来源的固定生命值
+    [System.Runtime.Serialization.OptionalField] public int healthPercent;
+
+    // 在编队均摊、英雄专精等加成汇总后，只对原始生命上限计算一次。
+    internal EquipmentCombatStats ResolveHealth(int baseHealth, int count = 1)
+    {
+        int bonus = (int)(((long)healthPercent * baseHealth + 50L * count) / (100L * count));
+        var stats = count == 1 ? this : DividedBy(count);
+        stats.health += bonus;
+        stats.healthPercent = 0;
+        return stats;
+    }
+
     public int morale;
     public int attackPower;
     public int magicPower;
@@ -76,7 +70,7 @@ public sealed class EquipmentCombatStats
     public int enemyMorale;
 
     public bool IsEmpty =>
-        health == 0 && morale == 0 && attackPower == 0 && magicPower == 0 &&
+        health == 0 && healthPercent == 0 && morale == 0 && attackPower == 0 && magicPower == 0 &&
         physicalDefense == 0 && magicDefense == 0 && shield == 0 && shieldPercent == 0 && speed == 0 &&
         attackEfficiency == 0 && meleeCounterEfficiency == 0 &&
         rangedCounterEfficiency == 0 && breakthroughEfficiency == 0 &&
@@ -94,6 +88,7 @@ public sealed class EquipmentCombatStats
     {
         if (other == null || multiplier == 0) return;
         health += other.health * multiplier;
+        healthPercent += other.healthPercent * multiplier;
         morale += other.morale * multiplier;
         attackPower += other.attackPower * multiplier;
         magicPower += other.magicPower * multiplier;
@@ -151,6 +146,7 @@ public sealed class EquipmentCombatStats
         return new EquipmentCombatStats
         {
             health = ScaleValue(health, multiplier),
+            healthPercent = ScaleValue(healthPercent, multiplier),
             morale = ScaleValue(morale, multiplier),
             attackPower = ScaleValue(attackPower, multiplier),
             magicPower = ScaleValue(magicPower, multiplier),
@@ -183,6 +179,7 @@ public sealed class EquipmentCombatStats
     public List<string> FormatParts()
     {
         var parts = new List<string>();
+        AddPart(parts, "生命上限", healthPercent, "%");
         AddPart(parts, "生命力", health);
         AddPart(parts, "士气", morale);
         AddPart(parts, "攻击力", attackPower);
@@ -262,7 +259,7 @@ public static class EquipmentCombatStatsCatalog
             if (columns.Length < 21 || !int.TryParse(columns[2], out int rank)) continue;
             var stats = new EquipmentCombatStats
             {
-                health = Parse(columns[3]),
+                healthPercent = Parse(columns[3]),
                 morale = Parse(columns[4]),
                 attackPower = Parse(columns[5]),
                 magicPower = Parse(columns[6]),
@@ -293,205 +290,5 @@ public static class EquipmentCombatStatsCatalog
     private static string Key(string category, string displayName, int rank)
     {
         return $"{category}\u001f{displayName}\u001f{rank}";
-    }
-}
-
-public static class EquipmentRandomAttributeRules
-{
-    private static readonly Dictionary<string, EquipmentCombatStatType[]> Pools = new()
-    {
-        { "匕首", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.AttackEfficiency) },
-        { "剑", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Speed, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.Morale, EquipmentCombatStatType.PhysicalDamageReduction) },
-        { "战斧", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Speed, EquipmentCombatStatType.Morale, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.AttackEfficiency) },
-        { "战锤", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) },
-        { "长矛", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Speed, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) },
-        { "弓", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Morale, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.RangedCounterEfficiency, EquipmentCombatStatType.AttackEfficiency) },
-        { "弩", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Speed, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.RangedCounterEfficiency, EquipmentCombatStatType.AttackEfficiency) },
-        { "火枪", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Speed, EquipmentCombatStatType.Morale, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.AttackEfficiency) },
-        { "大炮", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Morale, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.AttackEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) },
-        { "法杖", Pool(EquipmentCombatStatType.Shield, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.AttackEfficiency, EquipmentCombatStatType.MagicDamageReduction) },
-        { "战兽爪牙", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Speed, EquipmentCombatStatType.Morale, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.PhysicalDefense) },
-        { "帽子", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.MagicDamageReduction) },
-        { "头盔", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.PhysicalDamageReduction) },
-        { "法袍", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.MagicPower, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MagicDamageReduction) },
-        { "皮甲", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.RangedDamageReduction) },
-        { "铠甲", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.MeleeDamageReduction) },
-        { "装甲", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Shield, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) },
-        { "鞋子", Pool(EquipmentCombatStatType.Shield, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.RangedDamageReduction) },
-        { "战靴", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Speed, EquipmentCombatStatType.Morale, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.MeleeDamageReduction) },
-        { "手套", Pool(EquipmentCombatStatType.AttackPower, EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.AttackEfficiency) },
-        { "护手", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Speed, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.BreakthroughEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) },
-        { "战兽护甲", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.MeleeDamageReduction) },
-        { "盾牌", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.MagicDefense, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) },
-        { "强化石", Pool(EquipmentCombatStatType.PhysicalDefense, EquipmentCombatStatType.Speed, EquipmentCombatStatType.Morale, EquipmentCombatStatType.MeleeCounterEfficiency, EquipmentCombatStatType.AttackEfficiency) },
-        { "护身符", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.MagicDefense, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.MagicDamageReduction) },
-        { "技能卷轴", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.MagicDefense, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MagicDamageReduction) },
-        { "药剂", Pool(EquipmentCombatStatType.Morale, EquipmentCombatStatType.Shield, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.MaxRecoveryRate, EquipmentCombatStatType.MeleeDamageReduction) },
-        { "科学部件", Pool(EquipmentCombatStatType.Health, EquipmentCombatStatType.Shield, EquipmentCombatStatType.Morale, EquipmentCombatStatType.GuardEfficiency, EquipmentCombatStatType.PhysicalDamageReduction) }
-    };
-
-    private static readonly int[] AttackValues = { 7, 9, 12, 16, 19, 24, 30 };
-    private static readonly int[] HealthValues = { 30, 40, 55, 75, 100, 130, 180 };
-    private static readonly int[] DefenseValues = { 4, 5, 7, 10, 13, 17, 24 };
-    private static readonly int[] ShieldValues = { 10, 14, 18, 24, 32, 42, 55 };
-    private static readonly int[] MoraleValues = { 6, 7, 8, 9, 10, 11, 12 };
-    private static readonly int[] SpeedValues = { 2, 2, 3, 3, 4, 4, 5 };
-    private static readonly int[] EfficiencyValues = { 3, 4, 5, 6, 8, 10, 12 };
-    private static readonly int[] ReductionValues = { 1, 1, 1, 1, 2, 2, 3 };
-
-    public static int AttributeCount(EquipmentQuality quality)
-    {
-        return Mathf.Clamp((int)EquipmentQualityRules.ClampQuality(quality) - (int)EquipmentQuality.Epic, 0, 3);
-    }
-
-    public static void EnsureRolls(EquipmentItem item)
-    {
-        if (item == null) return;
-        item.randomCombatStats ??= new List<EquipmentCombatStatRoll>();
-        int targetCount = AttributeCount(item.quality);
-        if (item.randomCombatStats.Count > targetCount)
-        {
-            item.randomCombatStats.RemoveRange(targetCount, item.randomCombatStats.Count - targetCount);
-        }
-
-        while (item.randomCombatStats.Count < targetCount)
-        {
-            List<EquipmentCombatStatType> candidates = CandidatePool(item);
-            foreach (EquipmentCombatStatRoll existing in item.randomCombatStats)
-            {
-                candidates.Remove(existing.type);
-            }
-            if (candidates.Count == 0) break;
-
-            int rollIndex = item.randomCombatStats.Count;
-            var random = new System.Random(StableHash($"{item.instanceId}|{item.category}|{rollIndex}"));
-            EquipmentCombatStatType selected = WeightedSelect(candidates, random);
-            (int minimum, int maximum) = Range(selected, item.rank);
-            item.randomCombatStats.Add(new EquipmentCombatStatRoll(
-                selected, random.Next(minimum, maximum + 1)));
-        }
-    }
-
-    private static List<EquipmentCombatStatType> CandidatePool(EquipmentItem item)
-    {
-        if (item.category == "戒指")
-        {
-            EquipmentCombatStatType otherAttack = item.baseCombatStats != null &&
-                item.baseCombatStats.magicPower > 0
-                ? EquipmentCombatStatType.AttackPower
-                : EquipmentCombatStatType.MagicPower;
-            return new List<EquipmentCombatStatType>
-            {
-                otherAttack,
-                EquipmentCombatStatType.PhysicalDefense,
-                EquipmentCombatStatType.MagicDefense,
-                EquipmentCombatStatType.BreakthroughEfficiency,
-                EquipmentCombatStatType.AttackEfficiency
-            };
-        }
-
-        return Pools.TryGetValue(item.category ?? string.Empty, out EquipmentCombatStatType[] pool)
-            ? new List<EquipmentCombatStatType>(pool)
-            : new List<EquipmentCombatStatType>();
-    }
-
-    private static EquipmentCombatStatType WeightedSelect(
-        List<EquipmentCombatStatType> candidates, System.Random random)
-    {
-        int totalWeight = 0;
-        foreach (EquipmentCombatStatType candidate in candidates) totalWeight += Weight(candidate);
-        int roll = random.Next(Mathf.Max(1, totalWeight));
-        foreach (EquipmentCombatStatType candidate in candidates)
-        {
-            roll -= Weight(candidate);
-            if (roll < 0) return candidate;
-        }
-        return candidates[candidates.Count - 1];
-    }
-
-    private static int Weight(EquipmentCombatStatType type)
-    {
-        switch (type)
-        {
-            case EquipmentCombatStatType.AttackEfficiency:
-                return 10;
-            case EquipmentCombatStatType.PhysicalDamageReduction:
-            case EquipmentCombatStatType.MagicDamageReduction:
-            case EquipmentCombatStatType.MeleeDamageReduction:
-            case EquipmentCombatStatType.RangedDamageReduction:
-                return 5;
-            case EquipmentCombatStatType.Speed:
-            case EquipmentCombatStatType.MeleeCounterEfficiency:
-            case EquipmentCombatStatType.RangedCounterEfficiency:
-            case EquipmentCombatStatType.BreakthroughEfficiency:
-            case EquipmentCombatStatType.GuardEfficiency:
-            case EquipmentCombatStatType.MaxRecoveryRate:
-                return 60;
-            default:
-                return 100;
-        }
-    }
-
-    private static (int minimum, int maximum) Range(EquipmentCombatStatType type, int rank)
-    {
-        int index = EquipmentQualityRules.ClampRank(rank) - 1;
-        int maximum = StandardValues(type)[index];
-        if (IsReduction(type)) return (1, maximum);
-        return (Mathf.Max(1, Mathf.CeilToInt(maximum * 0.4f)), maximum);
-    }
-
-    private static int[] StandardValues(EquipmentCombatStatType type)
-    {
-        switch (type)
-        {
-            case EquipmentCombatStatType.Health:
-                return HealthValues;
-            case EquipmentCombatStatType.AttackPower:
-            case EquipmentCombatStatType.MagicPower:
-                return AttackValues;
-            case EquipmentCombatStatType.PhysicalDefense:
-            case EquipmentCombatStatType.MagicDefense:
-                return DefenseValues;
-            case EquipmentCombatStatType.Shield:
-                return ShieldValues;
-            case EquipmentCombatStatType.Morale:
-                return MoraleValues;
-            case EquipmentCombatStatType.Speed:
-                return SpeedValues;
-            case EquipmentCombatStatType.PhysicalDamageReduction:
-            case EquipmentCombatStatType.MagicDamageReduction:
-            case EquipmentCombatStatType.MeleeDamageReduction:
-            case EquipmentCombatStatType.RangedDamageReduction:
-                return ReductionValues;
-            default:
-                return EfficiencyValues;
-        }
-    }
-
-    private static bool IsReduction(EquipmentCombatStatType type)
-    {
-        return type == EquipmentCombatStatType.PhysicalDamageReduction ||
-            type == EquipmentCombatStatType.MagicDamageReduction ||
-            type == EquipmentCombatStatType.MeleeDamageReduction ||
-            type == EquipmentCombatStatType.RangedDamageReduction;
-    }
-
-    private static int StableHash(string value)
-    {
-        unchecked
-        {
-            uint hash = 2166136261;
-            foreach (char character in value ?? string.Empty)
-            {
-                hash ^= character;
-                hash *= 16777619;
-            }
-            return (int)hash;
-        }
-    }
-
-    private static EquipmentCombatStatType[] Pool(params EquipmentCombatStatType[] values)
-    {
-        return values;
     }
 }

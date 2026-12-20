@@ -57,7 +57,7 @@ public sealed class CityProject
     public int Amount => Plan.Wonder ? 10 : 2 + level;
     public int Fee => Plan.Price(level);
     public int MaterialValue => (First.value + Second.value) * Amount;
-    public int Reward => MaterialValue * 2 + Fee / 2;
+    public int Reward => MaterialValue * 3 + Fee;
     public int Budget => Fee + Reward;
     public string Requirements => $"{First.displayName} ×{Amount}   {Second.displayName} ×{Amount}";
     public ItemDefinition First => Material(0);
@@ -114,11 +114,30 @@ public sealed class CityProject
         }
     }
 
-    public bool Start(GeneratedWorld world, float now, InventorySystem bag, int reduction, out string message)
+    public bool Start(GeneratedWorld world, float now, InventorySystem bag, int reduction, out string message,
+        IReadOnlyDictionary<InventoryItem, int> selection = null)
     {
         message = "工程已经变更";
         if (Building || city.project != this || accepted != (bag != null) || !Valid(world)) return false;
-        if (bag != null)
+        if (bag != null && selection != null)
+        {
+            // 先校验两种材料的全部选中堆叠，再按实例扣除，不能由同名库存代付。
+            message = $"请选齐 {Requirements}";
+            string first = First.id, second = Second.id;
+            int a = Amount, b = Amount;
+            foreach (var pair in selection)
+            {
+                var entry = pair.Key;
+                if (entry?.item?.IsConsumableItem != true || !bag.ContainsItem(entry) ||
+                    pair.Value < 1 || entry.quantity < pair.Value) return false;
+                if (entry.item.definitionId == first) a -= pair.Value;
+                else if (entry.item.definitionId == second) b -= pair.Value;
+                else return false;
+            }
+            if (a != 0 || b != 0) return false;
+            foreach (var pair in selection) bag.TryRemoveItemQuantity(pair.Key, pair.Value);
+        }
+        else if (bag != null)
         {
             if (bag.GetConsumableQuantity(First.id) < Amount || bag.GetConsumableQuantity(Second.id) < Amount)
             {

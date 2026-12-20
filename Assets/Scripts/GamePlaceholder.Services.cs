@@ -78,7 +78,7 @@ public sealed partial class GamePlaceholder
             }
         }
         GUI.EndScrollView();
-        FantasyUITheme.DrawPanel(new Rect(332, 140, 434, 310), true);
+        partySkin.Panel(new Rect(332, 140, 434, 310), true);
         if (siteChoice < 0 || siteChoice >= candidates.Count)
         {
             GUI.Label(new Rect(342, 244, 414, 60), refine ? "选择要精炼的编队" : "选择要治疗的成员", tabStyle);

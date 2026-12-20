@@ -8,8 +8,7 @@ public sealed partial class GamePlaceholder
 
     private bool DrawEquipmentCollection(Rect panel)
     {
-        FantasyUITheme.DrawPanel(panel);
-        FantasyUITheme.DrawPageBackground(panel);
+        partySkin.Panel(panel);
         GUI.Label(new Rect(panel.x + 20, panel.y + 12, 135, 32), "装备收藏室", headingStyle);
         if (PageCloseButton(panel)) return false;
         if (panel.width > 690)
@@ -25,14 +24,14 @@ public sealed partial class GamePlaceholder
             var progress = collection.ForRank(rank);
             Rect tab = new Rect(left + (rank - 1) * step, panel.y + 53, step - 5, 61);
             bool selected = rank == collectionRank;
-            FantasyUITheme.DrawSelection(tab, selected, tab.Contains(Event.current.mousePosition));
+            partySkin.Tile(tab, selected, tab.Contains(Event.current.mousePosition));
             GUI.Label(new Rect(tab.x, tab.y + 3, tab.width, 24), $"{rank} 阶", selected ? activeTabStyle : tabStyle);
             GUI.Label(new Rect(tab.x, tab.y + 25, tab.width, 20),
-                $"{progress.Completion * 100f:0.##}%", mapLabelStyle);
+                $"{progress.Completion * 100f:0.##}%", partySkin.caption);
             Rect track = new Rect(tab.x + 10, tab.yMax - 11, tab.width - 20, 4);
-            ShopFill(track, FantasyUITheme.Background);
+            ShopFill(track, PartySkin.Rule);
             if (progress.Points > 0)
-                ShopFill(new Rect(track.x, track.y, Mathf.Max(1, track.width * progress.Completion), 4), FantasyUITheme.Gold);
+                ShopFill(new Rect(track.x, track.y, Mathf.Max(1, track.width * progress.Completion), 4), PartySkin.Teal);
             if (GUI.Button(tab, GUIContent.none, GUIStyle.none) && !selected)
             {
                 collectionRank = rank;
@@ -62,7 +61,7 @@ public sealed partial class GamePlaceholder
             float top = i * rowHeight;
             var row = new Rect(0, top, tableWidth, rowHeight - 1);
             ShopFill(row, row.Contains(Event.current.mousePosition) ? new Color(0.74f, 0.58f, 0.29f, 0.19f)
-                : new Color(0, 0, 0, i % 2 == 0 ? 0.24f : 0.1f));
+                : new Color32(185, 140, 68, (byte)(i % 2 == 0 ? 28 : 7)));
             GUI.DrawTexture(new Rect(6, top + 3, 39, 39), GetEquipmentIcon(definition), ScaleMode.ScaleToFit);
             bool learned = blacksmithWorkshop.BlueprintProficiency.IsUnlocked(definition.id);
             GUI.Label(new Rect(51, top + 2, nameWidth - 52, 23), definition.displayName, labelStyle);
@@ -75,22 +74,22 @@ public sealed partial class GamePlaceholder
                 Rect cell = new Rect(nameWidth + column * (q + 1), top, column, rowHeight);
                 if (count > 0)
                     ShopFill(ShopInset(cell, 4), new Color(0.27f, 0.55f, 0.45f, 0.25f), 4);
-                GUI.Label(cell, count > 0 ? count.ToString() : "—", count > 0 ? playerLabelStyle : tabStyle);
+                GUI.Label(cell, count > 0 ? count.ToString() : "—", count > 0 ? partySkin.learnedLabel : tabStyle);
             }
         }
         GUI.EndScrollView();
 
         GUI.BeginGroup(new Rect(left, panel.y + 174, width, 42));
-        ShopFill(new Rect(0, 0, width, 42), FantasyUITheme.Surface);
+        ShopFill(new Rect(0, 0, width, 42), PartySkin.Teal);
         float x = -collectionScroll.x;
-        GUI.Label(new Rect(x, 0, nameWidth, 42), "装备图纸", tabStyle);
-        GUI.Label(new Rect(x + nameWidth, 0, column, 42), "总数", activeTabStyle);
+        GUI.Label(new Rect(x, 0, nameWidth, 42), "装备图纸", partySkin.onJade);
+        GUI.Label(new Rect(x + nameWidth, 0, column, 42), "总数", partySkin.bright);
         for (int q = 0; q < EquipmentCollection.QualityCount; q++)
         {
             var grade = (EquipmentQuality)q;
             float cellX = x + nameWidth + column * (q + 1);
             GUI.Label(new Rect(cellX, 0, column, 22), EquipmentQualityRules.Label(grade), mapLabelStyle);
-            GUI.Label(new Rect(cellX, 20, column, 20), $"+{EquipmentCollection.FirstCraftPoints(grade)} 点", activeTabStyle);
+            GUI.Label(new Rect(cellX, 20, column, 20), $"+{EquipmentCollection.FirstCraftPoints(grade)} 点", partySkin.bright);
         }
         GUI.EndGroup();
         return true;

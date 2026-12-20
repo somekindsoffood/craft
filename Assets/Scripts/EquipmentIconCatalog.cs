@@ -224,7 +224,7 @@ public static class EquipmentIconCatalog
         { "盾牌/不死者之盾", "undying_shield" },
 
         { "强化石/粗砾石", "crude_gravel_stone" },
-        { "强化石/磨刀石", "whetstone" },
+        { "强化石/青燧石", "whetstone" },
         { "强化石/坚硬石", "hard_stone" },
         { "强化石/淬火石", "quenching_stone" },
         { "强化石/精炼石", "refining_stone" },

@@ -33,7 +33,7 @@ public static class TreasureChest
         {25,40,30,5,0}, {12,34,42,12,0}, {5,25,47,22,1}
     };
     private static readonly int[] promotions = {0,10,25,40};
-    private static readonly Random random = new();
+    internal static Random random = new();
     private static readonly int[] minDraws = {3,4,8,12}, maxDraws = {3,7,11,16};
     private static readonly Dictionary<string, (ChestRewards.Pool pool, ChestSize size)> catalog = new();
     private static string Id(ChestType type, ChestSize size, int tier) => $"chest_{type}_{size}_{tier}";
@@ -68,7 +68,7 @@ public static class TreasureChest
         }
     }
 
-    private static string ThemeId(int tier, int theme, ChestSize size) => $"chest_theme{theme}_{size}_{tier}";
+    internal static string ThemeId(int tier, int theme, ChestSize size) => $"chest_theme{theme}_{size}_{tier}";
 
     public static InventoryItem Create(int theme, ChestSize size, int tier, Random rng)
     {
@@ -115,6 +115,9 @@ public static class TreasureChest
         chest.key = RollKey(chest.item.rank, info.size, rng ?? random);
     }
 
+    internal static bool IsLegacyChest(string id) =>
+        id != null && catalog.TryGetValue(id, out var entry) && entry.pool.name == null;
+
     public static bool IsChest(string id) => id != null && catalog.ContainsKey(id);
     public static int Draws(ChestSize size, Random rng) =>
         rng.Next(minDraws[(int)size], maxDraws[(int)size] + 1);
@@ -144,12 +147,14 @@ public static class TreasureChest
         }
         var items = new List<InventoryItem>();
         var labels = new List<string>();
+        var blueprints = new List<string>();
         int draws = Draws(info.size, rng);
         for (int i = 0; i < draws; i++)
         {
-            labels.Add(info.pool.Draw(chest.item.rank, info.size, i, rng, bag.BlueprintIsUnlocked, items));
+            labels.Add(info.pool.Draw(chest.item.rank, info.size, i, rng, bag.Blueprints.IsUnlocked, items, blueprints));
         }
         if (!bag.ConsumeChestAndKey(chest, key)) return false;
+        foreach (string id in blueprints) bag.Blueprints.Grant(id);
         foreach (var item in items) EconomyRules.Give(bag, item);
         message = string.Join("、", labels);
         return true;

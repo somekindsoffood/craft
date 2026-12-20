@@ -27,26 +27,46 @@ public sealed class TavernRecruit
 
 /// <summary>
 /// 酒馆招募系统：为某座城市生成并管理可招募的英雄与工匠。
-/// 英雄使用城市种族 1-3 阶战斗职业；工匠从 1 级起步，只学习生产技能。
+/// 英雄的职业和等级随玩家与当地发展而变化，工匠从 1 级起步。
 /// </summary>
 public sealed class TavernRecruitmentSystem
 {
     private readonly List<TavernRecruit> recruits = new();
-    private readonly System.Random rng = new();
+    private readonly System.Random rng;
 
     public SettlementRace CityRace { get; private set; }
 
     public IReadOnlyList<TavernRecruit> Recruits => recruits;
 
-    public TavernRecruitmentSystem(SettlementRace race)
+    internal void Offer(TavernRecruit recruit) => recruits.Insert(0,recruit);
+    public TavernRecruitmentSystem(SettlementRace race, int heroLimit = 0) : this(race, new System.Random())
     {
-        CityRace = race;
-        Refresh();
+        Refresh(heroLimit);
     }
 
-    /// <summary>重新生成一批候选人（2-3 名英雄 + 2-3 名工匠）。</summary>
-    public void Refresh()
+    internal int HeroLimit { get; private set; }
+
+    // 把转职前后的等级连起来，一阶 1 级为 0、二阶 1 级为 10。酒馆最高三阶。
+    internal static int ProgressLimit(PlayerTeamSystem teams, float npcStrength)
     {
+        int leader = 0;
+        foreach (var team in teams.Teams)
+            foreach (var hero in team.Characters.Members)
+                if (hero.Role == CharacterRole.Hero)
+                    leader = Math.Max(leader, (hero.rank - 1) * HeroGrowth.MaxLevel + hero.level - 1);
+
+        int maximum = 3 * HeroGrowth.MaxLevel - 1;
+        float local = Mathf.InverseLerp(1, 7, npcStrength) * maximum;
+        // 城市越强，越容易招到接近主力的新人。开局只有一阶 1 级，此后至少落后一级。
+        int target = Mathf.FloorToInt(leader * .7f + local * .3f);
+        return Mathf.Clamp(target, 0, Mathf.Clamp(leader - 1, 0, maximum));
+    }
+
+    public void Refresh() => Refresh(HeroLimit);
+
+    internal void Refresh(int heroLimit)
+    {
+        HeroLimit = heroLimit;
         recruits.Clear();
         int heroCount = 2 + rng.Next(2);
         int craftsmanCount = 2 + rng.Next(2);
@@ -71,22 +91,22 @@ public sealed class TavernRecruitmentSystem
         rng = random;
     }
 
-    internal static GameCharacter RecruitNpcHero(SettlementRace race, int tier, System.Random random)
+    internal static GameCharacter RecruitNpcHero(SettlementRace race, int heroLimit, System.Random random) =>
+        new TavernRecruitmentSystem(race, random).RollHero(heroLimit);
+
+    private GameCharacter RollHero(int limit)
     {
-        var tavern = new TavernRecruitmentSystem(race, random);
-        var p = tavern.PickHeroProfession(tier);
-        return p == null ? null : tavern.CreateBaseCharacter(p.id, p.name, p.tier, 1 + random.Next(5));
+        int progress = Math.Max(0, limit - rng.Next(3));
+        int tier = 1 + progress / HeroGrowth.MaxLevel;
+        var profession = PickHeroProfession(tier);
+        return profession == null ? null : CreateBaseCharacter(profession.id, profession.name,
+            profession.tier, 1 + progress % HeroGrowth.MaxLevel);
     }
 
     private void AddHero()
     {
-        ProfessionDefinition profession = PickHeroProfession();
-        if (profession == null) return;
-        int level = 1 + rng.Next(5);
-        GameCharacter character = CreateBaseCharacter(profession.id, profession.name, profession.tier, level);
-        if (character == null) return;
-        int cost = HeroCost(character);
-        recruits.Add(new TavernRecruit { character = character, cost = cost });
+        var hero = RollHero(HeroLimit);
+        if (hero != null) recruits.Add(new TavernRecruit { character = hero, cost = HeroCost(hero) });
     }
 
     private void AddCraftsman()
@@ -94,67 +114,17 @@ public sealed class TavernRecruitmentSystem
         GameCharacter character = CharacterRegistry.CreateCraftsman(NextId(), ToUnitRace(CityRace), rng);
         if (character == null) return;
 
-        int cost = 300;
-        var branches = new List<ProductionSkillTreeBranch>();
-        foreach (ProductionSkillTreePage page in ProductionSkillTreeRegistry.Pages)
-        {
-            foreach (ProductionSkillTreeBranch branch in page.branches)
-            {
-                if (!ArtisanGrowth.IsTalentBranch(branch.id)) branches.Add(branch);
-            }
-        }
-
-        int added = 0;
-        while (added < 3 && branches.Count > 0)
-        {
-            int branchIndex = rng.Next(branches.Count);
-            ProductionSkillTreeBranch branch = branches[branchIndex];
-            branches.RemoveAt(branchIndex);
-            if (branch == null || branch.nodes.Count == 0) continue;
-
-            int maxStart = branch.id == "equipment_specialization"
-                ? 0
-                : Mathf.Max(0, branch.nodes.Count - 3);
-            int nodeIndex = maxStart + rng.Next(branch.nodes.Count - maxStart);
-            ProductionSkillTreeNode node = branch.nodes[Mathf.Min(nodeIndex, branch.nodes.Count - 1)];
-            int targetLevel = 1 + rng.Next(2);
-            if (!AddProductionSkillWithPrerequisites(character, branch, node, targetLevel)) continue;
-            cost += (node.tier + targetLevel) * 50;
-            added++;
-        }
-
-        recruits.Add(new TavernRecruit { character = character, cost = cost });
+        // 新工匠由玩家分配起始点数，招募时不代选技能。
+        recruits.Add(new TavernRecruit { character = character, cost = 300 });
     }
 
-    private static bool AddProductionSkillWithPrerequisites(GameCharacter character,
-        ProductionSkillTreeBranch branch, ProductionSkillTreeNode target, int targetLevel)
-    {
-        if (character == null || branch == null || target == null) return false;
-        foreach (ProductionSkillTreeNode node in branch.nodes)
-        {
-            if (node.tier > target.tier) break;
-            if (node.id != target.id && string.IsNullOrEmpty(target.prerequisiteId)) continue;
-            if (character.GetSkillLevel(node.id, SkillType.Production) > 0) continue;
-            GameSkill skill = SkillRegistry.CreateInstance(node.id,
-                node.id == target.id ? targetLevel : 1);
-            if (skill == null || !character.AddSkill(skill)) return false;
-        }
-        return character.GetSkillLevel(target.id, SkillType.Production) > 0;
-    }
-
-    private ProfessionDefinition PickHeroProfession(int tier = 3)
+    private ProfessionDefinition PickHeroProfession(int tier)
     {
         UnitRace race = ToUnitRace(CityRace);
-        var weighted = new List<ProfessionDefinition>();
-        foreach (ProfessionDefinition profession in ProfessionRegistry.Professions)
-        {
-            if (profession.race != race || profession.tier < 1 || profession.tier > Math.Min(3, tier)) continue;
-            int weight = profession.tier == 1 ? 50 : profession.tier == 2 ? 35 : 15;
-            for (int index = 0; index < weight; index++) weighted.Add(profession);
-        }
-
-        if (weighted.Count == 0) return null;
-        return weighted[rng.Next(weighted.Count)];
+        var jobs = new List<ProfessionDefinition>();
+        foreach (var job in ProfessionRegistry.Professions)
+            if (job.race == race && job.tier == tier) jobs.Add(job);
+        return jobs.Count == 0 ? null : jobs[rng.Next(jobs.Count)];
     }
 
     private GameCharacter CreateBaseCharacter(string professionId, string displayProfession,

@@ -87,9 +87,7 @@ public sealed partial class AdventureSite
         if (kind != SiteKind.Monastery || price == 0 || price > gold) return false;
         if (member.Character != null)
         {
-            var hero = member.Character;
-            hero.isInjured = false;
-            hero.health = hero.maxHealth;
+            member.Character.FinishRecovery();
         }
         else
         {

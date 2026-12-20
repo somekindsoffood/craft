@@ -59,6 +59,7 @@ public sealed class WorldLocation
 
     // 采集点运行状态；非采集 Location 保持为空。
     public GatheringLocationState gathering;
+    public bool playerOnly;
     [NonSerialized] public AdventureSite site;
     [NonSerialized] public LocationEventState events;
     [NonSerialized] public CampInstance camp;
@@ -125,13 +126,22 @@ public sealed class MarketGood
     [System.Runtime.Serialization.OptionalField] public bool fromMine;
     [System.Runtime.Serialization.OptionalField] public bool fromBattle, isRelief;
     [System.Runtime.Serialization.OptionalField] public string materialSource;
+    public bool Tradable => quantity > 0 && price >= 0 && (isEquipment
+        ? EquipmentRegistry.Find(definitionId) != null
+        : CitySupply.TradableProduct(definitionId, soldGem));
     public bool BatchMaterial => !string.IsNullOrEmpty(materialSource);
     public bool IsBasicMaterial => BatchMaterial || fromMine ||
         (!isEquipment && ItemRegistry.Find(definitionId) is ItemDefinition def && CitySupply.Basic(def.type));
     [System.Runtime.Serialization.OnDeserialized]
-    private void RestoreMaterial(System.Runtime.Serialization.StreamingContext context)
+    private void RestoreGood(System.Runtime.Serialization.StreamingContext context)
     {
-        if (isEquipment || ItemRegistry.Find(definitionId) is not ItemDefinition item ||
+        if (isEquipment)
+        {
+            definitionId = EquipmentRegistry.CanonicalId(definitionId);
+            displayName = EquipmentRegistry.RestoreName(definitionId, displayName);
+            return;
+        }
+        if (ItemRegistry.Find(definitionId) is not ItemDefinition item ||
             !CitySupply.Basic(item.type)) return;
         definitionId = item.id;
         displayName = item.displayName;
@@ -141,6 +151,7 @@ public sealed class MarketGood
     // 现场购买和远程配送必须保留相同的实例属性、品质和整组数量。
     public InventoryItem Purchase()
     {
+        if (!Tradable) return null;
         if (isEquipment)
         {
             var gear = soldEquipment ?? EquipmentRegistry.Find(definitionId)?.CreateInstance();
@@ -172,6 +183,10 @@ public sealed class GeneratedWorld
     public Texture2D groundTexture;           // 连续地表，按整张地图的范围采样
     public Texture2D texture;                 // 透明地貌缩略图，同时定义地图逻辑像素尺寸
     internal readonly Dictionary<TerrainType, Texture2D[]> features = new();
+    internal readonly HashSet<int> foreground = new();
+    internal readonly Dictionary<TerrainType, ProceduralWorldGenerator.TerrainTextureData[]> thumbnails = new();
+    internal readonly ProceduralWorldGenerator.TerrainTextureData[] crowns = new ProceduralWorldGenerator.TerrainTextureData[ProceduralWorldGenerator.TerrainVariantCount];
+    internal readonly HashSet<int> thumbnailForeground = new();
     public int[] regionOwner;                 // 每格所属区域索引（对应 regionCities），-1=无归属
     public List<WorldLocation> regionCities;  // 区域中心城市，索引即区域编号
     public TerrainType[] regionLandforms;    // 每个区域的主导地形，旧地图与测试地图不指定
@@ -190,7 +205,7 @@ public static partial class ProceduralWorldGenerator
     public const float HexVerticalRadius = 17f;
     private const int BaseTileFootprint = 64;
     private const int TerrainTextureResolution = 512;
-    private const int TerrainVariantCount = 4;
+    internal const int TerrainVariantCount = 4;
     private const int MountainVariantCount = 3;
     private const int GardenVariantCount = 2;
     private const int OasisVariantCount = 3;
@@ -274,6 +289,9 @@ public static partial class ProceduralWorldGenerator
         if (settings.testScenario == WorldGenerationSettings.ForgingTest ||
             settings.testScenario == WorldGenerationSettings.ForgingProcessingTest ||
             settings.testScenario == WorldGenerationSettings.BlueprintTest ||
+            settings.testScenario == WorldGenerationSettings.EquipmentEffectsTest ||
+            settings.testScenario == WorldGenerationSettings.AllItemsTest ||
+            settings.testScenario == WorldGenerationSettings.BlacksmithTest ||
             settings.testScenario == WorldGenerationSettings.SaleTest ||
             settings.testScenario == WorldGenerationSettings.SiteTest ||
             settings.testScenario == WorldGenerationSettings.TeamTest ||
@@ -295,10 +313,15 @@ public static partial class ProceduralWorldGenerator
         }
 
         var world = GenerateLayout(settings);
+        RenderSavedWorld(world);
+        return world;
+    }
+
+    internal static void RenderSavedWorld(GeneratedWorld world)
+    {
         world.texture = Render(world);
         world.regionTexture = RenderRegions(world);
         world.regionMaskTextures = RenderRegionMasks(world);
-        return world;
     }
 
     // 普通世界布局可独立于纹理生成，用于无图形环境的模拟与回归检查。
@@ -513,11 +536,15 @@ public static partial class ProceduralWorldGenerator
                 WorldGenerationSettings.SaleTest => "搬迁测试镇",
                 WorldGenerationSettings.ForgingProcessingTest => "加工测试镇",
                 WorldGenerationSettings.BlueprintTest => "图纸测试镇",
+                WorldGenerationSettings.EquipmentEffectsTest => "装备特效测试镇",
+                WorldGenerationSettings.AllItemsTest => "物品测试镇",
+                WorldGenerationSettings.BlacksmithTest => "铁匠测试镇",
                 WorldGenerationSettings.HeroEquipmentTest => "英雄装备测试镇",
                 _ => "锻造测试镇"
             },
             type = WorldLocationType.City,
-            tile = new Vector2Int(13, 12),
+            tile = settings.testScenario is WorldGenerationSettings.EquipmentEffectsTest or WorldGenerationSettings.AllItemsTest
+                or WorldGenerationSettings.BlacksmithTest ? spawn : new Vector2Int(13, 12),
             race = SettlementRace.Human,
             prosperity = 1000,
             militaryTradition = 50,
@@ -611,11 +638,44 @@ public static partial class ProceduralWorldGenerator
         return world;
     }
 
+    // 第一岛保留可交互测试，另外三岛只展示美术，海峡隔开地点寻路与刷新范围。
+    private static void PrepareSiteIslands(TerrainType[] terrain, int width, int height)
+    {
+        const int span = 24, step = WorldGenerationSettings.SiteIslandStep;
+        TerrainType[] bases = { TerrainType.Plains, TerrainType.Plains, TerrainType.Desert, TerrainType.Snow };
+        TerrainType[][] features =
+        {
+            new[] { TerrainType.Garden, TerrainType.Marsh, TerrainType.Desert, TerrainType.DesertHills,
+                TerrainType.Oasis, TerrainType.Snow, TerrainType.SnowHills, TerrainType.SnowMountains },
+            new[] { TerrainType.Forest, TerrainType.Hills, TerrainType.Mountains, TerrainType.Marsh, TerrainType.Garden },
+            new[] { TerrainType.DesertHills, TerrainType.Oasis },
+            new[] { TerrainType.SnowHills, TerrainType.SnowMountains }
+        };
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int island = x / step, local = x % step;
+            if (local >= span)
+            {
+                terrain[y * width + x] = TerrainType.DeepWater;
+                continue;
+            }
+            int edge = Mathf.Min(Mathf.Min(local, span - 1 - local), Mathf.Min(y, height - 1 - y));
+            var type = edge == 0 ? TerrainType.DeepWater : edge == 1 ? TerrainType.ShallowWater : bases[island];
+            // 展示区中间 10×8 个位置保持纯底座，沿岸可同时检查没有地点时的地貌。
+            if (edge >= 2 && (y >= 20 || y == 2 || (island == 0 && (y >= 18 || y <= 5))))
+            {
+                var band = features[island];
+                type = band[(local - 2) * band.Length / (span - 4)];
+            }
+            terrain[y * width + x] = type;
+        }
+    }
+
     private static GeneratedWorld CreateTestWorld(WorldGenerationSettings settings,
         Vector2Int spawn)
     {
-        const int width = 24;
-        const int height = 24;
+        int width = settings.Width, height = settings.Height;
         int tileCount = width * height;
         var terrain = new TerrainType[tileCount];
         for (int y = 0; y < height; y++)
@@ -628,6 +688,9 @@ public static partial class ProceduralWorldGenerator
                     : edgeDistance == 1 ? TerrainType.ShallowWater : TerrainType.Plains;
             }
         }
+
+        if (settings.testScenario == WorldGenerationSettings.SiteTest)
+            PrepareSiteIslands(terrain, width, height);
 
         return new GeneratedWorld
         {
@@ -1888,23 +1951,24 @@ public static partial class ProceduralWorldGenerator
     }
 
     private static void DrawTileTexture(Color32[] destination, int destinationWidth,
-        int destinationHeight, int tileX, int tileY, TerrainTextureData source)
+        int destinationHeight, int tileX, int tileY, TerrainTextureData source, Vector2 offset = default)
     {
         float centerX = HexRadius + tileX * HexHorizontalStep;
         float centerY = HexRadius +
                         (tileY + ((tileX & 1) == 1 ? 0.5f : 0f)) * HexVerticalStep;
-        int originX = Mathf.RoundToInt(centerX - source.width * 0.5f);
-        int originY = Mathf.RoundToInt(centerY - source.height * 0.5f);
+        int originX = Mathf.RoundToInt(centerX + offset.x - source.width * 0.5f);
+        int originY = Mathf.RoundToInt(centerY + offset.y - source.height * 0.5f);
 
-        for (int sourceY = 0; sourceY < source.height; sourceY++)
+        int xStart = Mathf.Max(0, -originX), xEnd = Mathf.Min(source.width, destinationWidth - originX);
+        int yStart = Mathf.Max(0, -originY), yEnd = Mathf.Min(source.height, destinationHeight - originY);
+        if (xEnd <= xStart || yEnd <= yStart) return;
+        for (int sourceY = yStart; sourceY < yEnd; sourceY++)
         {
             int destinationY = originY + sourceY;
-            if (destinationY < 0 || destinationY >= destinationHeight) continue;
 
-            for (int sourceX = 0; sourceX < source.width; sourceX++)
+            for (int sourceX = xStart; sourceX < xEnd; sourceX++)
             {
                 int destinationX = originX + sourceX;
-                if (destinationX < 0 || destinationX >= destinationWidth) continue;
                 Color32 sourcePixel = source.pixels[sourceY * source.width + sourceX];
                 if (sourcePixel.a == 0) continue;
                 int destinationIndex = destinationY * destinationWidth + destinationX;

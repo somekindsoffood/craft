@@ -13,6 +13,8 @@ public sealed partial class GamePlaceholder
     private Texture2D BuildingIcon(CityBuilding building)
     {
         if (building.marker?.construction != null || building.level == 0) building = ConstructionIcon;
+        var art = LocationLayer(WorldLocationType.CityBuilding, building.level == 0 ? -1 : (int)building.kind);
+        if (art != null) return art;
         var key = (building.kind, building.level);
         if (!cityBuildingIcons.TryGetValue(key, out var icon))
         {
@@ -82,7 +84,7 @@ public sealed partial class GamePlaceholder
         y += 32;
         foreach (var b in buildings)
         {
-            FantasyUITheme.DrawPanel(new Rect(0, y, w, row - 5), true);
+            partySkin.Panel(new Rect(0, y, w, row - 5), true);
             GUI.DrawTexture(new Rect(10, y + 8, 62, 62), BuildingIcon(b));
             GUI.Label(new Rect(84, y + 7, w - 94, 25), $"{b.Name}    ({b.x}, {b.y})    {BuildingStatus(b)}", labelStyle);
             GUI.Label(new Rect(84, y + 37, w - 94, 36), b.Plan.service, smallStyle);
@@ -121,7 +123,7 @@ public sealed partial class GamePlaceholder
         float w = Mathf.Min(764, screen.width - 40), h = Mathf.Min(520, screen.height - 40);
         GUI.DrawTexture(screen, settingsOverlayTexture);
         GUI.BeginGroup(new Rect(screen.center.x - w / 2, screen.center.y - h / 2, w, h));
-        FantasyUITheme.DrawPanel(new Rect(0, 0, w, h));
+        partySkin.Panel(new Rect(0, 0, w, h));
         GUI.DrawTexture(new Rect(24, 18, 78, 78), BuildingIcon(b));
         DrawMarkerBanner(new Rect(24, 18, 78, 78), LocationFaction(b.marker));
         GUI.Label(new Rect(117, 20, w - 250, 34), b.Name, headingStyle);

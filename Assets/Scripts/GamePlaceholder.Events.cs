@@ -17,12 +17,14 @@ public sealed partial class GamePlaceholder
         }
         bool atBase = playerTeams.AtBase(activeTeam);
         if (storageTeam == null || !playerTeams.AtBase(storageTeam)) storageTeam = activeTeam;
-        float x = panel.x + 100f, y = panel.y + 12f;
+        float x = panel.x + 20f, y = panel.y + 12f;
         var field = storageTeam.Bag;
         field.CollectPending();
-        if (DisplayedBag.HideStorageControls) return DisplayedBag.Draw(panel);
+        if (DisplayedBag.HideStorageControls) return DisplayedBag.Draw(panel, partySkin);
         if (atBase)
         {
+            if (Step is Lesson.Home or Lesson.Return && HaveCargo)
+                Guide(new Rect(x+114,y,106,32),"把队伍收集的物资存入仓库。");
             if (GUI.Button(new Rect(x, y, 106f, 32f), viewingBase ? storageTeam.Name + "背包" : "基地仓库", buttonStyle))
             {
                 DisplayedBag.CloseDrag();
@@ -51,16 +53,12 @@ public sealed partial class GamePlaceholder
         {
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && gold >= field.ExpansionCost;
-            if (GUI.Button(new Rect(panel.xMax - 304f, y, 180f, 32f),
+            if (GUI.Button(new Rect(panel.xMax - 404f, y, 180f, 32f),
                 $"扩容 +{InventorySystem.ExpansionSlots} 格  {field.ExpansionCost} 金币", buttonStyle))
                 field.Expand(ref gold);
             GUI.enabled = enabled;
         }
-        float captionX = x + (!atBase ? 0 : playerTeams.TeamCount > 1 ? 352 : 228);
-        if (captionX + 138f <= panel.xMax - (canExpand ? 310f : viewingBase ? 250f : 116f))
-            GUI.Label(new Rect(captionX, y, 138f, 30f),
-                viewingBase ? $"仓库 ↔ {storageTeam.Name}" : storageTeam.Name + "背包", smallStyle);
-        return DisplayedBag.Draw(panel, false, atBase ? (viewingBase ? field : inventory) : null);
+        return DisplayedBag.Draw(panel, partySkin, false, atBase ? (viewingBase ? field : inventory) : null);
     }
 }
 
@@ -87,7 +85,8 @@ public sealed class LocationEventState
     public bool Finished { get; private set; }
     public string SeamName(GatheringLocationState state) => seamNames[(int)state.Definition.resourceType];
 
-    public LocationEventState(int seed, GatheringLocationState gathering, int rank)
+    private readonly int wealth = -1;
+    public LocationEventState(int seed, GatheringLocationState gathering, int rank, bool tutorial = false)
     {
         rng = new System.Random(seed);
         Rank = Mathf.Clamp(rank, 1, 7);
@@ -100,7 +99,13 @@ public sealed class LocationEventState
                 ChestSize.Small : ChestSize.Medium, Rank, rng);
             return;
         }
-        int r = (int)gathering.richness;
+        int r = wealth = (int)gathering.richness;
+        if (tutorial)
+        {
+            Pending = LocationEventKind.Attack;
+            attackAt = seamAt = cacheAt = 2f;
+            return;
+        }
         float Point(int index, int start, int end) => rng.Next(100) < odds[r,index] ?
             rng.Next(start, end + 1) / 100f : 2f;
         attackAt = Point(0, 15, 39);
@@ -161,6 +166,17 @@ public sealed class LocationEventState
     }
 
     private List<GameUnit> guards;
+    private int? guardPower;
+    public int GuardPower
+    {
+        get
+        {
+            if (guardPower.HasValue) return guardPower.Value;
+            using var band = BuildGuards();
+            guardPower = band.CombatPower;
+            return guardPower.Value;
+        }
+    }
     public GameWarband BuildGuards()
     {
         if (guards == null)
@@ -168,12 +184,15 @@ public sealed class LocationEventState
             guards = new List<GameUnit>();
             var candidates = new List<GameUnit>();
             foreach (var unit in UnitRegistry.Units)
-                if (unit.rank >= minRank[Rank-1] && unit.rank <= Rank) candidates.Add(unit);
-            int count = rng.Next(minCount[Rank-1], maxCount[Rank-1]+1);
+                if (wealth >= 0 ? unit.rank == Rank : unit.rank >= minRank[Rank-1] && unit.rank <= Rank) candidates.Add(unit);
+            int count = wealth < 0 ? rng.Next(minCount[Rank-1], maxCount[Rank-1]+1)
+                : Mathf.Min(7, 1 + (Rank - 1) / 2 + wealth);
             for (int i = 0; i < count; i++)
             {
                 var guard = candidates[rng.Next(candidates.Count)].Copy();
-                guard.formationCount = Mathf.Max(1, Mathf.RoundToInt(guard.maxFormationCount * rng.Next(30,61) / 100f));
+                guard.formationCount = wealth < 0
+                    ? Mathf.Max(1, Mathf.RoundToInt(guard.maxFormationCount * rng.Next(30,61) / 100f))
+                    : Mathf.Clamp(2 * Rank + wealth * 3, 1, guard.maxFormationCount);
                 guards.Add(guard);
             }
         }
@@ -271,7 +290,7 @@ public sealed partial class GamePlaceholder
         {
             if (decidingTeam != activeTeam || decidingTeam.encounter != null ||
                 decidingTeam.currentTile != decision.tile || decision.events.Fighting ||
-                decision.events.Finished || Input.GetKeyDown(KeyCode.Escape)) DeferDecision();
+                decision.events.Finished) DeferDecision();
             return;
         }
         if (activeTeam?.encounter != null || activeTeam == null || activeTeam.isMoving ||
@@ -291,7 +310,7 @@ public sealed partial class GamePlaceholder
         bool challenge = ev.Pending == LocationEventKind.GuardedCache;
         float width = Mathf.Min(548f, viewport.width - 28f);
         var panel = new Rect(viewport.center.x - width/2, viewport.center.y - 116f, width, 232f);
-        FantasyUITheme.DrawPanel(panel);
+        partySkin.Panel(panel);
         float x = panel.x + 22f, y = panel.y;
         GUI.Label(new Rect(x,y+14,width-110,34),
             seam ? ev.SeamName(location.gathering) : challenge ? "守卫的宝箱" : "隐藏宝箱", headingStyle);
@@ -331,21 +350,14 @@ public sealed partial class GamePlaceholder
         var ev = location.events;
         if (team.encounter != null || ev.Fighting ||
             ev.Pending != LocationEventKind.Attack && ev.Pending != LocationEventKind.GuardedCache) return;
-        if (team == activeTeam)
-        {
-            if (visitedSite != null) CloseSite();
-            if (cityInterfaceOpen) CloseCityInterface();
-            if (activeBottomTab >= 0) SetActiveBottomTab(-1);
-            DeferDecision();
-        }
+        if (decision == location && decidingTeam == team) DeferDecision();
         ev.Fighting = true;
         team.CancelMovement();
         var encounter = new BattleEncounter(BuildPlayerBattleWarband(team), ev.BuildGuards(),
             CreateBattleRules(), gatheringRandom.Next(), team.currentTile, eventLocation: location,
-            beforeFirstRound: battle => craftBlessing.ApplyToBattle(team.Number, battle));
+            beforeFirstRound: craftBlessing.ApplyToBattle);
         team.encounter = encounter;
         battleEncounters.Add(encounter);
         notice = $"{team.Name} 在{location.name}遭遇守卫！";
-        if (team == activeTeam && !battleViewOpen && !encounter.finished) OpenBattleView(encounter);
     }
 }

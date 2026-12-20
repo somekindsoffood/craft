@@ -1,43 +1,293 @@
-# 单位头像生成提示词（Dreamina）
+# 普通单位肖像（ImageGen）
 
-本批头像通过 Dreamina `image2image` 生成，风格参考现有装备图标：
-卡通 3D 奇幻 RPG、厚深色描边、柔和高光、清晰轮廓、简洁配色、透明背景。
-统一要求：半身胸像居中、人物特征明显、画风简洁不要过于写实、避免复杂场景；
-禁止文字、Logo、水印、边框、底框、阴影、场景、额外人物、遮挡面部的武器、
-血腥内容。
+当前实装人类、精灵、矮人各 21 个，共 63 个。文件位置为 Assets/Resources/UI/Units/{Human,Elf,Dwarf}/unit_portrait_{slug}.png。
+兵种注册与资源对应关系见 GameUnit.cs 中的 UnitRegistry 和 GamePlaceholder.cs 中的 UnitPortraitSlug。
 
-Dreamina 输出后统一执行：连通白底/纯绿底抠除、预乘 Alpha 修正、
-缩放为 512×512（或 512×640 竖版）RGBA PNG。
+每个兵种有三张肖像，共 189 张。总武装度低于 60% 时读取同目录下的 unit_portrait_{slug}_low.png，高于 120% 时读取 unit_portrait_{slug}_high.png，其余情况（含两个边界）读取无后缀的原图。
+两档变体均以原图为参考，保持朝向、动作和神态。弱装版减少护具、纹章与装饰，精装版强化武器和护甲轮廓。兽类用鞍具和兽甲表现差别，机械用装甲、动力部件和武器表现差别。
 
-通用 Dreamina 提示词模板：
+## 统一画面要求
 
-> One isolated fantasy RPG unit portrait of the specified character,
-> head-and-shoulders bust view, centered, front-facing, cartoon 3D render
-> matching the existing fantasy equipment icon style: bold dark outline,
-> soft highlights, clean readable features, simple flat colors, not photorealistic,
-> clear silhouette, generous padding. Negative constraints: no text, letters,
-> numbers, logo, watermark, border, frame, card, scenery, floor, cast shadow,
-> extra characters, extra weapons, gore, horror; show only the single character.
+- 方形透明 PNG，居中近景。深色外轮廓，内线有粗细变化，保留清楚的明暗色块与少量材质高光。用 52 像素的地图标记检查剪影。
+- 人物和生物用胸像，保留发梢、耳尖、角和武器。躯干自然延伸至画布下边缘。禁止在原图中画底托、弧形切口、外框、背景和投影。
+- 地图、百科在绘制时只裁胸像下方两角。选中光晕使用同样的下沿。整机图要保留轮子、螺旋桨、履带和支脚，不套用胸像蒙版。
+- 同阶兵种要靠动作、表情、武器和服装剪影区分。低阶多用朴素布革木铁，中阶突出制式护具、职业配色和种族工艺，高阶用更强的轮廓、贵重镶嵌和专属光效。
+- 参考原版人类弓箭手、火枪手、皇家狮鹫、小精灵、魅惑魔女、女猎手、逐风守护者、矮人矿工和探矿机器人。这 9 个兵种延续原有姿势、神态和配色，按同族新版肖像重绘线条、明暗和材质。
+- Unity 导入上限为 512 像素，启用透明边缘处理和三线性过滤。保留原始贴图的 GUID。
 
-## 人类 1 阶单位
+## 通用画风
 
-### 武装民兵（human_militia）
+One square 1:1 transparent PNG sprite for a medieval high fantasy strategy game, single isolated character. Match the attached game art's hand drawn 2D cartoon style closely, one unified line weight: bold very dark warm ink silhouette and confident tapered inner lines, punchy warm midtones, simple angular 2-step cel shadows, selective graphic highlights, large expressive forms, readable at 64 px. Slightly cartooned proportions, striking lively facial acting. Eyes on living characters have clear white sclera and colored irises with pupils and glints, never dot eyes. No realism or 3D. No text, signature, frame, border graphic, background scenery, floor, badges or ground shadow. True transparent alpha. No sticker outline. Absolutely no shield-shaped mask, arc base, circular crop, vignette or pedestal.
 
-特征：质朴城镇民兵，简易铁盔或皮革帽，粗麻短衫与皮革肩带，身后斜背长矛或木柄
-草叉；中年、略有风霜、神情坚定。配色以土褐、灰绿为主，铁器旧而不破。
+## 人类
 
-### 游猎散兵（human_skirmisher）
+### 1 阶 · 武装民兵（human_1_militia）
 
-特征：年轻灵活的散兵，轻便皮甲与蒙面头巾，腰间短刀或投掷袋，身形精瘦；
-眼神锐利、动作感强。配色以橄榄绿、棕褐为主，轮廓利落。
+Tier 1 human village militia. Lean freckled young adult farmhand, tousled straw blond hair beneath a floppy patched olive wool cap tilted back, clean shaven wide grey eyes and determined worried brow, a little gap between lips. Looking to viewer right, pulls his humble short iron sword upright beside his cheek in a defensive grip. Undyed linen shirt, tan quilted vest with brown stitches, teal neckerchief. Unadorned commoner. No helmet or armor.
 
-### 黑帮打手（human_thug）
+### 1 阶 · 游猎散兵（human_1_skirmisher）
 
-特征：壮硕凶悍的打手，短发或光头、面部有旧伤疤，深色皮质背心露出粗壮手臂，
-拳头上缠布或手持短棍；神情蛮横但不过度血腥。配色以暗红、炭黑、皮革棕为主。
+Tier 1 human skirmisher. Athletic young adult woman with tawny skin, short dark windblown curly hair tied in a rust cloth headband, narrow golden brown eyes and a knowing playful asymmetric smile. Twists to glance back over her left shoulder. Holding a simple short leaf shaped dagger in a reversed grip low in front, light moss green wool cape and patched leather straps, wood beads. Agile, very modest equipment.
 
-建议命名：
+### 1 阶 · 黑帮打手（human_1_thug）
 
-- unit_portrait_human_1_militia.png
-- unit_portrait_human_1_skirmisher.png
-- unit_portrait_human_1_thug.png
+Tier 1 human alley gang enforcer. A massive swarthy bald middle aged bruiser with a broken flat nose, heavy black sideburns and jaw stubble, slashed eyebrow, gold hoop in ear, malicious toothy sneer with one missing tooth. Glaring down left, head lowered, shoulders hunched. Studded dark oxblood leather jerkin, torn sleeveless edges, purple sash, wrapped fist slinging a coarse heavy square iron mallet over one shoulder. Menacing and rough. No hat.
+
+### 2 阶 · 护卫（human_2_guard）
+
+画风参考 human_2_guard。
+Redraw this same tier 2 town guard. Keep his watchful and slightly stern look to our right, strong jaw, humble steel kettle helmet, blue quilted uniform over chainmail, blue buckler and single upright iron-tipped spear. Change his complexion to a much LIGHTER warm fair peach with rosy cheeks and soft warm highlights on face, ears, hands and neck alike. Lighten the shadow cast by helmet so his face reads clearly. Add short chestnut hair peeking out from the brim, hazel irises with glints, slightly raised chin. Simple practical low-tier gear only.
+
+### 2 阶 · 弓箭手（human_2_archer） · 统一重绘
+
+画风参考 human_1_militia，第二张参考图为原版 human_2_archer，仅用于动作和辨识特征。
+Redraw the female archer from image 2 in the art technique of image 1. Brunette, ivory linen hood over long chestnut hair, very focused narrowed brown eyes aiming a fully drawn bow to the right. Leather bracers and a plain arrow quiver. Deliberate sharp brow, arrow nocked just below face at cheek height, right hand pulling string to cheek and left arm extended holding grip to viewer right. Curve of wooden bow and taut bow string must be distinct, anatomical and aligned; truly transparent inside bow. Accented seams and crisp warm shadows on folds, no new heavy equipment.
+
+### 2 阶 · 军团步兵（human_2_legion_infantry）
+
+Tier 2 human legion infantryman. Sun-browned veteran with dark eyes, a short russet moustache, shouting a command mid-charge, face tilted toward left. Riveted blue-steel open cheekguard helm with short crimson horsehair crest bent backwards, small brass brow studs, articulated overlapping steel shoulder lames over mail, bright vermilion scarf streaming, simple iron short sword raised to left and the upper corner of a red rectangular legion shield with a brass chevron thrust forward on right. Detailed functional gear, lively dynamic twist. No face-covering visor.
+
+### 3 阶 · 长枪方阵（human_3_pikeman）
+
+Tier 3 pikeman holding the line. Lean mature man with a blond horseshoe moustache, sharp hazel eyes squinting along a long pike braced diagonally at shoulder level, head inclines to the right. Peaked burgundy and steel morion helmet with a little yellow side plume. Mustard and crimson slashed puff sleeves, bright steel gauntlet and steel gorget. Stout ash pike with a slim steel point runs upward towards upper right edge away from face.
+
+### 3 阶 · 游骑兵（human_3_ranger）
+
+Tier 3 mounted steppe ranger, a swift dark haired adult woman with a single long black braid flying outward, warm brown skin, amber eyes, open laughing grin leaning into the ride. Ochre leather scale jerkin with short ivory fur trim, turquoise wrap and brass hair clasp. Recurve horn bow in hand, fletched arrows on back and a hint of horse ears with simple bridle at one bottom corner. Keep her large face the main focal point.
+
+### 3 阶 · 火枪手（human_3_musketeer） · 统一重绘
+
+画风参考 human_1_militia，第二张参考图为原版 human_3_musketeer，仅用于动作和辨识特征。
+Draw the musketeer from image 2. Keep his big toothy confident rakish grin, dark eyebrows, black tricorn with a single sweeping white plume, head turned to right, a single long wood-stock flintlock musket carried behind neck resting over shoulder. Muted crimson wool coat, simple shoulder lames, diagonal brown leather bandolier with a handful of distinct polished brass powder containers. More sculpted facial expression and material highlights, adding a few subtle scuffs and leather stitching. Show more of upper chest.
+
+### 4 阶 · 十字军（human_4_crusader）
+
+Tier 4 crusader. A stern, red-haired adult woman knight in a raised silver winged visor helmet with mail coif, narrowed green eyes and pursed lips glancing up left, chin held high. White mantle over chain armor, embroidered red four-armed cross on a white kite shield on right foreground, elegant heavy flanged warhammer over left shoulder with brass cross inlay. Broad, dignified silhouette.
+
+### 4 阶 · 投石车（human_4_catapult） · 整机
+
+Tier 4 human siege mangonel, compact triangular timber trusses in honey oak bound with dark forged iron straps, a taut rope torsion axle, handsome deep blue cloth pennant with a single yellow chevron. Long diagonal throwing arm lifting a clearly visible huge cracked stone boulder in a wooden spoon up left, two sturdy iron rimmed wooden wheels at bottom, crisp readable construction. No cannon barrels.
+
+### 4 阶 · 皇家狮鹫（human_4_royal_griffin） · 统一重绘
+
+画风参考 dwarf_1_hound，第二张参考图为原版 human_4_royal_griffin，仅用于动作和辨识特征。
+The royal griffin from image 2. Preserve the proud watchful eagle head facing right with fierce amber eye and black hooked beak, tufted golden chestnut crown feathers swept back and cream feather bib. Copper and brass royal collar with a tiny sapphire and gold edging, folded layered wings visible at lower sides. Layered anatomical cheek and chest feather groups with rich sculpted two-tone shading. Same strong noble expression. Pure eagle-lion griffin NO mammal muzzle, no dog ears, no tongue.
+
+### 5 阶 · 神圣祭司（human_5_priest）
+
+画风参考 human_6_templar_knight。
+New design of a tier 5 human sacred priest, NOT a paladin. A handsome gentle adult man in his mid-thirties with warm fair skin, kind turquoise eyes, thick wavy honey blond hair and neat short golden beard. Soft reassuring smile, head tilted slightly toward the viewer's left, looking compassionately at a small warm healing light floating over one upturned palm. Ivory folded high collar clerical robes with fine double gold trim and a rich jade stole fastened by a gold rising sun clasp at chest. Narrow golden fillet in curls. His beautiful distinctive pastoral staff edged in gold with a white wing motif and glowing teal crystal inside an OPEN gilded sun ring stands beside his other shoulder. Major silhouette: soft fabric and staff. No plate armor, sword, helmet, bishop hat or wings on head. Use the reference ONLY for visual rendering style.
+
+### 5 阶 · 魔剑士（human_5_spellblade）
+
+Tier 5 female spellsword. Fierce adult with flowing deep auburn high ponytail and luminous green irises. Fiercely confident challenging smirk. Asymmetrical sapphire feather half-hat with gold crescent clasp and sculpted midnight blue duelist coat with gold cords and gem-studded leather glove. Holding a broad silver enchanted sword vertically on viewer left that reflects turquoise arcane flame on face, clearly visible emerald hilt. Dynamic twist right.
+
+### 5 阶 · 暗影刺客（human_5_shadow_assassin）
+
+Tier 5 elite shadow assassin. Adult human man with cool brown skin, one icy blue eye sharply focused beneath sweeping white fringe, deep indigo hood that slopes to one side, scarf mask covering lower face. Low crouching side glance to viewer left over a raised arm. Segmented purple-black leather shoulder plates inset with polished amethysts. A curved silver dagger with violet sheen points upward at right, compact wrist crossbow in foreground. Stealthy, eyes clearly readable.
+
+### 6 阶 · 圣殿骑士（human_6_templar_knight）
+
+Tier 6 formidable holy Templar commander. Mature man with dark wavy hair, proud trimmed salt and pepper beard, strong warm face and grey eyes resolutely looking upward right. Open faced grand white enamel helm with tall golden sun wings, bright white gold plate and cobalt mantle. Towering engraved gilded heater shield with raised sun cross at one shoulder; long gold sword hilt gleaming over other shoulder. Regal, ceremonial, broad sharply layered polished plates with sapphire fittings.
+
+### 6 阶 · 魔法炮兵（human_6_artillery_mage）
+
+Tier 6 human arcane artillery mage. Brilliant young adult woman inventor with short pink hair, oversized round brass goggles pushed onto forehead, one turquoise eye winking and exuberant grin, high collar layered royal violet and scarlet brocade mage robe, magical golden armored glove. A massive ornate shoulder-mounted brass spell cannon with cobalt faceted crystal inside ringed muzzle points outward to viewer lower left, tiny electric arcs, face large and clear to right. Magic crystal technology, medieval.
+
+### 6 阶 · 冠军剑士（human_6_champion_swordsman）
+
+Tier 6 grand champion fencer. Dashing mature human duelist man, long swept-back gold hair loose, elegant narrow moustache and pointed goatee, one arched eyebrow and a cocky side smile, blue eyes. Twisting toward left with a large silver two-edged sword held foreshortened down left in a flamboyant gilded swept hilt, garnet lion badge on a burgundy half cape, embossed russet leather cuirass, rich cream lace collar. Proud and showy.
+
+### 7 阶 · 战斗天使（human_7_battle_angel）
+
+Tier 7 ultimate battle angel, imposing divine adult warrior woman with radiant expressive golden eyes and long white windswept hair, calm but fierce open battle cry, glancing left. Grand pointed gold seraph coronet with sunstone, distinct white feathered wings rising behind her head on both sides, glowing gold and pearl armoured shoulders with scarlet gems and raised magnificent golden flaming sword beside her face. Heroic brilliant heavenly silhouette, limited graphic sparks.
+
+### 7 阶 · 秘法守护者（human_7_arcane_guardian）
+
+Tier 7 mythic arcane guardian, towering magical animated suit of human guardian plate. Enormous midnight blue and violet floating gilded armor, angular faceted full mask shaped like an ancient crowned royal sentinel with two glowing cyan eye slits and no skin. Oversized gold-edged runic pauldrons and faceted azure heart. One mighty levitating gauntlet holds a luminous hovering blue crystal between fingers, two golden shards float beside his temple. Three-quarter to right, awesome tranquil cosmic power.
+
+### 7 阶 · 龙骑士（human_7_dragon_knight）
+
+画风参考 human_6_templar_knight。
+Original tier 7 human DRAGON RIDER, dramatic dynamic two-character single unit portrait. The knight dominates left and center, riding forward in a slight lean, human head and helmet about HALF the image height. A commanding fair-skinned adult knight with swept charcoal hair, sharp green eyes, intense determined stare to right and high cheekbones. Open-face dark sapphire dragon-scale helmet swept back into angular gold fins, rich gold dragon inlay on layered blue-black steel pauldrons, red gem, bright scarlet silk cape flying left. A gold-tipped elite cavalry lance along far left edge. A clearly distinct fierce scarlet dragon mount thrusts its red reptilian head into the RIGHT foreground facing right, strong long dragon snout, swept ivory horns, blazing amber eye and gilded harness with leather reins. The two faces read instantly as rider and mount; keep them separate, dragon lower than knight and looking the same direction. No wings on human head. Bright punchy heraldic colors. Use the reference for rendering style only.
+
+## 精灵
+
+### 1 阶 · 精灵斥候（elf_1_scout）
+
+Tier 1 swift wood elf scout. Slim adult male with short sandy brown tousled hair, long pointed ears, one ear cuff, green eyes wide and curious, subtle freckles, mouth half-open as if hearing movement. Leans to left cupping a pointed ear with gloved hand. Simple moss hood down around neck, little leather cape clasp, sheathed scout knife visible. Earth tones, no luxury.
+
+### 1 阶 · 小精灵（elf_1_sprite） · 统一重绘
+
+画风参考 elf_3_warrior，第二张参考图为原版 elf_1_sprite，仅用于动作和辨识特征。
+The little flower sprite in the second image. A lively female fairy, delighted open smile, huge bright sparkling hazel-brown eyes, round soft cheeks with freckles and golden short bob. Looking slightly up and right, long pointed ears, shimmering pale blue translucent insect wings extending on both sides, overlapping layered bright spring-green leaf outfit around neck and shoulders. Golden pollen motes in hair, warm highlights. Keep playful carefree joy. No weapon or hat, no aggressive expression.
+
+### 1 阶 · 妖精少女（elf_1_fairy）
+
+Tier 1 woodland fairy maiden. Whimsical adult young elf woman with a playful nose scrunch and one eye winking, short lilac hair in wavy bob with a single white daisy. Large pointed ears, luminous violet eyes. Tilting right, small butterfly wings of peach and lavender on both sides and a simple lilac petal dress over cream tunic, acorn pendant. Holds up a tiny glinting silver leaf dagger. Light and impish, no royal ornaments.
+
+### 2 阶 · 精灵青年战士（elf_2_young_warrior）
+
+Tier 2 young adult wood elf soldier. His face has clear blue lively eyes, curved determined grin, swept short copper hair, long elf ears. Ochre quilted tunic under asymmetrical olive shoulder pad with a small carved leaf guard. Turning right as he reaches over his shoulder to draw a white fletched arrow from a quiver. Plain yew bow visible along left side. Eager, agile and impulsive.
+
+### 2 阶 · 森林狼（elf_2_forest_wolf）
+
+Tier 2 forest wolf, large fierce lively wolf head in side three-quarter, soft dark grey and ivory fur tufts, sharp yellow-green irises, alert upright ears and lifted lip exposing a single fang. Twisting to look sharply over furry shoulder to left. Forest olive studded leather harness with a simple copper oak leaf buckle and a nick in one ear. Untamed, noble, NOT a werewolf.
+
+### 2 阶 · 魅惑魔女（elf_2_charm_witch） · 统一重绘
+
+画风参考 elf_3_warrior，第二张参考图为原版 elf_2_charm_witch，仅用于动作和辨识特征。
+Redraw the enchantress, an adult elf woman from image 2, three quarter toward viewer right, arched eyebrows and same knowing sideways sly smirk. Blonde face-framing locks and a deep plum hood, long raised elf ears and gold amethyst drop earrings; violet irises, black fitted glove holding a single small bright pink charm spark near cheek. Layered purple mantle with folded fabric, deep purple gem pendant. Attractive, smart and mischievous, no weapons or hat.
+
+### 3 阶 · 半人马战士（elf_3_centaur）
+
+Tier 3 centaur archer. Athletic dark tan male centaur with flowing long black mane streaming right, prominent upward equine ears at top of head, determined nostrils flared and amber eyes trained left. Braided cord and bead headband. Sandy hide lamellar vest, ochre and turquoise woven sash, drawing a curved compound horn bow. Reveal transition into brown horse withers and saddle bag at bottom right. Galloping posture, mythical mounted archer. One unified centaur.
+
+### 3 阶 · 精灵战士（elf_3_warrior）
+
+Tier 3 veteran elf blade guard. Adult clean-shaven male with elegant angular face, pale flaxen hair drawn back, long pointed ears, narrowed green eyes and set jaw. Wears a distinctive dark pine green leather cap capped with a silver feather, overlapping embossed leaf leather shoulder armor. Curved leaf blade with silver guard raised in a sweeping parry across lower right, head tilted slightly down toward right. Cool and composed.
+
+### 3 阶 · 女猎手（elf_3_huntress） · 统一重绘
+
+画风参考 elf_3_warrior，第二张参考图为原版 elf_3_huntress，仅用于动作和辨识特征。
+Redraw image 2, the adult elf huntress with windblown mid-length brown hair, intense watchful green eyes, green diagonal painted stripes beneath eyes, stern straight mouth. Looking right, body turned forward, gripping her short leaf blade with green leather wrapped hilt upright on the right. Layered forest green leather shoulder armor with small brass rivets, light leather harness. A small shadowy raven peeks just over her other shoulder with an amber eye. No hat, deep warm forest colors, expressive linework.
+
+### 4 阶 · 树精卫士（elf_4_treant）
+
+Tier 4 tree spirit sentinel. A rough blocky oak face formed of layered warm chestnut bark, heavy angular wooden brow ridges, broad grimacing mouth and intense lime eyes with whites. Short thick prongs of wood sprouting clusters of green oak leaves and one little acorn, iron-banded wooden pauldrons with a pine-green shield edge in foreground. Leaning forward to left, one massive gnarled root fist raised. Mighty but still youthful, no long beard.
+
+### 4 阶 · 渡鸦先知（elf_4_raven_prophet）
+
+Tier 4 raven seer. Beautiful striking mature dark-skinned elf woman, long sharply tipped ears, charcoal feathered mantle, deep blue small high peaked hat with silver moon, silver hair in fine braids, arched brows, luminous violet irises, unreadable knowing smile. Holds a crooked ebony staff tipped with an amethyst and whispers to ONE small black raven perched on the left shoulder looking at her. Raven and face clearly separated. Enigmatic elegant silhouette.
+
+### 4 阶 · 自然之灵（elf_4_nature_spirit）
+
+Tier 4 nature spirit, feminine dryad with warm pale mint skin, golden apple eyes and delighted peaceful smile, a crown of flowering magnolia branches sprouting through flowing fern-green hair. Long pointed leaf-shaped ears, pink blossoms, a white willow vine mantle and translucent honey-yellow seed locket. Cupping a single glowing golden bud with delicate bark fingertips beside her cheek and looking at it. Vivid lively fairytale.
+
+### 5 阶 · 精灵战舞者（elf_5_war_dancer）
+
+Tier 5 ferocious elven sword dancer. Athletic adult woman, rich brown skin, intense turquoise eyes, long scarlet hair high ponytail streaming left in the spin, pointed elven ears. Thin gold brow band, crimson face stripe, jade and scarlet fitted leather scale armor with golden spirals, flowing silk ribbons. Flashing twin bright crescent silver blades, one at each outer edge. Laughing in exhilaration, dramatic twist of shoulders. Face clear.
+
+### 5 阶 · 元素融合者（elf_5_elementalist）
+
+Tier 5 fusion elementalist. Slender elegant adult elven man with striking eyes in contrast, one fiery orange and one sapphire blue, long dark blue hair swept back by magic, sharp long ears, glowing prismatic tiara. Concentrating with furrowed brows and pursed lips. Fine white and gold layered mage robes with asymmetrical fire and frost shoulder emblems. Two swirling ribbons of fire orange and icy blue collide in a small crystal between his raised jeweled gloves, face central, graphic shapes.
+
+### 5 阶 · 巨鹿骑士（elf_5_stag_knight）
+
+Tier 5 noble mounted knight. A poised adult elf woman with tawny face, long chestnut hair and pointed ears beneath a winged bronze helm with jade inset, amber eyes looking seriously forward. Gilded green scale cape, fine silver lance with emerald pennon upright to left. The noble chestnut stag mount in silver ornate face armor with recognizable forked antlers lifts its muzzle at her right side in foreground. Strong united silhouette of knight and steed, attractive heroic proportions.
+
+### 6 阶 · 山岭巨人（elf_6_mountain_giant）
+
+Tier 6 imposing mountain giant. Craggy adult male stone titan face in granite slab planes with a heavy jaw and boulder chin beard, luminous teal eyes, a determined low roar, looking downward left. A bronze circlet binds soaring faceted smoky quartz peaks growing from brow, moss, tiny pine atop massive layered shoulder crags, intricate old engraved gold and weathered jade mineral veins. Titanic rune-bound stone maul rises behind him. Deep slate and turquoise, powerful heroic silhouette.
+
+### 6 阶 · 逐风守护者（elf_6_wind_guardian） · 统一重绘
+
+画风参考 elf_3_warrior，第二张参考图为原版 elf_6_wind_guardian，仅用于动作和辨识特征。
+Tier 6 elf wind guardian from image 2. Male wind duelist with tousled snow-white hair, bright icy blue eyes, sharply pointed ears and the familiar determined cool glance back over his wrapped shoulder to our right, same serious mouth. Keep large teal scarf billowing across the lower foreground and aqua crescent bow curving just beyond the right shoulder. Intensify fine sapphire and silver details of his wing-shaped ice crystal temple ornament, fine silver embroidery on cyan scarf trim and luminous silver leaf shoulder armor to communicate elite status. No hat, no helm.
+
+### 6 阶 · 独角神兽（elf_6_unicorn）
+
+Tier 6 legendary royal unicorn, proud white horse with very expressive ice blue eye and long fine silver spiral horn set at center forehead reaching high into the frame, flowing opalescent pastel blue mane streaming sideways in wind and thin gold braids. Exquisite winged golden chamfron around base of horn with large aqua jewel and ornate gold breastplate, subtle luminous stardust flecks. Rearing toward viewer right, neck arched. Full horn within canvas. Powerful elegant divine beast.
+
+### 7 阶 · 远古树灵（elf_7_ancient_treant）
+
+Tier 7 immortal elder tree god. Colossal ancient wise weathered tree face with a majestic flowing beard of white twisted roots and sacred moss, brows like gnarled branches, warm blazing amber eyes glowing with ancient intelligence. An extraordinary high branching crown of brilliant red maple leaves with gold bark veins and several golden fruits, huge angular stone and amber engraved shoulder guards on living hardwood. Natural hollow chest shrine radiating golden light. Solemn noble majesty. Three-quarter looking down right. More ancient and lavish than a common treant.
+
+### 7 阶 · 月龙（elf_7_moon_dragon）
+
+画风参考 elf_3_warrior。
+Use first image for graphic treatment and ink ONLY, do NOT draw an elf. Design a magnificent tier 7 MOON DRAGON in three-quarter view facing LEFT. One elegant large moonlit dragon head dominates the frame: elongated sleek silver-white reptilian muzzle, subtle closed jaw with two little ivory fangs, expressive luminous sapphire reptile eye, serene yet formidable. Paired smooth luminous horns sweep UP and inward into a beautiful clear crescent silhouette above its head. A deep midnight blue flowing mane with lilac highlights and small stars blows back to the right. Elegant arched neck of large pearl scales, gold crescent forehead diadem with a bright pale-blue opal, deep indigo bat wing membrane with silver ribs behind right shoulder. Celestial, high-contrast, distinctly draconic. Minimal effects, no human features, NO humanoid body, no human, no elf, no clothing, no background moon disc. No open screaming mouth.
+
+### 7 阶 · 梦境守护者（elf_7_dream_guardian）
+
+Tier 7 supreme astral dream keeper. A breathtaking adult long-eared elven queen mage, serene but formidable gaze, pearl lavender eyes and deep blue skin, long white and pale lavender hair floating upward, elaborate filigree golden lunar crown, vivid magenta central gemstone, starlit midnight violet high-collared robe with magnificent gold and opal embroidery. One delicate gloved hand weaves a tiny luminous turquoise dream butterfly, a great crescent moon staff on the other side. Flowing, divine, ethereal yet rich, powerful presence.
+
+## 矮人
+
+### 1 阶 · 矮人矿工（dwarf_1_miner） · 统一重绘
+
+画风参考 dwarf_2_warrior，第二张参考图为原版 dwarf_1_miner，仅用于动作和辨识特征。
+Redraw image 2 miner, a fair-skinned broad dwarf with a huge red nose, suspicious narrowed blue eyes with clearly visible whites and pupils, fierce closed-mouth grumpy frown, large warm brown beard with two braids. Miner looks down to viewer right. Grey steel mining helmet with illuminated round golden headlamp, brown leather work overalls with brass buckles, muscular bare upper arms, iron pickaxe slung diagonally behind head. Same proud hardworking expression and modest equipment. No battle armor or hammer.
+
+### 1 阶 · 探矿机器人（dwarf_1_probe_robot） · 统一重绘 · 整机
+
+画风参考 dwarf_2_mine_cart，第二张参考图为原版 dwarf_1_probe_robot，仅用于动作和辨识特征。
+New drawing of the simple Dwarven prospecting automaton in image 2. Same stout egg-shaped golden-yellow metal body leaning toward viewer right, one large shiny bright red glass optic in a central brass rim, charcoal grey riveted steel ribs over domed head and thick angular jaw-like lower digging scoop. Two matching small industrial drill arms and two stubby dark tracks for mobility. Clean angular material highlights, thick plate joins and a few scratches, charming compact friendly silhouette. No organic creature or face, no weapons, no wood, no flag, no cart.
+
+### 1 阶 · 狩猎狗狗（dwarf_1_hound）
+
+Tier 1 dwarven hunting dog, lively sturdy short-legged rust and white terrier hound. Closeup of head and furry chest, one flopped ear, one upright ear, intelligent chestnut eyes, dark nose and pink tongue panting with eagerness. Simple leather collar with brass studs and a chunky iron tag, brown hunting harness and scruffy white chest tuft. Sniffing upward to viewer right, full charm.
+
+### 2 阶 · 矮人战士（dwarf_2_warrior）
+
+Tier 2 broad adult dwarf. Copper-red bushy forked beard, freckled nose, very expressive fierce eyebrows with bright blue full eyes, glowering left under a simple flat-topped riveted steel helmet with a bronze brow guard. Yelling with a squat square-headed iron warhammer raised next to his temple, square iron pauldrons over red wool tunic, leather harness. Punchy blocky working-class shapes. Big eyes with visible whites, not dots.
+
+### 2 阶 · 矮人火力专家（dwarf_2_gunner）
+
+Tier 2 dwarven black powder expert. Square-built adult dwarf woman with full rosy cheeks, muscular forearms and twin russet plaits, soot dab, amber eyes looking down sights, mischievous snaggletoothed smile. Wine red kerchief, pushed-up copper safety goggles, powder horn strap, thick tawny gloves, braced brass flared muzzle blunderbuss across lower foreground pointed left, confident body language. Large full almond eyes with whites, lashes and irises.
+
+### 2 阶 · 矮人战斗矿车（dwarf_2_mine_cart） · 整机
+
+Tier 2 battle minecart, an open rectangular battered wooden ore wagon with sloping sides bound by grey riveted iron strips, four small flanged steel rail wheels, mounted wooden crossbow with ONE spear-like steel bolt aimed forward, a short row of simple pikes bristling from the front, red pennant. Readable top-down three-quarter speeding right. Clearly a simple utilitarian open mine cart without tracks, rocks, driver or tracks on ground.
+
+### 3 阶 · 机器八爪蜘蛛（dwarf_3_spider） · 整机
+
+Tier 3 dwarven clockwork battle spider, full view, compact domed dark gunmetal and copper abdomen with a little crossbow mechanism mounted along spine, single triangular green emerald sensor in front. EIGHT widely separated articulated mechanical pointed legs, four on each side, crouch in a stalking pose, angular silhouettes like picks, gold hinge pins. Three-quarter view looking down onto shell. Emphasize real spider construction, intimidating not cute.
+
+### 3 阶 · 矮人加农炮（dwarf_3_cannon） · 整机
+
+Tier 3 dwarven siege cannon, single thick and very large long cast gunmetal barrel with dark open muzzle projecting toward upper right in perspective, bronze reinforcement rings, engraved copper barrel band, stout heavy angular red oak field carriage with brass elevation gear and small iron wheels, powder fuse and bag. Strong simple diagonal silhouette, clear muzzle, barrel and firing mechanism. Medieval gunpowder artillery. No body, no tank.
+
+### 3 阶 · 飞天热气球（dwarf_3_balloon） · 整机
+
+Tier 3 aerial unit, a classic vertical round hot air balloon illustrated in its entirety with yellow and red alternating stitched cloth panels, ropes and netting, a visible small burner flame under the tapered fabric balloon. A small sturdy wood and iron basket hangs directly below on four taut ropes with one short brass deck gun pointing to the right and two strapped sandbags. Tidy readable military aeronaut design. Clearly buoyant. NO propellers, no long airship, no faces.
+
+### 4 阶 · 矮人长须战士（dwarf_4_longbeard）
+
+Tier 4 dwarf longbeard veteran. Weathered long face, huge flowing silver-grey beard in THREE thick plaits with bronze rune cuffs down chest, thick snow brows, expressive pale green eyes with dark irises and visible whites, pensive frown. Wears angular high ridge bronze helmet with cheekplates, russet scale cuirass and mail mantle, rests both heavy gauntlets on the haft of a broad crescent battle axe at right shoulder. Upholds tradition, steady gaze at viewer right.
+
+### 4 阶 · 矮人爆破大师（dwarf_4_demolitionist）
+
+Tier 4 dwarven demolitions master, lively stocky older woman with short poofy silver-blond hair sticking out under a red leather skullcap with bronze ear guards. Joyfully raised thick eyebrows, wide green eyes behind round magnifying brass rimmed clear spectacles, big dangerous toothy grin and soot smudge. Holds a round black powder bomb with sizzling orange wick off to left while tilting head to right. Scarlet canvas coat, harness of red powder tubes and brass clasps. No modern items, no writing.
+
+### 4 阶 · 矮人符文战士（dwarf_4_rune_warrior）
+
+画风参考 dwarf_2_warrior。
+Unit redesign. Tier 4 elite dwarven rune warrior. A fair-skinned ruddy, stout middle aged dwarf with very thick visibly abundant swept back auburn hair braided at the sides, full bushy auburn beard with rune clasps, heavy russet eyebrows, gleaming ice-blue eyes with white sclera, strong nose. Resolute fierce closed-mouth scowl, looking down-left in a ready stance. His entire torso, shoulders and arms are encased in HEAVY solid angular overlapping dark STEEL PLATE armor with chunky bronze bevels, stone-set glowing cyan angular rune carvings and big rivets. Holds a large magnificent silver crescent battle axe engraved with matching cyan rune sigils at right. Proud head uncovered to show full mane and side braids. No bald head, no helmet, no hood, no robe, no cloth or fabric armor, no bare torso, no dark skin. Reference is style only, create different face and gear.
+
+### 5 阶 · 巨人屠夫（dwarf_5_giant_butcher）
+
+Tier 5 fearless giant slayer. Brawny dwarf berserker man with huge upright fiery vermilion swept mohawk, thick red sideburns and braided red beard pointing sideways in action, blue face paint, expressive white eyes with golden irises, wild defiant laughter. Raised giant chipped silver battle axe with bone bindings, ornate heavy leather gauntlet bearing a monster tooth trophy, dark fur mantle clasped with gold. Ferocious upward pose, non-gory.
+
+### 5 阶 · 矮人烟花炮（dwarf_5_firework） · 整机
+
+Tier 5 dwarven firework artillery. A spectacular compact mobile repeating rocket battery, three by three square rack of nine bright crimson medieval firework rockets with pointed cone tips and golden bands, inclined steeply towards upper left, attached to a pivoting ornate deep red brass and iron field mount with prominent gear crank, two heavy skids at bottom. A single curling wick with sparks, geometric engraved brass sun details. The entire launcher is the subject, no exploding fireworks.
+
+### 5 阶 · 修理纳米机器人（dwarf_5_nanobot） · 整机
+
+Tier 5 repair micro-automaton. Charming tiny intricate precision clockwork repair drone like a golden mechanical bee. Floating cut emerald and brass faceted engine body, delicate paired blue crystal wings, two articulate tool arms holding a small forging hammer and a three-prong repair clamp, tiny vial of green elixir underneath, a few sparks where tools meet. Distinct brass gears, precise jewelwork and one jade glass optical lens, rich detail, crisp readable silhouette, tilted three-quarter view. No modern electronics or lettering.
+
+### 6 阶 · 蒸汽坦克（dwarf_6_steam_tank） · 整机
+
+Tier 6 steam tank advancing, compact low wide armored vehicle with two unmistakable broad continuous dark iron caterpillar treads, a powerful single long flared cannon on rotating turret foreshortened toward the left, teal armored wedge prow bearing gold angular dwarven ornament and smaller machine gun, exposed copper riveted boiler at rear, twin smokestacks with two little white puffs of steam. Impressive highly crafted brass detailing, bright furnace and pressure dial. Three quarter high view revealing the whole tread system and barrel. No face.
+
+### 6 阶 · 矮人铸锤者（dwarf_6_hammerer）
+
+Tier 6 legendary dwarven forge lord. Powerful elderly man with a majestic soot-grey beard radiating into five sculpted braids bound in glowing gold cuffs; regal tall geometric golden smith cap, fearless intense amber eyes with whites, stern expression. Rich garnet leather apron over black iron and gold shoulder plates, heatproof gauntlets, immense magnificent lava-cracked rune hammer head at his left shoulder and a golden anvil shield crest. Orange light from hammer touching his cheek. Massive, noble, premium.
+
+### 6 阶 · 矮人钢羊骑兵（dwarf_6_steel_ram）
+
+Tier 6 Dwarven steel ram cavalry. One united close-up of both the magnificent armored mountain ram and its rider. A bold laughing dwarven rider with dark auburn beard and open gold winged helmet raising a battle axe, blue eyes clearly visible, blue fur mantle. Lower foreground dominated by a powerful white ram head in a sculpted silver steel chamfron with polished brass rivets and enormous spiral bronze-sheathed horns. Ride charging to right, faces side by side in dynamic 3/4. Elite.
+
+### 7 阶 · 雷霆空艇（dwarf_7_airship） · 整机
+
+Ultimate tier 7 Dwarven Thunder Airship. Readable unmistakable colossal war ZEPPELIN seen slightly from below, in diagonal three quarter side view, long bow towards upper LEFT and tail lower right. Huge elongated cigar-shaped royal navy air envelope, gold rib bands, embossed angular lightning bolt, big crimson tail fins. A wide armored ironclad flying battleship gondola hangs closely beneath the gas bag by short steel trusses; projecting broadside cannons, ornate golden dwarven prow with a big blue lightning harpoon, great copper propellers on the sides with three distinct blades, a few electric cyan arcs. Bold stately silhouette and clear construction, the horizontal envelope is twice as long as tall. Not a rocket, not a balloon basket, no wheels, no character.
+
+### 7 阶 · 混沌炼金巨怪（dwarf_7_alchemy_giant）
+
+画风参考 dwarf_2_warrior。
+Use attached art ONLY to match graphic ink and cel-shading. NO dwarf or humanoid. Tier 7 CHAOS ALCHEMY BEHEMOTH, a colossal nonhuman burning ELEMENTAL MONSTER created by dwarven alchemy. A bestial quadrupedal molten fire elemental lunging on all fours, EXTREME close up of the blazing HEAD AND MASSIVE FRONT of the creature. Its irregular jagged charcoal obsidian boulders levitate around a brilliant molten orange-yellow inferno. Its huge low wedge-shaped craggy beast head has fiercely glowing white-hot angular eye slits and a great horizontal gaping maw of triangular lava rock fangs, roaring to the right. A mane of stylized powerful gold and vermilion flame erupts from its back, and streams up between broken plates of black volcanic rock. A pair of large cracked brass alchemical containment rings with vivid acid-green crystalline growths and one green elixir capsule embedded INTO the flank provide a recognizable dwarven alchemy theme. Tiny cinders, broad vivid graphic shapes, transparent gaps. Absolutely NO human torso, beard, nose, hair, human skull, humanoid arms, fists or clothes. Reads as a burning rock-and-flame beast at tiny size, not an ogre or a person. No background fire.
+
+### 7 阶 · 战争山脉（dwarf_7_war_mountain） · 整机
+
+Ultimate tier 7 walking siege citadel called War Mountain. A gargantuan squat armored fortress striding on four massive articulated stone and iron block legs, the front two feet visible wide apart in a commanding low angle. The broad layered body resembles a jagged mountain peak crowned with a fortified dwarven keep, crenelated watchtowers and crimson banners. Massive glowing orange furnace gate at its heart, twin cannon batteries on flanks, gold geometric dwarven trim on dark iron, lava pouring between armor seams, broad wedge-shaped battering ram on front. No head, face or humanoid. Iconic monolithic recognizable moving castle, angular distinct silhouette, thick lined clean shapes.

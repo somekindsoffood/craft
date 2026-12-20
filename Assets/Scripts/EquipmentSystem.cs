@@ -27,7 +27,7 @@ public enum EquipmentProcessingOption
 
 public static class EquipmentProcessingRules
 {
-    public const int DefaultProcessingPoints = 3;
+    public const int DefaultProcessingPoints = 0;
     public const float Chance = 0.5f;
     public const float InitialSocketChance = 0.25f;
     public const float SocketingDurationSeconds = 10f;
@@ -271,6 +271,9 @@ public static class EquipmentQualityRules
         return priceMultipliers[(int)ClampQuality(quality)];
     }
 
+    public static int Price(int value, EquipmentQuality quality, float saleBonus) =>
+        Mathf.Max(1, Mathf.RoundToInt(value * PriceMultiplier(quality) * (1f + saleBonus)));
+
     public static float AttributeMultiplier(EquipmentQuality quality)
     {
         return attributeMultipliers[(int)ClampQuality(quality)];
@@ -330,6 +333,8 @@ public struct BlueprintUpgrades
     };
 
     public float DurationFactor => material >= 1 ? 0.8f : 1f;
+    public float AttributeBonus => quality >= 2 ? 0.1f : 0f;
+    public float SaleBonus => commerce >= 1 ? 0.15f : 0f;
     public int RequiredAmount(int amount) => material >= 2 && amount > 0
         ? Mathf.Max(1, Mathf.RoundToInt(amount * 0.8f)) : amount;
     public float ScoreBonus => quality >= 3 ? 0.5f : 0f;
@@ -339,8 +344,8 @@ public struct BlueprintUpgrades
     {
         item.reducedBreakage = material >= 3;
         if (quality >= 1 && pointRoll < 0.25f) item.processingPoints++;
-        if (quality >= 2) item.attributeBonus = 0.1f;
-        if (commerce >= 1) item.saleBonus = 0.15f;
+        if (quality >= 2) item.attributeBonus = AttributeBonus;
+        if (commerce >= 1) item.saleBonus = SaleBonus;
     }
 
     public bool DoubleOutput(float roll) => commerce >= 3 && roll < 0.1f;
@@ -350,12 +355,36 @@ public struct BlueprintUpgrades
 public sealed class BlueprintProficiencyTracker
 {
     public const string SaveKey = "Craft.BlueprintProficiency";
+    public const int MasteryLimit = 100;
     public EquipmentCollection Collection { get; } = new();
 
     private readonly HashSet<string> unlockedBlueprints = new();
     private readonly Dictionary<string, float> masteryPoints = new();
     private readonly Dictionary<string, BlueprintUpgrades> upgrades = new();
     private readonly bool persistChanges;
+    private readonly Dictionary<string, int> copies = new();
+
+    public int Copies(string id) => id != null && copies.TryGetValue(id, out int count) ? count : 0;
+    public bool HasBlueprint(string id) => IsUnlocked(id) || Copies(id) > 0;
+
+    public bool Grant(string id, int amount = 1)
+    {
+        if (amount <= 0 || string.IsNullOrEmpty(id)) return false;
+        id = EquipmentRegistry.CanonicalId(id);
+        if (!IsKnownBlueprint(id) || amount > int.MaxValue - Copies(id)) return false;
+        copies[id] = Copies(id) + amount;
+        Save();
+        return true;
+    }
+
+    public bool Learn(string id)
+    {
+        if (Copies(id) <= 0 || !unlockedBlueprints.Add(id)) return false;
+        copies[id]--;
+        Save();
+        return true;
+    }
+
 
     public BlueprintUpgrades GetUpgrades(string id) =>
         id != null && upgrades.TryGetValue(id, out var levels) ? levels : default;
@@ -366,15 +395,10 @@ public sealed class BlueprintProficiencyTracker
         if (definition == null || !IsUnlocked(id)) return false;
         BlueprintUpgrades current = GetUpgrades(id);
         if (level < 1 || level > 3 || level != current.Level(track) + 1) return false;
-        string paper = EquipmentBlueprintItemRules.GetItemId(id);
         int cost = EquipmentBlueprintItemRules.ScrollCost(definition.rank);
-        if (inventory == null || !inventory.HasConsumableItem(EquipmentBlueprintItemRules.ScrollId, cost) ||
-            !inventory.TryConsumeItem(paper, 1, out var consumed)) return false;
-        if (!inventory.TryConsumeItem(EquipmentBlueprintItemRules.ScrollId, cost))
-        {
-            foreach (var item in consumed) inventory.AddItem(item);
-            return false;
-        }
+        if (Copies(id) < 1 || inventory == null ||
+            !inventory.TryConsumeItem(EquipmentBlueprintItemRules.ScrollId, cost, out _)) return false;
+        copies[id]--;
 
         upgrades[id] = new BlueprintUpgrades(
             track == BlueprintTrack.Material ? level : current.material,
@@ -454,7 +478,7 @@ public sealed class BlueprintProficiencyTracker
             score = CalculateGemProficiencyScore(points, gem);
         }
         return $"{EquipmentCraftQualityRules.ProficiencyLabel(score)} " +
-            $"{Mathf.Min(points, target):0.#}/{target:0.#}点（{EquipmentCraftQualityRules.FormatScore(score)}）";
+            $"{Mathf.Min(points, target):0.##}/{target:0.#}点（{EquipmentCraftQualityRules.FormatScore(score)}）";
     }
 
     public float RegisterCraft(string blueprintId, EquipmentQuality resultQuality, bool doubleOutput = false)
@@ -463,20 +487,31 @@ public sealed class BlueprintProficiencyTracker
         if (definition == null || !IsUnlocked(blueprintId)) return 0f;
         resultQuality = EquipmentQualityRules.ClampQuality(resultQuality);
         Collection.Record(definition, resultQuality, doubleOutput ? 2 : 1);
-        float gained = EquipmentCraftQualityRules.GetMasteryPointsForQuality(resultQuality);
-        masteryPoints[blueprintId] = GetMasteryPoints(blueprintId) + gained;
+        float gained = AddMastery(blueprintId, EquipmentCraftQualityRules.GetMasteryPointsForQuality(resultQuality));
         Save();
         return gained;
     }
 
     public float RegisterCraft(string blueprintId, ItemQuality resultQuality)
     {
-        if (!IsUnlocked(blueprintId)) return 0f;
-        // 宝石熟练度以成品计算，原石没有通用品质。
-        float gained = 1f + Mathf.Max(0, (int)resultQuality) * 0.5f;
-        masteryPoints[blueprintId] = GetMasteryPoints(blueprintId) + gained;
+        if (!IsUnlocked(blueprintId) || GemRegistry.Find(blueprintId) == null) return 0f;
+        // 宝石使用独立的材料品质，纯粹和完美分别对应中、高两档。
+        float gained = AddMastery(blueprintId, resultQuality switch
+        {
+            ItemQuality.Perfect => 3,
+            ItemQuality.Pure => 2,
+            _ => 1
+        });
         Save();
         return gained;
+    }
+
+    private float AddMastery(string id, float amount)
+    {
+        float before = GetMasteryPoints(id);
+        float after = Mathf.Min(MasteryLimit, before + amount);
+        masteryPoints[id] = after;
+        return after - before;
     }
 
     public static void ClearSavedProgress()
@@ -490,7 +525,7 @@ public sealed class BlueprintProficiencyTracker
         Deserialize(PlayerPrefs.GetString(SaveKey, string.Empty));
     }
 
-    private void Deserialize(string json)
+    internal void Deserialize(string json)
     {
         if (string.IsNullOrWhiteSpace(json)) return;
         var seen = new HashSet<string>();
@@ -519,7 +554,9 @@ public sealed class BlueprintProficiencyTracker
             // 前六列兼容已有图纸进度。旧记录不能从熟练度反推各品质数量。
             if (unlocked && fields.Length >= 7)
                 Collection.LoadCounts(EquipmentRegistry.Find(blueprintId), fields[6]);
-            if (points > 0f) masteryPoints[blueprintId] = GetMasteryPoints(blueprintId) + points;
+            if (fields.Length >= 8 && int.TryParse(fields[7], out int count) && count > 0)
+                copies[blueprintId] = (int)Math.Min(int.MaxValue, (long)Copies(blueprintId) + count);
+            if (points > 0f) AddMastery(blueprintId, points);
         }
     }
 
@@ -529,23 +566,19 @@ public sealed class BlueprintProficiencyTracker
         WriteSave(Serialize());
     }
 
-    private string Serialize()
+    internal string Serialize()
     {
         var records = new List<string>();
-        foreach (string blueprintId in unlockedBlueprints)
+        var ids = new HashSet<string>(unlockedBlueprints);
+        ids.UnionWith(masteryPoints.Keys);
+        ids.UnionWith(copies.Keys);
+        foreach (string id in ids)
         {
-            string points = GetMasteryPoints(blueprintId).ToString(
-                System.Globalization.CultureInfo.InvariantCulture);
-            BlueprintUpgrades levels = GetUpgrades(blueprintId);
-            records.Add($"{blueprintId}|1|{points}|{levels.material}|{levels.quality}|{levels.commerce}" +
-                Collection.SaveCounts(blueprintId));
-        }
-        foreach (KeyValuePair<string, float> entry in masteryPoints)
-        {
-            if (unlockedBlueprints.Contains(entry.Key)) continue;
-            string points = entry.Value.ToString(
-                System.Globalization.CultureInfo.InvariantCulture);
-            records.Add($"{entry.Key}|0|{points}");
+            string points = GetMasteryPoints(id).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            BlueprintUpgrades levels = GetUpgrades(id);
+            string counts = Collection.SaveCounts(id);
+            records.Add($"{id}|{(IsUnlocked(id) ? 1 : 0)}|{points}|{levels.material}|{levels.quality}|{levels.commerce}" +
+                (counts.Length > 0 ? counts : "|") + $"|{Copies(id)}");
         }
         return string.Join(";", records);
     }
@@ -561,11 +594,7 @@ public sealed class BlueprintProficiencyTracker
         return EquipmentRegistry.Find(blueprintId) != null || GemRegistry.Find(blueprintId) != null;
     }
 
-    private static float GetGemMasteryPointTarget(GemDefinition definition)
-    {
-        if (definition == null) return 80f;
-        return Mathf.Lerp(80f, 48f, Mathf.InverseLerp(1f, 4f, definition.rank));
-    }
+    internal static float GetGemMasteryPointTarget(GemDefinition definition) => MasteryLimit;
 
     private static float CalculateGemProficiencyScore(float points, GemDefinition definition)
     {
@@ -578,7 +607,6 @@ public static class EquipmentCraftQualityRules
 {
     public const int MinScore = -1;
     public const int MaxScore = 10;
-    private static readonly int[] masteryTargetsByRank = { 8, 12, 16, 20, 24, 26, 28 };
 
     // 行对应评分 -1..10，列对应破损..圣灵，所有数值均为百分比。
     private static readonly float[][] probabilityRows =
@@ -639,54 +667,7 @@ public static class EquipmentCraftQualityRules
         return score;
     }
 
-    public static float GetMasteryPointTarget(EquipmentDefinition definition)
-    {
-        if (definition == null) return masteryTargetsByRank[0];
-        int rank = EquipmentQualityRules.ClampRank(definition.rank);
-        float baseTarget = masteryTargetsByRank[rank - 1];
-
-        // Normalize recipe complexity against all registered recipes at the same rank.
-        // This avoids registration-order dependence and keeps target variation within 3%.
-        float currentComplexity = GetRecipeComplexity(definition);
-        float minComplexity = currentComplexity;
-        float maxComplexity = currentComplexity;
-        int sameRankCount = 0;
-        foreach (EquipmentDefinition candidate in EquipmentRegistry.Definitions)
-        {
-            if (candidate == null || candidate.rank != rank) continue;
-            float complexity = GetRecipeComplexity(candidate);
-            minComplexity = Mathf.Min(minComplexity, complexity);
-            maxComplexity = Mathf.Max(maxComplexity, complexity);
-            sameRankCount++;
-        }
-
-        float normalizedComplexity = sameRankCount <= 1 || maxComplexity <= minComplexity
-            ? 0.5f
-            : Mathf.InverseLerp(minComplexity, maxComplexity, currentComplexity);
-        return Mathf.Max(1f, Mathf.Round(baseTarget * Mathf.Lerp(0.97f, 1.03f,
-            normalizedComplexity) * 10f) / 10f);
-    }
-
-    private static float GetRecipeComplexity(EquipmentDefinition definition)
-    {
-        float complexity = 0f;
-        if (definition?.materialRequirements != null)
-        {
-            complexity += definition.materialRequirements.Count * 4f;
-            foreach (EquipmentMaterialRequirement material in definition.materialRequirements)
-            {
-                if (material != null) complexity += Mathf.Max(0, material.amount);
-            }
-        }
-        if (definition?.craftRequirements != null)
-        {
-            foreach (EquipmentCraftRequirement requirement in definition.craftRequirements)
-            {
-                if (requirement != null && !requirement.isTool) complexity += 6f;
-            }
-        }
-        return complexity;
-    }
+    public static float GetMasteryPointTarget(EquipmentDefinition definition) => BlueprintProficiencyTracker.MasteryLimit;
 
     public static float CalculateProficiencyScore(float masteryPoints,
         EquipmentDefinition definition)
@@ -710,15 +691,8 @@ public static class EquipmentCraftQualityRules
     {
         return EquipmentQualityRules.ClampQuality(quality) switch
         {
-            EquipmentQuality.Damaged => 0.5f,
-            EquipmentQuality.Poor => 0.75f,
-            EquipmentQuality.Qualified => 1f,
-            EquipmentQuality.Fine => 1.25f,
-            EquipmentQuality.Excellent => 1.5f,
-            EquipmentQuality.Epic => 1.75f,
-            EquipmentQuality.Legendary => 2.25f,
-            EquipmentQuality.Mythic => 2.5f,
-            EquipmentQuality.Holy => 3f,
+            EquipmentQuality.Mythic or EquipmentQuality.Holy => 3f,
+            EquipmentQuality.Excellent or EquipmentQuality.Epic or EquipmentQuality.Legendary => 2f,
             _ => 1f
         };
     }
@@ -983,14 +957,14 @@ public sealed class EquipmentItem
     public int socketedCount;
     [System.Runtime.Serialization.OptionalField] public bool skyAnvilUsed;
     public int processingPoints = DefaultProcessingPoints;
+    [System.Runtime.Serialization.OptionalField] public int decorationPoints;
     public bool reducedBreakage;
     public float BreakageRate => EquipmentQualityRules.BreakageRate(quality) *
         (reducedBreakage ? 0.8f : 1f);
     public float attributeBonus;
     public float saleBonus;
     public float AttributeMultiplier => EquipmentQualityRules.AttributeMultiplier(quality) + attributeBonus;
-    public int SalePrice => Mathf.Max(1, Mathf.RoundToInt(
-        value * EquipmentQualityRules.PriceMultiplier(quality) * (1f + saleBonus)));
+    public int SalePrice => EquipmentQualityRules.Price(value, quality, saleBonus);
     public int magicValue;
     public int magicCapacity;
     public int runeSlotCount;
@@ -1007,7 +981,10 @@ public sealed class EquipmentItem
     public int decorationStyleRank = 0;
     public Color color;
     public EquipmentCombatStats baseCombatStats = new();
-    public List<EquipmentCombatStatRoll> randomCombatStats = new();
+    // 品质“破损”仍可使用，战斗损坏是单独的实例状态。
+    [System.Runtime.Serialization.OptionalField] public bool isBroken;
+    [System.Runtime.Serialization.OptionalField] public bool isLocked;
+    [System.Runtime.Serialization.OptionalField] private bool percentageHealth = true;
     // 旧档用列表存储多颗宝石，迁移后最多保留一颗。
     public List<GameItem> socketedGems = new();
     public List<BoundGemSkill> GemSkills
@@ -1015,7 +992,7 @@ public sealed class EquipmentItem
         get
         {
             var result = new List<BoundGemSkill>();
-            BoundGemSkill.Collect(this, result);
+            if (!isBroken) BoundGemSkill.Collect(this, result);
             return result;
         }
     }
@@ -1026,6 +1003,13 @@ public sealed class EquipmentItem
     private void RestoreEquipment(System.Runtime.Serialization.StreamingContext context)
     {
         definitionId = EquipmentRegistry.CanonicalId(definitionId);
+        displayName = EquipmentRegistry.RestoreName(definitionId, displayName);
+        if (!percentageHealth)
+        {
+            var definition = EquipmentRegistry.Find(definitionId);
+            if (definition != null) baseCombatStats = definition.baseCombatStats.Copy();
+            percentageHealth = true;
+        }
         // 旧存档的符文消耗可能不同，以现有定义重算，保留刻印所得容量。
         if (socketedRunes == null || socketedRunes.Count == 0) return;
         runeSlotUsed = socketedRunes.Count;
@@ -1065,6 +1049,9 @@ public sealed class EquipmentItem
     public string QualityLabel => EquipmentQualityRules.Label(quality);
     public DecorationStyle DecorationStyle => DecorationRegistry.Find(decorationStyleId);
     public string DecorationStyleLabel => DecorationStyle?.displayName ?? "无";
+    // 原名仍用于装备目录匹配。只在显示时根据当前装饰拼接前缀。
+    public string DecoratedName => DecorationStyle is DecorationStyle style
+        ? $"{style.displayName}·{displayName}" : displayName;
     public void SetDecorationStyle(DecorationStyle style)
     {
         if (style == null)
@@ -1082,15 +1069,9 @@ public sealed class EquipmentItem
     {
         get
         {
+            if (isBroken) return new EquipmentCombatStats();
             EquipmentCombatStats result = (baseCombatStats ?? new EquipmentCombatStats())
                 .Scaled(AttributeMultiplier);
-            if (randomCombatStats != null)
-            {
-                foreach (EquipmentCombatStatRoll roll in randomCombatStats)
-                {
-                    if (roll != null) result.Add(roll.type, roll.value);
-                }
-            }
             result.Add(RuneCombatStats);
             result.Add(ResonanceCombatStats);
             return result;
@@ -1103,7 +1084,7 @@ public sealed class EquipmentItem
         get
         {
             var result = new EquipmentCombatStats();
-            if (socketedRunes == null) return result;
+            if (isBroken || socketedRunes == null) return result;
             foreach (GameItem rune in socketedRunes)
             {
                 rune?.runeAttributes?.ApplyTo(result);
@@ -1132,7 +1113,7 @@ public sealed class EquipmentItem
 
     /// <summary>当前各组生效的最高档符文共鸣。</summary>
     public List<RuneResonanceLevel> ActiveResonances =>
-        RuneResonanceRules.Evaluate(socketedRunes);
+        isBroken ? new List<RuneResonanceLevel>() : RuneResonanceRules.Evaluate(socketedRunes);
 
     /// <summary>共鸣提供的加成（不含符文自身加成）。</summary>
     public EquipmentCombatStats ResonanceCombatStats =>
@@ -1169,24 +1150,14 @@ public sealed class EquipmentItem
         baseCombatStats = definition.baseCombatStats == null || definition.baseCombatStats.IsEmpty
             ? EquipmentCombatStatsCatalog.Find(category, displayName, rank)
             : definition.baseCombatStats.Copy();
-        randomCombatStats = new List<EquipmentCombatStatRoll>();
         socketedGems = new List<GameItem>();
         socketedRunes = new List<GameItem>();
-        EquipmentRandomAttributeRules.EnsureRolls(this);
     }
 
     public EquipmentItem Copy()
     {
         var copy = (EquipmentItem)MemberwiseClone();
         copy.baseCombatStats = baseCombatStats?.Copy() ?? new EquipmentCombatStats();
-        copy.randomCombatStats = new List<EquipmentCombatStatRoll>();
-        if (randomCombatStats != null)
-        {
-            foreach (EquipmentCombatStatRoll roll in randomCombatStats)
-            {
-                if (roll != null) copy.randomCombatStats.Add(roll.Copy());
-            }
-        }
         copy.socketedGems = new List<GameItem>();
         copy.socketCount = Mathf.Clamp(copy.socketCount, 0,
             EquipmentProcessingRules.MaxSocketLevel);
@@ -1222,7 +1193,6 @@ public sealed class EquipmentItem
     public void SetQuality(EquipmentQuality equipmentQuality)
     {
         quality = EquipmentQualityRules.ClampQuality(equipmentQuality);
-        EquipmentRandomAttributeRules.EnsureRolls(this);
     }
 
     public InventoryItem ToInventoryItem()
@@ -1241,6 +1211,10 @@ public static class EquipmentRegistry
     internal const string HunterBowId = "hunter_bow_001";
     internal const string LegacyHunterBowId = "doc_bow_hunter";
     internal static string CanonicalId(string id) => id == LegacyHunterBowId ? HunterBowId : id;
+
+    // 同名的加工材料仍叫磨刀石，只迁移原强化石的旧名称。
+    internal static string RestoreName(string id, string savedName) =>
+        id == "doc_accessory_324" && savedName == "磨刀石" ? "青燧石" : savedName;
 
     private static readonly List<EquipmentDefinition> definitions = new();
 
@@ -1490,18 +1464,32 @@ public static class EquipmentRegistry
 
         Register(DocumentedEquipment("doc_ring_01", "铜环", "戒指", EquipmentType.Accessory, 1, 100, accessory,
             Material("铁矿", 8), Material("魔晶碎片", 1), Material("野鼬绒", 1)));
+        Register(DocumentedEquipment("doc_accessory_352", "铁指环", "戒指", EquipmentType.Accessory, 1, 90, accessory,
+            Material("铜矿", 7), Material("魔晶碎片", 1), Material("野鼬绒", 1)));
         Register(DocumentedEquipment("doc_ring_02", "银戒", "戒指", EquipmentType.Accessory, 2, 180, accessory,
             Material("铁矿", 14), Material("魔晶碎片", 2), Material("野鼬绒", 2)));
+        Register(DocumentedEquipment("doc_accessory_354", "金戒", "戒指", EquipmentType.Accessory, 2, 200, accessory,
+            Material("铜矿", 8), Material("魔晶碎片", 8), Material("野鼬绒", 4)));
         Register(DocumentedEquipment("doc_ring_03", "宝石戒", "戒指", EquipmentType.Accessory, 3, 380, accessory,
             Material("秘银矿", 6), Material("魔力结晶", 1), Material("霜隼羽", 1), Material("幽蓝冷焰", 1), Material("荧火残灵", 2)));
+        Register(DocumentedEquipment("doc_accessory_356", "蛇戒", "戒指", EquipmentType.Accessory, 3, 330, accessory,
+            Material("铜矿", 2), Material("魔晶碎片", 1), Material("野鼬绒", 1), Material("幽蓝冷焰", 7), Material("荧火残灵", 1)));
         Register(DocumentedEquipment("doc_ring_04", "月辉戒", "戒指", EquipmentType.Accessory, 4, 780, accessory,
             Material("秘银矿", 11), Material("魔力结晶", 2), Material("霜隼羽", 2), Material("幽蓝冷焰", 4), Material("荧火残灵", 2)));
+        Register(DocumentedEquipment("doc_accessory_358", "星痕戒", "戒指", EquipmentType.Accessory, 4, 580, accessory,
+            Material("黑铁矿", 3), Material("魔力结晶", 2), Material("霜隼羽", 1), Material("幽蓝冷焰", 8), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_ring_05", "龙戒", "戒指", EquipmentType.Accessory, 5, 1440, accessory,
             Material("星陨铁", 5), Material("龙息魔石", 1), Material("狮鹫羽", 1), Material("星坠之忆", 1), Material("幽蓝冷焰", 4)));
+        Register(DocumentedEquipment("doc_accessory_360", "黑曜戒", "戒指", EquipmentType.Accessory, 5, 1600, accessory,
+            Material("黑铁矿", 1), Material("魔力结晶", 1), Material("霜隼羽", 1), Material("星坠之忆", 9), Material("幽蓝冷焰", 1)));
         Register(DocumentedEquipment("doc_ring_06", "命运之戒", "戒指", EquipmentType.Accessory, 6, 3200, accessory,
             Material("龙血铁", 11), Material("龙息魔石", 2), Material("狮鹫羽", 2), Material("星坠之忆", 5)));
+        Register(DocumentedEquipment("doc_accessory_362", "吸魂戒", "戒指", EquipmentType.Accessory, 6, 3040, accessory,
+            Material("龙血铁", 3), Material("龙息魔石", 2), Material("狮鹫羽", 1), Material("星坠之忆", 13)));
         Register(DocumentedEquipment("doc_ring_07", "无界之戒", "戒指", EquipmentType.Accessory, 7, 4160, accessory,
             Material("坍缩之核", 3), Material("混沌魔石", 1), Material("不死鸟羽", 1), Material("万象回响", 1), Material("星坠之忆", 2)));
+        Register(DocumentedEquipment("doc_accessory_364", "混沌之戒", "戒指", EquipmentType.Accessory, 7, 4160, accessory,
+            Material("星陨铁", 3), Material("龙息魔石", 1), Material("狮鹫羽", 1), Material("万象回响", 5), Material("星坠之忆", 1)));
         RegisterDocumentedArmorCoverage();
         RegisterDocumentedSpecialWeaponCoverage();
         RegisterDocumentedAccessories(accessory);
@@ -1818,7 +1806,7 @@ public static class EquipmentRegistry
     {
         Register(DocumentedEquipment("doc_accessory_323", "粗砾石", "强化石", EquipmentType.Accessory, 1, 90, accessory,
             Material("魔晶碎片", 7), Material("荧火残灵", 1), Material("铜矿", 1)));
-        Register(DocumentedEquipment("doc_accessory_324", "磨刀石", "强化石", EquipmentType.Accessory, 1, 90, accessory,
+        Register(DocumentedEquipment("doc_accessory_324", "青燧石", "强化石", EquipmentType.Accessory, 1, 90, accessory,
             Material("魔晶碎片", 7), Material("荧火残灵", 1), Material("铁矿", 1)));
         Register(DocumentedEquipment("doc_accessory_325", "坚硬石", "强化石", EquipmentType.Accessory, 2, 170, accessory,
             Material("魔晶碎片", 13), Material("荧火残灵", 4)));
@@ -1963,7 +1951,7 @@ public static class EquipmentCraftingSystem
 {
     internal static EquipmentItem CreateOutput(EquipmentDefinition definition,
         BlueprintUpgrades upgrades, float score, float materialScore, float proficiencyScore,
-        out bool doubleOutput)
+        out bool doubleOutput, int[] bonusLevels, out string bonusResult)
     {
         EquipmentItem result = definition.CreateInstance();
         result.playerCrafted = true;
@@ -1971,6 +1959,7 @@ public static class EquipmentCraftingSystem
             proficiencyScore, UnityEngine.Random.value, upgrades.PromoteLowGrades));
         upgrades.ApplyTo(result, upgrades.quality >= 1 ? UnityEngine.Random.value : 1f);
         doubleOutput = upgrades.commerce >= 3 && upgrades.DoubleOutput(UnityEngine.Random.value);
+        bonusResult = CraftBonusRules.Apply(result, bonusLevels);
         return result;
     }
 
@@ -2090,7 +2079,7 @@ public static class EquipmentCraftingSystem
         var score = EquipmentCraftQualityRules.Evaluate(definition, crafter, proficiency,
             materialScore, options, blessing?.ActiveForgeBonus ?? 0f);
         equipment = CreateOutput(definition, upgrades, score.totalScore, materialScore,
-            score.proficiencyScore, out bool doubleOutput);
+            score.proficiencyScore, out bool doubleOutput, CraftBonusRules.Snapshot(crafter), out string bonusResult);
         if (!StoreOutput(inventory, equipment, doubleOutput, blessing))
         {
             RefundConsumedMaterials(consumedMaterials, inventory);
@@ -2102,7 +2091,7 @@ public static class EquipmentCraftingSystem
         if (blessing?.Reserve() == true) blessing.Release(true);
         proficiency.RegisterCraft(definition.id, equipment.quality, doubleOutput);
         message = $"已打造：{definition.displayName}{(doubleOutput ? " ×2" : "")}（{equipment.QualityLabel}品质，" +
-            $"评分 {EquipmentCraftQualityRules.FormatScore(score.totalScore)}）。原材料已消耗。";
+            $"评分 {EquipmentCraftQualityRules.FormatScore(score.totalScore)}）。原材料已消耗。{bonusResult}";
         return true;
     }
 

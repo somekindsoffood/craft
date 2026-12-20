@@ -69,7 +69,7 @@ public sealed class GemAbility
         new(HeroArt.月轮, 30, 65, "对目标同排另一人追加@%伤害", GemTrigger.首击, 32, 48, 0), // 月下独舞
         new(HeroArt.映月, 25, 50, "对反击目标追加@%伤害", GemTrigger.反击, 35, 55, 0), // 镜湖倒影
         new(HeroArt.双弦, 16, 30, "远程反击效率+@%、暴击率+#%", EquipmentCombatStatType.RangedCounterEfficiency, 2, 5, EquipmentCombatStatType.CriticalChance), // 白夜协奏曲
-        new(HeroArt.潮返, 50, 95, "对反击目标追加@%伤害，向同排最多两名其他敌人各弹射#%伤害", GemTrigger.反击, 45, 70, 0, 25, 55), // 月亮遗忘的海洋
+        new(HeroArt.潮返, 50, 95, "对反击目标追加@%伤害，再对同一目标追加#%伤害", GemTrigger.反击, 45, 70, 0, 25, 55), // 月亮遗忘的海洋
         new(HeroArt.裂隙, 10, 22, "削减目标所在排@%累计守护", GemTrigger.首击, 30, 50, 0), // 暗涌
         new(HeroArt.破界, 7, 15, "突破效率+@%", EquipmentCombatStatType.BreakthroughEfficiency), // 深渊凝视
         new(HeroArt.星火, 6, 12, "士气最低的两名未满士气友军各恢复@士气", GemTrigger.主动, 35, 55, 1), // 群星残响

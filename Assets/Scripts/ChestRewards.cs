@@ -203,7 +203,7 @@ internal static class ChestRewards
         }
 
         public string Draw(int tier, ChestSize size, int index, Random rng, Func<string,bool> unlocked,
-            List<InventoryItem> items)
+            List<InventoryItem> items, List<string> blueprints)
         {
             int roll = rng.Next(100);
             int rank = Math.Clamp(tier + (roll < 20 ? -1 : roll < 80 ? 0 : 1), 1, 7);
@@ -243,24 +243,36 @@ internal static class ChestRewards
                     var definition = Equipment(rank,option,rng);
                     if (option.reward == Blueprint)
                     {
-                        string id = EquipmentBlueprintItemRules.GetItemId(definition.id);
-                        if (ItemRegistry.Find(id) == null) EquipmentBlueprintItemRules.EnsureRegistered();
-                        items.Add(ItemRegistry.CreateInstance(id).ToInventoryItem());
-                        break;
+                        blueprints.Add(definition.id);
+                        return prefix + $"{rank}阶图纸：{definition.displayName} ×1";
                     }
                     var item = definition.CreateInstance();
                     int quality = (int)EquipmentQuality.Fine + Pick(qualities[rank-tier+1],rng,10000);
                     item.SetQuality((EquipmentQuality)Math.Max((int)option.minimum,quality));
                     item.processingPoints = 2 + Pick(points[rank-1],rng);
+                    int limit = item.quality switch
+                    {
+                        EquipmentQuality.Fine => 7,
+                        EquipmentQuality.Excellent => 5,
+                        EquipmentQuality.Epic => 3,
+                        _ => 1
+                    };
+                    int copies = limit == 1 ? 1 : rng.Next(1, limit + 1);
                     items.Add(item.ToInventoryItem());
-                    return prefix + $"{rank}阶{item.QualityLabel}{item.displayName} · 强化点 {item.processingPoints}";
+                    for (int i = 1; i < copies; i++) items.Add(item.Duplicate().ToInventoryItem());
+                    return prefix + $"{rank}阶{item.QualityLabel}{item.displayName} ×{copies} · 强化点 {item.processingPoints}";
                 case Rune:
                     items.Add(ChooseRune(rank,option,rng).CreateInstance().ToInventoryItem());
                     break;
                 case Raw:
                 case Gem:
                 case GemPlan:
-                    var stone = Stone(tier,rank,option,unlocked,rng);
+                    var stone = Stone(tier,rank,option,unlocked,rng,out string plan);
+                    if (plan != null)
+                    {
+                        blueprints.Add(plan);
+                        return prefix + $"宝石图纸：{GemRegistry.Find(plan).displayName} ×1";
+                    }
                     items.Add(stone.ToInventoryItem());
                     return prefix + $"{stone.rank}阶{stone.displayName} ×1";
                 case Scroll:
@@ -283,7 +295,7 @@ internal static class ChestRewards
                 default: throw new ArgumentOutOfRangeException();
             }
             var result = items[items.Count-1];
-            return prefix + (option.reward == Blueprint ? $"{rank}阶" : "") + $"{result.displayName} ×{result.quantity}";
+            return prefix + $"{result.displayName} ×{result.quantity}";
         }
 
         private DecorationRace RollRace(Random rng) =>
@@ -319,8 +331,9 @@ internal static class ChestRewards
             return One(all,rng);
         }
 
-        private GameItem Stone(int tier, int rank, Option option, Func<string,bool> unlocked, Random rng)
+        private GameItem Stone(int tier, int rank, Option option, Func<string,bool> unlocked, Random rng, out string plan)
         {
+            plan = null;
             var table = option.reward == Raw ? rawRanks : option.reward == Gem ? gemRanks : planRanks;
             int level = 1 + Pick(table[rank-1],rng);
             // 原石按位阶连续编号，宝石按系列连续编号。
@@ -342,9 +355,8 @@ internal static class ChestRewards
             int family = One(choices,rng);
             if (!raw && option.reward == GemPlan)
             {
-                string id = GemBlueprintItemRules.GetItemId(GemId(family));
-                if (ItemRegistry.Find(id) == null) GemBlueprintItemRules.EnsureRegistered();
-                return ItemRegistry.CreateInstance(id);
+                plan = GemId(family);
+                return null;
             }
             var range = (raw ? rawStats : gemStats)[tier-1];
             int Stat() => rng.Next(range.min,range.max+1);

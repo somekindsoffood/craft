@@ -40,6 +40,7 @@ public sealed class NpcWorldSave
     {
         public Vector2Int tile;
         public GatheringLocationState state;
+        [System.Runtime.Serialization.OptionalField] public bool playerOnly;
         public string army;
     }
 }
@@ -68,7 +69,7 @@ public sealed partial class GamePlaceholder
         }
         foreach (var site in world.locations)
             if (site.gathering != null)
-                data.mines.Add(new NpcWorldSave.Mine { tile = site.tile, state = site.gathering,
+                data.mines.Add(new NpcWorldSave.Mine { tile = site.tile, state = site.gathering, playerOnly = site.playerOnly,
                     army = patrolGatherers.TryGetValue(site, out var army) ? army.id : null });
         return data;
     }
@@ -135,7 +136,7 @@ public sealed partial class GamePlaceholder
             if (def == null || mine.state.IsDepleted) continue;
             var site = new WorldLocation
             {
-                type = WorldLocationType.Gathering, name = def.displayName, tile = mine.tile, gathering = mine.state
+                type = WorldLocationType.Gathering, name = def.displayName, tile = mine.tile, gathering = mine.state, playerOnly = mine.playerOnly
             };
             world.locations.Add(site);
             var worker = mapWarbands.Find(a => a.id == mine.army && a.tile == mine.tile);

@@ -1,0 +1,74 @@
+工匠技能树图集
+
+内置 ImageGen，透明背景，保存至 Assets/Resources/UI/Party/Artisan.png。
+从左到右逐行排列，依次为七阶建造、五档提速、矿木采集、皮毛采集、骨血采集和寻宝。
+
+A SQUARE transparent game icon atlas. Exactly 16 individual hand-painted fantasy strategy game sprites in an exact 4 by 4 grid on transparent alpha. Every cell is the same size. Centers at 12.5%, 37.5%, 62.5%, 87.5% of width and height. Each illustration fits INSIDE the center 76% of its cell with clear space around all four sides. No backgrounds, platforms, icons frames, circles, card, text, numerals, border or visible grid. Warm adventure RPG inventory art, rich colors, earthy leather, chunky silhouettes, dark brown hand-inked outlines, painterly cel shading with golden highlights, minimal detail, clear even at 55 pixels. The first seven icons are a clear progression of construction skill from crude shelter to celestial palace. The next five icons are a progression of crafting speed, all upright hourglasses of increasing grandeur. Use this EXACT order read left to right:
+ROW ONE: (1) tiny crude gray cave shelter in a boulder with a plank door (2) rustic brown timber hut with moss thatch roof in a small tree (3) stone house with red tiled roof and chimney (4) sturdy fortress with two battlement towers and dark iron gate.
+ROW TWO: (1) stately white citadel with bright blue roofs and waving flags (2) grand ivory temple with a turquoise dome and gold columns (3) magnificent many-spired golden celestial palace with white wings and shining blue crystal (4) a very simple small wooden hourglass with tan sand.
+ROW THREE: (1) bronze hourglass with amber sand and two tiny feather fins (2) ornate silver hourglass with luminous blue sand and small blue wings (3) royal gold hourglass with emerald sand and white angel wings (4) legendary intricate crowned golden hourglass with violet sand and magnificent spread gold and violet wings and a four point sparkle. 
+ROW FOUR: (1) a crossed miner's pickaxe and woodcutter's axe (2) rolled tawny leather and fur pelt (3) two crossed ivory animal bones with one red drop (4) a treasure chest with raised lid full of gold coins.
+Keep every icon isolated, perfectly spaced. Transparent clear negative space. No lettering, no duplicates.
+
+高阶工艺图集
+
+内置 ImageGen，透明背景，保存至 Assets/Resources/UI/Party/ArtisanMastery.png。
+四行分别为锻造、制作、科学和魔法，四列分别为四至七阶。
+
+A square transparent sprite sheet of exactly 16 isolated item ICONS in a precise 4 columns x 4 rows layout. Each item in center of its own square cell, occupying about 78% of that square's width and height, sides surrounded by a clear transparent margin. Centers at 12.5%, 37.5%, 62.5%, 87.5% of canvas width and height. NO grid lines, NO text or numbers, NO plaques or backgrounds. Beautiful hand-painted fantasy adventure game inventory icons, bold dark-brown ink outlines, colorful cel shading, bright enamel, polished metal, thick forms, one clear chunky silhouette per cell readable at 48px, minimal detail. No particles or external glows. 
+CRITICAL: each ROW is the SAME item evolving from left to right through FOUR ascending power stages. Obvious visible progression of silhouette, color, ornament and prestige. For ALL ROWS column 1 is simple bronze and steel with a leather grip, column 2 ornate sapphire blue and silver, column 3 crimson and black with gold blades, column 4 the ultimate legendary celestial gold and ivory with a luminous turquoise crystal and gold wings.
+Row 1 = FOUR different one-handed smithing hammers with the solid flat hammer head on the upper right and short handle pointing down left. Sturdy steel forging hammer; silver and blue runic hammer; black gold and red spiked magma hammer; massive divine golden hammer with ivory wings and a turquoise jewel.
+Row 2 = FOUR different fantasy archer bows, each curves from lower left to upper right with a taut slender bowstring. Heavy wood and bronze longbow; curving icy blue silver bow with crystal tips; flame-shaped angular demonic red black gold bow; magnificent golden sun bow with white winged limbs and a turquoise jewel.
+Row 3 = FOUR different mechanical engines or clockwork machines. Compact brass gears; silver astrolabe with sapphire core; dark-red steam engine with red furnace and twin pipes; floating heavenly gold perpetual motion machine with orbiting golden rings, fins and brilliant blue core.
+Row 4 = FOUR different thick magic wizard staves, diagonal from lower left to upper right. Carved oak staff topped with green stone; silver staff with crescent moon enclosing a sapphire; dark staff with red crystal in golden dragon claws; divine scepter with a winged golden sunburst and radiant cyan crystal.
+Only these sixteen items. Exactly four per row, no visual overlap. Transparent space around every icon.
+
+提速技能图集
+
+内置 ImageGen，透明背景，保存至 Assets/Resources/UI/Party/ArtisanSpeed.png。
+锻造、制造、科学、魔法各有五档独立提速图标，替换原先四个分支共用的沙漏。
+
+Create a transparent 5:4 landscape RPG inventory sprite atlas, 5 COLUMNS and 4 ROWS, exactly TWENTY separate item icons. Absolutely regular layout for cutting sprites. Each item is centered in one imaginary equal square cell. Centers at x=10%,30%,50%,70%,90% and y=12.5%,37.5%,62.5%,87.5%. Each item occupies about 76% of its cell, leave even clear margins on all four sides for every icon. NO borders, frames, silhouettes behind the icons, grid lines, letters, numbers or text. Transparent alpha background throughout. Clean bright medieval fantasy RPG cel-painted illustrations with bold dark brown ink outlines, vivid jewel colours, clean large readable forms, golden highlights. Simple silhouettes at 80px. One compact isolated object per cell. Each object has small swept-back wing fins or stylized motion streaks as part of its silhouette, representing FASTER CRAFTING. No ground shadow, particles, loose pieces or surrounding glow.
+Each ROW has FIVE forms of one item with increasing power, from humble to legendary. Keep every sprite roughly the SAME SIZE. Use five DISTINCT stages: column 1 wood and iron with a tiny white fin, column 2 bronze and green with small wing fins, column 3 bright silver and sapphire blue with feathered wing, column 4 crimson and black with golden wing, column 5 divine ivory and gold with turquoise gem and spread white wings.
+TOP ROW: exactly FIVE winged blacksmith anvils, horn pointing to right and wings pointing back to left. Chunky grounded anvil silhouette distinct from other rows.
+SECOND ROW: exactly FIVE winged spools of thread with one sewing needle through the spool at an angle, for faster handicraft. Rich colorful thread wound on bobbin, little wings.
+THIRD ROW: exactly FIVE winged clockwork cogwheels with simple analog clock hands at center, for faster engineering, strong cog teeth.
+BOTTOM ROW: exactly FIVE winged magical potions, plump glass flask filled with luminous magic and a cork stopper, for faster magic. Strong silhouette.
+Every row contains 5 separate objects, separated by transparent space. Each column has 4 items aligned. Total 20. No elements touching, no cut-offs.
+
+加工技能图集
+
+内置 ImageGen，透明背景，保存至 Assets/Resources/UI/Party/ArtisanProcessing.png。
+
+Game art asset. A single wide landscape PNG sprite sheet, aspect ratio 7:5, transparent background, EXACTLY 35 separate illustrated fantasy workshop skill icons arranged on a perfectly regular grid of SEVEN COLUMNS and FIVE ROWS. Seven evenly spaced icons on EACH row, including last row, all same size. All icons completely isolated from one another. Equal invisible square cells, center each illustration in its cell with 10 percent clear space around all sides. Never connect, never crop. No background, borders, tile plates, frames, text, numbers, watermark or UI.
+An elegant bright storybook fantasy strategy RPG. Hand-painted inventory miniatures, crisp medium dark brown ink contour, bold simple colored masses, rich warm leather and metallic highlights. 3/4 perspective. Readable at 80px. Each icon shows one big distinct artisan TOOL actively touching and shaping a smaller workpiece. Show the precise point of contact with a tiny glint. No hands. No finished loot.
+Progression from humble to exquisite, left to right within EACH row. Follow these seven columns of increasing craftsmanship: 1 crude stone and wood, 2 rough bronze and leather, 3 neat steel and blue, 4 graceful green jade and silver, 5 dwarven red and gold, 6 regal violet and gold, 7 celestial white enamel and gold with luminous turquoise gemstone. All rows have seven distinct tools.
+TOP ROW = hammering, cutting grooves and refining metal. Seven icons all feature a large diagonal hammer striking a piece of metal on a small squat bench anvil. Rough stone mallet, bronze hammer, steel hammer, leaf hammer, dwarven forge hammer, amethyst hammer, divine gilded hammer.
+SECOND ROW = precision craft. Seven delicate artisan divider calipers, the two legs like an open inverted V with pivot at top, measuring a small metal gear. Evolve wood to ornate gold.
+THIRD ROW = working on gemstones. 1 magnifying glass inspecting quartz, 2 pliers setting amber, 3 cutting wheel touching sapphire, 4 engraving chisel touching emerald, 5 gold prongs setting ruby, 6 a violet crystal and a gold sculpting drill, 7 gleaming cyan diamond being cut by a divine gold cutter.
+FOURTH ROW = enchanting. Seven magical engraving styluses, progressively more ornate, tips carving a single glowing abstract symbol into a small chunky stone tablet. From bone to bronze to jeweled gold.
+FIFTH ROW = decorative arts. Seven different large artisan paintbrushes diagonally painting single curling ornamental flourishes of increasingly rich paint. Bronze ochre, russet red, royal blue, emerald green, crimson gold, glowing violet, radiant turquoise and gold.
+Check grid is exactly 7 across and 5 down. Consistent scale and padding.
+
+宝石损耗技能图集
+
+内置 ImageGen，透明背景，保存至 Assets/Resources/UI/Party/ArtisanGemCare.png。
+
+A transparent PNG game art sprite atlas only. LANDSCAPE 3:2 aspect ratio. A precise grid of THREE COLUMNS by TWO ROWS, SIX isolated equal-sized RPG gem-crafting skill icons in total. All centered on invisible square cells, 14 percent TRANSPARENT padding on every side of each cell. No frame, not a UI, no background, no text, no lettering or numbers. Each icon is a bold jewel integrated with one craft symbol. Elegant bright medieval storybook fantasy strategy RPG. Hand-painted inventory miniatures with dark brown clean ink contour, strong shapes, restrained gold details, tinted edge highlights and broad readable areas of saturated color. Compact 3/4 view. Strong silhouettes and very legible at tiny thumbnail size.
+Column 1: quality, deep crimson faceted hexagonal ruby. Column 2: luster, a sparkling clear azure diamond with four-point white star glint. Column 3: pattern, an emerald oval with bold mint swirling mineral stripes.
+TOP ROW, loss prevention: three separate small pointed heraldic gold-rimmed shields each with a very large central jewel taking up most of it. Left is ruby, center is sparkling blue diamond, right is green striped oval.
+BOTTOM ROW, reducing the amount of damage: the same three gems individually held from below in an open pair of fine artisan bronze clamp pliers with two short wooden handles forming an inverted V, visibly distinct from the shields. Left ruby, center sparkling diamond, right striped green stone. Each gem is about 60 percent of icon size.
+Exactly 6 icons, three per row, two rows, ample clear gaps for slicing, nothing touches the canvas edges. No cast shadows or ground.
+
+打造加成图集
+
+内置 ImageGen，透明背景，保存至 Assets/Resources/UI/Party/ArtisanBonus.png。
+
+One square transparent PNG sprite atlas for a polished medieval fantasy RPG. EXACTLY 25 isolated inventory icons in a precise FIVE COLUMN by FIVE ROW uniform square grid. Each icon centered in its own equal invisible square cell with 13 percent clear padding on each side. Ample spacing. No icons touch each other, no platform under the icons, no background, no text, no numbers, no UI tile borders, no cast shadows. Hand-painted fantasy strategy game illustrations, warm crisp dark brown ink edges, bold readable silhouettes and simple chunky colorful materials with small bright highlights. Bright, friendly and magical, designed to read at 80px. Subtle 3/4 perspective.
+Each ROW is one specific artisan bonus, illustrated with the same tool or motif in FIVE increasingly elaborate and valuable material tiers from left to right. Five clear columns: col 1 rugged iron and brown leather, col 2 copper with green enamel, col 3 silver with royal blue, col 4 gold with bright red gems, col 5 celestial white-gold and turquoise with tiny white wings. Every icon has a similar visual weight.
+ROW 1 = Reinforcement. Five thick proud pointed knight shields with central raised metal rivets and big diagonal reinforcement bands in the five color tiers.
+ROW 2 = Jewel socket. Five angled jeweler's ring settings with distinct open raised prongs and an empty dark hole waiting to receive a gem, increasingly ornate as above.
+ROW 3 = Mana infusion. Five glowing floating cut crystals wrapped in swirling spiral metal bands. Start with a small quartz, then emerald, sapphire, ruby, then luminous cyan gemstone with gold wings.
+ROW 4 = Rune socket. Five square stone rune tablets with a single large recessed geometric diamond-shaped glyph socket, a small glowing carved mark and corner metal clamps in the five colors.
+ROW 5 = Decoration. Five graceful brooches with a large curving feather and one gemstone at the base, progressively more ornate in those five colors.
+Exactly five separate objects across every row and five rows. True alpha transparent background, compact centered silhouettes with regular clear gaps.

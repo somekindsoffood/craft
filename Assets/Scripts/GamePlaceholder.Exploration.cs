@@ -68,6 +68,8 @@ public sealed class MapIntel
     public Vector2Int tile;
     public string name, owner;
     public WorldLocationType type;
+    [System.Runtime.Serialization.OptionalField] public SettlementRace race;
+    [System.Runtime.Serialization.OptionalField] public GatheringResourceType? resource;
     public CityBuildingKind kind;
     public int level;
     [System.NonSerialized] public CityBuilding icon;
@@ -87,7 +89,7 @@ public sealed partial class GamePlaceholder
     private void InitializeExploration()
     {
         if (!settings.FogOfWarEnabled) return;
-        exploration = new MapExploration(world.width, world.height);
+        exploration ??= new MapExploration(world.width, world.height);
         fog = new Texture2D((world.texture.width + 3) / 4, (world.texture.height + 3) / 4,
             TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
         fogPixels = new Color32[fog.width * fog.height];
@@ -160,6 +162,8 @@ public sealed partial class GamePlaceholder
                 lastSeen[loc.tile] = info = new MapIntel { tile = loc.tile };
             info.name = loc.name;
             info.type = loc.type;
+            info.race = loc.race;
+            info.resource = loc.gathering?.Definition?.resourceType;
             info.owner = LocationFaction(loc)?.id;
             if (loc.construction != null)
             {
@@ -188,8 +192,14 @@ public sealed partial class GamePlaceholder
             if (Visible(info.tile)) continue;
             Vector2 point = TileToMapPoint(info.tile,mapRect);
             var bounds = PixelRect(point.x - size*.5f,point.y-size*.72f,size,size);
-            var icon = info.type == WorldLocationType.City ? cityTexture :
-                info.type == WorldLocationType.Gathering ? gatheringTexture : landmarkTexture;
+            Texture2D icon = info.type switch
+            {
+                WorldLocationType.City => CityLayer(info.race),
+                WorldLocationType.Gathering => info.resource.HasValue
+                    ? LocationLayer(info.type, (int)info.resource.Value) ?? gatheringTexture : gatheringTexture,
+                WorldLocationType.CityBuilding => null,
+                _ => LocationLayer(info.type) ?? landmarkTexture
+            };
             if (info.type == WorldLocationType.CityBuilding)
             {
                 info.icon ??= new CityBuilding();
@@ -199,7 +209,9 @@ public sealed partial class GamePlaceholder
             }
             var color = GUI.color;
             GUI.color = new Color(.64f,.68f,.74f,.8f);
-            GUI.DrawTexture(bounds,icon,ScaleMode.StretchToFill,true);
+            var art = LocationTileRect(point, mapRect, bounds);
+            GUI.DrawTexture(art,icon,ScaleMode.StretchToFill,true);
+            if (info.type == WorldLocationType.CityBuilding) DrawBuildingLevel(art, info.icon);
             var owner = FactionRegistry.Find(info.owner);
             DrawMarkerBanner(bounds,owner,info.type == WorldLocationType.City);
             GUI.color = color;

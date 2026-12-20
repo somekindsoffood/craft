@@ -164,7 +164,7 @@ public sealed partial class BattleSystem
                 case 月轮: foreach (var x in Others(target)) Extra(a, x, v); break;
                 case 潮返:
                     Extra(a, target, v);
-                    foreach (var x in Others(target, 2)) Extra(a, x, gem.secondary);
+                    Extra(a, target, gem.secondary);
                     break;
                 case 裂隙: Cut(target, v); break;
             }

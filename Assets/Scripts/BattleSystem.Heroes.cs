@@ -157,6 +157,12 @@ public sealed partial class BattleSystem
         return result;
     }
 
+    internal void RestoreShieldHandlers()
+    {
+        if (heroStates != null)
+            foreach (var actor in actors) actor.AbsorbSkillShield = Absorb;
+    }
+
     private void SetupHeroes()
     {
         heroStates = null;

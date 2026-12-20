@@ -39,6 +39,12 @@ public static class BattleReportStore
 
     public static IReadOnlyList<BattleReport> Reports => reports;
 
+    internal static void RestoreReports(List<BattleReport> saved)
+    {
+        reports.Clear();
+        if (saved != null) reports.AddRange(saved);
+    }
+
     public static BattleReport AddReport(string leftName, string rightName, string resultText,
         int totalRounds)
     {

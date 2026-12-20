@@ -46,10 +46,8 @@ public sealed class GameCharacter
     public int attackEfficiency = 100;
 
     public int meleeCounterCount = 1;
-    public int meleeCounterTargetCount => 1;
     public int meleeCounterEfficiency = 50;
     public int rangedCounterCount = 0;
-    public int rangedCounterTargetCount => 1;
     public int rangedCounterEfficiency = 0;
 
     public int breakthroughEfficiency = 0;
@@ -65,10 +63,10 @@ public sealed class GameCharacter
     private void RestoreCombatDefaults(System.Runtime.Serialization.StreamingContext context)
     {
         AttackRules.Normalize(ref attackMethod, ref attackType, attackRange, attackPower, magicPower);
-        // 英雄保留装备实例，旧存档中的装备汇总需要按当前符文定义刷新。
+        // 英雄保留装备实例，旧存档中的汇总按当前装备与符文刷新。
         if (equipmentSlots != null)
             foreach (var slot in equipmentSlots)
-                if (slot?.equippedItem?.socketedRunes?.Count > 0) slot.SetHeroItem(slot.equippedItem);
+                if (slot?.equippedItem != null) slot.SetHeroItem(slot.equippedItem);
 
         CharacterRegistry.RefreshHeroStats(this);
         HeroSkills.Restore(this);
@@ -80,6 +78,38 @@ public sealed class GameCharacter
         criticalDamage = 150;
     }
     public bool isInjured;
+    private const int BaseRecoveryDuration = 60;
+    [System.Runtime.Serialization.OptionalField] private double baseRecoverySeconds;
+    public int BaseRecoveryRemaining => BaseRecoveryDuration - (int)baseRecoverySeconds;
+
+    public void MarkDefeated()
+    {
+        health = 0;
+        isInjured = true;
+        baseRecoverySeconds = 0;
+    }
+
+    public void FinishRecovery()
+    {
+        health = maxHealth;
+        isInjured = false;
+        baseRecoverySeconds = 0;
+    }
+
+    // 只为倒下的英雄计时，进度随英雄一起转队和存档。伤愈前不能参战。
+    public void TickBaseRecovery(float seconds)
+    {
+        if (Role != CharacterRole.Hero || maxHealth <= 0 || seconds <= 0 ||
+            (health > 0 && baseRecoverySeconds <= 0)) return;
+        baseRecoverySeconds += seconds;
+        if (baseRecoverySeconds >= BaseRecoveryDuration)
+        {
+            FinishRecovery();
+            return;
+        }
+        isInjured = true;
+        health = (int)(maxHealth * baseRecoverySeconds / BaseRecoveryDuration);
+    }
 
     public List<UnitEquipmentSlot> equipmentSlots = new();
     public List<GameSkill> skills = new();
@@ -102,7 +132,7 @@ public sealed class GameCharacter
         {
             var result = new List<BoundGemSkill>();
             if (!HasProductionProfession && equipmentSlots != null)
-                foreach (var slot in equipmentSlots) BoundGemSkill.Collect(slot?.equippedItem, result);
+                foreach (var slot in equipmentSlots) BoundGemSkill.Collect(slot?.ActiveItem, result);
             return result;
         }
     }
@@ -127,7 +157,7 @@ public sealed class GameCharacter
                 result.Add(skill.Ability.stat, skill.value);
                 if (skill.secondary > 0) result.Add(skill.Ability.secondaryStat, skill.secondary);
             }
-        return result;
+        return result.ResolveHealth(maxHealth);
     }
 
     // 同类别的多件装备先合计，再按属性各取整一次。跨装备装饰共鸣不属于某件装备。
@@ -137,7 +167,7 @@ public sealed class GameCharacter
         if (mastery == null || equipmentSlots == null) return null;
         var mastered = new EquipmentCombatStats();
         foreach (var slot in equipmentSlots)
-            if (slot?.equippedItem != null && (mastery.art == HeroArt.装备大师 ||
+            if (slot?.ActiveItem != null && (mastery.art == HeroArt.装备大师 ||
                 slot.equippedItem.category == mastery.category))
                 mastered.Add(slot.GetWeightedCombatStats(1));
         return mastered.Scaled(mastery.Value(rank) / 100f);
@@ -263,16 +293,11 @@ public sealed class GameCharacter
                 continue;
             }
 
-            // 旧存档允许提前点满提速。保留已解锁的等级，超出部分自动退回可用点数。
-            if (skill.type == SkillType.Production && ProductionSkillTreeRegistry.FindNode(skill.id)?.speedPrerequisites != null)
+            if (skill.type == SkillType.Production && ArtisanGrowth.IsSpeedBranch(skill.id))
             {
-                int cap = ArtisanGrowth.UnlockedCap(this, skill.id);
-                if (cap == 0)
-                {
-                    skills.RemoveAt(index);
-                    continue;
-                }
-                skill.level = Mathf.Min(skill.level, cap);
+                ArtisanGrowth.SplitLegacySpeed(this, skill);
+                skills.RemoveAt(index);
+                continue;
             }
             skill.level = EquipmentSpecializationRules.IsSpecializationSkill(skill.id)
                 ? EquipmentSpecializationRules.ClampLevel(skill.level)
@@ -416,12 +441,11 @@ public sealed class GameCharacter
         if (skill.type == SkillType.Production)
         {
             ProductionSkillTreeNode node = ProductionSkillTreeRegistry.FindNode(skill.id);
-            if (node?.speedPrerequisites != null && skill.level > ArtisanGrowth.UnlockedCap(this, skill.id))
-                return false;
-            if (node != null && !string.IsNullOrWhiteSpace(node.prerequisiteId) &&
-                GetSkillLevel(node.prerequisiteId, SkillType.Production) <= 0)
+            if (node != null)
             {
-                return false;
+                int target = node.IsBase ? 1 : skill.level;
+                if (GetSkillLevel(node.id, SkillType.Production) > 0 ||
+                    target > ArtisanGrowth.UnlockedCap(this, node.id)) return false;
             }
         }
 
@@ -464,22 +488,7 @@ public sealed class GameCharacter
         return true;
     }
 
-    // 等级补齐制造和成品加工资格，不消耗技能点，保留招募时的专精。
-    public void LearnProfessionSkills()
-    {
-        if (!HasProductionProfession) return;
-        int tier = ArtisanGrowth.RecipeRank(level);
-        var page = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Forging);
-        foreach (var branch in page.branches)
-        {
-            if (branch.id == "equipment_specialization" || ArtisanGrowth.IsTalentBranch(branch.id)) continue;
-            foreach (var node in branch.nodes)
-                if (node.tier <= tier && GetSkillLevel(node.id, SkillType.Production) == 0)
-                    AddSkill(SkillRegistry.CreateInstance(node.id));
-        }
-        LearnProcessingSkills(tier);
-    }
-
+    // 仅供指定初始技能的测试场景使用。正式游戏通过技能树逐项学习。
     internal void LearnProcessingSkills(int tier, params string[] branches)
     {
         if (!HasProductionProfession) return;
@@ -502,17 +511,15 @@ public sealed class GameCharacter
         int previous = level;
         productionExperience = (int)Math.Min(int.MaxValue, (long)productionExperience + amount);
         level = ArtisanGrowth.Level(productionExperience);
-        if (level <= previous) return false;
-        LearnProfessionSkills();
-        return true;
+        return level > previous;
     }
 }
 
 /// <summary>角色使用的西幻风格名字池。名字与职业分离，避免人物列表只显示职业名称。</summary>
 public static class CharacterNameRegistry
 {
-    private static readonly HashSet<string> usedNames = new();
-    private static readonly System.Random fallbackRandom = new();
+    internal static HashSet<string> usedNames = new();
+    internal static System.Random fallbackRandom = new();
 
     private static readonly string[] humanNames =
     {
@@ -610,7 +617,7 @@ public static class CharacterRegistry
         Register(CreateInitialCharacter());
         Register(CreateMageApprenticeCharacter());
         Register(CreateRangerCharacter());
-        Register(CreateCraftsmanCharacter());
+        Register(CreateCraftsman("character_004", UnitRace.Human));
     }
 
     private static void RegisterTemplates()
@@ -1000,40 +1007,7 @@ public static class CharacterRegistry
             accentColor = new Color(0.82f, 0.58f, 0.28f)
         };
         if (!character.AssignProductionProfession(ProductionProfessionRegistry.Id)) return null;
-        character.LearnProcessingSkills(1);
         return character;
-    }
-
-    private static GameCharacter CreateCraftsmanCharacter()
-    {
-        GameCharacter character = CreateCraftsman("character_004", UnitRace.Human);
-        if (character == null) return null;
-
-        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Forging, "crafting", 3, 3);
-        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Forging, "forging", 2, 2);
-        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Processing, "craftsmanship", 3, 3);
-        AddProductionSkillsThroughTier(character, ProductionSkillTreeType.Construction, "construction", 2, 2);
-        character.Normalize();
-        return character;
-    }
-
-    private static void AddProductionSkillsThroughTier(GameCharacter character,
-        ProductionSkillTreeType tree, string branchId, int tier, int level)
-    {
-        ProductionSkillTreePage page = ProductionSkillTreeRegistry.Find(tree);
-        if (page == null) return;
-        foreach (ProductionSkillTreeBranch branch in page.branches)
-        {
-            if (branch.id != branchId) continue;
-            foreach (ProductionSkillTreeNode node in branch.nodes)
-            {
-                if (node.tier > tier) break;
-                int skillLevel = node.tier == tier ? level : 1;
-                GameSkill skill = SkillRegistry.CreateInstance(node.id, skillLevel);
-                if (skill != null) character.AddSkill(skill);
-            }
-            return;
-        }
     }
 
     private static GameCharacter CreateRacialCharacter(string id, string displayName, UnitRace race,

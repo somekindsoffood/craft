@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using UnityEngine;
@@ -188,9 +189,10 @@ public sealed class PlayerTeamSystem
     }
 
     public PlayerTeamSystem(Vector2Int tile, Vector2 position, CharacterPartySystem characters,
-        PartySystem units) : this(tile)
+        PartySystem units, bool baseOnly = false) : this(tile)
     {
         teams.Add(new PlayerTeam(0, tile, position));
+        if (baseOnly) return;
         var first = CreateFieldTeam(1, tile, position);
         teams.Add(first);
         foreach (var character in characters.Members) RosterWithRoom(first, character.Role).Characters.Add(character);
@@ -237,6 +239,7 @@ public sealed class PlayerTeamSystem
         [System.Runtime.Serialization.OptionalField] public NpcWorldSave npcWorld;
         [System.Runtime.Serialization.OptionalField] public CampaignProgress campaign;
         [System.Runtime.Serialization.OptionalField] public CraftBlessing blessing;
+        [System.Runtime.Serialization.OptionalField] public string blueprintProgress;
         [System.Runtime.Serialization.OptionalField] public List<InventoryItem> bag;
         [System.Runtime.Serialization.OptionalField] public int teamCapacity;
         [System.Runtime.Serialization.OptionalField] public bool hasBaseCity;
@@ -321,7 +324,7 @@ public sealed class PlayerTeamSystem
     // 只恢复已到达的地块，不保存旧世界的路径、采集点或战斗对象引用。
     public bool Restore(Snapshot save, Func<Vector2Int, Vector2> center, List<WorldLocation> locations = null)
     {
-        if (save?.rosters == null || save.rosters.Count < 2 ||
+        if (save?.rosters == null || save.rosters.Count < (save.campaign?.tutorial?.step <= Lesson.Team ? 1 : 2) ||
             save.rosters.Exists(r => r?.people == null || r.units == null)) return false;
         int limit = GlobalTechnology.Limit(Technology.Teams);
         // 旧存档可能已有第五队。其背包快照包含待领取物品，一并转回基地。
@@ -335,7 +338,6 @@ public sealed class PlayerTeamSystem
                 (save.bag ??= new List<InventoryItem>()).AddRange(fifth.supplies);
             save.rosters.RemoveAt(5);
             if (save.activeNumber == 5) save.activeNumber = 1;
-            save.blessing?.RefundRemovedTeam(5);
         }
         TechnologyTree.Restore(save);
         save.blessing?.BindTechnology(TechnologyTree);
@@ -386,8 +388,100 @@ public sealed class PlayerTeamSystem
         BaseCity != null && team != null && teams.Contains(team) && team.encounter == null &&
         !team.isMoving && team.currentTile == BaseCity.tile && team.displayPos == Base.displayPos;
 
+    public void TickBaseRecovery(float seconds)
+    {
+        if (BaseCity == null || seconds <= 0) return;
+        foreach (PlayerTeam team in teams)
+        {
+            if (!AtBase(team)) continue;
+            foreach (GameCharacter person in team.Characters.Members)
+                person.TickBaseRecovery(seconds);
+        }
+    }
+
+    // 驻基地时直接使用仓库中的装备，按物品实例从原处扣除，不要求行囊有空位。
+    internal InventorySystem EquipmentWarehouse(PlayerTeam team) =>
+        AtBase(team) && Base.Bag != team.Bag ? Base.Bag : null;
+
+    internal List<InventoryItem> EquipmentStock(PlayerTeam team)
+    {
+        var stock = team.Bag.GetItems();
+        var warehouse = EquipmentWarehouse(team);
+        if (warehouse != null) stock.AddRange(warehouse.GetItems());
+        return stock;
+    }
+
+    internal bool EquipFromStock(PlayerTeam team, TeamMember member, int index, IReadOnlyList<InventoryItem> items)
+    {
+        if (team?.Bag == null || team.encounter != null || !member.BelongsTo(team) || items == null || items.Count == 0)
+            return false;
+        var warehouse = EquipmentWarehouse(team);
+        if (member.Unit != null) return team.Bag.TrySupplyFormation(member.Unit, index, items, warehouse);
+        var source = warehouse?.ContainsItem(items[0]) == true ? warehouse : team.Bag;
+        return items.Count == 1 && source.TryChangeHeroEquipment(member.Character, index, items[0]);
+    }
+
+    // 空栏位索引表示整张兵牌。
+    public int QuickEquip(PlayerTeam team, TeamMember member, int? slotIndex, int maxRank, bool highFirst)
+    {
+        if (!AtBase(team) || team.Bag == null || !member.BelongsTo(team) ||
+            (member.Unit == null && member.Role != CharacterRole.Hero)) return 0;
+        var slots = member.Unit?.equipmentSlots ?? member.Character.equipmentSlots;
+        if (slotIndex < 0 || slotIndex >= slots.Count) return 0;
+
+        var eligible = EquipmentStock(team).Where(entry => entry.quantity == 1 &&
+            entry.equipment != null && !entry.equipment.isLocked && !entry.equipment.isBroken &&
+            entry.equipment.rank <= maxRank);
+        var stock = (highFirst
+            ? eligible.OrderByDescending(e => e.equipment.rank).ThenByDescending(e => e.equipment.quality)
+            : eligible.OrderBy(e => e.equipment.rank).ThenBy(e => e.equipment.quality)).ToList();
+
+        int count = 0;
+        // 先处理选择较少的装备栏，避免通用栏抢走专用栏唯一可用的装备。
+        var indices = Enumerable.Range(0, slots.Count).Where(i => !slotIndex.HasValue || i == slotIndex)
+            .OrderBy(i => stock.Count(e => slots[i].Accepts(e.equipment)));
+        foreach (int i in indices)
+        {
+            if (stock.Count == 0) break;
+            var slot = slots[i];
+            var matches = stock.Where(e => slot.Accepts(e.equipment));
+            if (member.Unit != null)
+            {
+                var batch = matches.Take(slot.Remaining(member.Unit.formationCount)).ToList();
+                if (batch.Count == 0 || !EquipFromStock(team, member, i, batch)) continue;
+                count += batch.Count;
+                foreach (var item in batch) stock.Remove(item);
+                continue;
+            }
+
+            var old = slot.equippedItem;
+            if (old != null && (old.isBroken || old.isLocked)) continue;
+            // 先排除降级和同档替换，再按所选顺序找第一件可升级的装备。
+            var next = matches.FirstOrDefault(e => old == null ||
+                ((e.equipment.rank > old.rank || (e.equipment.rank == old.rank && e.equipment.quality > old.quality))
+                && slot.Contribution(e.equipment) >= slot.Contribution(old)));
+            if (next == null || !EquipFromStock(team, member, i, new[] { next })) continue;
+            stock.Remove(next);
+            count++;
+        }
+        return count;
+    }
+
+    public bool TryRepairEquipment(PlayerTeam team, GameCharacter hero, int index, ref int gold)
+    {
+        if (!AtBase(team) || hero?.Role != CharacterRole.Hero || !new TeamMember(hero).BelongsTo(team) ||
+            index < 0 || index >= hero.EquipmentSlotCount) return false;
+        var slot = hero.equipmentSlots[index];
+        var item = slot.equippedItem;
+        if (item == null || !item.isBroken || gold < item.SalePrice) return false;
+        gold -= item.SalePrice;
+        item.isBroken = false;
+        slot.SetHeroItem(item);
+        return true;
+    }
+
     public bool CanCreateTeam(PlayerTeam commander) => TeamCount < TeamCapacity &&
-        AtBase(commander) && !commander.IsBase;
+        AtBase(commander) && (!commander.IsBase || TeamCount == 0);
 
     public PlayerTeam CreateTeam(PlayerTeam commander)
     {

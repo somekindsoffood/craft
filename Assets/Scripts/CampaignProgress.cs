@@ -9,6 +9,7 @@ public sealed class CampaignProgress
     public double elapsedSeconds;
     public double activity;
     public int strongestCraft;
+    [System.Runtime.Serialization.OptionalField] public TutorialProgress tutorial;
 
     // 基准每小时行动 60 分、时间 40 分。纯等待不会独立提高发展度。
     public float Points => (float)(activity + Math.Min(activity, elapsedSeconds / 90d));

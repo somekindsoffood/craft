@@ -31,8 +31,10 @@ public sealed partial class GamePlaceholder
             !attacker.faction.IsEnemy(defender.faction.id) || defender.camp?.isEngaged == true) return false;
         using var left = BuildMapWarbandBattle(attacker);
         using var right = BuildMapWarbandBattle(defender);
-        using var battle = new BattleSystem(left, right, CreateBattleRules(), patrolRandom.Next());
+        int seed = patrolRandom.Next();
+        using var battle = new BattleSystem(left, right, CreateBattleRules(), seed);
         var result = battle.RunToCompletion();
+        BattleEncounter.SettleEquipment(battle, new System.Random(seed));
         BattleLoot.SettleCity(attacker, BattleTeam.Left, battle, npcLootRandom, RefreshCityMarket);
         BattleLoot.SettleCity(defender, BattleTeam.Right, battle, npcLootRandom, RefreshCityMarket);
         // 同一兵种可能有多个编队，按实际参战对象回写，不能按兵种 ID 合并。

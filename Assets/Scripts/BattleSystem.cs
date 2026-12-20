@@ -151,10 +151,8 @@ public sealed class BattleActor
     public int attackTargetCount;
     public int attackEfficiency;
     public int meleeCounterCount;
-    public int meleeCounterTargetCount => 1;
     public int meleeCounterEfficiency;
     public int rangedCounterCount;
-    public int rangedCounterTargetCount => 1;
     public int rangedCounterEfficiency;
     public int breakthroughEfficiency;
     public int guardEfficiency;
@@ -1136,7 +1134,8 @@ public sealed partial class BattleSystem : IDisposable
         string counterType = useMelee ? "近战反击" : "远程反击";
         Emit(BattleEventType.CounterAttack, defender, attacker,
             $"{ActorLabel(defender)} 对 {ActorLabel(attacker)} 发动{counterType}（反击效率 {efficiency}%）。", 0);
-        int damage = ApplyDamage(defender, attacker,
+        // 反击只结算原攻击者，防守方的普攻目标数不参与选敌。
+        ApplyDamage(defender, attacker,
             Mathf.Max(0f, defender.EffectiveAttackEfficiency) / 100f * efficiency / 100f,
             true);
     }

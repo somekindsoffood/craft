@@ -85,7 +85,7 @@ public sealed class CraftBlessing
 {
     // 科技由队伍快照统一保存，神明只记录储量和剩余效果。
     [NonSerialized] private GlobalTechnology tree;
-    [NonSerialized] private BattleSystem blessedBattle;
+    [NonSerialized] private HashSet<BattleSystem> blessedBattles;
     [System.Runtime.Serialization.OptionalField] private bool forgeUpgraded;
     [System.Runtime.Serialization.OptionalField] private int battleTeam;
     [System.Runtime.Serialization.OptionalField] private int battleUses;
@@ -118,8 +118,15 @@ public sealed class CraftBlessing
     public int SaleBonus => 20 + 15 * Level(Technology.AbundancePrice);
     public int LuckDuration => 120 + 60 * Level(Technology.LuckDuration);
     public int DoubleChestChance => 5 + 5 * Level(Technology.LuckChance);
-    public int BattleTeamNumber => battleTeam;
-    public int BattlesLeft => battleTeam == 0 ? 0 : Math.Max(1, battleUses);
+    // 旧存档按队伍编号标记待生效状态。读入后把剩余场次转为全队共享。
+    [System.Runtime.Serialization.OnDeserialized]
+    private void RestoreBattleUses(System.Runtime.Serialization.StreamingContext context)
+    {
+        if (battleTeam > 0) battleUses = Math.Max(1, battleUses);
+        battleTeam = 0;
+    }
+
+    public int BattlesLeft => battleUses;
     public float AbundanceSeconds => abundance;
     public float LuckSeconds => luck;
 
@@ -129,7 +136,7 @@ public sealed class CraftBlessing
     public bool InEffect(BlessingKind kind) => kind switch
     {
         BlessingKind.Forge => remaining > 0, // 全部已预留时仍在生效
-        BlessingKind.Battle => battleTeam != 0,
+        BlessingKind.Battle => battleUses > 0,
         BlessingKind.Abundance => abundance > 0f,
         BlessingKind.Luck => luck > 0f,
         _ => false
@@ -184,14 +191,6 @@ public sealed class CraftBlessing
         Accumulate(BlessingKind.Abundance, perItem * count);
     }
 
-    internal void RefundRemovedTeam(int number)
-    {
-        if (battleTeam != number) return;
-        battleTeam = 0;
-        battleUses = 0;
-        battleCharge = Math.Min(CapacityFor(BlessingKind.Battle), battleCharge + Cost(BlessingKind.Battle));
-    }
-
     public void Tick(float seconds)
     {
         if (seconds <= 0f) return;
@@ -215,22 +214,20 @@ public sealed class CraftBlessing
         return true;
     }
 
-    public bool TryActivateBattle(PlayerTeam team)
+    public bool TryActivateBattle()
     {
-        if (!Ready(BlessingKind.Battle) || team == null || !team.CanFight || team.encounter != null)
-            return false;
+        if (!Ready(BlessingKind.Battle)) return false;
         battleCharge -= Cost(BlessingKind.Battle);
         battleUses = BattleUses;
-        battleTeam = team.Number;
         return true;
     }
 
-    // 在首回合技能触发前，仅修改本场战斗的临时角色。
-    public void ApplyToBattle(int teamNumber, BattleSystem battle)
+    // 按各队开战顺序占用场次，结算才扣次。并行战斗不能重复使用同一次赐福。
+    public void ApplyToBattle(BattleSystem battle)
     {
-        if (battleTeam == 0 || battleTeam != teamNumber || blessedBattle != null ||
-            battle.Status != BattleStatus.Running) return;
-        blessedBattle = battle;
+        if (battleUses <= 0 || battle?.Status != BattleStatus.Running) return;
+        blessedBattles ??= new HashSet<BattleSystem>();
+        if (blessedBattles.Count >= battleUses || !blessedBattles.Add(battle)) return;
         foreach (var actor in battle.Actors)
         {
             if (actor.team != BattleTeam.Left) continue;
@@ -243,11 +240,9 @@ public sealed class CraftBlessing
     public void SettleBattle(BattleSystem battle)
     {
         if (battle == null || battle.Status is BattleStatus.NotStarted or BattleStatus.Running) return;
-        if (battle == blessedBattle)
+        if (blessedBattles?.Remove(battle) == true)
         {
-            blessedBattle = null;
-            battleUses = BattlesLeft - 1;
-            if (battleUses == 0) battleTeam = 0;
+            battleUses--;
             return;
         }
         if (battle.Status != BattleStatus.LeftVictory || InEffect(BlessingKind.Battle)) return;

@@ -27,8 +27,9 @@ public sealed partial class GamePlaceholder
         {
             var cart = convoys[i];
             if (!cart.Advance(delta, home.tile, FindPath)) continue;
-            foreach (var item in cart.cargo) inventory.Receive(item);
-            notice = $"{cart.originName}的车队已抵达{home.name}，{cart.cargo.Count} 组商品已入库。";
+            int delivered = cart.CargoCount;
+            cart.Deliver(inventory);
+            notice = $"{cart.originName}的车队已抵达{home.name}，{delivered} 组商品已收取。";
             if (tradeHallOpen) orderNotice = notice;
             convoys.RemoveAt(i);
         }
@@ -62,7 +63,7 @@ public sealed partial class GamePlaceholder
                 FactionRegistry.Find(cart.factionId));
             if (!overview && rect.Contains(Event.current.mousePosition))
                 GUI.Label(new Rect(p.x-150,rect.yMax,300,24),
-                    $"{cart.originName} → 基地  ·  {cart.cargo.Count}组  {TravelTime(cart.Remaining)}", mapLabelStyle);
+                    $"{cart.originName} → 基地  ·  {cart.CargoCount}组  {TravelTime(cart.Remaining)}", mapLabelStyle);
         }
     }
 
@@ -86,11 +87,10 @@ public sealed partial class GamePlaceholder
     private void DrawTradeHall()
     {
         var prev = GUI.matrix;
-        float scale = Mathf.Min(Screen.width / 1160f, Screen.height / 680f);
+        float scale = Mathf.Min((Screen.width - TownRailWidth) / 1160f, Screen.height / 680f);
         GUIUtility.ScaleAroundPivot(Vector2.one * scale, Vector2.zero);
-        var panel = new Rect((Screen.width/scale-1140)/2, (Screen.height/scale-660)/2,1140,660);
-        FantasyUITheme.DrawPanel(panel);
-        FantasyUITheme.DrawPageBackground(panel);
+        var panel = new Rect(((Screen.width+TownRailWidth)/scale-1140)/2, (Screen.height/scale-660)/2,1140,660);
+        partySkin.Panel(panel);
         GUI.BeginGroup(panel);
         GUI.Label(new Rect(26,14,970,36), $"贸易大厅    ·    基地 {playerTeams.BaseCity.name}    ·    {gold:N0} 金币", headingStyle);
         if (PageCloseButton(new Rect(0,0,1140,660))) tradeHallOpen = false;
@@ -133,8 +133,8 @@ public sealed partial class GamePlaceholder
         {
             var cart=convoys[i];
             GUI.Label(new Rect(2,28*i,1052,26),
-                $"{cart.originName}  →  {home.name}     {cart.cargo.Count} 组    ·    {TravelTime(cart.Remaining)}    ·    " +
-                string.Join("、",cart.cargo.ConvertAll(x=>$"{x.displayName}×{x.quantity}")),smallStyle);
+                $"{cart.originName}  →  {home.name}     {cart.CargoCount} 组    ·    {TravelTime(cart.Remaining)}    ·    " +
+                cart.Contents(),smallStyle);
         }
         GUI.EndScrollView();
         GUI.EndGroup();
@@ -172,7 +172,7 @@ public sealed partial class GamePlaceholder
                 orderNotice = null;
             }
             var icon = new Rect(6,row.y+2,42,42);
-            if (good.isEquipment) GUI.DrawTexture(icon, GetEquipmentIcon(EquipmentRegistry.Find(good.definitionId)), ScaleMode.ScaleToFit);
+            if (good.isEquipment) DrawMarketEquipment(icon, good);
             else DrawTradingItemIcon(icon,good.definitionId,good.displayName,Color.white);
             string grade = good.isEquipment ? EquipmentQualityRules.Label((EquipmentQuality)good.quality) :
                 ItemQualityRules.Label((ItemQuality)good.quality);
@@ -180,7 +180,7 @@ public sealed partial class GamePlaceholder
                 ? $"质量 {raw.quality}   光泽 {raw.luster}   花纹 {raw.pattern}"
                 : good.soldGem?.gemAttributes is GemAttributes gem
                     ? $"质量 {gem.quality}   光泽 {gem.luster}   花纹 {gem.pattern}" : null;
-            GUI.Label(new Rect(53,row.y+(attributes == null ? 9 : 0),355,25),good.displayName, labelStyle);
+            GUI.Label(new Rect(53,row.y+(attributes == null ? 9 : 0),355,25),good.soldEquipment?.DecoratedName ?? good.displayName, labelStyle);
             if (attributes != null) GUI.Label(new Rect(53,row.y+22,355,22),attributes,smallStyle);
             GUI.Label(new Rect(410,row.y+10,170,25),$"{good.rank}阶 {grade} ×{good.quantity}",smallStyle);
             GUI.Label(new Rect(580,row.y+10,160,25),$"{good.price:N0} 金  {(chosen ? "已选" : "")}",smallStyle);

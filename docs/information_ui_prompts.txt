@@ -1,0 +1,27 @@
+游戏内信息页美术资源
+
+内置 ImageGen 生成。两张图集在 PartySkin.cs 中按区域取样，保留原始 PNG。
+
+一、页面横幅
+
+文件 Assets/Resources/UI/Party/PageScenes.png
+画风参考 Assets/Resources/UI/Party/Citadel.png
+从上到下依次为物品、任务、图纸、战报、百科、科技。
+
+Create a single game header sprite atlas. Very wide landscape image, aspect 2.5:1. Exactly SIX panoramic strips stacked edge-to-edge vertically in SIX EQUAL HEIGHT horizontal rows. Every strip spans the full canvas width. Straight cuts. No gutters, no borders, absolutely NO TEXT, no UI, no frames, no characters, no numbers. Each strip is an ultra wide painted storybook fantasy vista. Use the supplied image as style and palette reference: sunlit clear turquoise sky, white ivory castle, gold details, flowing teal banners, clean stylized brushwork, vibrant fresh greens and crisp silhouettes. Each strip has a calm left third, with main recognizable subjects at 65 percent of width, centered vertically within the thin strip. All match in scale and level of detail.
+Top row: A merchant's market, vibrant gold trimmed teal striped tents, treasure chests and crates, distant towers.
+Second row: A quest through green hills, a winding sunlit road, wooden signpost, stone bridge, white castle in the distance.
+Third row: A craftsman's table outdoors with unrolled blue plans, a brass compass, scrolls and a blacksmith hammer in the foreground, mountains behind.
+Fourth row: Rows of teal and red pennants flying over a sunny medieval tournament field with shields and lances, a stone fortress in the background.
+Fifth row: A magical library, sunlit bookshelves and ornate ivory arch windows, open leather tome and quill.
+Bottom row: Floating gold celestial armillary sphere at the magical observatory with blue domes, brass gears and distant sky. Make it bright, airy and cohesive. Exact uniform six-row layout.
+
+二、圣遗物
+
+文件 Assets/Resources/UI/Party/Relics.png
+透明底，按位阶和种族排列。每行两阶，每阶内依次为人类、精灵、矮人。
+
+Generate a single production-ready landscape transparent sprite atlas for the inventory of a bright medieval fantasy strategy game. Exactly 18 separate isolated illustrated item icons arranged on an invisible, rigorously uniform grid of SIX columns and THREE rows. Canvas ratio 2:1. Transparent alpha around each object with about 15% of every cell empty on each side so nothing crosses into another cell. No backgrounds, no frames, no ribbons, no plaques, no labels, no lettering, no numbers, no shadows cast outside silhouettes. Crisp hand-painted whimsical fantasy equipment icons, 3/4 views, tasteful thick dark brown outlines, warm ochre gold, patina teal, bright readable highlights, bold simple shapes. Consistent visual size. Each item fills 70 percent of its square cell. All three rows have SIX objects. Arrange strictly:
+Row 1, left to right: bronze heater shield brooch with red lion face; silver leaf hairpin with jade bead; worn copper ring; silver cavalry heel spur with a little brass star wheel; delicate turquoise teardrop earring; gold signet ring with a purple gem.
+Row 2, left to right: broken knight sword hilt with short steel blade stump; broken tip of an elven bow with green carved leaves; black iron mining goggles with amber glass; gold brooch shaped as a red rose; emerald green laurel circlet; ornate fiery gold armored gauntlet with red detailing.
+Row 3, left to right: royal gold signet ring with a square red ruby; coil of thin silvery luminous bowstring knotted around a blue star; massive square heavy iron hammerhead with lightning, no handle; king's gold crown with red gems; slender silver elven tiara with blue butterfly wings; single gold monocle with a blue lens and short chain. True alpha PNG, exact 6 x 3 grid, all items fully visible and apart.

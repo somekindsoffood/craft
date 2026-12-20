@@ -81,7 +81,7 @@ public enum ItemType
     Cloth,
     Food,
     Potion,
-    Tool,
+    Tool, // 旧存档占位，保留后续类型的数值。
     BuildingMaterial,
     Miscellaneous,
     ProcessingSupply,
@@ -391,22 +391,6 @@ public static class GemBlueprintItemRules
 
     public static bool IsBlueprintItem(string itemId) => TryGetGemDefinitionId(itemId, out _);
 
-    public static void EnsureRegistered()
-    {
-        foreach (GemDefinition definition in GemRegistry.Definitions)
-        {
-            ItemRegistry.Register(new ItemDefinition
-            {
-                id = GetItemId(definition.id),
-                displayName = $"图纸：{definition.displayName}",
-                type = ItemType.Miscellaneous,
-                rank = definition.rank,
-                quality = ItemQuality.Normal,
-                value = Mathf.Max(20, Mathf.RoundToInt(definition.value * 0.3f)),
-                isConsumable = true
-            });
-        }
-    }
 }
 
 public readonly struct GemCutRisk
@@ -415,10 +399,26 @@ public readonly struct GemCutRisk
     public int Chance => 34 - 4 * tier;
     public int MinLoss => 9 - tier;
     public int MaxLoss => 3 * MinLoss;
-    public string Label => $"宝石{tier}阶 · 每项{Chance}%损耗{MinLoss}–{MaxLoss}点";
+    private readonly GameCharacter worker;
+    public static string AttributeName(int index) => index switch
+    {
+        0 => "质量", 1 => "光泽", 2 => "花纹", _ => throw new ArgumentOutOfRangeException(nameof(index))
+    };
+
+    private int Protection(int attribute, int offset) => Mathf.Clamp(worker?.GetSkillLevel(
+        ArtisanGrowth.GemSkillIds[attribute * 2 + offset], SkillType.Production) ?? 0, 0, ArtisanGrowth.LevelsPerTier);
+
+    public int ChanceFor(int attribute) => Mathf.Max(0, Chance - Protection(attribute, 0));
+    private int LossAfterProtection(int attribute, int loss) => Mathf.Max(1, loss - Protection(attribute, 1));
+
+    private string LossLabel(int attribute) =>
+        $"{AttributeName(attribute)}   {ChanceFor(attribute)}% 损耗 {LossAfterProtection(attribute, MinLoss)}–{LossAfterProtection(attribute, MaxLoss)} 点";
+
+    public string Label => $"{LossLabel(0)}\n{LossLabel(1)}\n{LossLabel(2)}";
 
     public GemCutRisk(GameCharacter worker)
     {
+        this.worker = worker;
         tier = 1;
         if (worker == null) return;
         for (int i = 7; i >= 1; i--)
@@ -428,9 +428,10 @@ public readonly struct GemCutRisk
         }
     }
 
-    public int Roll(int original, Func<int, int, int> range) => range(0, 100) < Chance
-        ? Mathf.Max(RawGemRules.MinAttributeValue, original - range(MinLoss, MaxLoss + 1))
-        : original;
+    public int Roll(int original, Func<int, int, int> range, int attribute = 0) =>
+        range(0, 100) < ChanceFor(attribute)
+            ? Mathf.Max(RawGemRules.MinAttributeValue, original - LossAfterProtection(attribute, range(MinLoss, MaxLoss + 1)))
+            : original;
 }
 
 public static class GemCraftingSystem
@@ -486,15 +487,15 @@ public static class GemCraftingSystem
         var risk = new GemCutRisk(worker);
         range ??= UnityEngine.Random.Range;
         var losses = new List<string>();
-        int Cut(string label, int original)
+        int Cut(int attribute, int original)
         {
-            int final = risk.Roll(original, range);
-            if (final < original) losses.Add($"{label}−{original - final}");
+            int final = risk.Roll(original, range, attribute);
+            if (final < original) losses.Add($"{GemCutRisk.AttributeName(attribute)}−{original - final}");
             return final;
         }
-        attributes.quality = Cut("质量", attributes.quality);
-        attributes.luster = Cut("光泽", attributes.luster);
-        attributes.pattern = Cut("花纹", attributes.pattern);
+        attributes.quality = Cut(0, attributes.quality);
+        attributes.luster = Cut(1, attributes.luster);
+        attributes.pattern = Cut(2, attributes.pattern);
         gem = GemRegistry.CreateInstance(definition.id, attributes);
         if (gem == null)
         {
@@ -672,24 +673,37 @@ public static class EquipmentBlueprintItemRules
         return TryGetEquipmentDefinitionId(itemId, out _);
     }
 
-    /// <summary>在装备定义完成注册后调用，避免静态注册过程的循环依赖。</summary>
-    public static void EnsureRegistered()
+}
+
+// 图纸不注册为物品。市场和旧存档仍用带前缀的编号区分成品与图纸。
+public sealed class BlueprintOffer
+{
+    public readonly string id, name, listingId;
+    public readonly int rank, value;
+    public readonly bool gem;
+    public string Label => $"{rank} 阶  ·  {(gem ? "宝石" : "装备")}图纸";
+
+    private BlueprintOffer(string listing, string id, string name, int rank, int price, bool gem)
     {
-        foreach (EquipmentDefinition equipment in EquipmentRegistry.Definitions)
+        listingId = listing;
+        this.id = id;
+        this.name = "图纸：" + name;
+        this.rank = rank;
+        this.gem = gem;
+        value = Mathf.Max(20, Mathf.RoundToInt(price * 0.3f));
+    }
+
+    public static BlueprintOffer Find(string listing)
+    {
+        if (EquipmentBlueprintItemRules.TryGetEquipmentDefinitionId(listing, out var equipment) &&
+            EquipmentRegistry.Find(EquipmentRegistry.CanonicalId(equipment)) is EquipmentDefinition gear)
+            return new BlueprintOffer(listing, gear.id, gear.displayName, gear.rank, gear.value, false);
+        if (GemBlueprintItemRules.TryGetGemDefinitionId(listing, out var gem))
         {
-            if (equipment == null) continue;
-            string id = GetItemId(equipment.id);
-            ItemRegistry.Register(new ItemDefinition
-            {
-                id = id,
-                displayName = $"图纸：{equipment.displayName}",
-                type = ItemType.Miscellaneous,
-                rank = equipment.rank,
-                quality = ItemQuality.Normal,
-                value = Mathf.Max(20, Mathf.RoundToInt(equipment.value * 0.3f)),
-                isConsumable = true
-            });
+            var definition = GemRegistry.Find(gem);
+            return new BlueprintOffer(listing, gem, definition.displayName, definition.rank, definition.value, true);
         }
+        return null;
     }
 }
 
@@ -714,32 +728,6 @@ public sealed class ItemDefinition
     public bool IsConsumableItem => !IsTool && isConsumable;
     public bool IsStackable => IsConsumableItem && canStack;
 
-    public string ToolCapabilityLabel
-    {
-        get
-        {
-            if (!IsTool || toolCapabilities == ToolCapability.None) return "无";
-
-            var labels = new List<string>();
-            if ((toolCapabilities & ToolCapability.Building) != 0) labels.Add("建筑");
-            if ((toolCapabilities & ToolCapability.ItemCrafting) != 0) labels.Add("物品");
-            if ((toolCapabilities & ToolCapability.EquipmentCrafting) != 0) labels.Add("装备");
-            if ((toolCapabilities & ToolCapability.BlacksmithForging) != 0) labels.Add("锻造");
-            if ((toolCapabilities & ToolCapability.BlacksmithCrafting) != 0) labels.Add("制作");
-            if ((toolCapabilities & ToolCapability.BlacksmithProcessing) != 0) labels.Add("加工");
-            if ((toolCapabilities & ToolCapability.BlacksmithSocketing) != 0) labels.Add("科学");
-            if ((toolCapabilities & ToolCapability.BlacksmithEnchanting) != 0) labels.Add("魔法");
-            if ((toolCapabilities & ToolCapability.BlacksmithDecoration) != 0) labels.Add("装饰");
-            return string.Join("、", labels);
-        }
-    }
-
-    public bool Supports(ToolCapability capability)
-    {
-        return IsTool && capability != ToolCapability.None &&
-            (toolCapabilities & capability) == capability;
-    }
-
     public string TypeLabel => type switch
     {
         ItemType.Mineral => "矿物",
@@ -754,7 +742,6 @@ public sealed class ItemDefinition
         ItemType.Cloth => "布料",
         ItemType.Food => "食物",
         ItemType.Potion => "药剂",
-        ItemType.Tool => "工具",
         ItemType.BuildingMaterial => "建材",
         ItemType.Miscellaneous => "杂项",
         ItemType.ProcessingSupply => "加工道具",
@@ -817,7 +804,6 @@ public sealed class GameItem
         ItemType.Cloth => "布料",
         ItemType.Food => "食物",
         ItemType.Potion => "药剂",
-        ItemType.Tool => "工具",
         ItemType.BuildingMaterial => "建材",
         ItemType.Miscellaneous => "杂项",
         ItemType.ProcessingSupply => "加工道具",
@@ -832,32 +818,6 @@ public sealed class GameItem
     public bool IsTool => type == ItemType.Tool;
     public bool IsConsumableItem => !IsTool && isConsumable;
     public bool IsStackable => IsConsumableItem && canStack;
-
-    public string ToolCapabilityLabel
-    {
-        get
-        {
-            if (!IsTool || toolCapabilities == ToolCapability.None) return "无";
-
-            var labels = new List<string>();
-            if ((toolCapabilities & ToolCapability.Building) != 0) labels.Add("建筑");
-            if ((toolCapabilities & ToolCapability.ItemCrafting) != 0) labels.Add("物品");
-            if ((toolCapabilities & ToolCapability.EquipmentCrafting) != 0) labels.Add("装备");
-            if ((toolCapabilities & ToolCapability.BlacksmithForging) != 0) labels.Add("锻造");
-            if ((toolCapabilities & ToolCapability.BlacksmithCrafting) != 0) labels.Add("制作");
-            if ((toolCapabilities & ToolCapability.BlacksmithProcessing) != 0) labels.Add("加工");
-            if ((toolCapabilities & ToolCapability.BlacksmithSocketing) != 0) labels.Add("科学");
-            if ((toolCapabilities & ToolCapability.BlacksmithEnchanting) != 0) labels.Add("魔法");
-            if ((toolCapabilities & ToolCapability.BlacksmithDecoration) != 0) labels.Add("装饰");
-            return string.Join("、", labels);
-        }
-    }
-
-    public bool Supports(ToolCapability capability)
-    {
-        return IsTool && capability != ToolCapability.None &&
-            (toolCapabilities & capability) == capability;
-    }
 
     public string QualityLabel => type is ItemType.RawGem or ItemType.Special ? string.Empty : quality switch
     {
@@ -904,6 +864,11 @@ public sealed class GameItem
             displayName = material.displayName;
             rank = material.rank;
             SetQuality(quality);
+        }
+        else if (definitionId == EquipmentBlueprintItemRules.ScrollId)
+        {
+            type = ItemType.Special;
+            quality = ItemQuality.None;
         }
         else if (CraftRelic.Find(definitionId) is CraftRelic relic)
         {
@@ -1003,7 +968,6 @@ public sealed class GameItem
             ItemType.Soul => new Color(0.48f, 0.68f, 0.74f),
             ItemType.Food => new Color(0.75f, 0.51f, 0.25f),
             ItemType.Potion => new Color(0.74f, 0.25f, 0.34f),
-            ItemType.Tool => new Color(0.55f, 0.43f, 0.25f),
             ItemType.BuildingMaterial => new Color(0.58f, 0.50f, 0.42f),
             ItemType.ProcessingSupply => new Color(0.60f, 0.55f, 0.38f),
             ItemType.RawGem => new Color(0.48f, 0.70f, 0.78f),
@@ -1031,9 +995,9 @@ public static class ItemRegistry
         {
             id = EquipmentBlueprintItemRules.ScrollId,
             displayName = "升星卷轴",
-            type = ItemType.Miscellaneous,
+            type = ItemType.Special,
             rank = 1,
-            quality = ItemQuality.Normal,
+            quality = ItemQuality.None,
             value = 20
         });
         for (int tier = 1; tier <= CraftRelic.MaxTier; tier++)
@@ -1047,10 +1011,6 @@ public static class ItemRegistry
                 value = relic.Value
             });
         }
-        Register(CreateAnvil());
-        Register(CreateWorkbench());
-        Register(CreateConstructionTools());
-        RegisterBlacksmithTools();
         RegisterCampMaterials();
         TreasureChest.RegisterAll();
         RegisterRawGems();
@@ -1253,14 +1213,10 @@ public static class ItemRegistry
 
         definition.rank = Mathf.Max(0, definition.rank);
         definition.value = Mathf.Max(0, definition.value);
-        if (definition.type == ItemType.Tool)
-        {
-            definition.isConsumable = false;
-        }
-        else
-        {
-            definition.toolCapabilities = ToolCapability.None;
-        }
+        if (InventorySystem.IsMaterial(definition.type) && definition.maxStack <= 0)
+            definition.maxStack = InventorySystem.MaterialStackLimit;
+        if (definition.type == ItemType.Tool) return false;
+        definition.toolCapabilities = ToolCapability.None;
         if (definition.type != ItemType.ProcessingSupply)
         {
             definition.processingSupplyKind = ProcessingSupplyKind.None;
@@ -1286,90 +1242,5 @@ public static class ItemRegistry
     public static GameItem CreateInstance(string itemId)
     {
         return Find(itemId)?.CreateInstance();
-    }
-
-    private static ItemDefinition CreateAnvil()
-    {
-        return new ItemDefinition
-        {
-            id = "tool_anvil",
-            displayName = "铁砧",
-            type = ItemType.Tool,
-            rank = 1,
-            quality = ItemQuality.Normal,
-            value = 80,
-            isConsumable = false,
-            toolCapabilities = ToolCapability.EquipmentCrafting
-        };
-    }
-
-    private static ItemDefinition CreateWorkbench()
-    {
-        return new ItemDefinition
-        {
-            id = "tool_workbench",
-            displayName = "工作台",
-            type = ItemType.Tool,
-            rank = 1,
-            quality = ItemQuality.Normal,
-            value = 60,
-            isConsumable = false,
-            toolCapabilities = ToolCapability.ItemCrafting | ToolCapability.EquipmentCrafting
-        };
-    }
-
-    private static ItemDefinition CreateConstructionTools()
-    {
-        return new ItemDefinition
-        {
-            id = "tool_construction_kit",
-            displayName = "建造工具",
-            type = ItemType.Tool,
-            rank = 1,
-            quality = ItemQuality.Normal,
-            value = 45,
-            isConsumable = false,
-            toolCapabilities = ToolCapability.Building | ToolCapability.ItemCrafting
-        };
-    }
-
-    private static void RegisterBlacksmithTools()
-    {
-        string[][] names =
-        {
-            new[] { "炭火锻炉", "风箱铁砧", "高炉锻台", "白钢熔炉", "星铁天砧", "炎龙王炉", "诸界神锻台" },
-            new[] { "木工案台", "手作工坊", "齿轮作台", "自动构装台", "奥术构装台", "万象造物座", "创生构型核心" },
-            new[] { "手摇砂轮", "脚踏研磨机", "水力切割台", "晶刃精磨炉", "曜晶分解阵", "时序精炼仪", "原初物质熔炉" },
-            new[] { "嵌石钳台", "铜爪宝石架", "银丝镶嵌台", "晶纹嵌界仪", "天穹宝石座", "虚空万嵌炉", "星核嵌界王座" },
-            new[] { "符文书桌", "刻印石板", "魔力导引柱", "秘法灌注坛", "星界咏法台", "深渊魂契碑", "万法源初祭坛" },
-            new[] { "木刻案台", "铜纹雕花架", "彩釉饰面台", "琉璃幻刻台", "王庭纹章炉", "时光雕界仪", "神迹万饰圣坛" }
-        };
-        ToolCapability[] capabilities =
-        {
-            ToolCapability.BlacksmithForging,
-            ToolCapability.BlacksmithCrafting,
-            ToolCapability.BlacksmithProcessing,
-            ToolCapability.BlacksmithSocketing,
-            ToolCapability.BlacksmithEnchanting,
-            ToolCapability.BlacksmithDecoration
-        };
-
-        for (int function = 0; function < names.Length; function++)
-        {
-            for (int rank = 1; rank <= 7; rank++)
-            {
-                Register(new ItemDefinition
-                {
-                    id = $"tool_blacksmith_{function + 1}_{rank}",
-                    displayName = names[function][rank - 1],
-                    type = ItemType.Tool,
-                    rank = rank,
-                    quality = ItemQuality.Normal,
-                    value = 100 << (rank - 1),
-                    isConsumable = false,
-                    toolCapabilities = capabilities[function]
-                });
-            }
-        }
     }
 }

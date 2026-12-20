@@ -6,12 +6,12 @@ public sealed partial class InventorySystem
 {
     public bool IsWarehouse { get; private set; }
     public bool Limited { get; private set; }
-    public const int InitialCapacity = 10;
+    public const int InitialCapacity = 20;
     public const int ExpansionSlots = 10;
     public const int MaxFieldCapacity = 100;
     private int fieldCapacity;
     public int Capacity => Limited ? fieldCapacity : pages.Length * SlotsPerPage;
-    public int ExpansionCost => Limited && Capacity < MaxFieldCapacity ? 100 * Capacity / ExpansionSlots : 0;
+    public int ExpansionCost => Limited && Capacity < MaxFieldCapacity ? ((Capacity - InitialCapacity) / ExpansionSlots + 1) * 100 : 0;
     public int Used => Capacity - CountFreeSlots();
     public IReadOnlyList<InventoryItem> Pending => pending;
     private readonly List<InventoryItem> pending = new();
@@ -47,12 +47,28 @@ public sealed partial class InventorySystem
         return true;
     }
 
+    // 老存档只有 10 格，且材料可能整批存在一格中。只迁移超限的堆叠。
+    internal void UpgradeStorage()
+    {
+        if (Limited && Capacity < InitialCapacity) RestoreCapacity(InitialCapacity);
+        foreach (var entry in GetItems())
+        {
+            if (entry.item == null || !IsMaterial(entry.item.type)) continue;
+            int limit = GetMaxStackSize(entry);
+            if (entry.quantity <= limit) continue;
+            var excess = CreateSplitStack(entry, entry.quantity - limit, false);
+            entry.quantity = limit;
+            Receive(excess);
+        }
+    }
+
     public void SetWarehouse() => IsWarehouse = true;
 
     // 被动结算不得丢物。满载后的奖励留给原队，不能消费，腾出空间后领取。
     public void Receive(InventoryItem item)
     {
-        if (item == null || item.quantity <= 0) return;
+        // 旧存档的仓库和随队背包都经此入口恢复，已取消的工具不再占格或进入待领取队列。
+        if (item == null || item.quantity <= 0 || item.item?.IsTool == true) return;
         if (TreasureChest.IsChest(item.item?.definitionId) && item.quantity > 1)
         {
             // 旧存档中同种宝箱可以堆叠。逐个分配钥匙。
@@ -135,7 +151,7 @@ public sealed partial class InventorySystem
         }
         if (showingRewards)
         {
-            GUI.Label(new Rect(x, y, w, 32f), "已开箱 · 奖励已存入基地仓库", slotStyle);
+            GUI.Label(new Rect(x, y, w, 32f), "已开箱 · 图纸已计入图纸页，其余奖励已入库", slotStyle);
             string[] rows = chestResult.Replace('、', '\n').Split('\n');
             Rect viewport = new Rect(x, y + 40f, w, panel.height - 130f);
             rewardsScroll = GUI.BeginScrollView(viewport, rewardsScroll,
@@ -147,7 +163,11 @@ public sealed partial class InventorySystem
         }
         var chest = openingChest;
         if (!ContainsItem(chest)) { openingChest = null; return false; }
-        GUI.Label(new Rect(x, y, w, 32f), chest.displayName + "    钥匙要求  " + chest.key.Label, slotStyle);
+        string title = chest.displayName + "    钥匙要求  " + chest.key.Label;
+        float span = Mathf.Min(w - 55, slotStyle.CalcSize(new GUIContent(title)).x);
+        float iconX = x + (w - span - 55) * .5f;
+        float inset = TryDrawItemIcon(new Rect(iconX, y - 7, 46, 46), chest.item.definitionId) ? 55 : 0;
+        GUI.Label(new Rect(x + inset, y, w - inset, 32f), title, slotStyle);
         y += 42f;
         var matches = GetItems().FindAll(e => chest.key.Matches(e.equipment) && Counter?.IsListed(e) != true);
         // 优先展示售价低的候选，避免误耗允许替代的高阶装备。
@@ -168,7 +188,7 @@ public sealed partial class InventorySystem
             var icon = EquipmentIconProvider?.Invoke(EquipmentRegistry.Find(gear.definitionId));
             if (icon != null) GUI.DrawTexture(new Rect(x, y, 46f, 46f), icon, ScaleMode.ScaleToFit);
             Rect line = new Rect(x + 55f, y, w - 224f, 46f);
-            GUI.Label(line, $"{gear.displayName}    {gear.rank}阶 {gear.QualityLabel}    售价 {gear.SalePrice}", tooltipStyle);
+            GUI.Label(line, $"{gear.DecoratedName}    {gear.rank}阶 {gear.QualityLabel}    售价 {gear.SalePrice}", tooltipStyle);
             if (line.Contains(Event.current.mousePosition)) hoveredItem = key;
             if (GUI.Button(new Rect(x + w - 158f, y + 4f, 158f, 38f), "消耗此装备开箱", pageStyle))
             {

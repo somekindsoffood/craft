@@ -27,6 +27,7 @@ public sealed class BattleScreen : MonoBehaviour
     private Texture2D accentTexture;
     private Texture2D dividerTexture;
     private Texture2D playerIcon;
+    internal Func<GameCharacter, Texture2D> HeroPortrait;
     private GUIStyle headingStyle;
     private GUIStyle labelStyle;
     private GUIStyle smallStyle;
@@ -145,7 +146,9 @@ public sealed class BattleScreen : MonoBehaviour
         };
     }
 
-    private void OnGUI()
+    private void OnGUI() => DrawFrame();
+
+    internal void DrawFrame()
     {
         EnsureStyles();
         Rect screenRect = new Rect(0f, 0f, Screen.width, Screen.height);
@@ -331,7 +334,7 @@ public sealed class BattleScreen : MonoBehaviour
         // 仅当该单位正在攻击且当前处于撞击阶段时产生偏移
         if (attackAnimSourceId >= 0 && actor.runtimeId == attackAnimSourceId)
         {
-            float t = Time.realtimeSinceStartup - attackAnimStart;
+            float t = Time.time - attackAnimStart;
             if (t < AttackAnimSeconds)
             {
                 float phase = t / AttackAnimSeconds;
@@ -368,10 +371,22 @@ public sealed class BattleScreen : MonoBehaviour
         GUI.color = old;
 
         if (routed && !dead) GUI.color = new Color(0.6f, 0.55f, 0.5f);
-        GUI.Label(new Rect(rect.x + 2f, rect.y + 6f, rect.width - 4f, 30f),
-            actor.IsActive && battle.IsBlackforgeGun(actor)
-                ? (battle.Round % 2 == 0 ? "齐射" : "装填")
-                : FirstCharacter(actor.displayName), iconStyle);
+        var hero = actor.SourceFormation?.character;
+        var portrait = hero != null ? HeroPortrait?.Invoke(hero) : null;
+        if (portrait)
+        {
+            if (dead) GUI.color = Color.gray;
+            GUI.DrawTexture(new Rect(rect.x + 6f, rect.y + 4f, rect.width - 12f, 38f),
+                portrait, ScaleMode.ScaleToFit);
+            GUI.color = old;
+        }
+        else
+        {
+            GUI.Label(new Rect(rect.x + 2f, rect.y + 6f, rect.width - 4f, 30f),
+                actor.IsActive && battle.IsBlackforgeGun(actor)
+                    ? (battle.Round % 2 == 0 ? "齐射" : "装填")
+                    : FirstCharacter(actor.displayName), iconStyle);
+        }
         GUI.Label(new Rect(rect.x + 2f, rect.y + 42f, rect.width - 4f, 18f),
             actor.displayName, smallStyle);
         GUI.Label(new Rect(rect.x + 2f, rect.y + 58f, rect.width - 4f, 16f),
@@ -444,6 +459,8 @@ public sealed class BattleScreen : MonoBehaviour
             x += buttonWidth * 2f + 4f;
         }
 
+        if (encounter?.EventLocation?.playerOnly == true && encounter.finished)
+            GamePlaceholder.GuideArrow(new Vector2(x - 10, y + 19));
         if (GUI.Button(new Rect(x, y, buttonWidth, 38f), ExitLabel, buttonStyle))
         {
             ExitBattle();
@@ -461,11 +478,11 @@ public sealed class BattleScreen : MonoBehaviour
         {
             attackAnimSourceId = battleEvent.sourceId;
             attackAnimTargetId = battleEvent.targetId;
-            attackAnimStart = Time.realtimeSinceStartup;
+            attackAnimStart = Time.time;
         }
     }
 
-    private void ExitBattle()
+    internal void ExitBattle()
     {
         // 主动离开会结束连续挑战，已经开战的一层仍由后台结算。
         if (InDungeon && !encounter.finished) encounter.Dungeon.LeaveDungeon();

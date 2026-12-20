@@ -29,7 +29,7 @@ public sealed partial class GamePlaceholder
 
     private bool MineAvailable(MapWarband force, WorldLocation mine)
     {
-        if (mine.gathering == null || mine.gathering.IsDepleted || mine.gathering.Expired || mine.events?.Fighting == true ||
+        if (mine.playerOnly || mine.gathering == null || mine.gathering.IsDepleted || mine.gathering.Expired || mine.events?.Fighting == true ||
             mine.events != null && mine.events.Pending != LocationEventKind.None) return false;
         if (!mine.gathering.occupied) return true;
         return patrolGatherers.TryGetValue(mine, out var other) && force.faction.IsEnemy(other.faction.id);
@@ -51,7 +51,7 @@ public sealed partial class GamePlaceholder
         // 战斗、占领和灭亡都可能在本次推进中移除其它队伍。
         movingForces.Clear();
         foreach (var force in mapWarbands)
-            if (force.Mobile && force.faction.ActiveCity && force.idleUntilDay <= BuildingDay &&
+            if (force.Mobile && (force.faction.ActiveCity || force.homeLocation?.camp != null) && force.idleUntilDay <= BuildingDay &&
                 !patrolGatherers.ContainsValue(force) && worldTimeSeconds >= force.patrolIdleUntil)
                 movingForces.Add(force);
 
@@ -60,7 +60,8 @@ public sealed partial class GamePlaceholder
             if (!mapWarbands.Contains(force) || !force.Mobile || !force.CanFight) continue;
             if (!force.patrolStepActive)
             {
-                PlanMarch(force);
+                if (force.homeLocation?.camp != null) WanderNearCamp(force);
+                else PlanMarch(force);
                 continue;
             }
             float t = Mathf.Clamp01((worldTimeSeconds - force.patrolStepStart) / force.moveSecondsPerTile);
@@ -68,6 +69,11 @@ public sealed partial class GamePlaceholder
             if (t < 1) continue;
             force.tile = force.patrolToTile;
             force.patrolStepActive = false;
+            if (force.homeLocation?.camp != null)
+            {
+                force.patrolIdleUntil = worldTimeSeconds + 4f;
+                continue;
+            }
             if (!MarchValid(force)) { StopMarch(force); continue; }
             if (mapWarbands.Exists(a => a.tile == force.tile && a.faction.IsEnemy(force.faction.id) && a.CanFight))
                 ResolveArrival(force);

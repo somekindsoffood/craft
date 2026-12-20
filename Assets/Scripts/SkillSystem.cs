@@ -67,8 +67,9 @@ public sealed class ProductionSkillTreeNode
     public string branchId;
     public int tier;
     public string prerequisiteId;
-    // 提速沿用一个技能 ID 和一份等级，各档分别由上方的工艺节点开放。
-    public string[] speedPrerequisites;
+    public bool IsSpeed => ArtisanGrowth.IsSpeedBranch(branchId);
+    public bool IsBase => branchId is "forging" or "crafting" or "science" or "magic"
+        or "craftsmanship" or "gem" or "runes" or "art";
 
     public string TierLabel => branchId == "equipment_specialization"
         ? "最高10级"
@@ -275,32 +276,49 @@ public static class ProductionSkillTreeRegistry
     public static ProductionSkillTreeNode FindNode(string nodeId) =>
         nodeId != null && nodes.TryGetValue(nodeId, out var node) ? node : null;
 
+    // 只折叠同一工艺链的前置阶位，提速的解锁条件不能隐藏对应工艺。
+    public static void CollectLowerTiers(IReadOnlyList<GameSkill> learned, HashSet<string> lowerTiers)
+    {
+        lowerTiers.Clear();
+        foreach (var skill in learned)
+        {
+            if (skill == null || skill.type != SkillType.Production || skill.level <= 0) continue;
+            var node = FindNode(skill.id);
+            while (node != null && node.tier > 1)
+            {
+                var previous = FindNode(node.prerequisiteId);
+                if (previous == null || previous.tree != node.tree || previous.branchId != node.branchId ||
+                    previous.tier >= node.tier || !lowerTiers.Add(previous.id)) break;
+                node = previous;
+            }
+        }
+    }
+
     private static ProductionSkillTreePage CreateForgingPage()
     {
         var page = new ProductionSkillTreePage(ProductionSkillTreeType.Forging, "锻造");
-        void AddCraft(string branchId, string name, string[] tiers, string speedId, string speedName)
+        void AddCraft(string branchId, string name, string[] tiers, string speedId, string[] speedNames)
         {
             var craft = CreateBranch(page.type, branchId, name, tiers, null);
             page.branches.Add(craft);
-            var speed = new ProductionSkillTreeBranch(speedId, speedName);
-            var requirements = new string[ArtisanGrowth.SkillCap(speedId) / ArtisanGrowth.LevelsPerTier];
-            for (int i = 0; i < requirements.Length; i++) requirements[i] = craft.nodes[i].id;
-            speed.nodes.Add(new ProductionSkillTreeNode(speedId, speedName, page.type, speed.id, 1, requirements[0])
-                { speedPrerequisites = requirements });
+            var speed = new ProductionSkillTreeBranch(speedId, name);
+            for (int i = 0; i < speedNames.Length; i++)
+                speed.nodes.Add(new ProductionSkillTreeNode(ArtisanGrowth.SpeedId(speedId, i + 1),
+                    speedNames[i], page.type, speedId, i + 1, craft.nodes[i].id));
             page.branches.Add(speed);
         }
         AddCraft("forging", "锻造",
             new[] { "简单锻造", "基础锻造", "熟练锻造", "精品锻造", "大师锻造", "传说锻造", "神明锻造" },
-            ArtisanGrowth.Forging, "锻造提速");
+            ArtisanGrowth.Forging, new[] { "快锤", "连锻", "炉火正盛", "疾风落锤", "雷霆铸造" });
         AddCraft("crafting", "制作",
             new[] { "简单制作", "基础制作", "熟练制作", "精品制作", "大师制作", "传说制作", "神明制作" },
-            ArtisanGrowth.Crafting, "制造提速");
+            ArtisanGrowth.Crafting, new[] { "巧手", "飞针", "穿梭引线", "流云织锦", "天衣无缝" });
         AddCraft("science", "科学",
             new[] { "简单科学", "基础科学", "进阶科学", "深奥科学", "前沿科学", "未来科学", "无尽科学" },
-            ArtisanGrowth.Science, "科学提速");
+            ArtisanGrowth.Science, new[] { "校准", "联动", "精密传动", "飞轮增速", "永动机芯" });
         AddCraft("magic", "魔法",
             new[] { "简单魔法", "基础魔法", "进阶魔法", "资深魔法", "大师魔法", "奥义魔法", "起源魔法" },
-            ArtisanGrowth.Magic, "魔法提速");
+            ArtisanGrowth.Magic, new[] { "凝神", "速咏", "魔力共鸣", "双重咏唱", "时光加速" });
         page.branches.Add(CreateEquipmentSpecializationBranch());
         return page;
     }
@@ -321,15 +339,32 @@ public static class ProductionSkillTreeRegistry
     private static ProductionSkillTreePage CreateProcessingPage()
     {
         var page = new ProductionSkillTreePage(ProductionSkillTreeType.Processing, "加工");
-        page.branches.Add(CreateBranch(ProductionSkillTreeType.Processing, "craftsmanship",
+        var processing = CreateBranch(page.type, "craftsmanship",
             "加工",
             new[] { "绿皮工艺", "野人工艺", "人类工艺", "精灵工艺", "矮人工艺", "半神工艺", "创世工艺" },
-            "production_processing"));
-        page.branches.Add(ArtisanGrowth.Talents(ProductionSkillTreeType.Processing));
+            "production_processing");
+        page.branches.Add(processing);
+        var extras = new ProductionSkillTreeBranch(ArtisanGrowth.Branch, "加工专长");
+        void AddTalent(string id, string name) => extras.nodes.Add(
+            new ProductionSkillTreeNode(id, name, page.type, extras.id, 1, processing.nodes[0].id));
+        AddTalent(ArtisanGrowth.Precision, "精工");
+        AddTalent(ArtisanGrowth.Reinforce, "千锤百炼");
+        AddTalent(ArtisanGrowth.Socket, "精密开槽");
+        AddTalent(ArtisanGrowth.Mana, "魔力灌注");
+        AddTalent(ArtisanGrowth.RuneSlot, "符文刻槽");
+        AddTalent(ArtisanGrowth.Decoration, "巧饰留白");
+        page.branches.Add(extras);
         // 宝石技能链与 docs/characters.txt 保持一致：单条 1-7 阶分支。
-        page.branches.Add(CreateBranch(ProductionSkillTreeType.Processing, "gem", "宝石",
+        var gem = CreateBranch(page.type, "gem", "宝石",
             new[] { "宝石鉴定", "宝石镶嵌", "宝石加工", "精细宝石雕刻", "大师宝石创意", "宝石能量构造", "无限宝石" },
-            "production_processing_gem_1"));
+            "production_processing_gem_1");
+        page.branches.Add(gem);
+        var care = new ProductionSkillTreeBranch(ArtisanGrowth.GemCare, gem.displayName);
+        string[] names = { "辨瑕", "稳固晶体", "护光", "精细抛光", "循纹", "修补纹理" };
+        for (int i = 0; i < names.Length; i++)
+            care.nodes.Add(new ProductionSkillTreeNode(ArtisanGrowth.GemSkillIds[i], names[i],
+                page.type, care.id, i + 1, gem.nodes[i].id));
+        page.branches.Add(care);
         page.branches.Add(CreateBranch(ProductionSkillTreeType.Processing, "runes", "附魔",
             new[] { "原始宗教符号", "信徒的符文", "祭祀的符文", "维京人的力量", "远古的启迪", "英灵的刻痕", "天启幻梦" },
             null));
@@ -342,7 +377,7 @@ public static class ProductionSkillTreeRegistry
     private static ProductionSkillTreePage CreateGatheringPage()
     {
         var page = new ProductionSkillTreePage(ProductionSkillTreeType.Gathering, "采集");
-        page.branches.Add(ArtisanGrowth.Talents(ProductionSkillTreeType.Gathering));
+        page.branches.Add(ArtisanGrowth.GatheringTalents());
         page.branches.Add(ArtisanGrowth.TreasureLine());
         return page;
     }
@@ -386,6 +421,8 @@ public sealed class GameSkill
     public string displayName;
     public SkillType type;
     public int level = 1;
+    // 基础技能、专精和建造可能是旧档或测试场景赠送的，只记录实际投入的点数。
+    [System.Runtime.Serialization.OptionalField] public int trainingPoints;
     public BattleSkillTriggerTiming battleTriggerTiming = BattleSkillTriggerTiming.None;
     public bool preventsMoraleLoss;
     public float damageCoefficient = 1f;
@@ -429,6 +466,7 @@ public sealed class GameSkill
     {
         return new GameSkill(id, displayName, type, level, battleTriggerTiming)
         {
+            trainingPoints = trainingPoints,
             preventsMoraleLoss = preventsMoraleLoss,
             damageCoefficient = damageCoefficient,
             effect = effect,

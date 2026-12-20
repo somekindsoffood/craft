@@ -76,11 +76,26 @@ public sealed class UnitEquipmentSlot
     {
         public float quantity, initial, bonus;
         public EquipmentCombatStats original;
+        [System.Runtime.Serialization.OptionalField] public EquipmentCombatStats runes;
+        [System.Runtime.Serialization.OptionalField] public int rate;
+        [System.Runtime.Serialization.OptionalField] public long wear;
+
+        public void Resize(int count)
+        {
+            if (quantity != count && count > 0 && quantity > 0)
+            {
+                original = original.Scaled(count / quantity);
+                runes = runes.Scaled(count / quantity);
+            }
+            quantity = count;
+        }
+
         public RefiningGroup Copy() => new() { quantity = quantity, initial = initial,
-            bonus = bonus, original = original.Copy() };
+            bonus = bonus, original = original.Copy(), runes = runes?.Copy(), rate = rate, wear = wear };
     }
     [System.Runtime.Serialization.OptionalField] private List<RefiningGroup> refining;
     public EquipmentItem equippedItem;
+    public EquipmentItem ActiveItem => equippedItem?.isBroken == false ? equippedItem : null;
     public List<string> allowedNames = new();
 
     public static EquipmentType CategoryType(string category) => category switch
@@ -152,13 +167,22 @@ public sealed class UnitEquipmentSlot
     {
         equippedItem = item;
         equippedQuantity = item == null ? 0 : 1;
-        equippedArmamentTotal = armamentPercent = item == null ? 0f : Contribution(item);
+        equippedArmamentTotal = armamentPercent = ActiveItem == null ? 0f : Contribution(item);
         equippedCombatStatTotal = item?.CombatStats ?? new EquipmentCombatStats();
+    }
+
+    internal bool RollHeroBreakage(int rounds, double roll)
+    {
+        var item = ActiveItem;
+        if (item == null || rounds <= 0 || roll >= Math.Min(1d, Mathf.RoundToInt(item.BreakageRate * 10000) * (double)rounds / 50000)) return false;
+        item.isBroken = true;
+        SetHeroItem(item);
+        return true;
     }
 
     public bool SetEquipmentStack(EquipmentItem item, int quantity, int unitCount)
     {
-        if (unitCount != 1 || quantity != 1 || !Accepts(item)) return false;
+        if (unitCount != 1 || quantity != 1 || !Accepts(item) || item.isBroken) return false;
         SetHeroItem(item);
         return true;
     }
@@ -166,19 +190,23 @@ public sealed class UnitEquipmentSlot
     public int AddEquipmentStack(EquipmentItem item, int quantity, int unitCount)
     {
         int added = Mathf.Min(quantity, Remaining(unitCount));
-        if (added <= 0 || !Accepts(item)) return 0;
+        if (added <= 0 || !Accepts(item) || item.isBroken) return 0;
         EnsureRefiningGroups();
         float contribution = Contribution(item);
-        var group = refining.Find(g => g.initial == contribution && g.bonus == 0);
+        int rate = Mathf.RoundToInt(item.BreakageRate * 10000);
+        var group = refining.Find(g => g.initial == contribution && g.bonus == 0 && g.rate == rate);
         if (group == null)
         {
-            group = new RefiningGroup { initial = contribution, original = new EquipmentCombatStats() };
+            group = new RefiningGroup { initial = contribution, rate = rate,
+                original = new EquipmentCombatStats(), runes = new EquipmentCombatStats() };
             refining.Add(group);
         }
         group.quantity += added;
+        var runes = item.RuneCombatStats;
+        runes.Add(item.ResonanceCombatStats);
+        group.runes.Add(runes, added);
         var original = item.CombatStats;
-        original.Add(item.RuneCombatStats, -1);
-        original.Add(item.ResonanceCombatStats, -1);
+        original.Add(runes, -1);
         group.original.Add(original, added);
         equippedQuantity += added;
         equippedArmamentTotal += contribution * added;
@@ -190,13 +218,84 @@ public sealed class UnitEquipmentSlot
 
     private void EnsureRefiningGroups()
     {
-        if (refining != null) return;
-        refining = new List<RefiningGroup>();
-        // 旧存档没有分组信息，只能按原栏位平均贡献迁移。
-        if (equippedQuantity > 0)
-            refining.Add(new RefiningGroup { quantity = equippedQuantity,
-                initial = equippedArmamentTotal / equippedQuantity,
-                original = equippedCombatStatTotal?.Copy() ?? new EquipmentCombatStats() });
+        if (refining == null)
+        {
+            refining = new List<RefiningGroup>();
+            if (equippedQuantity > 0)
+                refining.Add(new RefiningGroup { quantity = equippedQuantity,
+                    initial = equippedArmamentTotal / equippedQuantity,
+                    original = equippedCombatStatTotal?.Copy() ?? new EquipmentCombatStats() });
+        }
+        if (refining.Count == 0 || refining[0].rate > 0) return;
+
+        // 旧档没有破损率，无法从武装度反推品质。按合格处理，保留已有汇总。
+        var unassigned = equippedCombatStatTotal.Copy();
+        foreach (var g in refining) unassigned.Add(g.original, -1);
+        int remaining = equippedQuantity;
+        float cumulative = 0;
+        foreach (var g in refining)
+        {
+            g.rate = Mathf.RoundToInt(EquipmentQualityRules.BreakageRate(EquipmentQuality.Qualified) * 10000);
+            cumulative += g.quantity;
+            g.quantity = Mathf.Clamp(Mathf.RoundToInt(cumulative) - (equippedQuantity - remaining), 0, remaining);
+            g.runes = remaining > 0 ? unassigned.Scaled(g.quantity / remaining) : new EquipmentCombatStats();
+            unassigned.Add(g.runes, -1);
+            remaining -= (int)g.quantity;
+        }
+        refining.RemoveAll(g => g.quantity <= 0);
+    }
+
+    private void Recount(int unitCount)
+    {
+        equippedArmamentTotal = 0;
+        equippedCombatStatTotal = new EquipmentCombatStats();
+        equippedQuantity = 0;
+        long carry = 0;
+        foreach (var g in refining)
+        {
+            if (g.quantity <= 0) { carry += g.wear; continue; }
+            equippedQuantity += (int)g.quantity;
+            equippedArmamentTotal += (g.initial + g.bonus) * g.quantity;
+            equippedCombatStatTotal.Add(g.original);
+            equippedCombatStatTotal.Add(g.runes);
+        }
+        refining.RemoveAll(g => g.quantity <= 0);
+        if (refining.Count > 0) refining[0].wear += carry;
+        armamentPercent = unitCount > 0 ? equippedArmamentTotal / unitCount : 0;
+    }
+
+    // 每件对应 5 回合 × 10000 个基点。整场按开战时的件数计算，余数在本栏跨场累计。
+    internal int ApplyWear(int rounds, int unitCount)
+    {
+        if (rounds <= 0 || equippedQuantity == 0 || equippedItem != null) return 0;
+        EnsureRefiningGroups();
+        const long perItem = 50000;
+        long sum = 0;
+        foreach (var g in refining)
+        {
+            g.wear += Math.Min(perItem, (long)g.rate * rounds) * (int)g.quantity;
+            sum += g.wear;
+        }
+        int lost = (int)Math.Min(equippedQuantity, sum / perItem);
+        if (lost <= 0) return 0;
+
+        // 混装时先扣累计损耗最大的组，计入取整差值，防止低破损率装备被等比例扣除。
+        var losses = new int[refining.Count];
+        for (int i = 0; i < lost; i++)
+        {
+            int target = -1;
+            for (int j = 0; j < refining.Count; j++)
+            {
+                var g = refining[j];
+                if (g.quantity > losses[j] && (target < 0 || g.wear > refining[target].wear)) target = j;
+            }
+            refining[target].wear -= perItem;
+            losses[target]++;
+        }
+        for (int j = 0; j < refining.Count; j++)
+            if (losses[j] > 0) refining[j].Resize((int)refining[j].quantity - losses[j]);
+        Recount(unitCount);
+        return lost;
     }
 
     public float RefinementGain(int count, bool apply = false)
@@ -230,19 +329,16 @@ public sealed class UnitEquipmentSlot
         }
         if (equippedQuantity > unitCount && equippedQuantity > 0)
         {
-            float ratio = Mathf.Max(0, unitCount) / (float)equippedQuantity;
-            if (refining != null)
+            EnsureRefiningGroups();
+            int before = 0, after = 0;
+            foreach (var group in refining)
             {
-                foreach (var group in refining)
-                {
-                    group.quantity *= ratio;
-                    group.original = group.original.Scaled(ratio);
-                }
-                if (unitCount == 0) refining.Clear();
+                before += (int)group.quantity;
+                int kept = Mathf.RoundToInt(before * (float)Mathf.Max(0, unitCount) / equippedQuantity);
+                group.Resize(kept - after);
+                after = kept;
             }
-            equippedArmamentTotal *= ratio;
-            equippedCombatStatTotal = equippedCombatStatTotal.Scaled(ratio);
-            equippedQuantity = Mathf.Max(0, unitCount);
+            Recount(unitCount);
         }
         armamentPercent = unitCount > 0 ? equippedArmamentTotal / unitCount : 0f;
     }
@@ -352,10 +448,8 @@ public sealed class GameUnit
     public int attackEfficiency = 100;
 
     public int meleeCounterCount = 1;
-    public int meleeCounterTargetCount => 1;
     public int meleeCounterEfficiency = 50;
     public int rangedCounterCount = 0;
-    public int rangedCounterTargetCount => 1;
     public int rangedCounterEfficiency = 0;
 
     public int breakthroughEfficiency = 0;
@@ -424,7 +518,7 @@ public sealed class GameUnit
         {
             if (slot != null) result.Add(slot.GetCombatStatTotal(count));
         }
-        return result.DividedBy(count);
+        return result.ResolveHealth(maxHealth, count);
     }
     public float TotalArmamentPercent
     {

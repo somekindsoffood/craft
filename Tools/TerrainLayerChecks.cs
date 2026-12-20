@@ -18,6 +18,7 @@ public static class TerrainLayerChecks
         {
             if (world.texture == world.groundTexture || !Read(world.texture).Any(c => c.a == 0))
                 throw new Exception("缩略图没有独立的透明地貌层");
+            CheckForeground(world);
             foreach (var pair in world.features)
                 foreach (var texture in pair.Value) CheckLayer(texture, pair.Key.ToString());
             foreach (SiteKind kind in AdventureSite.Kinds)
@@ -37,6 +38,22 @@ public static class TerrainLayerChecks
             foreach (var set in world.features.Values)
                 foreach (var texture in set) Object.DestroyImmediate(texture);
         }
+    }
+
+    private static void CheckForeground(GeneratedWorld world)
+    {
+        var initial = Read(world.texture);
+        // 同时覆盖奇偶列与地图四角，检查局部刷新不会在邻格留下残影。
+        foreach (int y in new[] { 0, world.height / 2, world.height - 1 })
+            foreach (int x in new[] { 0, world.width / 2, world.width / 2 + 1, world.width - 1 })
+                world.foreground.Add(y * world.width + x);
+        Generator.UpdateOverview(world);
+        if (initial.SequenceEqual(Read(world.texture)))
+            throw new Exception("前景未替换远景地貌");
+        world.foreground.Clear();
+        Generator.UpdateOverview(world);
+        if (!initial.SequenceEqual(Read(world.texture)))
+            throw new Exception("移除前景后远景地貌未完整恢复");
     }
 
     private static void CheckEdges(int column)
