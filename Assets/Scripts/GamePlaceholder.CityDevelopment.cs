@@ -221,7 +221,7 @@ public sealed partial class GamePlaceholder
         mission.state = MissionState.ReadyToTurnIn;
         if (!missionManager.TrySettle(mission, out var reward, out _)) return;
         campaign?.Deliver(mission.rank, 1);
-        GrantMissionReward(reward, mission.publisher);
+        GrantMissionReward(reward, mission);
         notice = $"{message}，获得 {reward.Summary()}";
         if (selectedMission == mission) selectedMission = null;
         if (selectedActiveMission == mission) selectedActiveMission = null;

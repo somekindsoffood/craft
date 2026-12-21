@@ -81,6 +81,8 @@ public sealed partial class InventorySystem
     private InventoryCategory activeCategory = InventoryCategory.All;
     private int categoryAnchor;
     private string equipmentFilter;
+    // 引用运行时界面，存档只保存玩家确认后的经营规则。
+    internal Func<GearBrowser> GearTools;
     private static readonly string[] categoryNames =
         { "全部", "装备", "材料", "加工材料", "装饰材料", "原石", "宝石", "符文", "宝箱", "圣遗物", "特殊" };
     private InventorySortMode sortMode = InventorySortMode.Type;
@@ -129,7 +131,8 @@ public sealed partial class InventorySystem
 
     internal bool Back()
     {
-        if (saleMenuPosition.HasValue) saleMenuPosition = null;
+        if (GearTools?.Invoke() is GearBrowser browser && browser.open) browser.open = false;
+        else if (saleMenuPosition.HasValue) saleMenuPosition = null;
         else if (draggedItem != null) CloseDrag();
         else if (openingChest != null || showingRewards)
         {
@@ -186,16 +189,17 @@ public sealed partial class InventorySystem
         openingChest = null;
         currentPage = 0;
         activeCategory = category;
+        GearTools?.Invoke().Reset();
         equipmentFilter = null;
         categoryAnchor = 0;
     }
 
     public bool HasFreeSlot => CountFreeSlots() > 0;
 
-    /// <summary>为奖励或批量结算预留空格；背包页面按需增加，不移动现有物品。</summary>
+    /// <summary>只为无上限的临时容器预留页面。基地与队伍遵守容量。</summary>
     public void EnsureFreeSlots(int requiredFreeSlots)
     {
-        if (Limited) return;
+        if (Limited || IsWarehouse) return;
         requiredFreeSlots = Mathf.Max(0, requiredFreeSlots);
         int freeSlots = 0;
         for (int page = 0; page < pages.Length; page++)
@@ -220,6 +224,11 @@ public sealed partial class InventorySystem
         if (item == null || item.quantity <= 0) return 0;
         if (!CanStack(item)) return Mathf.Max(1, item.quantity);
 
+        if (SingleStack(item))
+        {
+            int room = StackRoom(item, out bool exists);
+            return item.quantity > room ? Capacity + 1 : exists ? 0 : 1;
+        }
         int remaining = item.quantity;
         int maxStack = GetMaxStackSize(item);
         for (int page = 0; page < pages.Length && remaining > 0; page++)
@@ -243,6 +252,8 @@ public sealed partial class InventorySystem
         EnsureFreeSlots(GetAdditionalSlotsRequired(item));
     }
 
+    internal System.Action<InventorySystem> StockAdded;
+
     public bool AddItem(InventoryItem item)
     {
         if (item == null || item.quantity <= 0 || item.item?.IsTool == true) return false;
@@ -262,6 +273,7 @@ public sealed partial class InventorySystem
                 individualRemaining--;
             }
             SortItems();
+            StockAdded?.Invoke(this);
             return true;
         }
 
@@ -281,6 +293,7 @@ public sealed partial class InventorySystem
         }
 
         SortItems();
+        StockAdded?.Invoke(this);
         return true;
     }
 
@@ -318,6 +331,7 @@ public sealed partial class InventorySystem
                 currentPage = target / SlotsPerPage;
                 individualRemaining--;
             }
+            StockAdded?.Invoke(this);
             return true;
         }
 
@@ -338,14 +352,16 @@ public sealed partial class InventorySystem
             remaining -= stackQuantity;
         }
 
+        StockAdded?.Invoke(this);
         return true;
     }
 
     public const int MaterialStackLimit = 100;
 
-    public static int GetMaxStackSize(InventoryItem item)
+    public int GetMaxStackSize(InventoryItem item)
     {
         if (!CanStack(item)) return 1;
+        if (SingleStack(item)) return StackLimit;
         if (item.item.maxStack > 0) return item.item.maxStack;
         return IsMaterial(item.item.type) ? MaterialStackLimit : int.MaxValue;
     }
@@ -997,6 +1013,13 @@ public sealed partial class InventorySystem
         skin = theme;
         EnsureStyles();
         lastBounds = panel;
+        var browser = GearTools?.Invoke();
+        if (browser != null && browser.open)
+        {
+            hoveredItem = null;
+            browser.Draw(panel, theme, pageStyle);
+            return false;
+        }
         if (!salePicker && (openingChest != null || showingRewards)) return DrawChestPanel(panel);
         Event current = Event.current;
         bool enabled = GUI.enabled;
@@ -1042,7 +1065,18 @@ public sealed partial class InventorySystem
         bool selectingSales = canMark && (salePicker || markingSales);
 
         if (activeCategory == InventoryCategory.Equipment)
-            gridTop += DrawEquipmentFilters(left, gridTop, right - left);
+        {
+            float space = browser == null ? 0 : 106;
+            if (browser != null && GUI.Button(new Rect(right - 102, gridTop, 102, 32),
+                browser.Filtering ? "筛选中 · 规则" : "筛选与规则", pageStyle))
+            {
+                CloseDrag();
+                ClearSaleSelection();
+                categoryAnchor = 0;
+                browser.open = true;
+            }
+            gridTop += DrawEquipmentFilters(left, gridTop, right - left - space);
+        }
 
         float footer = panel.yMax - 48f;
         float step = Mathf.Min(74f, (right - left - 254f) / 4f);
@@ -1052,12 +1086,12 @@ public sealed partial class InventorySystem
         DrawSortButton(new Rect(left + step * 3, footer, step - 4f, 32), "品质", InventorySortMode.Quality);
 
         List<InventorySlotRef> categorySlots = GetCategorySlots(activeCategory);
-        int visibleSlots = Limited ? categorySlots.Count + CountFreeSlots() : int.MaxValue;
+        int visibleSlots = Limited || IsWarehouse ? categorySlots.Count + CountFreeSlots() : int.MaxValue;
         GUI.Label(new Rect(left, panel.y + 44f, panel.width - 40f, 22f),
             pickItem != null ? "高亮物品可交付，点击选择，再次点击取消。" :
             selectingSales ? "左键选中    Shift 连选    Ctrl + 左键切换待售    右键上锁或待售" :
             (transferFailed ? "存取失败，请检查目标背包空间。  " : "") +
-            $"已用 {Used}/{(Limited ? Capacity.ToString() : "不限")} 格   " +
+            $"已用 {Used}/{(Limited || IsWarehouse ? Capacity.ToString() : "不限")} 格   " +
             (transferTarget != null ? "按住 Alt 点击整组存取   " : Limited ? "回基地后可存取   " : "") +
             (pending.Count > 0 ? $"待领取 {pending.Count} 组，清出空间后自动领取   " : "") +
             (activeCategory == InventoryCategory.Equipment ? "右键上锁或解锁装备" :
@@ -1535,6 +1569,7 @@ public sealed partial class InventorySystem
                 if (item == null || (category != InventoryCategory.All && category != CategoryOf(item))) continue;
                 if (category == InventoryCategory.Equipment && equipmentFilter != null &&
                     item.equipment.category != equipmentFilter) continue;
+                if (category == InventoryCategory.Equipment && GearTools?.Invoke().Matches(item.equipment) == false) continue;
 
                 result.Add(new InventorySlotRef
                 {

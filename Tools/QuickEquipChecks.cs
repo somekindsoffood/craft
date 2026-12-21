@@ -116,8 +116,12 @@ public static class QuickEquipChecks
         entry.quantity = 251;
         entry.item.maxStack = 0;
         legacy.UpgradeStorage();
-        Check(legacy.Used == 3 && legacy.GetQuantity(entry.item.definitionId) == 251 &&
-            legacy.GetItems().TrueForAll(e => e.quantity <= 100), "旧档材料拆分");
+        Check(legacy.Used == 1 && legacy.GetQuantity(entry.item.definitionId) == 100 &&
+            legacy.Pending.Single().quantity == 151, "旧档材料单格溢出");
+        legacy.StorageLevel = t => t == Technology.MaterialStacks ? 4 : 0;
+        legacy.UpgradeStorage();
+        Check(legacy.Used == 1 && legacy.GetQuantity(entry.item.definitionId) == 251 &&
+            legacy.Pending.Count == 0, "升级后补领旧档材料");
         legacy.Dispose();
         Debug.Log("QUICK EQUIP PASS");
     }

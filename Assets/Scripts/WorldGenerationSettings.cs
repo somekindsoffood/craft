@@ -19,6 +19,7 @@ public sealed class WorldGenerationSettings
     public const int EquipmentEffectsTest = 12;
     public const int AllItemsTest = 13;
     public const int BlacksmithTest = 14;
+    public const int GuildTest = 15;
 
     // 城市与基地按坐标存档，读取已有世界时必须复用当时的地形生成规则。
     public const int CurrentTerrainVersion = 2;

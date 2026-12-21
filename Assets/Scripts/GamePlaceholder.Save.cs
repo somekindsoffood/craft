@@ -23,7 +23,7 @@ public sealed partial class GamePlaceholder
         nameof(decision), nameof(decidingTeam), nameof(deferred), nameof(patrolRandom),
         nameof(gatheringRandom), nameof(siteRandom), nameof(npcLootRandom), nameof(playerLootRandom),
         nameof(pan), nameof(zoom), nameof(centeredOnPlayer), nameof(quickMaxRank),
-        nameof(quickHighFirst), nameof(blacksmithMaterialQualityMasks), nameof(blacksmithPreferHighQualityMaterials),
+        nameof(quickHighFirst), nameof(blacksmithMaterialQualityMasks), nameof(blacksmithPreferHighQualityMaterials), nameof(guilds), nameof(activities), nameof(arena),
     };
 
     private sealed class SharedState
@@ -67,6 +67,13 @@ public sealed partial class GamePlaceholder
             shared = (SharedState)archive.Transfer(typeof(SharedState));
             foreach (var field in fields)
             {
+                // 尾部添加的新区域在旧存档中不存在。
+                if ((field.Name == nameof(guilds) || field.Name == nameof(activities) || field.Name == nameof(arena)) &&
+                    reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name, field.Name == nameof(activities) ? new WorldActivities() : null);
+                    continue;
+                }
                 if (reader.ReadString() != field.Name) throw new InvalidDataException("存档字段版本不匹配");
                 values.Add(field.Name, archive.Transfer(field.FieldType));
             }
@@ -110,6 +117,8 @@ public sealed partial class GamePlaceholder
 
     private void RestoreRuntime(float clockShift)
     {
+        activities.cooldown.Remove("Gate");
+        playerTeams.TechnologyTree.UpgradeGuildCapacity();
         ProceduralWorldGenerator.RenderSavedWorld(world);
         InitializeExploration();
         if (exploration != null)
@@ -126,11 +135,13 @@ public sealed partial class GamePlaceholder
         lowerTeam = activeTeam.IsBase ? (playerTeams.TeamCount > 0 ? playerTeams.FirstTeam : null) : playerTeams.Base;
         void RestoreBag(InventorySystem bag)
         {
+            BindStorage(bag);
             bag.UpgradeStorage();
             bag.CreateTextures();
             bag.EquipmentIconProvider = GetEquipmentIcon;
             bag.ItemIconProvider = GetItemIcon;
         }
+        guilds?.Restore();
         RestoreBag(inventory);
         foreach (var team in playerTeams.Teams)
         {

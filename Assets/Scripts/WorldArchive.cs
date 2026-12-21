@@ -52,7 +52,22 @@ internal sealed class WorldArchive
         // 不依赖反射枚举顺序。结构变动时拒绝错位读取。
         string signature = t + "|" + string.Join("|", fields.Select(f => f.Name + ":" + f.FieldType));
         if (output != null) output.Write(signature);
-        else if (input.ReadString() != signature) throw new InvalidDataException("存档结构不兼容 " + t.Name);
+        else
+        {
+            string saved = input.ReadString();
+            if (saved != signature)
+            {
+                // 仅接受明确支持的上一版字段布局。
+                if (t == typeof(GuildOrder))
+                    fields = fields.Where(f => f.Name != nameof(GuildOrder.spec)).ToArray();
+                else if (t == typeof(ArenaSeries))
+                    fields = fields.Where(f => f.Name != nameof(ArenaSeries.npcLevel)).ToArray();
+                else if (t == typeof(BattleReport))
+                    fields = fields.Where(f => f.FieldType != typeof(BattleReport.Strength)).ToArray();
+                if (saved != t + "|" + string.Join("|", fields.Select(f => f.Name + ":" + f.FieldType)))
+                    throw new InvalidDataException("存档结构不兼容 " + t.Name);
+            }
+        }
         layouts.Add(t, fields);
         return fields;
     }

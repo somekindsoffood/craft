@@ -62,6 +62,23 @@ public sealed partial class GamePlaceholder
         blacksmithInterfaceOpen = true;
     }
 
+    // 科技页共用地图的底部导航。只有直接关闭时才返回原店铺。
+    private WorldLocation researchShop;
+    private bool researchShopShortcut;
+
+    private void OpenWorkshopResearch()
+    {
+        var origin = cityInterfaceLocation;
+        bool shortcut = shopFromShortcut;
+        CloseCityInterface();
+        SetActiveBottomTab(TechnologyTab);
+        researchShop = origin;
+        researchShopShortcut = shortcut;
+        technologyGroup = 1;
+        counterResearch = false;
+        technologyScroll = Vector2.zero;
+    }
+
     private void LeaveBlacksmith()
     {
         // 快捷入口只访问铁匠铺，关闭时不能从异地进入基地的市场等建筑。
@@ -81,6 +98,8 @@ public sealed partial class GamePlaceholder
         bool firstBase = playerTeams.Base == null;
         if (!playerTeams.SetBaseCity(cityInterfaceLocation, TileCenter(cityInterfaceLocation.tile))) return;
         playerTeams.Base.Bag = inventory;
+        foreach (var team in playerTeams.Teams)
+            if (!team.IsBase && playerTeams.AtBase(team)) team.Bag.DepositAll(inventory);
         if (firstBase && lowerTeam == null) lowerTeam = playerTeams.Base;
         SavePlayerTeams();
         shopNotice = $"基地已设在{cityInterfaceLocation.name}";
@@ -170,13 +189,10 @@ public sealed partial class GamePlaceholder
         if (GUI.Button(new Rect(464, 17, 112, 32), "收藏室", mapInfoButtonStyle))
             shopOverlay = ShopOverlay.Collection;
         if (GUI.Button(new Rect(590, 17, 122, 32), "贸易大厅", mapInfoButtonStyle)) OpenTradeHall();
-        if (GUI.Button(new Rect(726, 17, 122, 32), "工艺科技", mapInfoButtonStyle))
+        if (GUI.Button(new Rect(726, 17, 122, 32), "行会大厅", mapInfoButtonStyle)) OpenGuildHall();
+        if (GUI.Button(new Rect(862, 17, 122, 32), "工艺科技", mapInfoButtonStyle))
         {
-            CloseCityInterface();
-            SetActiveBottomTab(TechnologyTab);
-            technologyGroup = 1;
-            counterResearch = false;
-            technologyScroll = Vector2.zero;
+            OpenWorkshopResearch();
             return;
         }
         GUI.Label(new Rect(34f, 54f, 275f, 24f), $"基地 · {cityInterfaceLocation.name}", partySkin.subtitle);

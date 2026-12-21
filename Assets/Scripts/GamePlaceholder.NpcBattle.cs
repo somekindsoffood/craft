@@ -27,6 +27,7 @@ public sealed partial class GamePlaceholder
 
     private bool FightNpc(MapWarband attacker, MapWarband defender)
     {
+        if (GuildHunt.Private(attacker) || GuildHunt.Private(defender)) return false;
         if (attacker.tile != defender.tile || !attacker.faction.ActiveCity || defender.IsPlayer ||
             !attacker.faction.IsEnemy(defender.faction.id) || defender.camp?.isEngaged == true) return false;
         using var left = BuildMapWarbandBattle(attacker);

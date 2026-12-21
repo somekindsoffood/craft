@@ -289,10 +289,11 @@ public sealed partial class GamePlaceholder
             siteDrawOrder.Remove(loc);
             world.locations.Remove(loc);
             int day = Mathf.FloorToInt(now);
+            if (activities.extraSites.Remove(loc)) continue;
             if (SiteTest) AddSite(site.kind, day, loc.tile, site.kind == SiteKind.Dungeon ? site.Theme : null);
             else SpawnSite(site.kind, day, loc.tile);
         }
-        if (battleViewOpen && visitedSite?.site.kind == SiteKind.Dungeon) return;
+        if (battleViewOpen && (visitedSite?.site.kind is SiteKind.Dungeon or SiteKind.Abyss)) return;
         if (visitedSite != null && !CanVisit(visitedSite)) CloseSite();
     }
 
@@ -340,9 +341,10 @@ public sealed partial class GamePlaceholder
 
     private void CloseSite()
     {
-        if (visitedSite?.site.kind == SiteKind.Dungeon && visitedSite.site.AttemptActive && visitedSite.site.DungeonBattle == null)
+        if ((visitedSite?.site.kind is SiteKind.Dungeon or SiteKind.Abyss) && visitedSite.site.AttemptActive && visitedSite.site.DungeonBattle == null)
         {
             visitedSite.site.LeaveDungeon();
+            CheckAbyssEnd(visitedSite.site);
             notice = $"已离开{visitedSite.site.Name}，{visitedSite.site.DungeonStatus}。";
         }
         visitedSite = null;
@@ -515,7 +517,7 @@ public sealed partial class GamePlaceholder
             {
                 collectedReward = reward?.item.ToInventoryItem(count);
                 collectedGold = coins;
-                missionManager?.NotifySiteAction(site);
+                OnGuildSiteAction(site);
                 if (Teaching && visitedSite == Destination) AdvanceLesson();
             }
         }
@@ -597,13 +599,13 @@ public sealed partial class GamePlaceholder
             {
                 if (site.Sell(current, SiteTime, TeamBag, ref gold, out siteNotice, craftBlessing))
                 {
-                    missionManager?.NotifySiteAction(site);
+                    OnGuildSiteAction(site);
                     SetSiteMode(true);
                 }
             }
             else if (site.Buy(chosen, SiteTime, TeamBag, ref gold, out siteNotice))
             {
-                missionManager?.NotifySiteAction(site);
+                OnGuildSiteAction(site);
                 siteChoice = -1;
             }
         }

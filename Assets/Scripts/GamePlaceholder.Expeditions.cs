@@ -26,7 +26,7 @@ public sealed partial class GamePlaceholder
                 gold < offer.Price ? "金币不足" : "招募整队";
             if (GUI.Button(new Rect(x + 14, 393, 210, 44), action, buttonStyle))
                 if (site.Hire(offer, SiteTime, activeTeam, ref gold, out siteNotice))
-                    missionManager?.NotifySiteAction(site);
+                    OnGuildSiteAction(site);
             GUI.enabled = enabled;
         }
     }
@@ -40,7 +40,7 @@ public sealed partial class GamePlaceholder
 
     private bool StartDungeonStage(WorldLocation location)
     {
-        if (!CanVisit(location) || location.site.kind != SiteKind.Dungeon) return false;
+        if (!CanVisit(location) || location.site.kind is not (SiteKind.Dungeon or SiteKind.Abyss)) return false;
         var site = location.site;
         if (!site.BeginStage(activeTeam, location.tile, SiteTime, CreateBattleRules(), out siteNotice,
             craftBlessing.ApplyToBattle)) return false;

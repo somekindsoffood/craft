@@ -63,7 +63,7 @@ public sealed partial class GamePlaceholder
             var owner = FactionRegistry.Find(city.ownerFactionId);
             if (owner?.ActiveCity != true || FieldCount(city) == 0 || owner.treasury < 500 ||
                 conflicts.Exists(c => c.atWar && c.Includes(owner.id)) ||
-                rng.Next(100) >= NpcPolicy.Aggression(owner.style)) continue;
+                rng.Next(100) >= NpcPolicy.Aggression(owner.style) * (During(SeasonEvent.War) ? 2 : 1)) continue;
             WorldLocation closest = null;
             int distance = int.MaxValue;
             foreach (var other in world.regionCities)
@@ -150,6 +150,7 @@ public sealed partial class GamePlaceholder
         if (refuge == null)
         {
             former.defeated = true;
+            guilds?.Close(former,BuildingDay);
             foreach (var link in conflicts)
                 if (link.Includes(former.id)) SetWar(link, false);
             conflicts.RemoveAll(c => c.Includes(former.id));

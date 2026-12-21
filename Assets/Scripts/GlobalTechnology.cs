@@ -10,12 +10,12 @@ public enum Technology
     BattleUses, BattlePower, BattleCharge,
     AbundanceDuration, AbundancePrice, AbundanceCharge,
     LuckDuration, LuckChance, LuckCharge,
-    Construction
+    Construction, GuildContracts, GuildBoard, MaterialStacks, WarehouseSlots
 }
 
 public sealed class GlobalTechnology
 {
-    public const int Count = (int)Technology.Construction + 1;
+    public const int Count = (int)Technology.WarehouseSlots + 1;
     public const int DivineCount = (int)Technology.LuckCharge - (int)Technology.ForgeQuality + 1;
     public static Technology ChargeTech(BlessingKind kind) => kind switch
     {
@@ -26,15 +26,26 @@ public sealed class GlobalTechnology
         _ => throw new System.ArgumentOutOfRangeException(nameof(kind))
     };
 
-    private readonly int[] capacity = new int[Count];
+    private int[] capacity = new int[Count];
     public GlobalTechnology()
     {
         for (int i = 0; i < Count; i++) capacity[i] = Initial((Technology)i);
     }
 
+    // 整体世界存档会直接还原旧长度的数组。新增科技从各自初始值起算。
+    internal void UpgradeGuildCapacity()
+    {
+        int old=capacity.Length;
+        if (old>=Count) return;
+        System.Array.Resize(ref capacity, Count);
+        for (int i=old;i<Count;i++) capacity[i]=Initial((Technology)i);
+    }
+
     public static Technology Station(BlacksmithFunction function) => Technology.Forging + (int)function;
     internal static int Initial(Technology tech) => tech switch
     {
+        Technology.GuildContracts => 2,
+        Technology.GuildBoard => 3,
         Technology.Combat => 5,
         Technology.Processing or Technology.Socketing or Technology.Enchanting or Technology.Decoration => 0,
         _ when tech >= Technology.ForgeQuality => 0,
@@ -55,6 +66,8 @@ public sealed class GlobalTechnology
 
     public static int Limit(Technology tech) => tech switch
     {
+        Technology.GuildContracts or Technology.GuildBoard => 5,
+        Technology.MaterialStacks or Technology.WarehouseSlots => 10,
         Technology.Teams => 4,
         Technology.Combat => WarbandLimits.Combat,
         Technology.Heroes => WarbandLimits.Heroes,
@@ -75,6 +88,7 @@ public sealed class GlobalTechnology
     };
 
     // 按已开放的栏位数索引。柜台开局已有一个，首个工位仅锻造和制作免费。
+    private static readonly int[] storageCosts = { 1000, 2000, 3500, 5500, 8000, 12000, 18000, 25000, 35000, 50000 };
     private static readonly int[] stationCosts = { 1_000, 5_000, 20_000, 50_000 };
     private static readonly int[] counterCosts = { 0, 5_000, 10_000, 20_000, 40_000, 80_000 };
 
@@ -103,7 +117,10 @@ public sealed class GlobalTechnology
             Technology.Teams => current switch { 1 => 1_000, 2 => 5_000, _ => 10_000 },
             Technology.Heroes => current == 1 ? 10_000 : 30_000,
             Technology.Craftsmen => current == 1 ? 5_000 : 15_000,
+            Technology.GuildContracts => current switch { 2 => 5_000, 3 => 20_000, _ => 50_000 },
+            Technology.GuildBoard => current == 3 ? 20_000 : 50_000,
             Technology.Counter => counterCosts[current],
+            Technology.MaterialStacks or Technology.WarehouseSlots => storageCosts[current],
             _ when tech >= Technology.ForgeQuality => current == 0 ? 20_000 : 50_000,
             _ => stationCosts[current]
         };

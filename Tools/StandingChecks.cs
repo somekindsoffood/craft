@@ -68,7 +68,7 @@ public static class StandingChecks
         f.GainReputation(49);
         Check(f.PlayerStanding==Standing.Stranger,"49");
         int gold=Get<int>("gold");
-        Call("ApplyMissionReward",new MissionReward{gold=50,reputation=1});
+        Call("GrantMissionReward",new MissionReward{gold=50,reputation=1},new MissionInstance{publisher=other,rank=1});
         Check(Get<int>("gold")==gold+50 && f.PlayerReputation==50 && TradeConvoy.Eligible(town,home),"shared no multiplier");
         var farm=new CityBuilding {kind=CityBuildingKind.Farm,x=15,y=15,city=town};
         var barracks=new CityBuilding {kind=CityBuildingKind.Barracks,x=26,y=15,city=town};

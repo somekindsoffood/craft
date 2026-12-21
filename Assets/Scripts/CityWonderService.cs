@@ -42,7 +42,7 @@ public static class CityWonderService
         var perfect = ItemRegistry.CreateInstance(entry.item.definitionId);
         perfect.SetQuality(ItemQuality.Perfect);
         var output = perfect.ToInventoryItem(amount);
-        if (bag.Limited && bag.Used + bag.GetAdditionalSlotsRequired(output) >
+        if ((bag.Limited || bag.IsWarehouse) && bag.Used + bag.GetAdditionalSlotsRequired(output) >
             bag.Capacity + (amount == entry.quantity ? 1 : 0)) return "背包空间不足";
         if (!bag.TryRemoveItemQuantity(entry, amount)) return "材料数量不足";
         bag.Receive(output);

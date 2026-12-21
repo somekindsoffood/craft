@@ -196,7 +196,8 @@ public sealed class BattleScreen : MonoBehaviour
     }
 
     private bool InDungeon => encounter?.Dungeon?.AttemptActive == true;
-    private string ExitLabel => !InDungeon ? "返回地图" :
+    private string ExitLabel => encounter?.IsArena == true && encounter.finished ? "返回竞技场" :
+        !InDungeon ? "返回地图" :
         encounter.finished ? "返回地下城" : "离开地下城";
 
     private void DrawHeader(float width)

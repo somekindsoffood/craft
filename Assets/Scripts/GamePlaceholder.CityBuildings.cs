@@ -131,9 +131,8 @@ public sealed partial class GamePlaceholder
         bool close = GUI.Button(new Rect(w - 112, 18, 92, 36), "关闭", mapInfoButtonStyle);
         GUI.DrawTexture(new Rect(22, 103, w - 44, 1), navigationDividerTexture);
         GUI.Label(new Rect(26, 115, w - 52, 30), b.Plan.service, labelStyle);
-        if (b.kind is CityBuildingKind.Arena or CityBuildingKind.Auction)
-            GUI.Label(new Rect(26, 167, w - 52, 36), "场馆已建成，活动暂未开放。", smallStyle);
-        else if (b.kind is CityBuildingKind.Furnace or CityBuildingKind.Mirror or CityBuildingKind.Anvil)
+        if (b.Plan.Wonder) DrawCityWonder(b, w, h);
+        if (b.kind is CityBuildingKind.Furnace or CityBuildingKind.Mirror or CityBuildingKind.Anvil)
             DrawBuildingService(b, w, h);
         else if (b.garrison != null)
             GUI.DrawTexture(new Rect(25, 164, 124, 124), GetUnitPortrait(b.garrison), ScaleMode.ScaleToFit);
@@ -151,7 +150,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(26, 148, w - 52, 27), $"{activeTeam.Name}背包    ·    {hint}", smallStyle);
         var options = TeamBag.GetItems().FindAll(item => CityWonderService.Eligible(b, item));
         if (options.Count == 0) GUI.Label(new Rect(26, 200, w - 52, 30), "当前队伍没有符合条件的物品。", smallStyle);
-        Rect view = new Rect(24, 186, w - 48, h - 246);
+        Rect view = new Rect(24, 186, w - 48, h - 300);
         serviceScroll = GUI.BeginScrollView(view, serviceScroll, new Rect(0, 0, view.width - 20, options.Count * 68));
         float y = 0;
         bool enabled = GUI.enabled;
@@ -175,6 +174,6 @@ public sealed partial class GamePlaceholder
             y += 68;
         }
         GUI.EndScrollView();
-        GUI.Label(new Rect(26, h - 48, w - 52, 32), serviceNotice ?? "", labelStyle);
+
     }
 }

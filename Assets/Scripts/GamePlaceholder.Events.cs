@@ -20,6 +20,7 @@ public sealed partial class GamePlaceholder
         float x = panel.x + 20f, y = panel.y + 12f;
         var field = storageTeam.Bag;
         field.CollectPending();
+        if (atBase && field != inventory) inventory.CollectPending();
         if (DisplayedBag.HideStorageControls) return DisplayedBag.Draw(panel, partySkin);
         if (atBase)
         {
@@ -32,7 +33,7 @@ public sealed partial class GamePlaceholder
                 DisplayedBag.OpenAtFirstPage();
             }
             if (GUI.Button(new Rect(x + 114f, y, 106f, 32f), "全部入库", buttonStyle))
-                field.DepositAll(inventory);
+                if (!field.DepositAll(inventory)) notice = "仓库或材料已满，余下物资留队。";
             if (playerTeams.TeamCount > 1 && GUI.Button(new Rect(x + 228f, y, 116f, 32f), "切换驻队", buttonStyle))
             {
                 DisplayedBag.CloseDrag();
@@ -340,6 +341,7 @@ public sealed partial class GamePlaceholder
             else
             {
                 string received = ev.Decide(location.gathering, team.Bag, true, craftBlessing);
+                if (seam) guilds?.DiscoverSeam(location.gathering.Definition.rank);
                 notice = seam ? "已标记隐藏资源。" : $"{team.Name}获得{received}。";
             }
         }

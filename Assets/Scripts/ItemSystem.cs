@@ -1213,7 +1213,7 @@ public static class ItemRegistry
 
         definition.rank = Mathf.Max(0, definition.rank);
         definition.value = Mathf.Max(0, definition.value);
-        if (InventorySystem.IsMaterial(definition.type) && definition.maxStack <= 0)
+        if ((InventorySystem.IsMaterial(definition.type) || definition.type == ItemType.ProcessingSupply) && definition.maxStack <= 0)
             definition.maxStack = InventorySystem.MaterialStackLimit;
         if (definition.type == ItemType.Tool) return false;
         definition.toolCapabilities = ToolCapability.None;

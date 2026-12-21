@@ -54,7 +54,7 @@ internal sealed partial class PartySkin
     static float Phase(string instanceId) =>
         Time.unscaledTime + ((instanceId?.GetHashCode() ?? 0) & 255) * 0.097f;
 
-    void Glow(Vector2 center, float size, Color tint)
+    internal void Glow(Vector2 center, float size, Color tint)
     {
         bloom ??= Texture(48, 48, (u, v) =>
         {
@@ -126,6 +126,13 @@ internal sealed partial class PartySkin
         int step = InventorySystem.IsMaterial(item.type)
             ? (int)item.quality - (int)ItemQuality.Impure : item.rank - 1;
         return (EquipmentQuality)((int)EquipmentQuality.Qualified + Mathf.Clamp(step, 0, 6));
+    }
+
+    internal static Color QualityLight(InventoryItem entry)
+    {
+        var quality = entry.equipment?.quality ?? ItemBackground(entry.item);
+        int i = (int)quality - (int)EquipmentQuality.Fine;
+        return (uint)i < qualityColors.Length ? qualityColors[i] : Cream;
     }
 
     internal void DrawItemQuality(Rect slot, GameItem item)

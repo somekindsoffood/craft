@@ -22,6 +22,7 @@ public sealed partial class GamePlaceholder
         var owner = LocationFaction(world.regionCities[region]);
         int gain = owner?.GainReputation(amount) ?? 0;
         if (gain == 0) return;
+        guilds?.RefreshStanding(owner,inventory);
         string result = $"{owner.displayName}声望 +{gain}（{owner.StandingText}）";
         battle.Report?.AddLine(result);
         notice += "  " + result;

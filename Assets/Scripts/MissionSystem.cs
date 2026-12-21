@@ -892,7 +892,7 @@ public sealed class MissionManager
         int tier = Tier(city);
         foreach (MapWarband warband in warbands)
         {
-            if (warband == null || warband.isCamp || warband.isPatrolSquad || warband.isGarrison ||
+            if (warband == null || GuildHunt.Private(warband) || warband.isCamp || warband.isPatrolSquad || warband.isGarrison ||
                 warband.faction == null || !warband.faction.IsEnemy(FactionRegistry.PlayerFactionId) || IsDuplicateTarget(existing, warband) ||
                 IsWarbandReserved(warband) || !warband.CanFight) continue;
             if (HexDistance(city.tile, warband.tile) > 16) continue;

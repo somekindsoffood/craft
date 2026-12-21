@@ -292,6 +292,7 @@ public static partial class ProceduralWorldGenerator
             settings.testScenario == WorldGenerationSettings.EquipmentEffectsTest ||
             settings.testScenario == WorldGenerationSettings.AllItemsTest ||
             settings.testScenario == WorldGenerationSettings.BlacksmithTest ||
+            settings.testScenario == WorldGenerationSettings.GuildTest ||
             settings.testScenario == WorldGenerationSettings.SaleTest ||
             settings.testScenario == WorldGenerationSettings.SiteTest ||
             settings.testScenario == WorldGenerationSettings.TeamTest ||
@@ -539,12 +540,13 @@ public static partial class ProceduralWorldGenerator
                 WorldGenerationSettings.EquipmentEffectsTest => "装备特效测试镇",
                 WorldGenerationSettings.AllItemsTest => "物品测试镇",
                 WorldGenerationSettings.BlacksmithTest => "铁匠测试镇",
+                WorldGenerationSettings.GuildTest => "行会测试镇",
                 WorldGenerationSettings.HeroEquipmentTest => "英雄装备测试镇",
                 _ => "锻造测试镇"
             },
             type = WorldLocationType.City,
             tile = settings.testScenario is WorldGenerationSettings.EquipmentEffectsTest or WorldGenerationSettings.AllItemsTest
-                or WorldGenerationSettings.BlacksmithTest ? spawn : new Vector2Int(13, 12),
+                or WorldGenerationSettings.BlacksmithTest or WorldGenerationSettings.GuildTest ? spawn : new Vector2Int(13, 12),
             race = SettlementRace.Human,
             prosperity = 1000,
             militaryTradition = 50,

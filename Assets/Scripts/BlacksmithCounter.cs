@@ -60,8 +60,15 @@ public sealed class BlacksmithCounter
 
     public void Toggle(InventoryItem item) => SetListed(item, !IsListed(item));
 
+    internal Action<InventoryItem,bool> ManualListing;
+    internal void AutoList(InventoryItem item)
+    {
+        if (item.equipment?.isLocked == false && inventory.ContainsItem(item)) listings.Add(item);
+    }
+
     public void SetListed(InventoryItem item, bool listed)
     {
+        ManualListing?.Invoke(item, listed);
         if (!listed || item?.equipment?.isLocked == true) Withdraw(item);
         else if (item?.equipment != null && item.quantity > 0 && inventory.ContainsItem(item))
             listings.Add(item);

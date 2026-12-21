@@ -27,6 +27,7 @@ public sealed class BattleEncounter : IDisposable
     public GameWarband LeftWarband => Battle?.LeftWarband;
     public GameWarband RightWarband => Battle?.RightWarband;
     public BattleReport Report { get; private set; }
+    public bool IsArena => LeftWarband?.id == "arena-player";
 
     /// <summary>玩家方每个编队的战损结算结果（key = sourceId）。</summary>
     public readonly Dictionary<string, (int remaining, int injured)> PlayerCasualties = new();
@@ -142,7 +143,8 @@ public sealed class BattleEncounter : IDisposable
         logLines.Add($"== {resultText} ==");
         ResolvePlayerCasualties();
         if (status == BattleStatus.LeftVictory) AwardHeroExperience();
-        SettleEquipment(Battle, new System.Random(wearSeed), logLines.Add);
+        // 竞技场按场次重建战斗状态。保留经验，不让本场的损坏或负伤带回地图。
+        if (!IsArena) SettleEquipment(Battle, new System.Random(wearSeed), logLines.Add);
         SaveReport(resultText);
         // 地下城和地点事件临时战队持有各自的背包纹理。战报和战斗画面仍保留参战者数据。
         ReleaseTemporaryWarbands();
@@ -233,6 +235,11 @@ public sealed class BattleEncounter : IDisposable
     private void SaveReport(string resultText)
     {
         Report = BattleReportStore.AddReport(leftName, rightName, resultText, Round);
+        foreach (var actor in Battle.Actors)
+        {
+            if (actor.team == BattleTeam.Left) Report.player.Include(actor);
+            else Report.opponent.Include(actor);
+        }
         foreach (string line in logLines)
         {
             Report.AddLine(line);

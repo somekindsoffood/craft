@@ -47,7 +47,7 @@ public sealed partial class GamePlaceholder
     private void OpenDelivery(MissionInstance mission)
     {
         deliveryMission = mission;
-        deliveryBag = TeamBag;
+        deliveryBag = playerTeams.AtBase(activeTeam) ? inventory : TeamBag;
         deliveryItems.Clear();
         deliveryBag.OpenAtFirstPage();
         deliveryError = missionNotice = null;
@@ -61,7 +61,7 @@ public sealed partial class GamePlaceholder
     }
 
     private bool DeliveryActive() => deliveryMission != null && deliveryBag != null &&
-        deliveryBag == TeamBag && cityInterfaceOpen && activeBuildingIndex == 2 &&
+        (deliveryBag == TeamBag || deliveryBag == inventory && playerTeams.AtBase(activeTeam)) && cityInterfaceOpen && activeBuildingIndex == 2 &&
         deliveryMission.publisher == cityInterfaceLocation && missionManager.IsAccepted(deliveryMission) &&
         deliveryMission.state == MissionState.Accepted && missionManager.IsTargetValid(deliveryMission) &&
         deliveryMission.project?.Building != true;
@@ -167,6 +167,14 @@ public sealed partial class GamePlaceholder
         var panel = partySkin.Page(screen, PartySkin.Scene.Inventory, "物品", "任务交付  ·  " + order.title);
         partySkin.Panel(panel);
         float left = panel.x + 22;
+        if (playerTeams.AtBase(activeTeam) && TeamBag != inventory &&
+            GUI.Button(new Rect(left, panel.y + 12, 190, 32), deliveryBag == inventory ? "基地仓库 · 切换背包" : "队伍背包 · 切换仓库", buttonStyle))
+        {
+            deliveryItems.Clear();
+            deliveryError = null;
+            deliveryBag = deliveryBag == inventory ? TeamBag : inventory;
+            deliveryBag.OpenAtFirstPage();
+        }
         var bag = deliveryBag;
         var body = panel;
         body.yMax -= 77;

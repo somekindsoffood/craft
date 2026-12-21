@@ -183,7 +183,7 @@
 - 1 阶装备消耗 100 点，2 阶 200 点，依此类推，7 阶装备消耗 700 点。
 - 装饰值不足时无法入队装饰。
 - 多出的装饰值计入本次消耗，不返还。
-- 装饰品为可叠加消耗品，最大堆叠 200。
+- 装饰品为可叠加消耗品，同种同品质限一格，初始 100 件，仓储科技可提高至 600 件。
 
 每个种族各有 4 种装饰品，从低到高分别提供 3、8、20、50 点装饰值：
 
@@ -222,5 +222,5 @@
   decorationAttributes 字段。
 - DecorationSystem.cs：新增 DecorationItemAttributes、DecorationItemRegistry，
   注册三族各 4 种装饰品，并实现按装饰值从高到低消耗。
-- InventorySystem.cs：堆叠上限按物品 maxStack 计算；详情显示种族与装饰值。
+- InventorySystem.cs：装饰材料堆叠上限按仓储科技计算；详情显示种族与装饰值。
 - BlacksmithSystem.cs：装饰入队时扣除装备位阶 ×100 点对应种族装饰值。

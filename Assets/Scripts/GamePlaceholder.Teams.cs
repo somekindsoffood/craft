@@ -879,7 +879,7 @@ public sealed partial class GamePlaceholder
     };
 
     private BlessingKind divineTab;
-    private static readonly string[] researchTabs = { "队伍编制", "铁匠铺", "神明赐福", "营造" };
+    private static readonly string[] researchTabs = { "队伍编制", "铁匠铺", "神明赐福", "营造", "行会", "仓储" };
     private bool counterResearch;
     private const float ResearchRowHeight = 100f;
 
@@ -1011,7 +1011,7 @@ public sealed partial class GamePlaceholder
         viewport = PartySkin.Inset(viewport, 10);
         bool stations = technologyGroup == 1 && !counterResearch;
         int count = technologyGroup == 0 ? technologyNames.Length :
-            stations ? BlacksmithWorkshopSystem.FunctionCount : divine ? 3 : 1;
+            stations ? BlacksmithWorkshopSystem.FunctionCount : divine ? 3 : technologyGroup >= 4 ? 2 : 1;
         Rect content = new Rect(0, 0, viewport.width - 18f, count * ResearchRowHeight);
         technologyScroll = GUI.BeginScrollView(viewport, technologyScroll, content);
         for (int index = 0; index < count; index++)
@@ -1035,6 +1035,20 @@ public sealed partial class GamePlaceholder
                 title = "协同营造";
                 detail = $"每级缩短协建工期 {CityProject.TechReduction}%，与随队工匠的建造减时相加。";
             }
+            else if (technologyGroup == 4)
+            {
+                tech = index == 0 ? Technology.GuildContracts : Technology.GuildBoard;
+                title = index == 0 ? "多方缔约" : "行会联络网";
+                detail = index == 0 ? "所有行会与领主府共用的接取上限 +1。" : "每个组织每期新发委托 +1，下一期生效。";
+            }
+            else if (technologyGroup == 5)
+            {
+                tech = index == 0 ? Technology.MaterialStacks : Technology.WarehouseSlots;
+                title = index == 0 ? "分级封装" : "库房扩建";
+                int current = 100 + 50 * tree[tech];
+                detail = index == 0 ? $"基地和各队同种同品质材料限一格，当前 {current} 件，每级 +50。" :
+                    $"基地仓库当前 {current} 格，每级增加 50 格。";
+            }
             PlayerTeam target = GlobalTechnology.IsTeamCapacity(tech) ? researchTeam : null;
             if (target != null) title = $"{target.Name}  ·  {title}";
             else if (tech == Technology.Teams) title = "全局  ·  队伍数量";
@@ -1054,6 +1068,7 @@ public sealed partial class GamePlaceholder
                 {
                     0 => index switch { 0 => PartySkin.Emblem.Banner, 1 => PartySkin.Emblem.Swords,
                         2 => PartySkin.Emblem.Shield, _ => PartySkin.Emblem.Forge },
+                    4 => PartySkin.Emblem.Book,
                     1 when !stations => PartySkin.Emblem.Book,
                     1 => function switch
                     {
@@ -1080,7 +1095,16 @@ public sealed partial class GamePlaceholder
             if (Step == Lesson.Counter && tech == Technology.Counter || Step == Lesson.Processing && tech == Technology.Processing)
                 Guide(new Rect(row.xMax-202,row.y+24,182,44),Step == Lesson.Counter ? "研究第二个柜台。" : "解锁加工工艺。");
             if (partySkin.Button(new Rect(row.xMax - 202f, row.y + 24f, 182f, 44f), label, true))
-                if (tree.Research(tech, ref gold, target)) SavePlayerTeams();
+                if (tree.Research(tech, ref gold, target))
+                {
+                    if (technologyGroup == 5)
+                    {
+                        inventory.UpgradeStorage();
+                        foreach (var team in playerTeams.Teams)
+                            if (!team.IsBase) team.Bag.CollectPending();
+                    }
+                    SavePlayerTeams();
+                }
             GUI.enabled = enabled;
         }
         GUI.EndScrollView();

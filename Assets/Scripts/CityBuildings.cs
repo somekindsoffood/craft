@@ -47,7 +47,7 @@ public sealed class CityBuildingPlan
         new(CityBuildingKind.Furnace, T.Peaks | T.DesertHills, "熔山巨炉", "将普通品质的基础材料提升到完美品质"),
         new(CityBuildingKind.Anvil, T.Peaks, "苍穹铁砧", "装备强化点 +1，每件限一次"),
         new(CityBuildingKind.Mirror, T.Garden | T.Oasis | T.Hills, "镜光塔", "原石三项属性各随机 +1–30，每颗限一次"),
-        new(CityBuildingKind.Arena, T.Plains | T.Desert | T.Hills, "大竞技场", "定期举办英雄决斗，胜者获得奖品")
+        new(CityBuildingKind.Arena, T.Plains | T.Desert | T.Hills, "大竞技场", "五场挑战 · 每场随机 1v1、2v2 或 3v3，赛后恢复，可暂离补员或提前领奖")
     };
 
     public static readonly string[] TerrainNames =

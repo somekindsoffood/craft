@@ -79,6 +79,7 @@ public sealed partial class GamePlaceholder
 
     private void OpenTradeHall()
     {
+        guildHall = false;
         tradeHallOpen = true;
         remoteCityScroll = shipmentScroll = Vector2.zero;
         SelectSupplier(world.regionCities.Find(c => TradeConvoy.Eligible(c, playerTeams.BaseCity)));
@@ -86,6 +87,7 @@ public sealed partial class GamePlaceholder
 
     private void DrawTradeHall()
     {
+        if (guildHall) { DrawGuildHall(); return; }
         var prev = GUI.matrix;
         float scale = Mathf.Min((Screen.width - TownRailWidth) / 1160f, Screen.height / 680f);
         GUIUtility.ScaleAroundPivot(Vector2.one * scale, Vector2.zero);

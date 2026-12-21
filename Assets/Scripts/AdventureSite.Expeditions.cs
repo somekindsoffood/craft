@@ -232,6 +232,7 @@ public sealed partial class AdventureSite
         bool core = i == count - 1 && count >= 5;
         var room = Room(Theme, core ? 6 : i);
         int percent = Mathf.RoundToInt(GuardPercents[count - 3][i] * ThemeStrength[(int)Theme, count - 3] / 100f);
+        if (kind == SiteKind.Abyss) percent = Mathf.RoundToInt(percent * 1.15f);
         float training = TrainingPercent(count) / 100f;
         var stage = new DungeonStage { theme = Theme, name = room.name, guardPercent = percent };
         foreach (var (id, size) in room.guards)
@@ -263,13 +264,22 @@ public sealed partial class AdventureSite
         return stage;
     }
 
+    internal void OpenAbyss(int seed)
+    {
+        if (kind != SiteKind.Abyss || DungeonBattle != null) return;
+        LeaveDungeon();
+        ClearedStages = AttemptsUsed = 0;
+        stages.Clear();
+        CreateDungeon(seed, DungeonTheme.Void);
+    }
+
     private void CreateDungeon(int seed, DungeonTheme? theme)
     {
-        int count = random.Next(3, 8);
+        int count = kind == SiteKind.Abyss ? 7 : random.Next(3, 8);
         // 层数、主题、层奖各用独立抽取。测试页指定主题时也消耗同一抽。
         var rolledTheme = (DungeonTheme)random.Next(DungeonThemes.Count);
         Theme = theme ?? rolledTheme;
-        int rank = Mathf.Clamp(Mathf.RoundToInt(equipmentProgress?.Invoke() ?? 1f), 1, 7);
+        int rank = kind == SiteKind.Abyss ? 7 : Mathf.Clamp(Mathf.RoundToInt(equipmentProgress?.Invoke() ?? 1f), 1, 7);
         DungeonRank = rank;
         for (int i = 0; i < count; i++)
         {

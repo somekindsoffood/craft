@@ -263,6 +263,10 @@ public static class BalanceChecks
                 "same chest type, independent instance and key");
         }
         Check(doubled == 5 && field.Used == 20 && field.Pending.Count == 104, "five extra chests, no recursion");
+        Check(!field.DepositAll(warehouse) && warehouse.Used == 100 &&
+            field.Used + field.Pending.Count == 24, "overflow stays with party");
+        warehouse.StorageLevel = t => t == Technology.WarehouseSlots ? 1 : 0;
+        warehouse.UpgradeStorage();
         field.DepositAll(warehouse);
         Check(warehouse.Used == 124 && field.Pending.Count == 0, "deposit never rolls again");
         b.Tick(120);
@@ -990,10 +994,10 @@ public static class BalanceChecks
         var ore = ItemRegistry.CreateInstance("iron_ore_001");
         Check(ore.maxStack == 100 && bag.Capacity == 20, "initial stack and field capacity");
         bag.Receive(ore.ToInventoryItem(251));
-        Check(bag.Used == 3 && bag.GetQuantity(ore.definitionId) == 251 &&
-            bag.GetItems().TrueForAll(i => i.quantity <= 100), "split material stacks");
+        Check(bag.Used == 1 && bag.GetQuantity(ore.definitionId) == 100 &&
+            bag.Pending.Count == 1 && bag.Pending[0].quantity == 151, "single material stack");
         bag.Receive(ore.Copy().ToInventoryItem(49));
-        Check(bag.Used == 3 && bag.GetItems().TrueForAll(i => i.quantity == 100), "fill existing stacks");
+        Check(bag.Used == 1 && bag.Pending.Count == 2 && bag.Pending[1].quantity == 49, "material overflow");
         bag.Dispose();
     }
 
@@ -1045,6 +1049,8 @@ public static class BalanceChecks
         List<InventoryItem> Open(int tier, System.Random rng, bool learned = false, bool? gemPlans = null)
         {
             var bag = new InventorySystem(1, false);
+            // 三抽可能命中相同的加工或装饰材料，此处验证掉落数量，使用满级堆叠。
+            bag.StorageLevel = t => t == Technology.MaterialStacks ? 10 : 0;
             if (learned) bag.Blueprints.UnlockAllBlueprints();
             bag.SetWarehouse();
             var chest = ItemRegistry.CreateInstance($"chest_Arsenal_Small_{tier}").ToInventoryItem();
@@ -1140,56 +1146,60 @@ public static class BalanceChecks
     {
         var random = new System.Random(84);
         var field = InventorySystem.FieldBag();
-        var warehouse = new InventorySystem(2, false);
-        warehouse.SetWarehouse();
-        warehouse.EnableBlacksmithCounter();
         int[] min = {3,4,8,12}, max = {3,7,11,16};
         for (int i = 1; i <= 7; i++)
         for (int theme = 0; theme < 3; theme++)
         foreach (ChestSize size in Enum.GetValues(typeof(ChestSize)))
         {
+            // 每个箱型独立测试，避免前一个奖励池的库存占满下一个用例的仓库。
+            var testBag = new InventorySystem(2, false);
+            testBag.SetWarehouse();
+            testBag.EnableBlacksmithCounter();
             var chest = TreasureChest.Create(theme, size, i, random);
             var key = KeyFor(chest);
             Check(field.AddItem(chest) && field.AddItem(key), "give");
             Check(!TreasureChest.Open(field, chest, key, random, out _), "field open");
-            Check(field.TransferTo(warehouse, chest), "deposit");
-            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "wrong bag");
-            Check(field.TransferTo(warehouse, key), "deposit equipment");
+            Check(field.TransferTo(testBag, chest), "deposit");
+            Check(!TreasureChest.Open(testBag, chest, key, random, out _), "wrong bag");
+            Check(field.TransferTo(testBag, key), "deposit equipment");
             key.equipment.SetQuality(EquipmentQuality.Damaged);
-            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "bad key");
+            Check(!TreasureChest.Open(testBag, chest, key, random, out _), "bad key");
             key.equipment.SetQuality(chest.key.quality);
-            warehouse.Counter.SetListed(key, true);
-            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "listed key");
-            warehouse.Counter.SetListed(key, false);
+            testBag.Counter.SetListed(key, true);
+            Check(!TreasureChest.Open(testBag, chest, key, random, out _), "listed key");
+            testBag.Counter.SetListed(key, false);
             key.equipment.rank--;
-            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "too low rank");
+            Check(!TreasureChest.Open(testBag, chest, key, random, out _), "too low rank");
             key.equipment.rank++;
             key.equipment.category = "unmatched";
-            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "wrong category");
+            Check(!TreasureChest.Open(testBag, chest, key, random, out _), "wrong category");
             key.equipment.category = chest.key.category;
             if (theme == 1) key.equipment.rank++;
             if (theme == 2) key.equipment.SetQuality(EquipmentQuality.Legendary);
-            Check(TreasureChest.Open(warehouse, chest, key, random, out var result), result);
+            Check(TreasureChest.Open(testBag, chest, key, random, out var result), result);
             string[] rows = result.Split('、');
             int n = rows.Length;
             int themed = size == ChestSize.Huge ? 3 : size == ChestSize.Large ? 2 : 1;
             for (int j = 0; j < n; j++)
                 Check(rows[j].Contains(j < themed ? "主题抽" : "通用抽") && !rows[j].Contains("金币"), rows[j]);
-            Check(n >= min[(int)size] && n <= max[(int)size] && !warehouse.GetItems().Contains(key), result);
-            Check(!TreasureChest.Open(warehouse, chest, key, random, out _), "duplicate");
+            Check(n >= min[(int)size] && n <= max[(int)size] && !testBag.GetItems().Contains(key), result);
+            Check(!TreasureChest.Open(testBag, chest, key, random, out _), "duplicate");
 
             var tooltip = new List<string>();
             TreasureChest.Describe(chest, tooltip);
             Check(tooltip.Exists(line => line.Contains("圣遗物")), "relic weight in chest tooltip");
             // 固定 99，通用抽必出人类圣遗物，主题抽仍按自身候选结算。
             var relic = CraftRelic.Get(Math.Min(i + 1, CraftRelic.MaxTier));
-            int before = warehouse.GetConsumableQuantity(relic.id);
-            warehouse.Receive(chest);
-            warehouse.Receive(key);
-            Check(TreasureChest.Open(warehouse, chest, key, new ChestRolls(0,false,99), out var forced) &&
-                warehouse.GetConsumableQuantity(relic.id) == before + min[(int)size] - themed &&
+            int before = testBag.GetConsumableQuantity(relic.id);
+            testBag.Receive(chest);
+            testBag.Receive(key);
+            Check(TreasureChest.Open(testBag, chest, key, new ChestRolls(0,false,99), out var forced) &&
+                testBag.GetConsumableQuantity(relic.id) == before + min[(int)size] - themed &&
                 forced.Contains(relic.Label) && forced.Contains(relic.displayName), "relic common draws only");
+            testBag.Dispose();
         }
+        var warehouse = new InventorySystem(2, false);
+        warehouse.SetWarehouse();
         int legendary = 0, six = 0;
         for (int i = 1; i <= 7; i++)
         for (int j = 0; j < 500; j++)
@@ -3391,6 +3401,7 @@ public static class BalanceChecks
     static void AllItemSamples()
     {
         var bag = new InventorySystem(2, false);
+        bag.WarehouseSize = () => InventorySystem.SampleSlots;
         bag.SetWarehouse();
         var scroll = ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId).ToInventoryItem(5);
         scroll.item.type = ItemType.Miscellaneous;

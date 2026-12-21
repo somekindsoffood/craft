@@ -8,6 +8,27 @@ using UnityEngine;
 [Serializable]
 public sealed class BattleReport
 {
+    public struct Strength
+    {
+        public int participants, dead, wounded, downedHeroes;
+        public int Losses => dead + wounded + downedHeroes;
+
+        internal void Include(BattleActor actor)
+        {
+            if (actor.StartingHealth <= 0) return;
+            if (actor.isCharacter)
+            {
+                participants++;
+                if (!actor.IsAlive) downedHeroes++;
+                return;
+            }
+            participants += actor.stackCount;
+            dead += actor.DeadCount;
+            wounded += actor.WoundedCount;
+        }
+        public string Summary => $"参战 {participants}   损失 {Losses}    阵亡 {dead}   负伤 {wounded}   英雄倒下 {downedHeroes}";
+    }
+    public Strength player, opponent;
     public string title;
     public string leftName;
     public string rightName;

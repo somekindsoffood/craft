@@ -215,7 +215,7 @@ public static class GatheringLocationSystem
 
     /// <summary>结算一个已完成的采集周期；进度按整座资源点最大储量等比例消耗。</summary>
     public static GatheringResult CompleteGatheringCycle(GatheringLocationState state,
-        System.Random random, float modifier = 1f, GameCharacter worker = null)
+        System.Random random, float modifier = 1f, GameCharacter worker = null, int bonusPercent = 0)
     {
         var result = new GatheringResult();
         GatheringLocationDefinition definition = state?.Definition;
@@ -275,7 +275,7 @@ public static class GatheringLocationSystem
             }
 
             // 按采集点主资源匹配专长，按本轮总产量算，小数部分按概率补一件，均摊到本轮的实际产物。
-            int bonus = units * multiplier * ArtisanGrowth.ExtraPercent(worker, definition.resourceType);
+            int bonus = units * multiplier * (ArtisanGrowth.ExtraPercent(worker, definition.resourceType) + bonusPercent);
             int extra = bonus / 100;
             if (bonus % 100 > 0 && random.Next(100) < bonus % 100) extra++;
             int offset = extra > 0 ? random.Next(units) : 0;

@@ -36,6 +36,7 @@ public sealed partial class GamePlaceholder
         {
             int sent = 0;
             foreach (var entry in siteSales) if (bag.TransferTo(inventory, entry)) sent++;
+            if (sent > 0) guilds?.Visit(visitedSite);
             siteNotice = $"已送回 {sent} 组物品。";
             siteSales.Clear();
             bag.CollectPending();
@@ -43,9 +44,10 @@ public sealed partial class GamePlaceholder
         GUI.enabled = enabled && ready && (bag.Used > 0 || bag.Pending.Count > 0);
         if (GUI.Button(new Rect(518, 405, 245, 42), "全部送回（含待领取）", buttonStyle))
         {
-            bag.DepositAll(inventory);
+            bool all = bag.DepositAll(inventory);
             siteSales.Clear();
-            siteNotice = "物品已送入基地仓库。";
+            guilds?.Visit(visitedSite);
+            siteNotice = all ? "物品已送入基地仓库。" : "仓库或材料已满，余下物资留队。";
         }
         GUI.enabled = enabled;
     }
@@ -118,6 +120,7 @@ public sealed partial class GamePlaceholder
         if (GUI.Button(new Rect(350, 393, 397, 40), $"{action}  ·  {price:N0} 金币", buttonStyle))
         {
             bool done = refine ? site.Refine(member.Unit, SiteTime, ref gold) : site.Treat(member, ref gold);
+            if (done) guilds?.Visit(visitedSite);
             siteNotice = done ? $"{member.Name}已完成{(refine ? "精炼" : "治疗")}，花费 {price:N0} 金币。" : "当前无法操作。";
             siteChoice = -1;
         }
@@ -141,6 +144,7 @@ public sealed partial class GamePlaceholder
             var beast = site.StartHunt(tiles[siteRandom.Next(tiles.Count)], Mathf.RoundToInt(SiteEquipmentProgress()));
             beast.displayPosition = TileCenter(beast.tile);
             mapWarbands.Add(beast);
+            guilds?.Visit(visitedSite);
             siteNotice = $"已在地图标记 {beast.displayName}。";
         }
         else if (target != null && mapWarbands.Contains(target) &&

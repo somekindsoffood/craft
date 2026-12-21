@@ -65,7 +65,7 @@ public sealed partial class GamePlaceholder
         InventoryItem supply = ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId)
             .ToInventoryItem(scrolls);
         inventory.EnsureCapacityFor(supply);
-        inventory.AddItem(supply);
+        inventory.Receive(supply);
     }
 
     private void ToggleBlueprintCraft()

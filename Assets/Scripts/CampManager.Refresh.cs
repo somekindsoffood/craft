@@ -27,6 +27,7 @@ public sealed class WildSave
 public sealed partial class CampManager
 {
     public event Action<WorldLocation> ResourceExpired;
+    internal Func<SeasonEvent> EventToday;
     public Func<int> CraftRank { get; set; }
     private readonly Random fieldRandom;
     private int[] nextResource, nextCamp;
@@ -86,6 +87,9 @@ public sealed partial class CampManager
                 int count = RefreshResources(region, city);
                 nextResource[region] = day + (count < 2 ? fieldRandom.Next(1, 4) : fieldRandom.Next(2, 7));
             }
+            if (EventToday?.Invoke() == SeasonEvent.Beasts && day%3==0 &&
+                CountRegionCamps(region) < 7-StabilityBand(city.stability))
+                TryCreateCamp(region, day, false);
             if (day < nextCamp[region]) continue;
             if (CountRegionCamps(region) < 5 - StabilityBand(city.stability))
                 TryCreateCamp(region, day, false);
@@ -141,6 +145,8 @@ public sealed partial class CampManager
             int affinity = def.resourceType is GatheringResourceType.Mineral or GatheringResourceType.MagicStone
                 ? city.mineralDiscovery : city.ecologyRichness;
             int weight = (50 + affinity) * ((mask & (1 << (int)def.resourceType)) == 0 ? 2 : 1);
+            if (EventToday?.Invoke()==SeasonEvent.Mana && def.resourceType is GatheringResourceType.Soul or GatheringResourceType.MagicStone) weight *= 4;
+            if (EventToday?.Invoke()==SeasonEvent.Veins && def.resourceType==GatheringResourceType.Mineral) weight *= 4;
             sum += weight;
             choices.Add((def, weight, tiles));
         }
@@ -161,7 +167,9 @@ public sealed partial class CampManager
                     {
                         type = WorldLocationType.Gathering, name = choice.def.displayName, tile = tile,
                         gathering = GatheringLocationSystem.CreateState(choice.def,
-                            GatheringLocationSystem.RollRichness(fieldRandom), fieldRandom)
+                            EventToday?.Invoke()==SeasonEvent.Veins && choice.def.resourceType==GatheringResourceType.Mineral
+                                ? (fieldRandom.Next(4)==0 ? GatheringRichness.Treasure : GatheringRichness.Rich)
+                                : GatheringLocationSystem.RollRichness(fieldRandom), fieldRandom)
                     });
                     return true;
                 }

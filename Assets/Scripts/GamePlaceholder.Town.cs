@@ -164,7 +164,7 @@ public sealed partial class GamePlaceholder
         }
 
         if (inside) ShopFill(screen, new Color(.02f,.05f,.06f,.65f));
-        var title = new Rect(18, 12, Mathf.Min(416, screen.width - (inside ? 435 : 305)), 70);
+        var title = new Rect(18, 12, Mathf.Min(416, screen.width - (inside || cityInterfaceLocation == playerTeams.BaseCity ? 435 : 305)), 70);
         partySkin.Banner(title);
         DrawFactionBanner(new Rect(34, 22, 35, 48), LocationFaction(cityInterfaceLocation));
         GUI.Label(new Rect(82, 16, title.width-74, 31), cityInterfaceLocation.name, partySkin.title);
@@ -177,7 +177,13 @@ public sealed partial class GamePlaceholder
         }
         else if (cityInterfaceLocation == playerTeams.BaseCity)
         {
+            if (GUI.Button(new Rect(baseAction.x - 128,20,118,40), "行会大厅", mapInfoButtonStyle)) OpenGuildHall();
             if (GUI.Button(baseAction, "贸易大厅", mapInfoButtonStyle)) OpenTradeHall();
+        }
+        else if (GUI.Button(baseAction, "行会分会", mapInfoButtonStyle))
+        {
+            OpenGuildHall();
+            SelectOffice(guilds.Lord(LocationFaction(cityInterfaceLocation)) ?? guilds.offices[0],2);
         }
         Rect exit = new Rect(screen.xMax - 140, 20, 118, 40);
         if (Teaching && LessonBuilding < 0) Guide(exit, "离开城市，继续下一步。");

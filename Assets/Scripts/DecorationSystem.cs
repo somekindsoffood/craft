@@ -310,7 +310,7 @@ public sealed class DecorationItemAttributes
 
 public static class DecorationItemRegistry
 {
-    public const int MaxStack = 200;
+    public const int MaxStack = InventorySystem.MaterialStackLimit;
 
     private static readonly int[] decorationValues = { 3, 8, 20, 50 };
 

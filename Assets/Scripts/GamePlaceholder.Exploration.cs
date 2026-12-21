@@ -235,13 +235,15 @@ public sealed partial class GamePlaceholder
 
     private void DrawObservation(AdventureSite site)
     {
+        if (AdventureSite.IsWonder(site.kind))
+        {
+            DrawWorldWonder(site);
+            return;
+        }
         string message = site.kind switch
         {
             SiteKind.Watchtower when exploration == null => "战争迷雾已关闭，全图可见。",
             SiteKind.Watchtower => "已永久揭示瞭望塔周围 5 格，所有队伍共享探索记录。",
-            SiteKind.Observatory => "世界事件预报尚未开放。",
-            SiteKind.Gate => "永恒之门尚未开放传送。",
-            SiteKind.Abyss => "深渊挑战尚未开放。",
             _ => site.Description
         };
         GUI.DrawTexture(new Rect(315, 144, 160, 160), LocationIcon(visitedSite), ScaleMode.ScaleToFit);

@@ -70,6 +70,9 @@ public static class TreasureChest
 
     internal static string ThemeId(int tier, int theme, ChestSize size) => $"chest_theme{theme}_{size}_{tier}";
 
+    internal static string SizeLabel(string id) =>
+        catalog.TryGetValue(id,out var entry) ? sizes[(int)entry.size] : "宝箱";
+
     public static InventoryItem Create(int theme, ChestSize size, int tier, Random rng)
     {
         var chest = ItemRegistry.CreateInstance(ThemeId(tier, theme, size)).ToInventoryItem();

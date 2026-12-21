@@ -2103,7 +2103,7 @@ public static class EquipmentCraftingSystem
         {
             if (consumed?.item == null || consumed.quantity <= 0) continue;
             inventory.EnsureCapacityFor(consumed);
-            inventory.AddItem(consumed);
+            inventory.Receive(consumed);
         }
         consumedMaterials.Clear();
     }

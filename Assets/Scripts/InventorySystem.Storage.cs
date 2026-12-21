@@ -10,13 +10,20 @@ public sealed partial class InventorySystem
     public const int ExpansionSlots = 10;
     public const int MaxFieldCapacity = 100;
     private int fieldCapacity;
-    public int Capacity => Limited ? fieldCapacity : pages.Length * SlotsPerPage;
+    internal Func<Technology, int> StorageLevel;
+    // 图鉴测试需容纳全部样品，与正式科技上限分开。
+    internal const int SampleSlots = 1100;
+    internal Func<int> WarehouseSize;
+    private int StorageLimit(Technology tech) => 100 + 50 * (StorageLevel?.Invoke(tech) ?? 0);
+    internal int StackLimit => StorageLimit(Technology.MaterialStacks);
+    public int Capacity => Limited ? fieldCapacity :
+        IsWarehouse ? (WarehouseSize?.Invoke() ?? StorageLimit(Technology.WarehouseSlots)) : pages.Length * SlotsPerPage;
     public int ExpansionCost => Limited && Capacity < MaxFieldCapacity ? ((Capacity - InitialCapacity) / ExpansionSlots + 1) * 100 : 0;
     public int Used => Capacity - CountFreeSlots();
     public IReadOnlyList<InventoryItem> Pending => pending;
     private readonly List<InventoryItem> pending = new();
     private InventoryItem openingChest;
-    public bool HideStorageControls => openingChest != null || showingRewards ||
+    public bool HideStorageControls => GearTools?.Invoke().open == true || openingChest != null || showingRewards ||
         markingSales && activeCategory == InventoryCategory.Equipment;
     private bool transferFailed;
     private int keyPage;
@@ -47,22 +54,80 @@ public sealed partial class InventorySystem
         return true;
     }
 
-    // 老存档只有 10 格，且材料可能整批存在一格中。只迁移超限的堆叠。
+    // 同一材料定义和品质只占一个格子。原石和成品宝石等有独立属性，仍逐个存放。
+    private static bool SingleStack(InventoryItem entry) => CanStack(entry) &&
+        (IsMaterial(entry.item.type) || entry.item.type is ItemType.ProcessingSupply or ItemType.Decoration);
+
+    private int StackRoom(InventoryItem item, out bool exists)
+    {
+        foreach (var page in pages)
+            foreach (var other in page)
+                if (CanMerge(other, item))
+                {
+                    exists = true;
+                    return Math.Max(0, StackLimit - other.quantity);
+                }
+        exists = false;
+        return StackLimit;
+    }
+
+    // 主动交易需能一次放下整批货物，合并同类项后再核算格数和单堆上限。
+    internal bool CanStoreBatch(IEnumerable<InventoryItem> items)
+    {
+        int free = CountFreeSlots();
+        var stacks = new List<InventoryItem>();
+        foreach (var entry in items)
+        {
+            if (!CanStack(entry))
+            {
+                free -= GetAdditionalSlotsRequired(entry);
+                continue;
+            }
+            var stack = stacks.Find(x => CanMerge(x, entry));
+            if (stack == null)
+                stacks.Add(new InventoryItem(entry.id, entry.displayName, entry.quantity, entry.color, entry.item));
+            else stack.quantity += entry.quantity;
+        }
+        foreach (var stack in stacks) free -= GetAdditionalSlotsRequired(stack);
+        return free >= 0;
+    }
+
     internal void UpgradeStorage()
     {
         if (Limited && Capacity < InitialCapacity) RestoreCapacity(InitialCapacity);
-        foreach (var entry in GetItems())
+        while (IsWarehouse && pages.Length * SlotsPerPage < Capacity)
         {
-            if (entry.item == null || !IsMaterial(entry.item.type)) continue;
-            int limit = GetMaxStackSize(entry);
-            if (entry.quantity <= limit) continue;
-            var excess = CreateSplitStack(entry, entry.quantity - limit, false);
-            entry.quantity = limit;
-            Receive(excess);
+            Array.Resize(ref pages, pages.Length + 1);
+            pages[pages.Length - 1] = new InventoryItem[SlotsPerPage];
         }
+        // 重排旧档，沿用物品实例，移出超限部分，优先保留原本在库的物品。
+        var all = GetItems();
+        foreach (var page in pages) Array.Clear(page, 0, page.Length);
+        foreach (var entry in all)
+        {
+            if (StoreAvailable(entry)) continue;
+            Counter?.Withdraw(entry);
+            pending.Add(entry);
+        }
+        CollectPending();
     }
 
-    public void SetWarehouse() => IsWarehouse = true;
+    public void SetWarehouse()
+    {
+        IsWarehouse = true;
+        UpgradeStorage();
+    }
+
+    // 返回是否全部放入。部分接收时只修改尚未入库的原堆。
+    private bool StoreAvailable(InventoryItem item)
+    {
+        if (!SingleStack(item)) return AddItem(item);
+        int n = Math.Min(item.quantity, StackRoom(item, out bool exists));
+        if (n == 0 || (!exists && !HasFreeSlot)) return false;
+        if (n == item.quantity) return AddItem(item);
+        if (AddItem(CreateSplitStack(item, n, false))) item.quantity -= n;
+        return false;
+    }
 
     // 被动结算不得丢物。满载后的奖励留给原队，不能消费，腾出空间后领取。
     public void Receive(InventoryItem item)
@@ -85,14 +150,14 @@ public sealed partial class InventorySystem
         }
         TreasureChest.EnsureKey(item);
         if (!Limited) EnsureCapacityFor(item);
-        if (!AddItem(item)) pending.Add(item);
+        if (!StoreAvailable(item)) pending.Add(item);
     }
 
     public void CollectPending()
     {
         for (int i = 0; i < pending.Count;)
         {
-            if (AddItem(pending[i])) pending.RemoveAt(i);
+            if (StoreAvailable(pending[i])) pending.RemoveAt(i);
             else i++;
         }
     }
@@ -101,7 +166,17 @@ public sealed partial class InventorySystem
     {
         if (target == null || target == this || target.IsWarehouse == IsWarehouse ||
             !ContainsItem(entry) || draggedItem != null || target.draggedItem != null) return false;
-        if (target.IsWarehouse) target.EnsureCapacityFor(entry);
+        if (SingleStack(entry))
+        {
+            int n = Math.Min(entry.quantity, target.StackRoom(entry, out _));
+            if (n == 0) return false;
+            if (n < entry.quantity)
+            {
+                if (!target.AddItem(CreateSplitStack(entry, n, false))) return false;
+                entry.quantity -= n;
+                return true;
+            }
+        }
         if (target.GetAdditionalSlotsRequired(entry) > target.CountFreeSlots()) return false;
         if (!RemoveItem(entry)) return false;
         if (target.AddItem(entry)) return true;
@@ -109,14 +184,18 @@ public sealed partial class InventorySystem
         return false;
     }
 
-    public void DepositAll(InventorySystem warehouse)
+    public bool DepositAll(InventorySystem warehouse)
     {
-        if (!Limited || warehouse?.IsWarehouse != true) return;
+        if (!Limited || warehouse?.IsWarehouse != true || warehouse.draggedItem != null) return false;
         CloseDrag();
         foreach (var entry in GetItems()) TransferTo(warehouse, entry);
-        foreach (var entry in pending) warehouse.Receive(entry);
-        pending.Clear();
+        for (int i = 0; i < pending.Count;)
+            if (warehouse.StoreAvailable(pending[i])) pending.RemoveAt(i); else i++;
+        CollectPending();
+        return Used == 0 && pending.Count == 0;
     }
+
+    internal System.Action ChestOpened;
 
     internal bool ConsumeChestAndKey(InventoryItem chest, InventoryItem key)
     {
@@ -125,6 +204,7 @@ public sealed partial class InventorySystem
             Counter?.IsListed(key) == true) return false;
         RemoveItem(key);
         RemoveItem(chest);
+        ChestOpened?.Invoke();
         return true;
     }
 
@@ -151,7 +231,7 @@ public sealed partial class InventorySystem
         }
         if (showingRewards)
         {
-            GUI.Label(new Rect(x, y, w, 32f), "已开箱 · 图纸已计入图纸页，其余奖励已入库", slotStyle);
+            GUI.Label(new Rect(x, y, w, 32f), pending.Count > 0 ? "已开箱 · 仓库或材料已满，超出的奖励待领取" : "已开箱 · 图纸已计入图纸页，其余奖励已入库", slotStyle);
             string[] rows = chestResult.Replace('、', '\n').Split('\n');
             Rect viewport = new Rect(x, y + 40f, w, panel.height - 130f);
             rewardsScroll = GUI.BeginScrollView(viewport, rewardsScroll,

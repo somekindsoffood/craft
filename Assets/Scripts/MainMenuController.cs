@@ -191,6 +191,8 @@ public sealed class MainMenuController : MonoBehaviour
             "出生区可体验全部地点和六种地下城。\n顶部切换草地、沙漠、雪地，对照查看地块。"),
         (WorldGenerationSettings.TeamTest, "队伍1",
             "3 名英雄、10 队士兵和 3 名工匠，队伍科技已满。\n将邻城设为基地后即可组建和调整队伍。"),
+        (WorldGenerationSettings.GuildTest, "行会兑换1",
+            "打开兑换页，各组织满声望、100 万贡献和 100 张专属刷新卷。\n可测试常驻图纸、补货和行会科技。"),
         (WorldGenerationSettings.BlacksmithTest, "铁匠铺1",
             "带 200 万金币进入铁匠铺。\n在工艺科技中逐级解锁六种工艺和柜台。"),
     };

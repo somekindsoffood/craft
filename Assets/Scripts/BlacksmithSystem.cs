@@ -217,6 +217,7 @@ public sealed class BlacksmithWorkshopSystem
     public void SetOptions(string id, CraftOptions options) => craftOptions[id] = options;
 
     internal Func<EquipmentItem, bool> GuaranteePolish { get; set; }
+    internal Action<BlacksmithJob> JobStored;
     public Action<EquipmentItem, float> CraftCompleted { get; set; }
     public Action<GameCharacter, int> CraftExperience { get; set; }
     public const int FunctionCount = 6;
@@ -1304,7 +1305,7 @@ public sealed class BlacksmithWorkshopSystem
             RefundMaterials(job.consumedMaterials, inventory);
             InventoryItem returnedItem = job.equipment.ToInventoryItem();
             inventory.EnsureCapacityFor(returnedItem);
-            inventory.AddItem(returnedItem);
+            inventory.Receive(returnedItem);
             message = refundedMaterials
                 ? $"已取消 {job.DisplayName}，装备和加工材料已返回背包。"
                 : $"已取消 {job.DisplayName}，装备已返回背包。";
@@ -1437,6 +1438,7 @@ public sealed class BlacksmithWorkshopSystem
                     job.elapsedSeconds = Mathf.Max(0f, job.durationSeconds - 0.01f);
                     continue;
                 }
+                JobStored?.Invoke(job);
                 if (job.IsGemBlueprintJob)
                 {
                     blueprintProficiency.RegisterCraft(
