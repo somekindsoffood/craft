@@ -2089,6 +2089,7 @@ public static class EquipmentCraftingSystem
         }
 
         if (blessing?.Reserve() == true) blessing.Release(true);
+        bonusResult += BlacksmithWorkshopSystem.ThriftyBonus(crafter, consumedMaterials, inventory);
         proficiency.RegisterCraft(definition.id, equipment.quality, doubleOutput);
         message = $"已打造：{definition.displayName}{(doubleOutput ? " ×2" : "")}（{equipment.QualityLabel}品质，" +
             $"评分 {EquipmentCraftQualityRules.FormatScore(score.totalScore)}）。原材料已消耗。{bonusResult}";

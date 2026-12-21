@@ -23,7 +23,7 @@ public sealed partial class BattleSystem
             var h = d.art;
             if (!ValidSupport(a, h)) continue;
             if (h == 合击令 && !Allies(a).Any(x => x != a)) continue;
-            if (random.NextDouble() * 100 >= d.Chance(a.morale, NextActivePenalty(a), a.skillChanceBonus)) continue;
+            if (random.NextDouble() * 100 >= d.Chance(a.morale, NextActivePenalty(a), a.ActiveChanceBonus)) continue;
             s.ready[h] = Round + 1 + d.Cooldown(a.activeCooldownReduction);
             Announce(a, h);
             Cast(a, h);

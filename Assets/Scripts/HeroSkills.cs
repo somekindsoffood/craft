@@ -45,9 +45,9 @@ public sealed class HeroSkillDefinition
         Mathf.Clamp(chance * (ScaleChance ? HeroSkills.MoraleScale(morale) : 1f) + bonus - penalty, 0f, 95f);
     public int Cooldown(int reduction) => Mathf.Max(0, cooldown - reduction);
 
-    public string Detail(int rank, DecorationBonus resonance = null)
+    public string Detail(int rank, DecorationBonus resonance = null, int activeBonus = 0)
     {
-        string roll = chance == 0 ? "" : $"  {Chance(100, bonus: resonance?.skillChance ?? 0):0.#}%";
+        string roll = chance == 0 ? "" : $"  {Chance(100, bonus: (resonance?.skillChance ?? 0) + (kind == HeroSkillKind.Active ? activeBonus : 0)):0.#}%";
         if (kind == HeroSkillKind.Active) roll += $"  CD {Cooldown(resonance?.cooldownReduction ?? 0)}";
         string morale = kind == HeroSkillKind.Attribute ? "常驻，不受士气影响" : $"士气影响{factor}";
         return $"{(Signature ? "专属" : group)} · {KindLabel}{roll}  {morale}\n" +

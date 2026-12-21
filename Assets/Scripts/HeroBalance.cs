@@ -136,6 +136,13 @@ public static class HeroBalance
         ["dwarf_magitek_master"] = (射手, 重击, false), // 魔导大师
     };
 
+    internal static bool TryRole(string id, out HeroRole role)
+    {
+        if (id != null && jobs.TryGetValue(id, out var job)) { role = job.role; return true; }
+        role = default;
+        return false;
+    }
+
     public static string Label(string id) => id != null && jobs.TryGetValue(id, out var j)
         ? $"{j.role} · {j.focus}" : "";
 

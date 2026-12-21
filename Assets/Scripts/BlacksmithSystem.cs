@@ -208,7 +208,7 @@ public sealed class EquipmentCraftQualityPreview
 /// 铁匠铺六类工坊的运行时状态：每类功能独立拥有工匠栏和加工队列。
 /// 锻造、制作初始各有一个工位，其他工艺先研究首个工位，各自最多四个。
 /// </summary>
-public sealed class BlacksmithWorkshopSystem
+public sealed partial class BlacksmithWorkshopSystem
 {
     public CraftBlessing Blessing { get; set; } = new();
     private readonly Dictionary<string, CraftOptions> craftOptions = new();
@@ -730,7 +730,7 @@ public sealed class BlacksmithWorkshopSystem
 
         if (function == BlacksmithFunction.Decoration)
         {
-            int requiredValue = equipment.rank * 100;
+            int requiredValue = DecorationCost(equipment.rank, worker);
             if (!DecorationItemRegistry.TryConsumeDecorationValue(
                 inventory, decorationRace, requiredValue,
                 out List<InventoryItem> decorationConsumed, out string decorationMessage))
@@ -1125,7 +1125,8 @@ public sealed class BlacksmithWorkshopSystem
     }
 
     public float GetGemBlueprintDurationSeconds(GemDefinition definition, InventorySystem inventory) =>
-        (definition?.craftTimeSeconds ?? 0) * ArtisanGrowth.ProcessingFactor(StationSkills(BlacksmithFunction.Processing));
+        (definition?.craftTimeSeconds ?? 0) * ArtisanGrowth.ProcessingFactor(StationSkills(BlacksmithFunction.Processing))
+            * ProcessingTraits(BlacksmithFunction.Processing, EquipmentProcessingOption.GemCraft);
 
     public float GetProcessingDurationSeconds(EquipmentItem equipment, InventorySystem inventory,
         EquipmentProcessingOption processingOption = EquipmentProcessingOption.Polish) =>
@@ -1139,14 +1140,15 @@ public sealed class BlacksmithWorkshopSystem
         float seconds = BlacksmithFunctionRules.IsValidEquipmentProcessingOption(function, option)
             ? CalculateProcessingDuration(equipment, option)
             : EquipmentOperationDuration(equipment.value / 20f, equipment.rank);
-        return seconds * ArtisanGrowth.ProcessingFactor(StationSkills(function));
+        return seconds * ArtisanGrowth.ProcessingFactor(StationSkills(function)) * ProcessingTraits(function, option);
     }
 
     private float CalculateBlueprintDuration(BlacksmithFunction function, EquipmentDefinition definition)
     {
         var options = OptionsFor(definition.id);
         return definition.craftTimeSeconds * blueprintProficiency.GetUpgrades(definition.id).DurationFactor
-            * options.DurationFactor * ArtisanGrowth.CraftFactor(StationSkills(function), function, options.precise);
+            * options.DurationFactor * ArtisanGrowth.CraftFactor(StationSkills(function), function, options.precise)
+            * ManufactureTraits(function, options.precise);
     }
 
     private static float CalculateProcessingDuration(EquipmentItem equipment, EquipmentProcessingOption option) =>
@@ -1211,7 +1213,7 @@ public sealed class BlacksmithWorkshopSystem
         return snapshot;
     }
 
-    private GameCharacter NextWorker(BlacksmithFunction function)
+    internal GameCharacter NextWorker(BlacksmithFunction function)
     {
         GameCharacter best = null;
         float shortest = float.PositiveInfinity;
@@ -1344,6 +1346,8 @@ public sealed class BlacksmithWorkshopSystem
             var person = job.worker;
             if (person?.CanWork != true || busy.Contains(person))
             {
+                // 装饰入队时已按执行人的特质扣料，换人会导致实际消耗与预览不符。
+                if (job.function == BlacksmithFunction.Decoration) continue;
                 person = workers[(int)job.function].Find(w => w?.CanWork == true && !busy.Contains(w));
                 if (person == null) continue;
                 job.worker = person;
@@ -1389,6 +1393,7 @@ public sealed class BlacksmithWorkshopSystem
                     GemDefinition definition = GemRegistry.Find(job.gemBlueprintId);
                     if (definition != null)
                     {
+                        if (job.gemSkillsAtStart != null) job.gemSkillsAtStart.trait = job.worker.trait;
                         GemCraftingSystem.TryCreate(definition, job.consumedMaterials,
                             job.gemSkillsAtStart, out job.gem, out job.gemResult);
                         if (job.gem == null) completionMessages.Enqueue(job.gemResult);
@@ -1454,6 +1459,8 @@ public sealed class BlacksmithWorkshopSystem
                     CraftCompleted?.Invoke(job.equipment, job.durationSeconds);
                     int experience = ArtisanGrowth.CraftExperience(job.equipment.rank);
                     CraftExperience?.Invoke(job.worker, experience);
+                    job.bonusResult += ThriftyBonus(job.worker, job.consumedMaterials, inventory);
+                    experience = job.worker?.trait.Experience(experience) ?? experience;
                     completionMessages.Enqueue(
                         $"{job.DisplayName}{(job.doubleOutput ? " ×2" : "")} 制造完成：{job.equipment.QualityLabel}品质，工匠经验 +{experience}。{job.bonusResult}");
                 }
@@ -1518,7 +1525,7 @@ public sealed class BlacksmithWorkshopSystem
                         break;
                     case EquipmentProcessingOption.Socket:
                         if (equipment.SocketLevel < EquipmentProcessingRules.MaxSocketLevel &&
-                            UnityEngine.Random.value < EquipmentProcessingRules.Chance)
+                            UnityEngine.Random.value < SocketChance(job.worker))
                         {
                             equipment.socketCount = equipment.SocketLevel + 1;
                             result = $"宝石凹槽已升至{equipment.SocketLevel}级";

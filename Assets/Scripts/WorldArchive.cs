@@ -58,7 +58,12 @@ internal sealed class WorldArchive
             if (saved != signature)
             {
                 // 仅接受明确支持的上一版字段布局。
-                if (t == typeof(GuildOrder))
+                if (t == typeof(GameCharacter))
+                    fields = fields.Where(f => f.Name != nameof(GameCharacter.trait)).ToArray();
+                else if (t == typeof(BattleActor))
+                    fields = fields.Where(f => f.Name != nameof(BattleActor.trait) &&
+                        f.Name != nameof(BattleActor.luckUsed) && f.Name != nameof(BattleActor.calmCredit)).ToArray();
+                else if (t == typeof(GuildOrder))
                     fields = fields.Where(f => f.Name != nameof(GuildOrder.spec)).ToArray();
                 else if (t == typeof(ArenaSeries))
                     fields = fields.Where(f => f.Name != nameof(ArenaSeries.npcLevel)).ToArray();
@@ -197,6 +202,7 @@ internal sealed class WorldArchive
             if (write) Transfer(field.FieldType, field.GetValue(value), depth + 1);
             else field.SetValue(value, Transfer(field.FieldType, null, depth + 1));
         }
+        if (!write && value is GameCharacter person) TraitPool.Ensure(person);
         return value;
     }
 }

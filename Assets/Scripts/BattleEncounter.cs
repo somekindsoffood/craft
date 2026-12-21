@@ -185,7 +185,7 @@ public sealed class BattleEncounter : IDisposable
         {
             var hero = heroes[i];
             int level = hero.level;
-            int earned = HeroGrowth.Gain(hero, share + (i < remainder ? 1 : 0));
+            int earned = HeroGrowth.Gain(hero, hero.trait.Experience(share + (i < remainder ? 1 : 0)));
             if (earned == 0) continue;
             string progress = level == hero.level ? "" : $"，升至 {hero.level} 级";
             if (hero.level == HeroGrowth.MaxLevel && hero.rank < 4) progress += "，可转职";

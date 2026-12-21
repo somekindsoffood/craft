@@ -270,7 +270,11 @@ public sealed partial class GamePlaceholder
         {
             // 只控制测试输赢，正常走战斗结束、战报、背包和赛事结算。
             var loser=win ? BattleTeam.Right : BattleTeam.Left;
-            foreach(var actor in battle.Battle.Actors.Where(a=>a.team==loser)) actor.TakeDamage(999999,rng,out _);
+            foreach(var actor in battle.Battle.Actors.Where(a=>a.team==loser))
+            {
+                actor.TakeDamage(999999,rng,out _);
+                if (actor.IsAlive && actor.luckUsed) actor.TakeDamage(1,rng,out _);
+            }
             for(int i=0;i<2000&&!battle.finished;i++) battle.StepOnce();
             TickBattleEncounters();
             WorldChecks.Check(battle.finished && (battle.resultStatus==BattleStatus.LeftVictory)==win,"arena result");

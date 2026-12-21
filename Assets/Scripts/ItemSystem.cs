@@ -408,17 +408,24 @@ public readonly struct GemCutRisk
     private int Protection(int attribute, int offset) => Mathf.Clamp(worker?.GetSkillLevel(
         ArtisanGrowth.GemSkillIds[attribute * 2 + offset], SkillType.Production) ?? 0, 0, ArtisanGrowth.LevelsPerTier);
 
-    public int ChanceFor(int attribute) => Mathf.Max(0, Chance - Protection(attribute, 0));
+    private readonly int lossReduction;
+    private int ChanceTenths(int attribute)
+    {
+        int risk = Mathf.Max(0, Chance - Protection(attribute, 0));
+        return risk * (100 - lossReduction) / 10;
+    }
+    public float ChanceFor(int attribute) => ChanceTenths(attribute) / 10f;
     private int LossAfterProtection(int attribute, int loss) => Mathf.Max(1, loss - Protection(attribute, 1));
 
     private string LossLabel(int attribute) =>
-        $"{AttributeName(attribute)}   {ChanceFor(attribute)}% 损耗 {LossAfterProtection(attribute, MinLoss)}–{LossAfterProtection(attribute, MaxLoss)} 点";
+        $"{AttributeName(attribute)}   {ChanceFor(attribute):0.#}% 损耗 {LossAfterProtection(attribute, MinLoss)}–{LossAfterProtection(attribute, MaxLoss)} 点";
 
     public string Label => $"{LossLabel(0)}\n{LossLabel(1)}\n{LossLabel(2)}";
 
-    public GemCutRisk(GameCharacter worker)
+    public GemCutRisk(GameCharacter worker, GameCharacter operatorWorker = null)
     {
         this.worker = worker;
+        lossReduction = (operatorWorker ?? worker)?.trait.Bonus(TraitId.火眼金睛) ?? 0;
         tier = 1;
         if (worker == null) return;
         for (int i = 7; i >= 1; i--)
@@ -429,7 +436,7 @@ public readonly struct GemCutRisk
     }
 
     public int Roll(int original, Func<int, int, int> range, int attribute = 0) =>
-        range(0, 100) < ChanceFor(attribute)
+        (lossReduction > 0 ? range(0, 1000) < ChanceTenths(attribute) : range(0, 100) < ChanceFor(attribute))
             ? Mathf.Max(RawGemRules.MinAttributeValue, original - LossAfterProtection(attribute, range(MinLoss, MaxLoss + 1)))
             : original;
 }

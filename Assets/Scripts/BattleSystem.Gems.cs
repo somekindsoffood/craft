@@ -26,7 +26,7 @@ public sealed partial class BattleSystem
             if (!a.IsActive || !actors.Exists(t => t.team != a.team && t.IsActive)) break;
             if ((d.art == 归春 || d.art == 生息) && !Allies(a).Any(t => t.RecoverableHealth > 0)) continue;
             if (d.art == 星火 && !MoraleMissing(a)) continue;
-            if (random.NextDouble() * 100 >= gem.Chance(a.morale, a.skillChanceBonus, NextActivePenalty(a))) continue;
+            if (random.NextDouble() * 100 >= gem.Chance(a.morale, a.ActiveChanceBonus, NextActivePenalty(a))) continue;
             s.ready[d.art] = Round + 1 + d.Cooldown(a.activeCooldownReduction);
             Announce(a, d.art);
             CastGem(a, d.art, gem.value, gem.secondary);

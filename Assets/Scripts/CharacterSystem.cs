@@ -24,6 +24,7 @@ public sealed class GameCharacter
     public string productionProfession = "";
     public string productionProfessionId = "";
     public int productionExperience;
+    [System.Runtime.Serialization.OptionalField] public CharacterTrait trait;
 
     public int health;
     public int maxHealth;
@@ -70,6 +71,7 @@ public sealed class GameCharacter
 
         CharacterRegistry.RefreshHeroStats(this);
         HeroSkills.Restore(this);
+        TraitPool.Ensure(this);
         // 旧档缺少暴击伤害，不能把缺失字段当作玩家主动设置的 0% 回复率。
         if (criticalDamage != 0) return;
         morale = maxMorale = 100;
@@ -306,6 +308,7 @@ public sealed class GameCharacter
 
         CharacterRegistry.RefreshHeroStats(this);
         HeroSkills.Restore(this);
+        TraitPool.Ensure(this);
         foreach (UnitEquipmentSlot slot in equipmentSlots)
         {
             if (slot == null) continue;
@@ -508,6 +511,7 @@ public sealed class GameCharacter
     public bool AddProductionExperience(int amount)
     {
         if (!HasProductionProfession || amount <= 0) return false;
+        amount = trait.Experience(amount);
         int previous = level;
         productionExperience = (int)Math.Min(int.MaxValue, (long)productionExperience + amount);
         level = ArtisanGrowth.Level(productionExperience);
@@ -865,6 +869,7 @@ public static class CharacterRegistry
         if (character == null || character.HasProductionProfession || string.IsNullOrWhiteSpace(professionId) ||
             !professionTemplates.TryGetValue(professionId, out var template)) return false;
         ApplyBase(character, template);
+        TraitPool.Ensure(character, random);
         if (HeroSkills.Signature(professionId) != null) HeroSkills.Assign(character, professionId, random);
         else character.skills.Clear();
         character.Normalize();
@@ -901,6 +906,7 @@ public static class CharacterRegistry
             {
                 GameCharacter instance = character.Copy();
                 instance.displayName = CharacterNameRegistry.Next(instance.race);
+                instance.trait = TraitPool.Roll(instance, CharacterNameRegistry.fallbackRandom);
                 return instance;
             }
         }
@@ -1007,6 +1013,7 @@ public static class CharacterRegistry
             accentColor = new Color(0.82f, 0.58f, 0.28f)
         };
         if (!character.AssignProductionProfession(ProductionProfessionRegistry.Id)) return null;
+        character.trait = TraitPool.Roll(character, random ?? CharacterNameRegistry.fallbackRandom);
         return character;
     }
 

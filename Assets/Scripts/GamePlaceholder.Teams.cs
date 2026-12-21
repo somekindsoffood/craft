@@ -748,6 +748,14 @@ public sealed partial class GamePlaceholder
         GameCharacter person = member.Character;
         bool worker = member.Role == CharacterRole.Craftsman;
         PartySkin.Fill(new Rect(body.x - 6f, body.y, 1f, body.height), PartySkin.Rule);
+        float traits = TraitRow(person, body.y, body.width, false);
+        if (traits > 0)
+        {
+            GUI.BeginGroup(body);
+            TraitRow(person, 0, body.width, true);
+            GUI.EndGroup();
+            body.yMin += traits;
+        }
         Rect skills = new Rect(body.x, body.y + 25f, body.width, body.height - 25f);
         GUI.Label(new Rect(skills.x, body.y, skills.width, 23f), worker ? "生产技能" : "战斗技能", memberHeadingStyle);
         var entries = unit != null ? unit.skills : person.skills;
@@ -771,7 +779,7 @@ public sealed partial class GamePlaceholder
             if (worker && ArtisanGrowth.Effect(skill.id, skill.level) is string bonusText)
                 text += $"  ·  {bonusText}";
             if (person != null && HeroSkills.Find(skill.id) is HeroSkillDefinition heroSkill)
-                text = detailed ? skill.DisplayLabel + "\n" + heroSkill.Detail(person.rank, resonance)
+                text = detailed ? skill.DisplayLabel + "\n" + heroSkill.Detail(person.rank, resonance, person.trait.Bonus(TraitId.灵感))
                     : $"{(heroSkill.Signature ? "专属" : heroSkill.KindLabel)} · {skill.DisplayLabel}";
             if (detailed && person != null && HeroSkills.Find(skill.id)?.IsMastery == true)
             {
@@ -793,7 +801,7 @@ public sealed partial class GamePlaceholder
             var gems = person.GemSkills;
             if (gems.Count > 0)
             {
-                string text = detailed ? string.Join("\n", gems.ConvertAll(g => g.Describe(resonance))) :
+                string text = detailed ? string.Join("\n", gems.ConvertAll(g => g.Describe(resonance, person.trait.Bonus(TraitId.灵感)))) :
                     string.Join("、", gems.ConvertAll(g => g.Ability.art.ToString()));
                 summary = (summary == null ? "" : summary + "\n") + "宝石技能\n" + text;
             }

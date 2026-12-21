@@ -175,7 +175,7 @@ public static class ArtisanGrowth
     public static int Points(GameCharacter worker)
     {
         if (worker?.HasProductionProfession != true) return 0;
-        int left = Level(worker.productionExperience);
+        int left = Level(worker.productionExperience) + worker.trait.Bonus(TraitId.老练);
         foreach (var skill in worker.skills)
         {
             if (skill == null || skill.type != SkillType.Production) continue;
@@ -258,9 +258,21 @@ public static class ArtisanGrowth
     };
 
     public static float GatherFactor(GameCharacter worker, GatheringResourceType resource) =>
-        1f - .04f * Skill(worker, GatheringSkill(resource));
+        (1f - .04f * Skill(worker, GatheringSkill(resource))) * (1f - TraitPool.WorkBonus(worker, TraitId.吃苦耐劳) / 100f);
     public static int ExtraPercent(GameCharacter worker, GatheringResourceType resource) =>
-        5 * Skill(worker, GatheringSkill(resource));
+        5 * Skill(worker, GatheringSkill(resource)) + TraitPool.WorkBonus(worker, GatheringSkill(resource) switch
+        {
+            OreWood => TraitId.山林之子, Hides => TraitId.老猎手, BoneBlood => TraitId.屠夫,
+            MagicSoul => TraitId.灵媒, _ => TraitId.None
+        });
+
+    private static int TeamBonus(PlayerTeam team, TraitId id)
+    {
+        if (team == null || team.IsBase) return 0;
+        foreach (var worker in team.Characters.Members)
+            if (worker.CanWork && worker.trait.id == id) return worker.trait.Points;
+        return 0;
+    }
 
     private static int BestInTeam(PlayerTeam team, string id)
     {
@@ -271,9 +283,9 @@ public static class ArtisanGrowth
         return best;
     }
 
-    public static int LootPercent(PlayerTeam team) => 3 * BestInTeam(team, Salvage);
+    public static int LootPercent(PlayerTeam team) => 3 * BestInTeam(team, Salvage) + TeamBonus(team, TraitId.拾荒者);
 
     // 百分率保留小数，避免将 8% × 1.03 的结果取整。
     public static double ChestChance(int chance, PlayerTeam team) =>
-        System.Math.Min(100d, chance * (100 + 3 * BestInTeam(team, Treasure)) / 100d);
+        System.Math.Min(100d, chance * (100 + 3 * BestInTeam(team, Treasure) + TeamBonus(team, TraitId.寻宝者)) / 100d);
 }

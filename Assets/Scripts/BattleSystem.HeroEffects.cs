@@ -155,6 +155,7 @@ public sealed partial class BattleSystem
     {
         if (!t.IsActive || damage <= 0) return;
         int hp = t.health, shields = t.TotalShield;
+        damage = TraitDamage(a, t, damage, Round, false, transfer);
         if (!transfer) damage = Protect(a, t, damage, false, direct);
         string stack = t.TakeDamage(damage, random, out int absorbed);
         ApplyMoraleLoss(t, CalculateMoraleLoss(t, Mathf.Min(damage, t.maxHealth)), label);

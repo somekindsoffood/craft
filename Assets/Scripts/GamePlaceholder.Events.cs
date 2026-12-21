@@ -87,7 +87,7 @@ public sealed class LocationEventState
     public string SeamName(GatheringLocationState state) => seamNames[(int)state.Definition.resourceType];
 
     private readonly int wealth = -1;
-    public LocationEventState(int seed, GatheringLocationState gathering, int rank, bool tutorial = false)
+    public LocationEventState(int seed, GatheringLocationState gathering, int rank, bool tutorial = false, GameCharacter worker = null)
     {
         rng = new System.Random(seed);
         Rank = Mathf.Clamp(rank, 1, 7);
@@ -110,7 +110,10 @@ public sealed class LocationEventState
         float Point(int index, int start, int end) => rng.Next(100) < odds[r,index] ?
             rng.Next(start, end + 1) / 100f : 2f;
         attackAt = Point(0, 15, 39);
-        seamAt = Point(1, 40, 69);
+        // 首次开始采集时锁定本地点的判定，换人或重新进场不重抽。
+        int discovery = TraitPool.WorkBonus(worker, TraitId.寻矿者);
+        seamAt = discovery == 0 ? Point(1, 40, 69) :
+            rng.Next(10000) < odds[r,1] * (100 + discovery) ? rng.Next(40,70) / 100f : 2f;
         cacheAt = Point(2, 70, 95);
     }
 
@@ -243,11 +246,11 @@ public sealed partial class GamePlaceholder
     private PlayerTeam decidingTeam;
     private readonly HashSet<WorldLocation> deferred = new();
 
-    private LocationEventState LocationEvents(WorldLocation location)
+    private LocationEventState LocationEvents(WorldLocation location, GameCharacter worker = null)
     {
         int seed = settings.seed ^ (location.tile.x * 7919) ^ (location.tile.y * 104729);
         return location.events ??= new LocationEventState(seed, location.gathering,
-            location.gathering?.Definition.EncounterRank ?? Mathf.RoundToInt(SiteEquipmentProgress()));
+            location.gathering?.Definition.EncounterRank ?? Mathf.RoundToInt(SiteEquipmentProgress()), worker:worker);
     }
 
     private void VisitLandmark(WorldLocation location, PlayerTeam team)

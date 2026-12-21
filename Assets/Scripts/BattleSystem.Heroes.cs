@@ -148,12 +148,12 @@ public sealed partial class BattleSystem
         {
             var d = HeroSkills.Find(skill.id);
             if (d?.kind == HeroSkillKind.Active)
-                Append(d.art, d.Chance(a.morale, penalty, a.skillChanceBonus));
+                Append(d.art, d.Chance(a.morale, penalty, a.ActiveChanceBonus));
         }
         if (a.gemSkills != null)
             foreach (var gem in a.gemSkills)
                 if (gem.Ability.kind == HeroSkillKind.Active)
-                    Append(gem.Ability.art, gem.Chance(a.morale, a.skillChanceBonus, penalty));
+                    Append(gem.Ability.art, gem.Chance(a.morale, a.ActiveChanceBonus, penalty));
         return result;
     }
 

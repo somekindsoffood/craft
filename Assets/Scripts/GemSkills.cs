@@ -132,7 +132,7 @@ public sealed class GemAbility
 
     public int Cooldown(int reduction) => Mathf.Max(0, cooldown - reduction);
 
-    public string Describe(BoundGemSkill? skill = null, DecorationBonus sets = null)
+    public string Describe(BoundGemSkill? skill = null, DecorationBonus sets = null, int activeBonus = 0)
     {
         string primary = skill?.value.ToString() ?? $"{min}–{max}";
         string extra = skill?.secondary.ToString() ?? $"{secondaryMin}–{secondaryMax}";
@@ -147,7 +147,7 @@ public sealed class GemAbility
         };
         if (trigger != GemTrigger.属性)
         {
-            string probability = skill.HasValue ? skill.Value.Chance(100, sets?.skillChance ?? 0).ToString("0.#") : $"{chance}–{maxChance}";
+            string probability = skill.HasValue ? skill.Value.Chance(100, (sets?.skillChance ?? 0) + (trigger == GemTrigger.主动 ? activeBonus : 0)).ToString("0.#") : $"{chance}–{maxChance}";
             label += $" {probability}%";
             if (trigger == GemTrigger.主动) label += $" CD {Cooldown(sets?.cooldownReduction ?? 0)}";
         }
@@ -175,8 +175,8 @@ public readonly struct BoundGemSkill
     public float Chance(int morale, int bonus = 0, float penalty = 0) => morale <= 0 || rate == 0 ? 0 :
         Mathf.Clamp(rate * HeroSkills.MoraleScale(morale) + bonus - penalty, 0f, 95f);
 
-    public string Describe(DecorationBonus sets = null) =>
-        gem.displayName + (count > 1 ? $" ×{count}" : "") + " · " + Ability.Describe(this, sets);
+    public string Describe(DecorationBonus sets = null, int activeBonus = 0) =>
+        gem.displayName + (count > 1 ? $" ×{count}" : "") + " · " + Ability.Describe(this, sets, activeBonus);
 
     public static string DescribeItem(GameItem item)
     {

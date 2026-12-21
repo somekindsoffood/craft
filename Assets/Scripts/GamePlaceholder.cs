@@ -251,7 +251,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
 
     private static readonly string[] EncyclopediaConcepts =
     {
-        "单位", "装备", "技能", "建筑", "种族", "物品"
+        "单位", "装备", "技能", "建筑", "种族", "物品", "特质"
     };
 
     private void Awake()
@@ -1672,7 +1672,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                     if (state.Expired) RemoveGatheringLocation(location);
                     continue;
                 }
-                var ev = LocationEvents(location);
+                var ev = LocationEvents(location, gatheringTeam.Characters.SelectedCraftsman);
                 if (ev.Pending == LocationEventKind.Attack)
                 {
                     BeginEventBattle(gatheringTeam, location);
@@ -3613,8 +3613,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             $"物防：{combatant.physicalDefense}",
             $"魔防：{combatant.magicDefense}",
             $"护盾：{combatant.shield}",
-            $"物理减伤：{combatant.physicalDamageReduction}%",
-            $"魔法减伤：{combatant.magicDamageReduction}%",
+            $"物理减伤：{combatant.TypeReduction(false):0.#}%",
+            $"魔法减伤：{combatant.TypeReduction(true):0.#}%",
             $"近战减伤：{combatant.meleeDamageReduction}%",
             $"远程减伤：{combatant.rangedDamageReduction}%",
             $"攻击方式：{selectedCharacter.AttackMethodLabel}",
@@ -3655,12 +3655,12 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             if (skill == null || skill.type != character.RoleSkillType) continue;
             string text = skill.DisplayLabel;
             var definition = HeroSkills.Find(skill.id);
-            if (definition != null) text += "\n" + definition.Detail(character.rank, resonance);
+            if (definition != null) text += "\n" + definition.Detail(character.rank, resonance, character.trait.Bonus(TraitId.灵感));
             float height = Mathf.Max(22, smallStyle.CalcHeight(new GUIContent(text),width) + 5);
             if (draw) GUI.Label(new Rect(0f, skillsTop + y, width, height), text, smallStyle);
             y += height;
         }
-        foreach (var gem in character.GemSkills) sets.Add("宝石 · " + gem.Describe(resonance));
+        foreach (var gem in character.GemSkills) sets.Add("宝石 · " + gem.Describe(resonance, character.trait.Bonus(TraitId.灵感)));
         foreach (string line in sets)
         {
             float height = smallStyle.CalcHeight(new GUIContent(line), width) + 5f;
@@ -4303,8 +4303,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             $"物防：{combatant.physicalDefense}",
             $"魔防：{combatant.magicDefense}",
             $"单兵护盾：{combatant.UnitShield}",
-            $"物理减伤：{combatant.physicalDamageReduction}%",
-            $"魔法减伤：{combatant.magicDamageReduction}%",
+            $"物理减伤：{combatant.TypeReduction(false):0.#}%",
+            $"魔法减伤：{combatant.TypeReduction(true):0.#}%",
             $"近战减伤：{combatant.meleeDamageReduction}%",
             $"远程减伤：{combatant.rangedDamageReduction}%",
             $"攻击方式：{unit.AttackMethodLabel}",
@@ -5982,7 +5982,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             GUI.Label(new Rect(workerRect.x + 8f, workerRect.y + 5f, workerRect.width - 16f, 18f),
                 worker == null ? $"人物栏 {index + 1}：空" : worker.displayName, smallStyle);
             GUI.Label(new Rect(workerRect.x + 8f, workerRect.y + 25f, workerRect.width - 16f, 17f),
-                worker == null ? "点击选择工匠" : CharacterProfessionLabel(worker), smallStyle);
+                worker == null ? "点击选择工匠" : $"Lv.{worker.level} · {worker.trait.Label}", smallStyle);
             if (Assigning && function == LessonStation && index == 0)
                 Guide(workerRect,"点击工位，选择一名工匠。");
             if (GUI.Button(workerRect, GUIContent.none, GUIStyle.none))
@@ -6179,7 +6179,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                     ? "可制造图纸" : "可进行操作的装备", labelStyle);
         GUI.Label(new Rect(rect.x + 14f, rect.y + 38f, rect.width - 28f, 20f),
             decorationMode
-                ? "每次消耗 1 装饰点及装备位阶 × 100 装饰值。装饰点由打造工位的「巧饰留白」提供。"
+                ? "每次消耗 1 装饰点及每阶 100 装饰值（艺术家 85）。装饰点由打造工位的「巧饰留白」提供。"
                 : gemProcessingMode
                 ? "宝石技能须达到宝石图纸位阶。"
                 : equipmentProcessingMode
@@ -6564,7 +6564,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             if (gemBlueprintMode)
             {
                 var gemSkills = blacksmithWorkshop.StationSkills(BlacksmithFunction.Processing);
-                string risk = gemSkills == null ? "质量、光泽、花纹分别判定损耗" : new GemCutRisk(gemSkills).Label;
+                string risk = gemSkills == null ? "质量、光泽、花纹分别判定损耗" : new GemCutRisk(gemSkills,
+                    blacksmithWorkshop.NextWorker(BlacksmithFunction.Processing)).Label;
                 for (int index = 0; index < gemBlueprints.Count; index++)
                 {
                     GemDefinition definition = gemBlueprints[index];
@@ -6706,7 +6707,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         float duration = blacksmithWorkshop.GetBlueprintDurationSeconds(
             function, definition, inventory);
         GUI.Label(new Rect(card.x + 10f, card.y + 146f, card.width - 20f, 20f),
-            $"制作耗时：{FormatCraftDuration(duration)}  ·  经验 +{ArtisanGrowth.CraftExperience(definition.rank)}",
+            $"制作耗时：{FormatCraftDuration(duration)}  ·  基础经验 +{ArtisanGrowth.CraftExperience(definition.rank)}",
             smallStyle);
         bool preferHighQuality = blacksmithPreferHighQualityMaterials.Contains(definition.id);
         float testDetailsHeight = 0f;
@@ -6814,7 +6815,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             if (selectedBlacksmithProcessingOption == EquipmentProcessingOption.Socket)
                 GUI.Label(new Rect(card.x + 10f, card.y + 124f, card.width - 20f, 50f),
                     $"宝石凹槽 {equipment.SocketLevel} → {equipment.SocketLevel + 1}级 · 仅镶一颗\n" +
-                    $"成功率 {EquipmentProcessingRules.Chance:P0} · 消耗 1 点加工点", smallStyle);
+                    $"成功率 {BlacksmithWorkshopSystem.SocketChance(blacksmithWorkshop.NextWorker(BlacksmithFunction.Processing)):P0} · 消耗 1 点加工点", smallStyle);
             if (selectedBlacksmithProcessingOption == EquipmentProcessingOption.Polish)
             {
                 string requirements = EquipmentRefinementRules
@@ -6855,7 +6856,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             float seconds = blacksmithWorkshop.ProcessingDuration(function, equipment);
             GUI.Label(new Rect(card.x + 10f, card.y + 103f, card.width - 20f, 48f),
                 $"{DecorationRegistry.RaceLabel(selectedBlacksmithDecorationRace)} · 随机 {Mathf.Max(1, equipment.rank - 3)}–{equipment.rank} 阶    {FormatCraftDuration(seconds)}\n" +
-                $"消耗 1 装饰点、{equipment.rank * 100} 装饰值", smallStyle);
+                $"消耗 1 装饰点、{BlacksmithWorkshopSystem.DecorationCost(equipment.rank, blacksmithWorkshop.NextWorker(BlacksmithFunction.Decoration))} 装饰值", smallStyle);
             if (!canUse)
             {
                 GUI.Label(new Rect(card.x + 10f, card.yMax - 42f, card.width - 20f, 36f),
@@ -6957,7 +6958,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             return;
         }
         GUI.Label(new Rect(body.x + 18f, body.y + 16f, body.width - 138f, 24f),
-            "选择工匠  ·  每人限一项工艺，换岗前请先撤下", labelStyle);
+            "选择工匠  ·  同工艺减时共享，同名只计一次，不同特质相乘", labelStyle);
         var candidates = AvailableBlacksmithWorkers();
         Rect view = new Rect(body.x + 14f, body.y + 54f, body.width - 28f, body.height - 68f);
         if (candidates.Count == 0)
@@ -6978,9 +6979,9 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             GUI.DrawTexture(row, current ? navigationActiveTexture : panelTexture);
             partySkin.Tile(row, current, selectable && row.Contains(Event.current.mousePosition));
             GUI.Label(new Rect(row.x + 10f, row.y + 5f, row.width - 130f, 20f),
-                $"{character.displayName}  /  {CharacterProfessionLabel(character)}", smallStyle);
+                $"{character.displayName}  /  {CharacterProfessionLabel(character)}  ·  {(assigned ? BlacksmithFunctionRules.Label(station) : "空闲")}", smallStyle);
             GUI.Label(new Rect(row.x + 10f, row.y + 25f, row.width - 130f, 16f),
-                assigned ? $"已派驻{BlacksmithFunctionRules.Label(station)}" : "空闲", smallStyle);
+                $"{character.trait.Label} · {character.trait.Effect}", smallStyle);
             GUI.Label(new Rect(row.xMax - 112f, row.y + 15f, 100f, 24f),
                 current ? "点击撤下" : assigned ? "需先撤下" : "点击派驻", smallStyle);
             if (selectable && Assigning && character.id == WorkerId)
@@ -7565,9 +7566,9 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             bool hero = character.Role == CharacterRole.Hero;
             string label = hero
                 ? $"{character.displayName} · {character.profession}  {HeroBalance.Label(character.professionId)}\n" +
-                  $"{CharacterSummary(character)}\n{character.skills.Count} 项技能  ·  {recruit.cost} 金币"
+                  $"{CharacterSummary(character)}\n{character.trait.Label}  ·  {recruit.cost} 金币"
                 : $"[{recruit.TypeLabel}] {character.displayName}    {character.RaceLabel}\n" +
-                  $"{CharacterProfessionLabel(character)}  ·  {character.skills.Count} 项技能\n招募费用：{recruit.cost} 金币";
+                  $"{CharacterProfessionLabel(character)}  ·  {character.skills.Count} 项技能\n{character.trait.Label}  ·  {recruit.cost} 金币";
             if (character.id == RecruitId && selectedTavernRecruitIndex != index)
                 Guide(row,Step == Lesson.Hero ? "选择人族战士雷恩。" : Step == Lesson.HireMaker ? "选择掌握制作工艺的工匠。" : "选择掌握加工工艺的工匠。");
             if (DrawCatalogSelection(row, label, selectedTavernRecruitIndex == index, true,
@@ -7609,7 +7610,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         Rect body = new Rect(rect.x + 14f, rect.y + 70f, rect.width - 28f,
             Mathf.Max(1f, rect.height - 140f));
         bool craftsman = character.HasProductionProfession;
-        float skillsTop = craftsman ? 52f : 188f;
+        float traitTop = craftsman ? 52f : 188f;
+        float skillsTop = traitTop + TraitRow(character, traitTop, body.width - 18f, false);
         float contentHeight = skillsTop + CharacterSkillRows(character, skillsTop, body.width - 18f, false);
         Rect content = new Rect(0f, 0f, body.width - 18f, contentHeight);
         tavernDetailScroll = GUI.BeginScrollView(body, tavernDetailScroll, content);
@@ -7633,6 +7635,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             };
             DrawCatalogValues(new Rect(0f, 24f, content.width, 160f), combatValues, 2);
         }
+        TraitRow(character, traitTop, content.width, true);
         CharacterSkillRows(character, skillsTop, content.width, true);
         GUI.EndScrollView();
 
@@ -9201,7 +9204,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             state.cycleElapsedSeconds = 0f;
             team.playerGatheringLocation = location;
             notice = $"已开始采集 {location.name}；每 {GatherInterval(state.Definition, team.Characters.SelectedCraftsman):0.#} 秒完成一轮。";
-            var ev = LocationEvents(location);
+            var ev = LocationEvents(location, team.Characters.SelectedCraftsman);
             if (ev.Pending == LocationEventKind.Attack) BeginEventBattle(team, location);
             else if (ev.Pending != LocationEventKind.None) ShowDecision(location, team);
             return;

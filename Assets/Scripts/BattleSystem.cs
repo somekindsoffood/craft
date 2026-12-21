@@ -112,7 +112,7 @@ public sealed class BattleBuff
 }
 
 [Serializable]
-public sealed class BattleActor
+public sealed partial class BattleActor
 {
     public int runtimeId;
     // 同兵种的多支编队可能共用兵种 ID，保留各自的来源以匹配实时兵力。
@@ -204,6 +204,16 @@ public sealed class BattleActor
             amount -= lostHealth;
         }
         health = Mathf.Max(0, health - Mathf.Max(0, amount));
+        if (health == 0 && before > 0 && !luckUsed && trait.id == TraitId.幸运儿)
+        {
+            luckUsed = true;
+            if (rng.Next(100) < trait.Points)
+            {
+                health = 1;
+                shieldDamage = previousShield - TotalShield;
+                return "，幸运儿保留 1 点生命";
+            }
+        }
         shieldDamage = previousShield - TotalShield;
         int lost = before - RemainingStackCount;
         if (isCharacter || lost <= 0) return "";
@@ -246,10 +256,10 @@ public sealed class BattleActor
         damage *= 1f + (MoraleFactor - 1f) * (MoraleFactor < 1f ? 0.2f : 0.1f);
 
         // 假设物理、魔法各占一半，近、远程各占一半。以输出与有效耐久的几何平均估算。
-        float Incoming(int defense, int reduction) =>
+        float Incoming(int defense, float reduction) =>
             referenceAttack / (referenceAttack + Mathf.Max(0, defense)) * (1f - reduction / 100f);
-        float taken = (Incoming(physicalDefense, physicalDamageReduction)
-            + Incoming(magicDefense, magicDamageReduction)) * 0.5f;
+        float taken = (Incoming(physicalDefense, TypeReduction(false))
+            + Incoming(magicDefense, TypeReduction(true))) * 0.5f;
         taken *= 1f - (meleeDamageReduction + rangedDamageReduction) / 200f;
         float durability = (health + shield) / Mathf.Max(0.05f, taken);
         float initiative = 1f + 0.01f * Mathf.Clamp(speed, 0, 20) + 0.03f * (attackRange - 1);
@@ -570,6 +580,7 @@ public sealed class BattleActor
             enemyMorale = equipment.enemyMorale
         };
         CopyUnlockedSkills(source, actor.skills);
+        actor.ApplyTrait(source);
         HeroSkills.ApplyAttributes(actor, source.rank);
         actor.ApplyPermanentPassives(resonance.shieldPercent + equipment.shieldPercent);
         actor.ResetRoundCounters();
@@ -791,6 +802,8 @@ public sealed partial class BattleSystem : IDisposable
 
         AddWarbandActors(LeftWarband, BattleTeam.Left);
         AddWarbandActors(RightWarband, BattleTeam.Right);
+        ApplyTeamTraits(BattleTeam.Left);
+        ApplyTeamTraits(BattleTeam.Right);
         // 战损结算时溃逃或全灭编队的实时战力会变为零，保留入场值。
         foreach (var actor in actors)
         {
@@ -1153,6 +1166,7 @@ public sealed partial class BattleSystem : IDisposable
         int critBonus = 0;
         if (heroStates != null) ModifyAttack(attacker, target, isCounter, ref efficiencyScale, ref critBonus);
         int damage = CalculateDamage(attacker, target, efficiencyScale, out bool critical, critBonus:critBonus);
+        damage = TraitDamage(attacker, target, damage, Round, isCounter);
         if (heroStates != null) damage = Protect(attacker, target, damage, !isCounter, true);
         if (damage <= 0)
         {
@@ -1177,6 +1191,7 @@ public sealed partial class BattleSystem : IDisposable
             }
         }
 
+        int drained = !isCounter && attacker.trait.id == TraitId.嗜血 ? Mathf.RoundToInt((hp - target.health) * attacker.trait.Value / 100) : 0;
         BattleEventType eventType = isCounter ? BattleEventType.CounterAttack : BattleEventType.AttackHit;
         string attackTypeText = attacker.AttackTypeLabel;
         string actionText = isCounter ? "反击" : attacker.AttackMethodLabel + "攻击";
@@ -1194,6 +1209,7 @@ public sealed partial class BattleSystem : IDisposable
             HandleDefeat(target, attacker);
         }
 
+        if (drained > 0) Heal(attacker, attacker, drained);
         if (heroStates != null)
         {
             AfterDamage(attacker, target, hp, shields, true);
@@ -1245,6 +1261,7 @@ public sealed partial class BattleSystem : IDisposable
             return 0;
         }
 
+        amount = actor.MoraleCost(amount);
         int previousMorale = actor.morale;
         actor.morale = Mathf.Clamp(actor.morale - amount, 0, actor.maxMorale);
         int actualLoss = previousMorale - actor.morale;
@@ -1370,7 +1387,7 @@ public sealed partial class BattleSystem : IDisposable
         bool magic = attacker.attackType == AttackType.Magic;
         int attack = magic ? attacker.EffectiveMagicPower : attacker.EffectiveAttackPower;
         int defense = magic ? target.EffectiveMagicDefense : target.EffectivePhysicalDefense;
-        int typeReduction = magic ? target.magicDamageReduction : target.physicalDamageReduction;
+        float typeReduction = target.TypeReduction(magic);
         int methodReduction = attacker.attackMethod == AttackMethod.Melee
             ? target.meleeDamageReduction : target.rangedDamageReduction;
 
@@ -1419,6 +1436,7 @@ public sealed partial class BattleSystem : IDisposable
 
         int hp = target.health, shields = target.TotalShield;
         int damage = CalculateDamage(attacker, target, damageCoefficient, out bool critical, true);
+        damage = TraitDamage(attacker, target, damage, Round, false);
         if (heroStates != null) damage = Protect(attacker, target, damage, false, true);
         if (damage <= 0)
         {
@@ -1671,7 +1689,7 @@ public sealed partial class BattleSystem : IDisposable
             int reduction = -pressure.GetValueOrDefault(opposing);
             if (reduction <= 0) continue;
             int previous = actor.morale;
-            actor.morale = Mathf.Clamp(actor.morale - reduction, 0, actor.maxMorale);
+            actor.morale = Mathf.Clamp(actor.morale - actor.MoraleCost(reduction), 0, actor.maxMorale);
             int actualLoss = previous - actor.morale;
             if (actualLoss <= 0) continue;
             Emit(BattleEventType.MoraleChanged, actor, null,

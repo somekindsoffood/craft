@@ -53,6 +53,11 @@ public sealed partial class GamePlaceholder
                     }
                 }
                 break;
+            case 6:
+                foreach (var pair in TraitPool.All)
+                    Add($"{pair.Key}  ·  {(pair.Key >= TraitId.炉火纯青 ? "工匠" : "英雄 Ⅰ / Ⅱ / Ⅲ")}",
+                        pair.Value.Summary, pair.Key);
+                break;
             case 5:
                 foreach (var item in ItemRegistry.Definitions)
                 {
@@ -89,7 +94,7 @@ public sealed partial class GamePlaceholder
             partySkin.Empty(viewport, "没有符合条件的条目");
             return;
         }
-        int columns = Mathf.Max(1, Mathf.FloorToInt((viewport.width - 18) / (catalogPage == 3 ? 455f : 360f)));
+        int columns = Mathf.Max(1, Mathf.FloorToInt((viewport.width - 18) / (catalogPage is 3 or 6 ? 455f : 360f)));
         float width = (viewport.width - 18) / columns;
         const float height = 110;
         Rect content = new Rect(0, 0, viewport.width - 18, Mathf.CeilToInt(catalogEntries.Count / (float)columns) * height);
@@ -104,6 +109,9 @@ public sealed partial class GamePlaceholder
             Rect art = new Rect(card.x + 9, card.center.y - 37, 74, 74);
             switch (entry)
             {
+                case TraitId trait:
+                    DrawTraitIcon(PartySkin.Inset(art, 5), trait, trait >= TraitId.炉火纯青 ? 0 : 1);
+                    break;
                 case EquipmentDefinition gear:
                     GUI.DrawTexture(art, GetEquipmentIcon(gear), ScaleMode.ScaleToFit);
                     break;

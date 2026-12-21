@@ -169,7 +169,9 @@ public sealed class BattleScreen : MonoBehaviour
             var a = hoveredActor;
             var mouse = Event.current.mousePosition;
             string skillStatus = battle.HeroSkillStatus(a);
-            float tipHeight = 166;
+            if (a.trait.id != TraitId.None)
+                skillStatus = $"\n特质 · {a.trait.Label}\n{a.trait.Effect}" + skillStatus;
+            float tipHeight = a.isCharacter ? 188 : 166;
             foreach (char c in skillStatus) if (c == '\n') tipHeight += 22;
             Rect tip = new Rect(Mathf.Clamp(mouse.x + 14, 0, width - 312),
                 Mathf.Clamp(mouse.y + 14, 56, height - tipHeight - 8), 308, tipHeight);

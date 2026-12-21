@@ -37,11 +37,13 @@ public sealed class CityProject
                             highest = rank;
                             break;
                         }
-        return highest * SkillReduction + (tree?[Technology.Construction] ?? 0) * TechReduction;
+        int reduction = highest * SkillReduction + (tree?[Technology.Construction] ?? 0) * TechReduction;
+        int bonus = TraitPool.WorkBonus(team?.Characters.SelectedCraftsman, TraitId.建筑师);
+        return reduction + (100 - reduction) * bonus / 100;
     }
 
     public static float AdjustedDays(int days, int reduction) =>
-        days * (100 - Mathf.Clamp(reduction, 0, 7 * SkillReduction + 2 * TechReduction)) / 100f;
+        days * (100 - Mathf.Clamp(reduction, 0, 64)) / 100f;
     public float Days(int reduction) => AdjustedDays(Duration, reduction);
     public CityBuildingKind kind;
     public int x, y, level, deadline;
