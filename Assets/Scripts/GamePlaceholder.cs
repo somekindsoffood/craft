@@ -5253,6 +5253,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         GameObject battleObject = new GameObject("BattleScreen");
         battleScreen = battleObject.AddComponent<BattleScreen>();
         battleScreen.HeroPortrait = HeroPortrait;
+        battleScreen.UnitPortrait = GetUnitPortrait;
         battleScreen.Attach(encounter, () =>
         {
             battleScreen = null;
@@ -10090,7 +10091,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         }
     }
 
-    private static string UnitPortraitKey(GameUnit unit)
+    internal static string UnitPortraitKey(GameUnit unit)
     {
         // 营地编号只用于战损结算。同兵种、同武装档位的编队共用肖像。
         string id = unit.id ?? unit.displayName ?? "unknown";

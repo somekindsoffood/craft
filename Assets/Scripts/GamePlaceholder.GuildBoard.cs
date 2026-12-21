@@ -71,7 +71,7 @@ public sealed partial class GamePlaceholder
             partySkin.Tile(tile,false,hover);
             if(selected) PartySkin.Fill(tile,new Color(.96f,.69f,.21f,.22f),5);
             if(GUI.Button(tile,GUIContent.none,GUIStyle.none)) ReadOrder(g,t);
-            DrawGuildSeal(new Rect(tile.x+9,tile.y+5,33,33),g);
+            QuestArt.Order(new Rect(tile.x+6,tile.y+3,39,37),g.kind,t);
             var badge=new Rect(tile.x+48,tile.y+10,67,21);
             PartySkin.Fill(badge,ContractColors[t.grade],4);
             GUI.Label(badge,GuildOffice.Grades[t.grade],orderBadge);
@@ -136,8 +136,9 @@ public sealed partial class GamePlaceholder
         var ink=ContractColors[t.grade];
         PartySkin.Fill(new Rect(338,168,3,219),ink);
         DrawOfficer(new Rect(354,196,126,126),office);
+        QuestArt.Order(new Rect(498,162,48,48),office.kind,t);
         GUI.Label(new Rect(346,330,145,28),GuildOfficers[(int)office.kind],partySkin.caption);
-        GUI.Label(new Rect(503,166,340,42),t.title,guildTitleStyle);
+        GUI.Label(new Rect(556,166,284,42),t.title,guildTitleStyle);
         var badge=new Rect(846,175,76,26);
         PartySkin.Fill(badge,ink,4);
         GUI.Label(badge,GuildOffice.Grades[t.grade],partySkin.onJade);

@@ -19,9 +19,10 @@ public sealed partial class GamePlaceholder
         foreach(var t in g.board)
         {
             if(!t.accepted) continue;
-            GUI.Label(new Rect(12,y+3,viewport.width-52,31),
+            QuestArt.Order(new Rect(10,y+15,62,62),g.kind,t);
+            GUI.Label(new Rect(84,y+3,viewport.width-121,31),
                 $"{g.Name}    ·    {t.title}     {t.Progress(inventory)}/{t.target}    ·    {t.TimeLabel(BuildingDay)}",labelStyle);
-            GUI.Label(new Rect(12,y+34,viewport.width-52,60),t.Requirement,new GUIStyle(smallStyle){wordWrap=true});
+            GUI.Label(new Rect(84,y+34,viewport.width-121,60),t.Requirement,new GUIStyle(smallStyle){wordWrap=true});
             GUI.DrawTexture(new Rect(12,y+98,viewport.width-60,1),navigationDividerTexture);
             y+=108;
         }

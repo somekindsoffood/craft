@@ -6,19 +6,10 @@ public sealed partial class GamePlaceholder
     private MissionInstance openMissionPage;
     private bool readingAtHall;
 
-    private void DrawMissionMark(Rect rect)
-    {
-        if (Event.current.type!=EventType.Repaint) return;
-        // 只取地图任务按钮的卷轴，略去外层月桂底座。
-        if (bottomNavigationIcons?[2] is Texture2D icon && icon)
-            GUI.DrawTexture(rect,partySkin.NavigationSymbol(icon),ScaleMode.ScaleToFit);
-        else partySkin.DrawEmblem(rect,PartySkin.Emblem.Book);
-    }
-
     private bool MissionEntry(Rect row,MissionInstance mission,bool selected)
     {
         partySkin.Tile(row,selected,row.Contains(Event.current.mousePosition));
-        DrawMissionMark(new Rect(row.x+5,row.y+6,39,39));
+        QuestArt.Mission(new Rect(row.x+5,row.y+6,39,39),mission,mission==lessonOrder);
         bool ready=mission.state==MissionState.ReadyToTurnIn;
         var badge=new Rect(row.xMax-69,row.y+8,61,22);
         PartySkin.Fill(badge,ready ? PartySkin.Gold : PartySkin.Teal,5);
@@ -75,7 +66,7 @@ public sealed partial class GamePlaceholder
         float rewardHeight=Height(reward,partySkin.body,width);
         float total=headerHeight+storyHeight+targetHeight+progressHeight+rewardHeight+100;
         missionPageScroll=GUI.BeginScrollView(view,missionPageScroll,new Rect(0,0,width+3,total));
-        DrawMissionMark(new Rect(0,1,60,60));
+        QuestArt.Mission(new Rect(0,1,60,60),mission,mission==lessonOrder);
         if(hall) DrawFactionBanner(new Rect(45,34,19,26),LocationFaction(mission.publisher));
         GUI.Label(new Rect(72,0,width-75,titleHeight),mission.title,headingStyle);
         GUI.Label(new Rect(72,titleHeight,width-75,headerHeight-titleHeight),heading,smallStyle);

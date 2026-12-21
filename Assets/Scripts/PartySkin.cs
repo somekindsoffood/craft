@@ -514,7 +514,9 @@ internal sealed partial class PartySkin
         Fill(new Rect(header.x, header.yMax - 2f, header.width, 1f), Gold);
         float side = Mathf.Min(102f, header.height - 4f);
         Texture2D badge = scene == Scene.Technology ? technologyCrest : crest;
-        if (badge) GUI.DrawTexture(new Rect(header.x + 17f, header.center.y - side / 2, side, side), badge);
+        var badgeRect = new Rect(header.x + 17f, header.center.y - side / 2, side, side);
+        if (scene == Scene.Missions) QuestArt.Contract(Inset(badgeRect, 5));
+        else if (badge) GUI.DrawTexture(badgeRect, badge);
         GUI.Label(new Rect(header.x + side + 30f, header.center.y - 36f, 220f, 41f), pageTitle, title);
     }
 

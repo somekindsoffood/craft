@@ -21,7 +21,7 @@ public sealed partial class GamePlaceholder
 
     private void DrawGuildSeal(Rect rect,GuildOffice origin)
     {
-        GuildArt(rect,(int)origin.kind*64,272,64,64);
+        QuestArt.Seal(rect,origin.kind);
         if(origin.lord!=null)
             DrawFactionBanner(new Rect(rect.xMax-rect.width*.36f,rect.center.y,rect.width*.37f,rect.height*.56f),origin.lord);
     }
