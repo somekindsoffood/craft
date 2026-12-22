@@ -18,6 +18,9 @@ internal sealed class GuildLot
     internal int price, tier;
     internal bool sold, secondary;
     internal List<InventoryItem> goods = new();
+    internal bool OwnedPlan(InventorySystem bag) =>
+        product is GuildProduct.Plan or GuildProduct.GemPlan &&
+        BlueprintOffer.Find(goods[0].item?.definitionId) is BlueprintOffer plan && bag.Blueprints.HasBlueprint(plan.id);
     internal string Label => string.Join("、",goods.Select(i=>$"{i.displayName} ×{i.quantity}"));
 }
 
@@ -48,13 +51,18 @@ internal static class GuildSupply
     {
         if (x.equipment != null) return Gear;
         if (x.item == null) return null;
-        int index=Array.IndexOf(Types,x.item.type);
+        return Product(x.item.type,x.item.definitionId);
+    }
+
+    internal static GuildProduct? Product(ItemType type,string id)
+    {
+        int index=Array.IndexOf(Types,type);
         if (index>=0) return (GuildProduct)index;
-        return x.item.type switch {
+        return type switch {
             ItemType.ProcessingSupply=>Kit, ItemType.Decoration=>Decor, ItemType.RawGem=>Raw,
             ItemType.Gem=>Stone, ItemType.Rune=>Rune,
-            _ when CraftRelic.Tier(x.item.definitionId)>0 => Relic,
-            _ when x.item.definitionId==EquipmentBlueprintItemRules.ScrollId => Star,
+            _ when CraftRelic.Tier(id)>0 => Relic,
+            _ when id==EquipmentBlueprintItemRules.ScrollId => Star,
             _=>null
         };
     }
@@ -131,12 +139,16 @@ internal static class GuildSupply
         {
             case Plan: case Gear: case Kit:
                 var all=EquipmentRegistry.Definitions.Where(d=>d.rank==tier).ToList();
-                if (p==Plan && g.kind==Forge && (index==7 || index==11))
+                if (p==Plan)
                 {
-                    bool known=index==11;
-                    var matching=EquipmentRegistry.Definitions.Where(d=>d.rank<=tier &&
-                        bag.Blueprints.HasBlueprint(d.id)==known).OrderByDescending(d=>d.rank).ToList();
-                    if (matching.Count>0) all=matching.FindAll(d=>d.rank==matching[0].rank);
+                    var missing=all.FindAll(d=>!bag.Blueprints.HasBlueprint(d.id));
+                    if (missing.Count==0 && g.kind==Forge && (index==7 || index==11))
+                    {
+                        var lower=EquipmentRegistry.Definitions.Where(d=>d.rank<tier && !bag.Blueprints.HasBlueprint(d.id))
+                            .OrderByDescending(d=>d.rank).ToList();
+                        if (lower.Count>0) missing=lower.FindAll(d=>d.rank==lower[0].rank);
+                    }
+                    if (missing.Count>0) all=missing;
                 }
                 if (!gold && p==Gear && g.kind==Knight && grade==2 && g.heroGear!=null)
                 {
@@ -148,9 +160,8 @@ internal static class GuildSupply
                 var definition=Pick(options?.Count>0 ? options : all,rng);
                 if (p==Plan)
                 {
-                    int copies=grade==2 && bag.Blueprints.HasBlueprint(definition.id) ? Count(2) : 1;
-                    Add(Paper(EquipmentBlueprintItemRules.GetItemId(definition.id)),copies);
-                    price=grade==0 ? 70 : grade==1 ? 130 : copies==2 ? 250 : 280;
+                    Add(Paper(EquipmentBlueprintItemRules.GetItemId(definition.id)));
+                    price=grade==0 ? 70 : grade==1 ? 130 : 280;
                     lot.tier=definition.rank;
                 }
                 else if (p==Kit)
@@ -177,6 +188,11 @@ internal static class GuildSupply
                 string id="gem_"+(family*5+level);
                 if (p==GemPlan)
                 {
+                    if (bag.Blueprints.HasBlueprint(id))
+                    {
+                        var missing=GemRegistry.Definitions.Where(d=>d.rank==level && !bag.Blueprints.HasBlueprint(d.id)).ToList();
+                        if (missing.Count>0) id=Pick(missing,rng).id;
+                    }
                     Add(Paper(GemBlueprintItemRules.GetItemId(id)));
                     price=level==5 ? 480 : 90;
                 }

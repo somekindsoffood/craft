@@ -63,8 +63,7 @@ public sealed partial class BattleSystem
         A Main(float boost = 1)
         {
             var pool = new List<A>();
-            passed = CollectTargetsInRange(a, pool, true, boost);
-            return pool[random.Next(pool.Count)];
+            return SelectGuardedTarget(a, pool, out passed, true, boost);
         }
         bool Hit(A x, float pct, bool force = false) => HeroHit(a, x, pct, true, force);
         void Buff(A x, Fx f, float value = 1, int uses = 1) => Give(a, x, h, f, value, uses);
@@ -75,7 +74,7 @@ public sealed partial class BattleSystem
             Hit(primary, p);
             for (int i = 0; i < extra.Length; i++) Hit(extra[i], splash[i]);
         }
-        void FrontCut(int pct) => Cut(Nearest(a).First(), pct);
+        void FrontCut(int pct) { foreach (var unit in Nearest(a)) Cut(unit, pct); }
         switch (h)
         {
             case 护阵: Ward(Low(a, 1, true)[0], v); Add(a, 40); break;

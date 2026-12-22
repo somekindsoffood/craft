@@ -10,56 +10,69 @@ public sealed partial class GamePlaceholder
 
     private bool DrawStorage(Rect panel)
     {
-        if (!playerTeams.AtBase(activeTeam))
+        storageTeam ??= activeTeam;
+        bool hidden = DisplayedBag.HideStorageControls;
+        float left = panel.x + 12, top = panel.y + 12;
+        GUI.Label(new Rect(left,top,116,32),"查看背包",partySkin.strong);
+        int index = 0;
+        bool enabled = GUI.enabled;
+        GUI.enabled = enabled && !hidden;
+        foreach (var candidate in playerTeams.Teams)
         {
-            viewingBase = false;
-            storageTeam = activeTeam;
+            if (candidate.Bag == null || (candidate.IsBase && playerTeams.BaseCity == null)) continue;
+            bool selected = DisplayedBag == candidate.Bag;
+            var slot = new Rect(left,top + 42 + index++ * 72,118,65);
+            if (partySkin.Button(slot, "",selected) && !selected)
+            {
+                DisplayedBag.CloseDrag();
+                viewingBase = candidate.IsBase;
+                if (!viewingBase) storageTeam = candidate;
+                DisplayedBag.OpenAtFirstPage();
+            }
+            var name = new Rect(slot.x+10,slot.y+5,slot.width-18,25);
+            GUI.Label(name,candidate.IsBase ? "基地仓库" : candidate.Name,selected ? partySkin.onJade : partySkin.strong);
+            name.y += 26;
+            GUI.Label(name,$"{candidate.Bag.Used} / {candidate.Bag.Capacity} 格",selected ? partySkin.onJade : partySkin.small);
         }
-        bool atBase = playerTeams.AtBase(activeTeam);
-        if (storageTeam == null || !playerTeams.AtBase(storageTeam)) storageTeam = activeTeam;
-        float x = panel.x + 20f, y = panel.y + 12f;
+        GUI.enabled = enabled;
+        panel.xMin += 136;
+        var bag = DisplayedBag;
+        bag.CollectPending();
+        if (hidden) return bag.Draw(panel,partySkin);
+
+        // 视角不改变地图选队。基地页面只提供当前真正驻扎的队伍作为存取对象。
+        if (viewingBase && (storageTeam.IsBase || !playerTeams.AtBase(storageTeam)))
+            foreach (var team in playerTeams.Teams)
+                if (!team.IsBase && playerTeams.AtBase(team)) { storageTeam = team; break; }
+
+        bool atBase = !storageTeam.IsBase && playerTeams.AtBase(storageTeam);
         var field = storageTeam.Bag;
-        field.CollectPending();
-        if (atBase && field != inventory) inventory.CollectPending();
-        if (DisplayedBag.HideStorageControls) return DisplayedBag.Draw(panel, partySkin);
+        float x = panel.x + 20;
         if (atBase)
         {
+            if (field != bag) field.CollectPending();
+            if (inventory != bag) inventory.CollectPending();
+            var deposit = new Rect(x,top,172,32);
             if (Step is Lesson.Home or Lesson.Return && HaveCargo)
-                Guide(new Rect(x+114,y,106,32),"把队伍收集的物资存入仓库。");
-            if (GUI.Button(new Rect(x, y, 106f, 32f), viewingBase ? storageTeam.Name + "背包" : "基地仓库", buttonStyle))
-            {
-                DisplayedBag.CloseDrag();
-                viewingBase = !viewingBase;
-                DisplayedBag.OpenAtFirstPage();
-            }
-            if (GUI.Button(new Rect(x + 114f, y, 106f, 32f), "全部入库", buttonStyle))
+                Guide(deposit,"把队伍收集的物资存入仓库。");
+            if (partySkin.Button(deposit,storageTeam.Name+"全部入库"))
                 if (!field.DepositAll(inventory)) notice = "仓库或材料已满，余下物资留队。";
-            if (playerTeams.TeamCount > 1 && GUI.Button(new Rect(x + 228f, y, 116f, 32f), "切换驻队", buttonStyle))
+            if (viewingBase)
             {
-                DisplayedBag.CloseDrag();
-                for (int i = 1; i <= playerTeams.TeamCount; i++)
-                {
-                    var other = playerTeams.Teams[(storageTeam.Number - 1 + i) % playerTeams.TeamCount + 1];
-                    if (!playerTeams.AtBase(other)) continue;
-                    storageTeam = other;
-                    break;
-                }
-                viewingBase = false;
-                DisplayedBag.OpenAtFirstPage();
-                field = storageTeam.Bag;
+                GUI.Label(new Rect(x+182,top,300,32),"Alt 存取对象 · "+storageTeam.Name,partySkin.body);
+            }
+            else if (field.ExpansionCost > 0)
+            {
+                GUI.enabled = enabled && gold >= field.ExpansionCost;
+                if (partySkin.Button(new Rect(x+184,top,194,32),
+                    $"扩容 +{InventorySystem.ExpansionSlots} 格  {field.ExpansionCost} 金币"))
+                    field.Expand(ref gold);
+                GUI.enabled = enabled;
             }
         }
-        bool canExpand = atBase && !viewingBase && field.ExpansionCost > 0;
-        if (canExpand)
-        {
-            bool enabled = GUI.enabled;
-            GUI.enabled = enabled && gold >= field.ExpansionCost;
-            if (GUI.Button(new Rect(panel.xMax - 404f, y, 180f, 32f),
-                $"扩容 +{InventorySystem.ExpansionSlots} 格  {field.ExpansionCost} 金币", buttonStyle))
-                field.Expand(ref gold);
-            GUI.enabled = enabled;
-        }
-        return DisplayedBag.Draw(panel, partySkin, false, atBase ? (viewingBase ? field : inventory) : null);
+        else if (!bag.IsWarehouse)
+            GUI.Label(new Rect(x,top,360,32),"队伍驻扎基地后可存取物品和扩容",partySkin.body);
+        return bag.Draw(panel,partySkin,false,atBase ? (viewingBase ? field : inventory) : null);
     }
 }
 
@@ -324,7 +337,8 @@ public sealed partial class GamePlaceholder
             return;
         }
         GUI.Label(new Rect(x,y+60,width-44,25), $"{team.Name} · {location.name}", labelStyle);
-        GUI.Label(new Rect(x,y+92,width-44,25), seam ?
+        if (!seam) DrawGoodsIcon(new Rect(x,y+88,32,32),ev.Prize);
+        GUI.Label(new Rect(seam ? x : x+39,y+92,width-(seam ? 44 : 83),25), seam ?
             $"额外储量 +{ev.ExtraPercent}% ，原有储量采完后继续开采。" :
             $"{ev.Prize.displayName}    装备钥匙  {ev.Prize.key.Label}", labelStyle);
         GUI.Label(new Rect(x,y+124,width-44,25), challenge ? "选择挑战后立即开战，胜利获得宝箱。" :
@@ -363,6 +377,8 @@ public sealed partial class GamePlaceholder
             beforeFirstRound: craftBlessing.ApplyToBattle);
         team.encounter = encounter;
         battleEncounters.Add(encounter);
+        CraftAudio.Play(Cue.Battle);
+        NotifyBattle(team);
         notice = $"{team.Name} 在{location.name}遭遇守卫！";
     }
 }

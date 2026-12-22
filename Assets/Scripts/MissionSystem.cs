@@ -95,9 +95,7 @@ public sealed class MissionInstance
     public int expiresDay;
 
     public bool IsAccepted => state != MissionState.Available;
-    public bool IsComplete => settlementMode == MissionSettlementMode.Proportional
-        ? submittedQuantity > 0
-        : submittedQuantity >= requestedQuantity;
+    public bool IsComplete => submittedQuantity >= requestedQuantity;
     public float CompletionRatio => requestedQuantity <= 0
         ? 1f
         : Mathf.Clamp01(submittedQuantity / (float)requestedQuantity);
@@ -405,7 +403,10 @@ public sealed class MissionManager
 
     internal static bool MatchesDelivery(MissionInstance mission, EquipmentItem gear)
     {
-        if (gear == null || !mission.IsDelivery) return false;
+        if (gear == null || gear.isLocked || gear.isBroken || !mission.IsDelivery) return false;
+        var slots = mission.targetUnit?.equipmentSlots ?? mission.targetHero?.equipmentSlots;
+        if (slots != null && (mission.targetSlotIndex < 0 || mission.targetSlotIndex >= slots.Count ||
+            !slots[mission.targetSlotIndex].Accepts(gear))) return false;
         if (mission.type == MissionType.CraftOrder && (!gear.playerCrafted || gear.definitionId != mission.recipeId))
             return false;
         return gear.type == mission.equipmentType && gear.rank == mission.requestedRank &&
@@ -518,9 +519,7 @@ public sealed class MissionManager
     public bool CanSettle(MissionInstance mission)
     {
         if (mission == null || !accepted.Contains(mission)) return false;
-        return mission.settlementMode == MissionSettlementMode.Proportional
-            ? mission.submittedQuantity > 0
-            : mission.IsComplete;
+        return mission.IsComplete;
     }
 
     public bool TrySettle(MissionInstance mission, out MissionReward reward, out string message)
@@ -535,15 +534,11 @@ public sealed class MissionManager
 
         if (!CanSettle(mission))
         {
-            message = mission.settlementMode == MissionSettlementMode.Proportional
-                ? "按比例结算任务至少需要提交一件装备。"
-                : "该任务必须全部完成后才能结算。";
+            message = "该任务必须全部完成后才能结算。";
             return false;
         }
 
-        reward = mission.settlementMode == MissionSettlementMode.Proportional
-            ? mission.reward.CopyScaled(mission.CompletionRatio)
-            : mission.reward;
+        reward = mission.reward;
         accepted.Remove(mission);
         return true;
     }
@@ -1022,7 +1017,7 @@ public sealed class MissionManager
         return new MissionInstance
         {
             id = NextId(), publisher = city, type = MissionType.GarrisonEquipment,
-            settlementMode = MissionSettlementMode.Proportional, state = MissionState.Available,
+            settlementMode = MissionSettlementMode.AllRequired, state = MissionState.Available,
             title = $"为{unit.displayName}编队提供装备", targetId = unit.id,
             targetName = unit.displayName, targetTile = city.tile, rank = unit.rank,
             requestedQuantity = quantity, targetUnit = unit, targetSlotIndex = slotIndex,

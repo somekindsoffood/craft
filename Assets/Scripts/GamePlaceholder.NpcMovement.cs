@@ -38,7 +38,7 @@ public sealed partial class GamePlaceholder
     private bool MarchValid(MapWarband force)
     {
         if (force.pursuit != null)
-            return mapWarbands.Contains(force.pursuit) && force.faction.IsEnemy(force.pursuit.faction.id) &&
+            return !ReservedCamp(force.pursuit) && mapWarbands.Contains(force.pursuit) && force.faction.IsEnemy(force.pursuit.faction.id) &&
                 force.pursuit.CanFight;
         var goal = force.objective;
         if (goal == null || goal == force.homeLocation) return true;
@@ -114,7 +114,7 @@ public sealed partial class GamePlaceholder
             GetCityGarrisonTeamCount(home) >= 12) Add(1150, home.tile, home, null);
         foreach (var enemy in mapWarbands)
         {
-            if (!owner.IsEnemy(enemy.faction.id) || !enemy.CanFight || enemy.isGarrison) continue;
+            if (ReservedCamp(enemy) || !owner.IsEnemy(enemy.faction.id) || !enemy.CanFight || enemy.isGarrison) continue;
             int range = NpcPolicy.Distance(home.tile, enemy.tile);
             if (enemy.faction == FactionRegistry.Wild && range > 18) continue;
             if (!enemy.isCamp && range > 10 && NpcPolicy.Distance(force.tile, enemy.tile) > 6) continue;
@@ -166,7 +166,7 @@ public sealed partial class GamePlaceholder
     {
         var site = force.objective;
         StopMarch(force);
-        var enemy = mapWarbands.Find(a => a.tile == force.tile && force.faction.IsEnemy(a.faction.id) && a.CanFight);
+        var enemy = mapWarbands.Find(a => a.tile == force.tile && !ReservedCamp(a) && force.faction.IsEnemy(a.faction.id) && a.CanFight);
         if (enemy != null)
         {
             if (!NpcPolicy.CanChallenge(NpcPolicy.Power(force), Opposition(force.faction, force.tile)))

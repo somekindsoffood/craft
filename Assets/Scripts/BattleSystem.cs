@@ -146,6 +146,8 @@ public sealed partial class BattleActor
     public AttackType attackType;
     public int attackCount;
     public int skillChanceBonus;
+    internal int formationReadyRound;
+    internal GameSkill FormationAction => isCharacter ? null : skills.Find(skill => skill.FormationActive);
     [NonSerialized] internal List<BoundGemSkill> gemSkills;
     public int activeCooldownReduction;
     public int attackTargetCount;
@@ -251,7 +253,22 @@ public sealed partial class BattleActor
         // 反击受对手攻击方式和选中目标限制，按每次可用反击 1/4 的机会折算。
         float counters = meleeCounterRemaining * (meleeCounterEfficiency + EffectiveMeleeCounterEfficiencyBonus)
             + rangedCounterRemaining * (rangedCounterEfficiency + EffectiveRangedCounterEfficiencyBonus);
-        damage *= attackEfficiency / 100f * (strikes * Mathf.Max(1, attackTargetCount) + 0.25f * counters / 100f);
+        // 每次行动只强化首击。估值按单目标与持续作战的平均触发次数折算。
+        float extra = 0;
+        var action = FormationAction;
+        if (action != null && strikes > 0)
+        {
+            float chance = ProcChance(action.FormationChance) / 100f;
+            float multiplier = action.effect switch
+            {
+                BattleSkillEffect.FormationAim => Mathf.Min(action.effectValue, 100 - criticalChance)
+                    * Mathf.Max(0, criticalDamage - 100) / 10000f,
+                BattleSkillEffect.FormationArc => action.effectValue / 200f,
+                _ => action.effectValue / 100f
+            };
+            extra = multiplier * chance / (1 + chance * action.FormationCooldown);
+        }
+        damage *= attackEfficiency / 100f * (strikes * Mathf.Max(1, attackTargetCount) + extra + 0.25f * counters / 100f);
         damage *= 1f + Mathf.Clamp(criticalChance, 0, 100) * Mathf.Max(0, criticalDamage - 100) / 10000f;
         damage *= 1f + (MoraleFactor - 1f) * (MoraleFactor < 1f ? 0.2f : 0.1f);
 
@@ -434,6 +451,7 @@ public sealed partial class BattleActor
     }
 
     internal void AddGuard() => ActiveGuard += Mathf.Max(0, guardEfficiency);
+    internal TroopRole Role => TroopTactics.Role(SourceFormation?.unit?.id);
 
     /// <summary>将永久被动技能（effectDuration=0 的数值型效果）结算进基础属性。</summary>
     public void ApplyPermanentPassives(int initialShieldPercent = 0)
@@ -807,6 +825,7 @@ public sealed partial class BattleSystem : IDisposable
         // 战损结算时溃逃或全灭编队的实时战力会变为零，保留入场值。
         foreach (var actor in actors)
         {
+            actor.ActiveGuard = Mathf.Max(0, actor.guardEfficiency) / 2;
             actor.StartingPower = actor.EstimateCombatPower();
             var entry = actor.SourceFormation;
             actor.StartingArmament = entry.unit?.TotalArmamentPercent ?? entry.character.TotalArmamentPercent;
@@ -865,15 +884,7 @@ public sealed partial class BattleSystem : IDisposable
         Round++;
         Phase = BattlePhase.RoundStart;
         if (Round > 1)
-        {
-            foreach (var actor in actors)
-                if (!actor.IsActive) actor.ActiveGuard = 0;
-            for (var row = UnitPosition.Front; row <= UnitPosition.Back; row++)
-            {
-                ScaleRowGuard(BattleTeam.Left, row, 1, 4);
-                ScaleRowGuard(BattleTeam.Right, row, 1, 4);
-            }
-        }
+            foreach (var actor in actors) actor.ActiveGuard = actor.IsActive ? actor.ActiveGuard / 2 : 0;
         Emit(BattleEventType.RoundStarted, null, null, $"第 {Round} 回合开始。", 0);
         ApplyDungeonRound();
         if (ResolveBattleStatus()) return false;
@@ -1068,6 +1079,19 @@ public sealed partial class BattleSystem : IDisposable
     public bool IsBlackforgeGun(BattleActor actor) => RightWarband.DungeonRule == DungeonTheme.Blackforge &&
         actor.team == BattleTeam.Right && actor.SourceFormation.unit?.id is "dwarf_cannon" or "dwarf_firework";
 
+    private GameSkill TryFormationAction(BattleActor attacker, BattleActor target)
+    {
+        var skill = attacker.FormationAction;
+        if (skill == null || Round < attacker.formationReadyRound) return null;
+        float penalty = heroStates == null ? 0 : NextActivePenalty(attacker);
+        if (random.NextDouble() * 100 >= attacker.ProcChance(skill.FormationChance) - penalty) return null;
+        attacker.formationReadyRound = Round + 1 + skill.FormationCooldown;
+        Emit(BattleEventType.SkillTriggered, attacker, target,
+            $"{ActorLabel(attacker)} 发动「{skill.displayName}」。", 0);
+        SkillTriggered?.Invoke(new BattleSkillContext(this, attacker, skill, BattleSkillTriggerTiming.ActionStart));
+        return skill;
+    }
+
     private void PerformAttack(BattleActor attacker)
     {
         if (attacker.PreventsAttack)
@@ -1093,7 +1117,7 @@ public sealed partial class BattleSystem : IDisposable
             for (int targetIndex = 0; targetIndex < targetCount; targetIndex++)
             {
                 // 上一次命中可能已清空一排，连击和多目标攻击都要重新选取。
-                bool penetrated = CollectTargetsInRange(attacker, candidates);
+                BattleActor target = SelectGuardedTarget(attacker, candidates, out bool penetrated);
                 if (candidates.Count == 0)
                 {
                     Emit(BattleEventType.AttackMissed, attacker, null,
@@ -1101,13 +1125,21 @@ public sealed partial class BattleSystem : IDisposable
                     return;
                 }
 
-                BattleActor target = candidates[random.Next(candidates.Count)];
                 bool firstHit = attackIndex == 0 && targetIndex == 0;
                 if (penetrated)
                     Emit(BattleEventType.Breakthrough, attacker, target,
                         $"{ActorLabel(attacker)} 突破守护，攻击 {ActorLabel(target)}。", 0);
-                int damage = ApplyDamage(attacker, target,
-                    Mathf.Max(0f, attacker.EffectiveAttackEfficiency) / 100f, false, firstHit);
+                var action = firstHit ? TryFormationAction(attacker, target) : null;
+                float efficiency = Mathf.Max(0f, attacker.EffectiveAttackEfficiency) / 100f;
+                if (action?.effect == BattleSkillEffect.FormationStrike)
+                    efficiency *= 1 + action.effectValue / 100f;
+                int bonus = action?.effect == BattleSkillEffect.FormationAim ? action.effectValue : 0;
+                int damage = ApplyDamage(attacker, target, efficiency, false, firstHit, bonus);
+                if (action?.effect == BattleSkillEffect.FormationArc && attacker.IsActive)
+                {
+                    var other = candidates.Find(a => a != target && a.IsActive);
+                    ApplySkillDamage(attacker, other ?? target, efficiency * action.effectValue / (other == null ? 200f : 100f));
+                }
                 if (damage > 0 && target.IsActive && !attacker.PreventsCounter &&
                     !(heroStates != null && firstHit && H(attacker).dodgeCounter))
                 {
@@ -1154,7 +1186,7 @@ public sealed partial class BattleSystem : IDisposable
     }
 
     private int ApplyDamage(BattleActor attacker, BattleActor target, float efficiencyScale,
-        bool isCounter, bool firstHit = false)
+        bool isCounter, bool firstHit = false, int critBonus = 0)
     {
         if (attacker == null || target == null || !attacker.IsActive || !target.IsActive)
         {
@@ -1163,7 +1195,6 @@ public sealed partial class BattleSystem : IDisposable
 
         bool debuffed = heroStates != null && Bad(target);
         int hp = target.health, shields = target.TotalShield;
-        int critBonus = 0;
         if (heroStates != null) ModifyAttack(attacker, target, isCounter, ref efficiencyScale, ref critBonus);
         int damage = CalculateDamage(attacker, target, efficiencyScale, out bool critical, critBonus:critBonus);
         damage = TraitDamage(attacker, target, damage, Round, isCounter);
@@ -1176,6 +1207,7 @@ public sealed partial class BattleSystem : IDisposable
         }
 
         bool wasAlive = target.IsAlive;
+        WearGuard(attacker, target);
         string stackText = target.TakeDamage(damage, random, out int shieldDamage);
         int moraleDamage = CalculateMoraleLoss(target, Mathf.Min(damage, target.maxHealth));
         int actualMoraleDamage = ApplyMoraleLoss(target, moraleDamage, "受到伤害");
@@ -1398,8 +1430,9 @@ public sealed partial class BattleSystem : IDisposable
             if (s.Has(HeroArt.深根) || s.Has(HeroArt.森林长城)) bonus += System.Linq.Enumerable.Sum(s.stacks);
             defense = Int(defense * (1 + bonus / 100));
         }
+        defense = Mathf.RoundToInt(defense * (1f + GuardDefenseBonus(target.ActiveGuard, BreakPower(attacker))));
         float baseDamage = ComputeBaseDamage(attack, defense, survivors);
-        float finalDamage = baseDamage;
+        float finalDamage = baseDamage * TroopTactics.DamageFactor(attacker, target, Round);
         finalDamage *= Mathf.Max(0f, efficiencyScale);
         finalDamage *= 1f - Mathf.Clamp(typeReduction, 0, 100) / 100f;
         finalDamage *= 1f - Mathf.Clamp(methodReduction, 0, 100) / 100f;
@@ -1444,6 +1477,7 @@ public sealed partial class BattleSystem : IDisposable
         }
 
         bool wasAlive = target.IsAlive;
+        WearGuard(attacker, target);
         string stackText = target.TakeDamage(damage, random, out int shieldDamage);
         string shieldText = shieldDamage > 0 ? $"，消耗护盾 {shieldDamage}" : string.Empty;
         int moraleDamage = CalculateMoraleLoss(target, Mathf.Min(damage, target.maxHealth));
@@ -1463,83 +1497,91 @@ public sealed partial class BattleSystem : IDisposable
     public static float BreakthroughChance(int breakthrough, float guard)
     {
         if (breakthrough <= 0 || guard >= 3f * breakthrough) return 0f;
-        return breakthrough / (breakthrough + Mathf.Max(0f, guard));
+        // 守护不超过突破时沿用原曲线。等值到三倍之间平滑衰减，两端斜率与相邻区间连续。
+        float chance = breakthrough / (breakthrough + 1.5f * Mathf.Max(0f, guard));
+        if (guard <= breakthrough) return chance;
+        float remaining = (3f * breakthrough - guard) / (2f * breakthrough);
+        return chance * Mathf.SmoothStep(0f, 1f, remaining);
     }
 
-    public int GetRowGuard(BattleTeam team, UnitPosition position)
+    private int BreakPower(BattleActor actor, float boost = 1f)
     {
-        int total = 0;
-        foreach (var actor in actors)
-            if (actor.IsActive && actor.team == team && actor.position == position)
-                total += actor.ActiveGuard;
-        return total;
+        float change = heroStates == null ? 0 : H(actor).Sum(Fx.Break) - H(actor).Sum(Fx.CutBreak);
+        return Mathf.Max(0, Mathf.RoundToInt(actor.breakthroughEfficiency * boost * (1 + change / 100)));
     }
 
-    // 按贡献分摊消耗和结转。余数传给同排下一支部队，确保只对整排总值取整一次。
-    private void ScaleRowGuard(BattleTeam team, UnitPosition position, int numerator, int denominator)
+    // 突破只抵消个人守护提供的加成，不穿透基础防御。
+    internal static float GuardDefenseBonus(int guard, int power) =>
+        guard <= 0 ? 0 : .50f * guard / (guard + 15f + Mathf.Max(0, power));
+
+    private void WearGuard(BattleActor attacker, BattleActor target)
     {
-        long remainder = 0;
-        foreach (var actor in actors)
-        {
-            if (!actor.IsActive || actor.team != team || actor.position != position) continue;
-            long scaled = (long)actor.ActiveGuard * numerator + remainder;
-            actor.ActiveGuard = (int)(scaled / denominator);
-            remainder = scaled % denominator;
-        }
+        if (target.ActiveGuard <= 0) return;
+        int wear = Mathf.Max(1, Mathf.CeilToInt(target.guardEfficiency * .30f + BreakPower(attacker) * .25f));
+        Spend(target, wear);
     }
 
-    // 按仍有战斗能力的排计算距离。每次命中前重算，避免沿用已被消灭或溃逃的守护者。
-    private bool CollectTargetsInRange(BattleActor attacker, List<BattleActor> targets, bool active = false, float boost = 1)
+    private BattleActor PickGuard(List<BattleActor> row, int power)
+    {
+        if (row.Count == 1) return row[0];
+        float Weight(BattleActor x) => 1f + 4f * x.ActiveGuard / (x.ActiveGuard + 25f + power);
+        float total = 0;
+        foreach (var actor in row) total += Weight(actor);
+        float roll = (float)random.NextDouble() * total;
+        foreach (var actor in row)
+            if ((roll -= Weight(actor)) < 0) return actor;
+        return row[^1];
+    }
+
+    // 先选最近一排的拦截者。射程 3 突破后，按可达排人数选排，排内才使用嘲讽权重。
+    internal BattleActor SelectGuardedTarget(BattleActor attacker, List<BattleActor> targets,
+        out bool penetrated, bool active = false, float boost = 1)
     {
         targets.Clear();
+        penetrated = false;
         int first = int.MaxValue, second = int.MaxValue;
-        // 最近一排的每名英雄和每支编队各贡献一次守护，不按编队内人数放大。
-        int totalGuard = 0;
-        foreach (BattleActor enemy in actors)
+        foreach (var enemy in actors)
         {
             if (!enemy.IsActive || enemy.team == attacker.team) continue;
             int row = (int)enemy.position;
-            if (row < first)
-            {
-                second = first;
-                first = row;
-                totalGuard = 0;
-            }
-            if (row == first) totalGuard += enemy.ActiveGuard;
+            if (row < first) { second = first; first = row; targets.Clear(); }
+            if (row == first) targets.Add(enemy);
             else if (row < second) second = row;
         }
-
-        if (first == int.MaxValue) return false;
-        bool penetrated = false;
-        int breakthrough = attacker.breakthroughEfficiency;
+        if (targets.Count == 0) return null;
+        int power = BreakPower(attacker, boost);
+        var interceptor = PickGuard(targets, power);
         if (heroStates != null)
         {
             var s = H(attacker);
             s.blocked = false;
             s.protector = null;
-            s.guardBefore = totalGuard;
-            if (second != int.MaxValue)
-                breakthrough = Int(breakthrough * boost * Mathf.Max(0,1 + (s.Sum(Fx.Break,true)-s.Sum(Fx.CutBreak,true))/100));
         }
-        if (second != int.MaxValue && breakthrough > 0)
+        if (second == int.MaxValue) return interceptor;
+        if (heroStates != null)
         {
-            penetrated = random.NextDouble() < BreakthroughChance(breakthrough, totalGuard);
-            if (heroStates != null)
-                OnBreak(attacker,(UnitPosition)first,penetrated,active,ref breakthrough);
-            if (!penetrated && totalGuard > 0)
-            {
-                var defendingTeam = attacker.team == BattleTeam.Left ? BattleTeam.Right : BattleTeam.Left;
-                Spend(defendingTeam, (UnitPosition)first, totalGuard, breakthrough);
-            }
+            H(attacker).Sum(Fx.Break, true);
+            H(attacker).Sum(Fx.CutBreak, true);
         }
-        foreach (BattleActor enemy in actors)
+        if (power <= 0) return interceptor;
+        penetrated = random.NextDouble() < BreakthroughChance(power, interceptor.ActiveGuard);
+        if (heroStates != null)
         {
-            if (!enemy.IsActive || enemy.team == attacker.team) continue;
-            int row = (int)enemy.position;
-            if (!penetrated ? row == first : row == second || (attacker.attackRange >= 3 && row > first))
-                targets.Add(enemy);
+            int spend = power;
+            OnBreak(attacker, interceptor.position, penetrated, active, ref spend);
+            if (spend > power) Spend(interceptor, spend - power); // 冲力的额外消耗
         }
-        return penetrated;
+        if (!penetrated) return interceptor;
+        targets.Clear();
+        foreach (var enemy in actors)
+            if (enemy.IsActive && enemy.team != attacker.team && ((int)enemy.position == second ||
+                (attacker.attackRange >= 3 && (int)enemy.position > first))) targets.Add(enemy);
+        if (attacker.attackRange >= 3 && targets.Count > 1)
+        {
+            var row = targets[random.Next(targets.Count)].position;
+            targets.RemoveAll(t => t.position != row);
+        }
+        return PickGuard(targets, power);
     }
 
     private List<BattleActor> GetActiveActorsBySpeed()

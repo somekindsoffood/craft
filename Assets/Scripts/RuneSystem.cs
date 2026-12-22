@@ -119,22 +119,22 @@ public static class RuneRegistry
         Add("rune_battle_fang", "龙牙", RuneType.Battle, RuneOrigin.Earth, 1,
             new() { meleeCounterEfficiency = 3 });
         Add("rune_battle_eff", "双狼", RuneType.Battle, RuneOrigin.Creation, 2,
-            new() { attackEfficiency = 2 });
+            new() { attackEfficiency = 4 });
         Add("rune_battle_break", "神驹", RuneType.Battle, RuneOrigin.Creation, 2,
-            new() { morale = 3, attackEfficiency = 1 });
+            new() { morale = 3, attackEfficiency = 2, breakthroughEfficiency = 10 });
         Add("rune_battle_lionheart", "狮心", RuneType.Battle, RuneOrigin.Earth, 2,
             new() { attackPower = 1, morale = 3 });
         Add("rune_battle_counter", "女武神", RuneType.Battle, RuneOrigin.Creation, 3,
             new() { attackPower = 2, meleeCounterEfficiency = 3 });
         Add("rune_battle_thor", "雷神", RuneType.Battle, RuneOrigin.Creation, 4,
-            new() { attackPower = 3, attackEfficiency = 1 });
+            new() { attackPower = 3, attackEfficiency = 2 });
         Add("rune_battle_death_knight", "死骑", RuneType.Battle, RuneOrigin.Underworld, 4,
             new() { attackPower = 2, meleeCounterEfficiency = 6 });
 
         Add("rune_destruction_counter", "龙息", RuneType.Destruction, RuneOrigin.Chaos, 2,
             new() { criticalDamage = 6 });
         Add("rune_destruction_break", "赤翼", RuneType.Destruction, RuneOrigin.Chaos, 3,
-            new() { attackPower = 1, criticalChance = 2 });
+            new() { attackPower = 1, criticalChance = 2, breakthroughEfficiency = 14 });
         Add("rune_destruction_hound", "冥犬", RuneType.Destruction, RuneOrigin.Underworld, 3,
             new() { attackPower = 2, criticalDamage = 3 });
         Add("rune_destruction_eff", "吞星", RuneType.Destruction, RuneOrigin.Void, 3,
@@ -145,9 +145,9 @@ public static class RuneRegistry
             new() { attackPower = 2, criticalDamage = 6 });
 
         Add("rune_guardian_guard", "荆冠", RuneType.Guardian, RuneOrigin.Nature, 1,
-            new() { physicalDefense = 1 });
+            new() { physicalDefense = 1, guardEfficiency = 6 });
         Add("rune_guardian_bridge", "虹桥", RuneType.Guardian, RuneOrigin.Creation, 2,
-            new() { physicalDefense = 1, magicDefense = 1 });
+            new() { physicalDefense = 1, magicDefense = 1, guardEfficiency = 12 });
         Add("rune_guardian_pdef", "逆鳞", RuneType.Guardian, RuneOrigin.Earth, 2,
             new() { physicalDefense = 2 });
         Add("rune_guardian_shield", "日盾", RuneType.Guardian, RuneOrigin.Earth, 2,
@@ -190,7 +190,7 @@ public static class RuneRegistry
         Add("rune_element_magic", "霜龙", RuneType.Element, RuneOrigin.Void, 3,
             new() { magicPower = 1, magicDefense = 2 });
         Add("rune_element_storm", "岚神", RuneType.Element, RuneOrigin.Nature, 3,
-            new() { magicPower = 1, attackEfficiency = 2 });
+            new() { magicPower = 1, attackEfficiency = 4 });
         Add("rune_element_mpower", "金乌", RuneType.Element, RuneOrigin.Chaos, 3,
             new() { magicPower = 3 });
         Add("rune_element_shield", "寒露", RuneType.Element, RuneOrigin.Nature, 3,
@@ -207,9 +207,9 @@ public static class RuneRegistry
         Add("rune_arcane_injury", "月镜", RuneType.Arcane, RuneOrigin.StarSea, 2,
             new() { rangedDamageReduction = 1, shield = 4 });
         Add("rune_arcane_break", "织命", RuneType.Arcane, RuneOrigin.StarSea, 3,
-            new() { attackEfficiency = 1, rangedDamageReduction = 2 });
+            new() { attackEfficiency = 2, rangedDamageReduction = 2 });
         Add("rune_arcane_eff", "诡神", RuneType.Arcane, RuneOrigin.Chaos, 4,
-            new() { attackEfficiency = 2, criticalChance = 2 });
+            new() { attackEfficiency = 4, criticalChance = 2 });
     }
 
     private static void Add(string id, string name, RuneType type, RuneOrigin origin,
@@ -255,8 +255,8 @@ public static class RuneResonanceRules
     {
         AddType(RuneType.Battle,
             (2, new() { attackPower = 2 }),
-            (4, new() { attackPower = 4, attackEfficiency = 2 }),
-            (6, new() { attackPower = 7, attackEfficiency = 4, meleeCounterEfficiency = 6 }));
+            (4, new() { attackPower = 4, attackEfficiency = 4 }),
+            (6, new() { attackPower = 7, attackEfficiency = 8, meleeCounterEfficiency = 6 }));
         AddType(RuneType.Destruction,
             (2, new() { criticalChance = 2 }),
             (4, new() { criticalChance = 4, criticalDamage = 9 }),
@@ -276,7 +276,7 @@ public static class RuneResonanceRules
             (4, new() { magicPower = 4, shield = 8 }),
             (6, new() { magicPower = 7, shield = 16, magicDamageReduction = 2 }));
         AddType(RuneType.Arcane,
-            (3, new() { attackEfficiency = 2, rangedDamageReduction = 2, rangedCounterEfficiency = 3 }));
+            (3, new() { attackEfficiency = 4, rangedDamageReduction = 2, rangedCounterEfficiency = 3 }));
 
         AddOrigin(RuneOrigin.Creation,
             (4, new() { attackPower = 3, health = 12, morale = 6 }),
@@ -290,7 +290,7 @@ public static class RuneResonanceRules
             (4, new() { physicalDefense = 4, physicalDamageReduction = 2, shield = 4 }));
         AddOrigin(RuneOrigin.Chaos,
             (3, new() { criticalDamage = 9, criticalChance = 1 }),
-            (6, new() { criticalDamage = 18, criticalChance = 4, attackEfficiency = 3 }));
+            (6, new() { criticalDamage = 18, criticalChance = 4, attackEfficiency = 6 }));
         AddOrigin(RuneOrigin.Underworld,
             (2, new() { criticalChance = 1, health = 6 }),
             (3, new() { criticalChance = 2, health = 12 }),
@@ -305,9 +305,9 @@ public static class RuneResonanceRules
         creationSet = AddSpecial("创世＋自然＋大地＋星海", 4,
             new() { health = 12, physicalDefense = 1, magicDefense = 1 });
         chaosSet = AddSpecial("混沌＋冥界＋虚空＋星海", 4,
-            new() { criticalDamage = 6, attackEfficiency = 2 });
+            new() { criticalDamage = 6, attackEfficiency = 4 });
         allOrigins = AddSpecial("七起源各1种", 7,
-            new() { health = 18, physicalDefense = 2, magicDefense = 2, criticalDamage = 9, attackEfficiency = 3 });
+            new() { health = 18, physicalDefense = 2, magicDefense = 2, criticalDamage = 9, attackEfficiency = 6 });
         offensePair = AddSpecial("战斗×2＋毁灭×2", 4,
             new() { attackPower = 2, criticalChance = 2 });
         defensePair = AddSpecial("守护×2＋生命×2", 4,

@@ -22,7 +22,6 @@ public sealed partial class GamePlaceholder
             else teamNotice = reason;
             return;
         }
-        selectedInventoryItemIndex = -1;
         CloseEquipmentPicker();
         teamNotice = $"{member.Name}  ·  已{(member.Unit == null ? "穿戴" : "配发")} {count} 件装备";
     }
@@ -164,7 +163,7 @@ public sealed partial class GamePlaceholder
     {
         foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
         {
-            if (definition.rank == rank && definition.type == slot.type &&
+            if ((rank == 0 || definition.rank == rank) && definition.type == slot.type &&
                 (slot.allowedNames == null || slot.allowedNames.Count == 0 || slot.allowedNames.Contains(definition.category)))
                 return definition;
         }
@@ -229,7 +228,7 @@ public sealed partial class GamePlaceholder
             var item = slot.equippedItem;
             if (hover) hoveredEquipment = item;
             if (item != null) partySkin.DrawQuality(cell, item);
-            var definition = item == null ? SlotDefinition(slot, slot.rank) : EquipmentRegistry.Find(item.definitionId);
+            var definition = item == null ? SlotDefinition(slot, 1) ?? SlotDefinition(slot, 0) : EquipmentRegistry.Find(item.definitionId);
             bool hasCaption = unit != null || item == null || item.isBroken;
             var icon = PartySkin.Inset(cell, 3);
             if (hasCaption) icon.yMax -= 19;
@@ -339,7 +338,11 @@ public sealed partial class GamePlaceholder
                 bool selected = equipmentSelection.Contains(entry);
                 bool hover = overList && row.Contains(Event.current.mousePosition);
                 partySkin.Tile(row, selected, hover);
-                if (hover) hoveredEquipment = equipment;
+                if (hover)
+                {
+                    hoveredEquipment = equipment;
+                    comparisonEquipment = issuing ? null : slot.equippedItem;
+                }
                 Rect picture = new Rect(row.x + 4f, row.y + 2f, 58f, 58f);
                 inventory.DrawEquipmentSlot(partySkin, picture, equipment);
                 bool stored = warehouse?.ContainsItem(entry) == true;
@@ -413,7 +416,6 @@ public sealed partial class GamePlaceholder
             bool changed = playerTeams.EquipFromStock(team, member, equipmentSlotIndex, equipmentSelection);
             if (changed)
             {
-                selectedInventoryItemIndex = -1;
                 CloseEquipmentPicker();
             }
             else equipmentNotice = "装备或编队人数已变化，请重新选择。";

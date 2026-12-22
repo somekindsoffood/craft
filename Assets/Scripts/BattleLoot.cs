@@ -6,6 +6,8 @@ using Random = System.Random;
 // 玩家每场只折算一次基础材料。NPC 交易区沿用原始战利品数量。
 public static class BattleLoot
 {
+    public enum ContractBonus { None, Camp, Hunt }
+
     // docs/units.txt 三族同阶优质满编战力均值，用于折算不同人数的编队。
     private static readonly int[] fullPower = { 0, 1461, 1732, 2132, 3015, 3754, 4664, 5080 };
     private static readonly Dictionary<(int, EquipmentType, string), List<EquipmentDefinition>> recipes = new();
@@ -212,17 +214,23 @@ public static class BattleLoot
     }
 
     // 在基础材料折算后增加数量。只遍历原始掉落，额外装备使用全新的实例 ID。
-    internal static int AddSpoils(List<InventoryItem> drops, PlayerTeam team, Random rng)
+    internal static int AddSpoils(List<InventoryItem> drops, PlayerTeam team, Random rng, ContractBonus contractBonus=ContractBonus.None)
     {
         int percent = ArtisanGrowth.LootPercent(team);
-        if (percent == 0) return 0;
+        if (percent == 0 && contractBonus==ContractBonus.None) return 0;
         int added = 0;
         for (int i = drops.Count - 1; i >= 0; i--)
         {
             var drop = drops[i];
+            int rate=percent + (contractBonus switch
+            {
+                ContractBonus.Camp => 15,
+                ContractBonus.Hunt when drop.item!=null && CitySupply.Basic(drop.item.type) => 20,
+                _ => 0
+            });
             if (drop.equipment != null)
             {
-                if (rng.Next(100) >= percent) continue;
+                if (rate==0 || rng.Next(100) >= rate) continue;
                 drops.Add(drop.equipment.Duplicate().ToInventoryItem());
                 added++;
                 continue;
@@ -230,7 +238,7 @@ public static class BattleLoot
             var item = drop.item;
             if (item == null || (!CitySupply.Basic(item.type) &&
                 item.type is not (ItemType.ProcessingSupply or ItemType.Decoration or ItemType.BuildingMaterial))) continue;
-            int bonus = drop.quantity * percent;
+            int bonus = drop.quantity * rate;
             int extra = bonus / 100;
             if (bonus % 100 != 0 && rng.Next(100) < bonus % 100) extra++;
             drop.quantity += extra;
@@ -240,7 +248,7 @@ public static class BattleLoot
     }
 
     internal static string Deliver(BattleSystem battle, InventorySystem bag, Random rng, Action<string> log,
-        List<InventoryItem> bonus, PlayerTeam team)
+        List<InventoryItem> bonus, PlayerTeam team, ContractBonus contractBonus=ContractBonus.None)
     {
         var totals = new Dictionary<string, int>();
         var details = new List<string>();
@@ -248,8 +256,19 @@ public static class BattleLoot
         var drops = Roll(battle, BattleTeam.Right, false, rng);
         drops.AddRange(bonus);
         ScalePlayerMaterials(drops, rng);
-        int extra = AddSpoils(drops, team, rng);
-        if (extra > 0) log($"战利品搜集额外获得 {extra} 件，已计入本场战利品。");
+        int extra = AddSpoils(drops, team, rng,contractBonus);
+        if (extra > 0)
+        {
+            string reason = contractBonus switch
+            {
+                ContractBonus.Hunt => "猎场承包",
+                ContractBonus.Camp => "营地清剿",
+                _ => "战利品搜集"
+            };
+            if (contractBonus!=ContractBonus.None && ArtisanGrowth.LootPercent(team)>0)
+                reason+="与战利品搜集";
+            log($"{reason}额外获得 {extra} 件，已计入本场战利品。");
+        }
         foreach (var drop in drops)
         {
             var relic = CraftRelic.Find(drop.item?.definitionId);

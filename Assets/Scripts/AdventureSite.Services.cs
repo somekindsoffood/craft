@@ -12,6 +12,8 @@ public sealed partial class AdventureSite
         { "dwarf_hound", "elf_forest_wolf", "elf_forest_wolf", "human_royal_griffin",
           "human_royal_griffin", "elf_unicorn", "elf_moon_dragon" };
 
+    internal static bool IsHuntBeast(GameUnit unit) => System.Array.IndexOf(beasts,unit.id)>=0;
+
     public MapWarband StartHunt(Vector2Int tile, int rank)
     {
         if (!IsHunt || Target != null) return null;

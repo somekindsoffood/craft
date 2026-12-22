@@ -224,21 +224,22 @@ public static class StandingChecks
         Check(Available()==8 && Hire(8).StartsWith("已招募"),"standing unlocks difference");
         other.ownerFactionId=f.id;
         Check(Available()==16 && Hire(16).StartsWith("已招募") && Get<int>("gold")==0,"new owner and unchanged price");
-        Check(training.PlayerQuota(soldier,Standing.Stranger,50,6).remaining==0 &&
-            training.PlayerQuota(soldier,Standing.Stranger,50,7).remaining==8,"weekly reset");
+        Check(training.PlayerQuota(soldier,Standing.Respected,50,1).remaining==32 &&
+            training.PlayerQuota(soldier,Standing.Respected,50,6).remaining==192 &&
+            training.PlayerQuota(soldier,Standing.Respected,50,7).remaining==224,"daily stock accumulates");
         Set("previousBuildingDays",7f);
         Set("gold",soldier.RecruitmentCost);
-        Check(Hire(1).StartsWith("已招募") && training.PlayerQuota(soldier,Standing.Respected,50,7).remaining==31,
-            "new week starts fresh");
-        Check(training.PlayerQuota(soldier,Standing.Stranger,20,14).limit==7 &&
-            training.PlayerQuota(soldier,Standing.Respected,20,14).limit==28,"low tradition rounds up once");
+        Check(Hire(1).StartsWith("已招募") && training.PlayerQuota(soldier,Standing.Respected,50,7).remaining==223 &&
+            training.PlayerQuota(soldier,Standing.Respected,50,8).remaining==224,"one day tops up to cap");
+        Check(training.PlayerQuota(soldier,Standing.Stranger,20,14).limit==49 &&
+            training.PlayerQuota(soldier,Standing.Respected,20,14).limit==196,"daily rate rounds up before cap");
         Set("previousBuildingDays",14f);
         other.militaryTradition=100;
         Set("gold",40*soldier.RecruitmentCost);
-        Check(training.PlayerQuota(soldier,Standing.Respected,100,14).remaining==40 &&
+        Check(training.PlayerQuota(soldier,Standing.Respected,100,14).remaining==280 &&
             !Hire(33).StartsWith("已招募") && Hire(32).StartsWith("已招募") && Hire(8).StartsWith("已招募") &&
-            training.PlayerQuota(soldier,Standing.Respected,100,14).remaining==0 && Get<int>("gold")==0,
-            "high tradition spans formations without exceeding single formation limit");
+            training.PlayerQuota(soldier,Standing.Respected,100,14).remaining==240 && Get<int>("gold")==0,
+            "daily reserve spans formations without exceeding single formation limit");
         f.defeated=true;
         See();
         Check(!map.VisibleAt(army.tile) && map.KnownAt(army.tile),"defeat retracts");

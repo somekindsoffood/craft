@@ -482,7 +482,7 @@ public sealed partial class CampManager
 
     internal bool CreateTestCamp(Vector2Int tile) => CreateCamp(tile, 0, 0, 1);
 
-    private bool CreateCamp(Vector2Int tile, int regionIndex, int currentDay, int rank, WildSave.Outpost saved = null)
+    private bool CreateCamp(Vector2Int tile, int regionIndex, int currentDay, int rank, WildSave.Outpost saved = null, bool contractCamp=false)
     {
         TerrainType terrain = world.terrain[tile.y * world.width + tile.x];
         if (!LocationTerrainRules.For(WorldLocationType.Camp).Allows(terrain) || HasLocation(tile)) return false;
@@ -490,7 +490,7 @@ public sealed partial class CampManager
         CampDefinition definition = CampRegistry.Find(race, rank);
         if (definition == null) return false;
 
-        bool elite = saved?.elite ?? (random.NextDouble() < definition.eliteChance);
+        bool elite = saved?.elite ?? (!contractCamp && random.NextDouble() < definition.eliteChance);
         var warband = new MapWarband($"camp_warband_{serial}", FactionRegistry.Wild, tile,
             FormatCampName(definition, elite))
         {

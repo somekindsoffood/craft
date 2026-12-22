@@ -30,6 +30,7 @@ public sealed partial class GamePlaceholder
         var relation = war ? FactionRelation.Enemy : FactionRelation.Neutral;
         a.SetRelation(b.id, relation);
         b.SetRelation(a.id, relation);
+        if (fealty.realm != null && link.Includes(fealty.realm)) RefreshPactRelations();
         link.atWar = war;
         link.until = BuildingDay + (war ? NpcPolicy.WarDays : NpcPolicy.TruceDays);
         if (!war)
@@ -58,12 +59,16 @@ public sealed partial class GamePlaceholder
             power.TryGetValue(army.faction, out long sum);
             power[army.faction] = sum + NpcPolicy.Power(army);
         }
+        // 同一势力本轮只掷一次宣战意愿，仍可从其他城市寻找可达的目标。
+        var decisions = new Dictionary<Faction, bool>();
         foreach (var city in world.regionCities)
         {
             var owner = FactionRegistry.Find(city.ownerFactionId);
-            if (owner?.ActiveCity != true || FieldCount(city) == 0 || owner.treasury < 500 ||
-                conflicts.Exists(c => c.atWar && c.Includes(owner.id)) ||
-                rng.Next(100) >= NpcPolicy.Aggression(owner.style) * (During(SeasonEvent.War) ? 2 : 1)) continue;
+            if (owner?.ActiveCity != true || BuildingDay < owner.mobilizeDay || FieldCount(city) == 0 || owner.treasury < 500 ||
+                conflicts.Exists(c => c.atWar && c.Includes(owner.id))) continue;
+            if (!decisions.TryGetValue(owner, out bool willing))
+                decisions[owner] = willing = rng.Next(100) < NpcPolicy.Aggression(owner.style) * (During(SeasonEvent.War) ? 2 : 1);
+            if (!willing) continue;
             WorldLocation closest = null;
             int distance = int.MaxValue;
             foreach (var other in world.regionCities)
@@ -112,6 +117,7 @@ public sealed partial class GamePlaceholder
             former?.ActiveCity != true || !winner.IsEnemy(former.id) || attacker.tile != city.tile ||
             mapWarbands.Exists(a => a.tile == city.tile && a.faction == former && a.CanFight)) return;
 
+        winner.mobilizeDay = BuildingDay + NpcPolicy.ConsolidationDays;
         city.ownerFactionId = winner.id;
         if (city.project?.site != null) city.project.site.ownerFactionId = winner.id;
         foreach (var b in city.buildings) b.marker.ownerFactionId = winner.id;
@@ -150,6 +156,7 @@ public sealed partial class GamePlaceholder
         if (refuge == null)
         {
             former.defeated = true;
+            if (fealty.realm==former.id) EndOath(false);
             guilds?.Close(former,BuildingDay);
             foreach (var link in conflicts)
                 if (link.Includes(former.id)) SetWar(link, false);

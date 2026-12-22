@@ -72,6 +72,8 @@ internal sealed class GuildOffice
     {
         int i = lots.IndexOf(lot);
         if (!CanExchange(day) || i < 0 || i >= Slots || lot.sold) return "该供应已失效。";
+        if (lot.OwnedPlan(bag))
+            return "已获得该图纸，未扣除贡献。";
         if (credit < lot.price) return "贡献不足。";
         if (!bag.CanStoreBatch(lot.goods.Where(x => BlueprintOffer.Find(x.item?.definitionId) == null)))
             return "储物空间或材料堆叠余量不足，未扣除贡献。";

@@ -153,7 +153,8 @@ public sealed class BattleEncounter : IDisposable
     internal readonly List<InventoryItem> BonusDrops = new();
     private bool dropsDelivered;
 
-    public string AwardVictoryDrops(InventorySystem bag, System.Random rng, PlayerTeam team = null)
+    public string AwardVictoryDrops(InventorySystem bag, System.Random rng, PlayerTeam team = null,
+        BattleLoot.ContractBonus contractBonus=BattleLoot.ContractBonus.None)
     {
         if (dropsDelivered || !finished || resultStatus != BattleStatus.LeftVictory || bag == null) return null;
         dropsDelivered = true;
@@ -162,7 +163,7 @@ public sealed class BattleEncounter : IDisposable
             logLines.Add(line);
             Report?.AddLine(line);
         }
-        var message = BattleLoot.Deliver(Battle, bag, rng, Write, BonusDrops, team);
+        var message = BattleLoot.Deliver(Battle, bag, rng, Write, BonusDrops, team,contractBonus);
         Write(message);
         return message;
     }

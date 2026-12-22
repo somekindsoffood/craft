@@ -75,7 +75,16 @@ public sealed class RecruitmentBuildingSystem
     private int recruitmentWeek;
     private readonly Dictionary<string, int> playerRecruits = new();
 
-    public static int DaysToRefill(int day) => DaysPerWeek - day % DaysPerWeek;
+    // 每个兵种独立记录上次支取日和当时缺额。旧档仅有本周已招数量。
+    private static string LastDay(string id) => "day:" + id;
+    private int Used(string id, int day, int daily)
+    {
+        if (!playerRecruits.TryGetValue(id, out int used)) return 0;
+        int last = playerRecruits.TryGetValue(LastDay(id), out int stamp) ? stamp : recruitmentWeek * DaysPerWeek;
+        used = Math.Min(used, Math.Min(last + 1, DaysPerWeek) * daily);
+        int days = Math.Max(0, day - Math.Max(last, DaysPerWeek - 1));
+        return Math.Max(0, used - Math.Min(DaysPerWeek, days) * daily);
+    }
 
     public static int RecruitPercent(Standing standing) => standing switch
     {
@@ -86,29 +95,23 @@ public sealed class RecruitmentBuildingSystem
     public static decimal MilitaryPercent(int tradition) => 75m + Mathf.Clamp(tradition, 0, 100) * 0.5m;
 
     // 按城市记录玩家实际招走的人数。声望或领主变化时只重算上限。
-    public (int remaining, int limit) PlayerQuota(GameUnit unit, Standing standing, int tradition, int day)
+    public (int remaining, int limit) PlayerQuota(GameUnit unit, Standing standing, int tradition, int day, bool regularArmy=false)
     {
         if (unit == null) return (0, 0);
         int limit = (int)Math.Ceiling(unit.maxFormationCount * RecruitPercent(standing)
-            * MilitaryPercent(tradition) / 10000m);
-        int used = day / DaysPerWeek == recruitmentWeek && playerRecruits.TryGetValue(unit.id, out int count)
-            ? count : 0;
-        return (Math.Max(0, limit - used), limit);
+            * MilitaryPercent(tradition) * (regularArmy ? 1.25m : 1m) / 10000m);
+        int stock = Math.Min(day+1, DaysPerWeek)*limit - Used(unit.id,day,limit);
+        return (Math.Max(0, stock), DaysPerWeek*limit);
     }
 
-    internal void RecordRecruitment(string unitId, int quantity, int day)
+    internal void RecordRecruitment(string unitId, int quantity, int day, int daily)
     {
-        if (recruitmentWeek != day / DaysPerWeek)
-        {
-            playerRecruits.Clear();
-            recruitmentWeek = day / DaysPerWeek;
-        }
-        playerRecruits.TryGetValue(unitId, out int count);
-        playerRecruits[unitId] = count + quantity;
+        playerRecruits[unitId] = Used(unitId,day,daily)+quantity;
+        playerRecruits[LastDay(unitId)] = day;
     }
 
     internal Dictionary<string, int> CaptureRecruits(int day) =>
-        day / DaysPerWeek == recruitmentWeek && playerRecruits.Count > 0 ? new(playerRecruits) : null;
+        playerRecruits.Count > 0 ? new(playerRecruits) : null;
 
     internal void RestoreRecruits(Dictionary<string, int> saved, int day)
     {

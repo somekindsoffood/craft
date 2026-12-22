@@ -10,6 +10,8 @@ public sealed class TradeConvoy
 {
     public const float SecondsPerTile = 5f;
     public const float CooldownDays = 5f;
+    public static float OrderDelay(WorldLocation city,string realm,int tier) =>
+        !string.IsNullOrEmpty(realm) && city?.ownerFactionId==realm ? CooldownDays-tier : CooldownDays;
     public string originName, factionId;
     public Vector2Int origin, tile, destination;
     public List<InventoryItem> cargo = new();
@@ -74,7 +76,7 @@ public sealed class TradeConvoy
 
     public static bool Dispatch(WorldLocation city, WorldLocation home, float day,
         Dictionary<MarketGood, (int price, int quantity)> cart, ref int gold,
-        Func<Vector2Int, Vector2Int, List<Vector2Int>> find, List<TradeConvoy> convoys, out string message)
+        Func<Vector2Int, Vector2Int, List<Vector2Int>> find, List<TradeConvoy> convoys, out string message, string swornRealm = null, int tier=0)
     {
         if (!Eligible(city, home)) { message = "仅可向基地以外的友善城市下单。"; return false; }
         if (day < city.nextRemoteOrder) { message = "该城市的远程采购尚在冷却。"; return false; }
@@ -83,13 +85,14 @@ public sealed class TradeConvoy
         foreach (var entry in cart)
         {
             var good = entry.Key;
+            int price = CitySupply.PurchasePrice(city,good,swornRealm,tier);
             if (!city.marketGoods.Contains(good) || good.price < 0 || good.quantity <= 0 ||
-                entry.Value != (good.price, good.quantity))
+                entry.Value != (price, good.quantity))
             {
                 message = "货架已更新，请重新确认商品。";
                 return false;
             }
-            total += good.price;
+            total += price;
         }
         if (gold < total) { message = "金币不足。"; return false; }
         var path = find(city.tile, home.tile);
@@ -104,7 +107,7 @@ public sealed class TradeConvoy
         }
         foreach (var good in cart.Keys) city.marketGoods.Remove(good);
         gold -= (int)total;
-        city.nextRemoteOrder = day + CooldownDays;
+        city.nextRemoteOrder = day + OrderDelay(city,swornRealm,tier);
         convoys.Add(convoy);
         message = $"{city.name}已发车，采购 {cart.Count} 组，共 {total:N0} 金币。";
         return true;

@@ -46,7 +46,7 @@ public sealed partial class GamePlaceholder
         else if (mission.IsDelivery && mission.type!=MissionType.CraftOrder)
             target=$"交付对象  {mission.targetName}\n{target}";
 
-        string terms=mission.settlementMode==MissionSettlementMode.Proportional ? "按比例完成" : "必须全部完成";
+        string terms=mission.IsDelivery ? "可分批交付，交齐领奖" : "必须全部完成";
         if(hall && mission.project is {Building:false} tender)
         {
             int reduction=ConstructionReduction;

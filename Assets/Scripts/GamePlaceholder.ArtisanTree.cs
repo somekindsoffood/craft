@@ -144,7 +144,8 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(right - 292, tabsY, 56, 34), "已学", partySkin.onJade);
         PartySkin.Fill(new Rect(right - 228, tabsY + 12, 10, 10), new Color32(173, 177, 173, 255), 5);
         GUI.Label(new Rect(right - 214, tabsY, 56, 34), "未学", partySkin.onJade);
-        GUI.Label(new Rect(right - 150, tabsY, 150, 34), $"可用技能点   {ArtisanGrowth.Points(selectedCharacter)}", partySkin.bright);
+        SkillMark(new Rect(right-153,tabsY+6,22,22),selectedCharacter);
+        GUI.Label(new Rect(right - 132, tabsY, 132, 34), $"可用技能点   {ArtisanGrowth.Points(selectedCharacter)}", partySkin.bright);
 
         Rect details = new Rect(left, view.yMax - 91, right - left, 80);
         Rect table = new Rect(left, tabsY + 42, right - left, details.y - tabsY - 50);

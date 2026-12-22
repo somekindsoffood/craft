@@ -23,7 +23,8 @@ public sealed partial class GamePlaceholder
         {
             var entry = items[i];
             string text = $"{SiteItemType(entry)}  ·  {entry.displayName} ×{entry.quantity}";
-            if (DrawCatalogSelection(new Rect(0, i * 42, 718, 40), text, siteSales.Contains(entry)))
+            DrawGoodsIcon(new Rect(0,i*42+1,38,38),entry);
+            if (DrawCatalogSelection(new Rect(43, i * 42, 675, 40), text, siteSales.Contains(entry)))
             {
                 if (!siteSales.Remove(entry)) siteSales.Add(entry);
             }

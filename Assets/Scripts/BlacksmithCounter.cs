@@ -117,6 +117,7 @@ public sealed class BlacksmithCounter
         }
         slots[index] = new Request(this, index, available[random.Next(available.Count)], guests[random.Next(guests.Count)]);
         WaitingCount++;
+        CraftAudio.Play(Cue.Customer);
     }
 
     public Request NextWaitingAfter(int slotIndex)

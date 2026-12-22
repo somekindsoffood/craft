@@ -47,7 +47,8 @@ public enum BattleSkillEffect
     Healing,
     CriticalChance,
     CriticalDamage,
-    MagicPercent
+    MagicPercent,
+    FormationStrike, FormationAim, FormationArc
 }
 
 public enum ProductionSkillTreeType
@@ -434,9 +435,12 @@ public sealed class GameSkill
     [System.Runtime.Serialization.OptionalField] public int armamentSlot; // 0 为总武装度，其余从 1 开始。
     [System.Runtime.Serialization.OptionalField] public int armamentThreshold;
     [System.Runtime.Serialization.OptionalField] public int armamentFullValue; // 100% 武装度时的效果
-    [System.Runtime.Serialization.OptionalField] public int armamentExtraValue; // 100% 至 150% 的额外增量
+    [System.Runtime.Serialization.OptionalField] public int armamentExtraValue; // 100% 至 140% 的额外增量
     public string unlockDescription;   // 武装度前置说明，如"装备1武装度达到40%"
 
+    public bool FormationActive => effect is BattleSkillEffect.FormationStrike or BattleSkillEffect.FormationAim or BattleSkillEffect.FormationArc;
+    public int FormationChance => effect == BattleSkillEffect.FormationAim ? 40 : 35;
+    public int FormationCooldown => effect == BattleSkillEffect.FormationAim ? 0 : 1;
     public string TypeLabel => type == SkillType.Combat ? "战斗技能" : "生产技能";
     public string DisplayLabel => $"{displayName}  Lv.{level}";
 

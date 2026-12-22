@@ -49,24 +49,31 @@ public sealed partial class GamePlaceholder
             }
 
             var lot=office.lots[i];
+            bool known=lot.OwnedPlan(inventory);
             if(over)
             {
                 string grade=GuildOffice.Quality(i) switch {1=>"稀有",2=>"特供",_=>"常规"};
                 guildTip=grade+(lot.secondary ? " · 次供" : " · 主供")+
-                    (lot.sold ? " · 已兑换" : $" · {lot.price:N0} 贡献")+"\n"+Bundle(lot);
+                    (lot.sold ? " · 已兑换" : known ? " · 已获得" : $" · {lot.price:N0} 贡献")+"\n"+Bundle(lot);
             }
-            if(!lot.sold && GUI.Button(rect,GUIContent.none,GUIStyle.none))
+            if(!lot.sold && !known && GUI.Button(rect,GUIContent.none,GUIStyle.none))
             {
                 var issuer=office;
                 AskGuild($"消耗 {lot.price:N0} 贡献，领取以下物品\n"+Bundle(lot),
-                    ()=>issuer.Exchange(lot,BuildingDay,inventory,craftBlessing,guilds.rng));
+                    ()=>
+                    {
+                        bool available = !lot.sold;
+                        var message = issuer.Exchange(lot,BuildingDay,inventory,craftBlessing,guilds.rng);
+                        if (available && lot.sold) PracticeAction(PracticeEvent.Exchange);
+                        return message;
+                    });
             }
-            if (over && !lot.sold) PartySkin.Fill(PartySkin.Inset(rect,2),new Color(1,.88f,.55f,.14f),5);
-            DrawShelfGoods(rect,lot,over && !lot.sold);
-            if(lot.sold)
+            if (over && !lot.sold && !known) PartySkin.Fill(PartySkin.Inset(rect,2),new Color(1,.88f,.55f,.14f),5);
+            DrawShelfGoods(rect,lot,over && !lot.sold && !known);
+            if(lot.sold || known)
             {
                 PartySkin.Fill(rect,new Color(0,0,0,.55f));
-                GUI.Label(plaque,"已兑换",shelfLegend);
+                GUI.Label(plaque,lot.sold ? "已兑换" : "已获得",shelfLegend);
                 continue;
             }
             GUI.Label(new Rect(rect.x+68,rect.y+68,64,22),"×"+lot.goods.Sum(x=>x.quantity),shelfQuantity);
@@ -95,6 +102,8 @@ public sealed partial class GamePlaceholder
             GuildIcon(new Rect(center.x+dx-size/2,center.y-size/2+Mathf.Abs(dx)*.17f,size,size),lot.goods[j]);
         }
 
+        if (lot.goods.Any(x=>x.item!=null && demand.Contains(x.item.definitionId)))
+            DrawPin(new Rect(cell.x+3,cell.y+4,19,19));
         int rank=first.equipment?.rank ?? first.item.rank;
         string info=first.equipment?.QualityLabel ??
             (InventorySystem.IsMaterial(first.item.type) ? first.item.QualityLabel : "");

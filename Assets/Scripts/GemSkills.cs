@@ -41,7 +41,7 @@ public sealed class GemAbility
     {
         new(HeroArt.炽刃, 1, 3, "物攻+@", EquipmentCombatStatType.AttackPower), // 余烬
         new(HeroArt.吻火, 30, 60, "追加@%伤害", GemTrigger.暴击, 35, 55, 0), // 绯红之吻
-        new(HeroArt.绽焰, 3, 7, "攻击效率+@%", EquipmentCombatStatType.AttackEfficiency), // 玫瑰葬礼
+        new(HeroArt.绽焰, 6, 12, "攻击效率+@%", EquipmentCombatStatType.AttackEfficiency), // 玫瑰葬礼
         new(HeroArt.日冕, 75, 130, "前排生命比例最低者受@%伤害，低于半血再追加#%", GemTrigger.主动, 30, 45, 1, 15, 35), // 落日加冕
         new(HeroArt.焚日, 100, 165, "前排生命比例最低者受@%伤害，结清灼烧后重燃，每次#%，持续两次行动", GemTrigger.主动, 30, 45, 2, 18, 36), // 太阳的最后一滴血
         new(HeroArt.霜衣, 2, 5, "自身获得@%护盾", GemTrigger.受击, 30, 45, 0), // 初雪
@@ -62,16 +62,16 @@ public sealed class GemAbility
         new(HeroArt.长眠, 40, 75, "前排最多三人各受@%伤害并削减#士气，士气低于60者下次普攻伤害倍率降低40个百分点", GemTrigger.主动, 30, 45, 2, 6, 14), // 众神沉睡的黄昏
         new(HeroArt.晨铠, 1, 3, "物防+@", EquipmentCombatStatType.PhysicalDefense), // 晨曦
         new(HeroArt.振心, 6, 14, "士气未满的友军中最低的两名各恢复@士气", GemTrigger.击杀, 60, 85, 0), // 金色誓言
-        new(HeroArt.坚垒, 25, 50, "守护效率+@%", EquipmentCombatStatType.GuardEfficiency), // 黎明圣像
-        new(HeroArt.授勋, 9, 18, "自身获得@%护盾，所在排额外获得自身守护的#%", GemTrigger.主动, 32, 48, 1, 65, 125), // 荣耀冠冕
+        new(HeroArt.坚垒, 36, 72, "守护效率+@", EquipmentCombatStatType.GuardEfficiency), // 黎明圣像
+        new(HeroArt.授勋, 9, 18, "自身获得@%护盾，额外获得自身守护效率的#%", GemTrigger.主动, 32, 48, 1, 65, 125), // 荣耀冠冕
         new(HeroArt.王命, 9, 17, "生命比例最低的三名友军各获@%护盾，下次普攻各追加#%伤害", GemTrigger.主动, 35, 50, 2, 30, 65), // 诸王失落的太阳
         new(HeroArt.银芒, 1, 2, "暴击率+@%", EquipmentCombatStatType.CriticalChance), // 银弦
         new(HeroArt.月轮, 30, 65, "对目标同排另一人追加@%伤害", GemTrigger.首击, 32, 48, 0), // 月下独舞
         new(HeroArt.映月, 25, 50, "对反击目标追加@%伤害", GemTrigger.反击, 35, 55, 0), // 镜湖倒影
         new(HeroArt.双弦, 16, 30, "远程反击效率+@%、暴击率+#%", EquipmentCombatStatType.RangedCounterEfficiency, 2, 5, EquipmentCombatStatType.CriticalChance), // 白夜协奏曲
         new(HeroArt.潮返, 50, 95, "对反击目标追加@%伤害，再对同一目标追加#%伤害", GemTrigger.反击, 45, 70, 0, 25, 55), // 月亮遗忘的海洋
-        new(HeroArt.裂隙, 10, 22, "削减目标所在排@%累计守护", GemTrigger.首击, 30, 50, 0), // 暗涌
-        new(HeroArt.破界, 7, 15, "突破效率+@%", EquipmentCombatStatType.BreakthroughEfficiency), // 深渊凝视
+        new(HeroArt.裂隙, 10, 22, "削减目标个人@%累计守护", GemTrigger.首击, 30, 50, 0), // 暗涌
+        new(HeroArt.破界, 22, 44, "突破效率+@", EquipmentCombatStatType.BreakthroughEfficiency), // 深渊凝视
         new(HeroArt.星火, 6, 12, "士气最低的两名未满士气友军各恢复@士气", GemTrigger.主动, 35, 55, 1), // 群星残响
         new(HeroArt.吞光, 80, 145, "随机前排单体受@%伤害，自身恢复#%生命", GemTrigger.主动, 28, 43, 1, 4, 9), // 寂灭轮回
         new(HeroArt.溯时, 8, 16, "冷却最久的友军净化一项、获得@%护盾，除溯时外相应主动冷却减少#回合", GemTrigger.主动, 30, 45, 2, 1, 2), // 时间尽头的花园

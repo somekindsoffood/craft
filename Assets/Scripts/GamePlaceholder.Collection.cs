@@ -66,7 +66,7 @@ public sealed partial class GamePlaceholder
             bool learned = blacksmithWorkshop.BlueprintProficiency.IsUnlocked(definition.id);
             GUI.Label(new Rect(51, top + 2, nameWidth - 52, 23), definition.displayName, labelStyle);
             GUI.Label(new Rect(51, top + 24, nameWidth - 52, 19),
-                $"#{i + 1:00}  {definition.category}  ·  {(learned ? "已学习" : "未学习")}", smallStyle);
+                $"#{i + 1:00}  {definition.category}  ·  {(learned ? "已解锁" : "未获得")}", smallStyle);
             GUI.Label(new Rect(nameWidth, top, column, rowHeight), collection.Total(definition.id).ToString(), activeTabStyle);
             for (int q = 0; q < EquipmentCollection.QualityCount; q++)
             {

@@ -172,7 +172,7 @@ public sealed partial class GamePlaceholder
         DrawGuildCoin(new Rect(461,491,25,25));
         GUI.Label(new Rect(497,483,590,40),RewardLine(t)+
             $"      {office.SealName} ×{(t.grade==4 ? "1–2" : "1")}   {GuildOffice.Chance[t.grade]}%",labelStyle);
-        string note=t.Gear ? "装备须完好、未锁定、未待售，且无镶嵌和装饰。" :
+        string note=t.Gear ? "可分批交付，含待售。须完好、未锁定，无镶嵌和装饰。" :
             t.spec.targetKind!=GuildTarget.None ? "专属战队只与玩家交战，放弃委托后撤销。" :
             $"行业 {t.tier} 阶  ·  下期每组织 {guilds.BoardSize} 份委托";
         GUI.Label(new Rect(346,526,395,55),note,smallStyle);
@@ -185,17 +185,30 @@ public sealed partial class GamePlaceholder
         if(partySkin.Button(new Rect(752,532,128,46),"放弃委托"))
             AskGuild("放弃「"+t.title+"」将清空进度，本期不补发。",()=>guilds.Remove(office,t) ? "已放弃委托。" : "委托已到期。");
         bool enabled=GUI.enabled;
-        GUI.enabled=enabled && progress>=t.target;
-        if(partySkin.Button(new Rect(897,532,180,46),t.Delivery ? "交付物品" : "领取奖励",true))
+        if(t.Gear && progress<t.target)
         {
-            if(!t.Delivery) guildMessage=guilds.Submit(office,t,inventory);
+            if(partySkin.Button(new Rect(897,532,180,46),"交付装备",true))
+                OpenGuildDelivery(office,t);
+            return;
+        }
+        GUI.enabled=enabled && progress>=t.target;
+        if(partySkin.Button(new Rect(897,532,180,46),t.Delivery && !t.Gear ? "交付物品" : "领取奖励",true))
+        {
+            if(!t.Delivery || t.Gear) guildMessage=SubmitGuildTask(office,t);
             else
             {
                 var take=t.Take(inventory);
                 AskGuild("从基地仓库扣除以下物品（优先低阶、低价值）\n"+string.Join("\n",take.Select(x=>Describe(x.item,x.count))),
-                    ()=>take.SequenceEqual(t.Take(inventory)) ? guilds.Submit(office,t,inventory) : "物品已变化，请重新确认。");
+                    ()=>take.SequenceEqual(t.Take(inventory)) ? SubmitGuildTask(office,t) : "物品已变化，请重新确认。");
             }
         }
         GUI.enabled=enabled;
+    }
+    private string SubmitGuildTask(GuildOffice issuer, GuildOrder order)
+    {
+        bool accepted = issuer.board.Contains(order) && order.accepted;
+        string result = guilds.Submit(issuer,order,inventory);
+        if (accepted && !issuer.board.Contains(order)) PracticeAction(PracticeEvent.Commission);
+        return result;
     }
 }

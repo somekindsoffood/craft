@@ -202,9 +202,10 @@ internal static class ChestRewards
             }
         }
 
-        public string Draw(int tier, ChestSize size, int index, Random rng, Func<string,bool> unlocked,
+        public string Draw(int tier, ChestSize size, int index, Random rng, BlueprintProficiencyTracker owned,
             List<InventoryItem> items, List<string> blueprints)
         {
+            bool Unavailable(string id) => owned.HasBlueprint(id) || blueprints.Contains(id);
             int roll = rng.Next(100);
             int rank = Math.Clamp(tier + (roll < 20 ? -1 : roll < 80 ? 0 : 1), 1, 7);
             bool themed = index < ThemeDraws(size);
@@ -238,14 +239,18 @@ internal static class ChestRewards
                         kit.Add($"{part.DisplayName} ×{amount}");
                     }
                     return prefix + $"{rank}阶{recipe.category}精锻 10 次\n    " + string.Join("，",kit);
-                case Gear:
                 case Blueprint:
-                    var definition = Equipment(rank,option,rng);
-                    if (option.reward == Blueprint)
+                    var planDefinition = Equipment(rank,option,rng,Unavailable);
+                    if (planDefinition == null)
                     {
-                        blueprints.Add(definition.id);
-                        return prefix + $"{rank}阶图纸：{definition.displayName} ×1";
+                        int amount = EquipmentBlueprintItemRules.ScrollCost(rank);
+                        items.Add(ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId).ToInventoryItem(amount));
+                        return prefix + $"同阶图纸已集齐，升星卷轴 ×{amount}";
                     }
+                    blueprints.Add(planDefinition.id);
+                    return prefix + $"{rank}阶图纸：{planDefinition.displayName} ×1";
+                case Gear:
+                    var definition = Equipment(rank,option,rng);
                     var item = definition.CreateInstance();
                     int quality = (int)EquipmentQuality.Fine + Pick(qualities[rank-tier+1],rng,10000);
                     item.SetQuality((EquipmentQuality)Math.Max((int)option.minimum,quality));
@@ -267,7 +272,7 @@ internal static class ChestRewards
                 case Raw:
                 case Gem:
                 case GemPlan:
-                    var stone = Stone(tier,rank,option,unlocked,rng,out string plan);
+                    var stone = Stone(tier,rank,option,Unavailable,rng,out string plan);
                     if (plan != null)
                     {
                         blueprints.Add(plan);
@@ -304,10 +309,16 @@ internal static class ChestRewards
         private static List<EquipmentDefinition> Recipes(int rank) =>
             EquipmentRegistry.Definitions.Where(d => d.rank == rank).ToList();
 
-        private EquipmentDefinition Equipment(int rank, Option option, Random rng)
+        private EquipmentDefinition Equipment(int rank, Option option, Random rng, Func<string,bool> unavailable = null)
         {
             var all = Recipes(rank);
-            if (option.equipment != null) return One(all.FindAll(d => option.equipment(d)), rng);
+            if (unavailable != null) all.RemoveAll(d => unavailable(d.id));
+            if (all.Count == 0) return null;
+            if (option.equipment != null)
+            {
+                var matching = all.FindAll(d => option.equipment(d));
+                return One(matching.Count > 0 ? matching : all, rng);
+            }
             if (gear == null || rng.Next(100) >= 60) return One(all, rng);
             var preferred = all.FindAll(d => gear(d));
             return One(preferred.Count == 0 ? all : preferred,rng);
@@ -331,7 +342,7 @@ internal static class ChestRewards
             return One(all,rng);
         }
 
-        private GameItem Stone(int tier, int rank, Option option, Func<string,bool> unlocked, Random rng, out string plan)
+        private GameItem Stone(int tier, int rank, Option option, Func<string,bool> unavailable, Random rng, out string plan)
         {
             plan = null;
             var table = option.reward == Raw ? rawRanks : option.reward == Gem ? gemRanks : planRanks;
@@ -342,11 +353,11 @@ internal static class ChestRewards
             bool raw = option.reward == Raw;
             if (option.reward == GemPlan)
             {
-                var missing = choices.FindAll(s => unlocked?.Invoke(GemId(s)) != true);
+                var missing = choices.FindAll(s => !unavailable(GemId(s)));
                 if (missing.Count > 0) choices = missing;
                 else raw = true;
             }
-            if (option.family.HasValue) choices = new List<int> {option.family.Value};
+            if (option.family.HasValue && choices.Contains(option.family.Value)) choices = new List<int> {option.family.Value};
             else if (series != null && rng.Next(100) < 60)
             {
                 var preferred = choices.FindAll(s => series.Contains(s));

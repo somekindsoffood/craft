@@ -14,7 +14,9 @@ public sealed partial class InventorySystem
     // 图鉴测试需容纳全部样品，与正式科技上限分开。
     internal const int SampleSlots = 1100;
     internal Func<int> WarehouseSize;
-    private int StorageLimit(Technology tech) => 100 + 50 * (StorageLevel?.Invoke(tech) ?? 0);
+    internal static int StorageLimit(Technology tech, int level) =>
+        (tech == Technology.MaterialStacks ? MaterialStackLimit : 100) + 50 * level;
+    private int StorageLimit(Technology tech) => StorageLimit(tech, StorageLevel?.Invoke(tech) ?? 0);
     internal int StackLimit => StorageLimit(Technology.MaterialStacks);
     public int Capacity => Limited ? fieldCapacity :
         IsWarehouse ? (WarehouseSize?.Invoke() ?? StorageLimit(Technology.WarehouseSlots)) : pages.Length * SlotsPerPage;
@@ -23,12 +25,14 @@ public sealed partial class InventorySystem
     public IReadOnlyList<InventoryItem> Pending => pending;
     private readonly List<InventoryItem> pending = new();
     private InventoryItem openingChest;
-    public bool HideStorageControls => GearTools?.Invoke().open == true || openingChest != null || showingRewards ||
+    public bool HideStorageControls => discard != null || GearTools?.Invoke().open == true || openingChest != null || showingRewards ||
         markingSales && activeCategory == InventoryCategory.Equipment;
     private bool transferFailed;
     private int keyPage;
     private bool showingRewards;
     private Vector2 rewardsScroll;
+    [NonSerialized] private List<(string text, List<string> icons)> chestReceipt;
+    internal Action<Rect,string> DrawRewardIcon;
 
     public static InventorySystem FieldBag() =>
         new InventorySystem(1, false) { Limited = true, fieldCapacity = InitialCapacity };
@@ -184,14 +188,22 @@ public sealed partial class InventorySystem
         return false;
     }
 
-    public bool DepositAll(InventorySystem warehouse)
+    public bool DepositAll(InventorySystem warehouse, bool sendOverflowToBase = false)
     {
         if (!Limited || warehouse?.IsWarehouse != true || warehouse.draggedItem != null) return false;
         CloseDrag();
         foreach (var entry in GetItems()) TransferTo(warehouse, entry);
         for (int i = 0; i < pending.Count;)
             if (warehouse.StoreAvailable(pending[i])) pending.RemoveAt(i); else i++;
-        CollectPending();
+        if (sendOverflowToBase)
+        {
+            // 教学返程时，已尝试入库的余量改由基地保管，仍受单堆和仓库容量限制。
+            foreach (var entry in GetItems())
+                if (RemoveItem(entry)) warehouse.pending.Add(entry);
+            warehouse.pending.AddRange(pending);
+            pending.Clear();
+        }
+        else CollectPending();
         return Used == 0 && pending.Count == 0;
     }
 
@@ -232,12 +244,31 @@ public sealed partial class InventorySystem
         if (showingRewards)
         {
             GUI.Label(new Rect(x, y, w, 32f), pending.Count > 0 ? "已开箱 · 仓库或材料已满，超出的奖励待领取" : "已开箱 · 图纸已计入图纸页，其余奖励已入库", slotStyle);
-            string[] rows = chestResult.Replace('、', '\n').Split('\n');
             Rect viewport = new Rect(x, y + 40f, w, panel.height - 130f);
-            rewardsScroll = GUI.BeginScrollView(viewport, rewardsScroll,
-                new Rect(0f, 0f, w - 24f, rows.Length * 34f));
-            for (int i = 0; i < rows.Length; i++)
-                GUI.Label(new Rect(8f, i * 34f, w - 40f, 32f), rows[i], tooltipStyle);
+            var rows = chestReceipt ?? new List<(string text, List<string> icons)> { (chestResult,new()) };
+            float contentWidth = w - 26;
+            float iconWidth = Mathf.Min(224,contentWidth*.3f);
+            int cols = Mathf.Max(1,(int)(iconWidth/44));
+            float Height((string text,List<string> icons) row) =>
+                Mathf.Max(44*((row.icons.Count+cols-1)/cols),tooltipStyle.CalcHeight(new GUIContent(row.text),contentWidth-iconWidth-14))+12;
+            float extent = 0;
+            foreach (var row in rows) extent += Height(row);
+            rewardsScroll = GUI.BeginScrollView(viewport, rewardsScroll,new Rect(0,0,contentWidth,extent));
+            float top = 0;
+            foreach (var row in rows)
+            {
+                float height = Height(row);
+                for (int i=0; i<row.icons.Count; i++)
+                {
+                    var art = new Rect(4+i%cols*44,top+5+i/cols*44,42,42);
+                    skin.Tile(art,false,false);
+                    if (DrawRewardIcon != null) DrawRewardIcon(art,row.icons[i]);
+                    else TryDrawItemIcon(art,row.icons[i]);
+                }
+                GUI.Label(new Rect(iconWidth+8,top+3,contentWidth-iconWidth-14,height-6),row.text,tooltipStyle);
+                PartySkin.Fill(new Rect(0,top+height-2,contentWidth,1),PartySkin.Rule);
+                top += height;
+            }
             GUI.EndScrollView();
             return false;
         }
@@ -272,7 +303,8 @@ public sealed partial class InventorySystem
             if (line.Contains(Event.current.mousePosition)) hoveredItem = key;
             if (GUI.Button(new Rect(x + w - 158f, y + 4f, 158f, 38f), "消耗此装备开箱", pageStyle))
             {
-                if (TreasureChest.Open(this, chest, key, chestRandom, out chestResult))
+                chestReceipt = new();
+                if (TreasureChest.Open(this, chest, key, chestRandom, out chestResult, chestReceipt))
                 {
                     openingChest = null;
                     showingRewards = true;

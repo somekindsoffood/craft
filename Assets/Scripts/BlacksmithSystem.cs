@@ -169,7 +169,7 @@ public sealed class BlacksmithJob
         ? 1f
         : Mathf.Clamp01(elapsedSeconds / durationSeconds);
 
-    public string ProgressLabel => $"{Progress * 100f:0}%";
+    public string ProgressLabel => Progress >= 1f ? "100% · 等待入库" : $"{Progress * 100f:0}%";
     public string QualityScoreLabel => EquipmentCraftQualityRules.FormatScore(qualityScore);
     public string ProcessingLabel => EquipmentProcessingRules.Label(processingOption);
 
@@ -301,7 +301,7 @@ public sealed partial class BlacksmithWorkshopSystem
         }
         if (!blueprintProficiency.IsUnlocked(definition.id))
         {
-            message = "尚未学习该装备图纸。";
+            message = "尚未获得该装备图纸。";
             return false;
         }
         if (materialQualityMask == 0)
@@ -556,23 +556,40 @@ public sealed partial class BlacksmithWorkshopSystem
         out string message) => EnqueueEquipment(BlacksmithFunction.Socketing, equipment, inventory,
             EquipmentProcessingOption.None, null, DecorationRace.Human, gem, out message);
 
-    // 同一工位可能同时负责制造和成品加工。这里只检查后者，按装备阶位选技能节点。
-    // 拆卸只处理仓库里的原实例，不修改装备加工次数，也不重新随机宝石属性。
+    // 仅绑定到本次游戏的基地。实际提交时重新检查英雄位置，避免使用过期的 UI 引用。
+    internal Func<EquipmentItem,UnitEquipmentSlot> EquippedAtBase;
     public bool TryRemoveGem(EquipmentItem equipment, InventorySystem inventory, out string message)
     {
         var gem = equipment?.SocketedGem;
-        if (gem == null || inventory == null || !inventory.GetItems().Exists(i => i.equipment == equipment))
+        var worn = gem == null ? null : EquippedAtBase?.Invoke(equipment);
+        if (gem == null || inventory == null || (worn == null && !inventory.GetItems().Exists(i => i.equipment == equipment)))
         {
-            message = "请选择仓库中已镶嵌宝石的装备。";
+            message = "请选择仓库或驻基地英雄已镶嵌宝石的装备。";
             return false;
         }
         if (!TrySelectProcessor(BlacksmithFunction.Socketing, equipment, out _, out message)) return false;
         var item = gem.ToInventoryItem();
+        if (worn != null && (inventory.IsWarehouse || inventory.Limited) &&
+            inventory.Capacity - inventory.Used < 1 + inventory.GetAdditionalSlotsRequired(item))
+        {
+            message = "请为宝石和卸下的装备腾出空间。";
+            return false;
+        }
         if (!inventory.Limited) inventory.EnsureCapacityFor(item);
         if (!inventory.AddItem(item))
         {
             message = "背包空间不足，宝石仍在装备上。";
             return false;
+        }
+        if (worn != null)
+        {
+            if (!inventory.AddItem(equipment.ToInventoryItem()))
+            {
+                inventory.RemoveItem(item);
+                message = "请为宝石和卸下的装备腾出空间。";
+                return false;
+            }
+            worn.SetHeroItem(null);
         }
         equipment.socketedGems.Remove(gem);
         equipment.socketedCount = equipment.GetUsedSocketCount();
@@ -704,7 +721,8 @@ public sealed partial class BlacksmithWorkshopSystem
             queuedEquipment.instanceId = Guid.NewGuid().ToString("N");
         }
 
-        if (inventoryItem == null)
+        var worn = inventoryItem == null ? EquippedAtBase?.Invoke(equipment) : null;
+        if (inventoryItem == null && worn == null)
         {
             message = "该装备已经不在背包中。";
             return false;
@@ -790,7 +808,9 @@ public sealed partial class BlacksmithWorkshopSystem
             }
         }
 
-        if (!inventory.TryRemoveItemQuantity(inventoryItem, 1))
+        // 通过全部校验且材料已扣除后才卸下，直接交给基地队列，取消或完工均回仓库。
+        if (worn != null) worn.SetHeroItem(null);
+        else if (!inventory.TryRemoveItemQuantity(inventoryItem, 1))
         {
             RefundMaterials(consumedMaterials, inventory);
             message = "该装备已经不在背包中。";
@@ -845,7 +865,8 @@ public sealed partial class BlacksmithWorkshopSystem
         {
             if (!CanEnqueueBlueprint(function, definition, inventory, materialQualityMask,
                 out int available, out message)) return false;
-            if (quantity is not (5 or 10) || quantity > available)
+            if (quantity is 5 or 10) quantity = Math.Min(quantity, available);
+            if (quantity < 1 || quantity > 10 || quantity > available)
             {
                 message = $"本批材料或圣遗物不足，最多可制造 {available} 件。";
                 return false;
@@ -922,7 +943,8 @@ public sealed partial class BlacksmithWorkshopSystem
         if (quantity != 1)
         {
             if (!CanEnqueueGemBlueprint(definition, inventory, out int available, out message)) return false;
-            if (quantity is not (5 or 10) || quantity > available)
+            if (quantity is 5 or 10) quantity = Math.Min(quantity, available);
+            if (quantity < 1 || quantity > 10 || quantity > available)
             {
                 message = $"本批材料不足，最多可合成 {available} 枚。";
                 return false;
@@ -979,7 +1001,7 @@ public sealed partial class BlacksmithWorkshopSystem
         if (!StationUnlocked(BlacksmithFunction.Processing, out message)) return false;
         if (!blueprintProficiency.IsUnlocked(definition.id))
         {
-            message = "尚未学习该宝石图纸。";
+            message = "尚未获得该宝石图纸。";
             return false;
         }
         if (craftableCount <= 0)
@@ -1057,7 +1079,7 @@ public sealed partial class BlacksmithWorkshopSystem
         }
         if (!blueprintProficiency.IsUnlocked(definition.id))
         {
-            message = "尚未学习该装备图纸。";
+            message = "尚未获得该装备图纸。";
             return false;
         }
         if (materialQualityMask == 0)
@@ -1162,7 +1184,7 @@ public sealed partial class BlacksmithWorkshopSystem
         return Mathf.Clamp(Mathf.Max(6f, seconds) * (1f + rank * 0.08f) * factor, 4f, 600f);
     }
 
-    private static bool WorkerMeetsRequirements(GameCharacter worker,
+    internal static bool WorkerMeetsRequirements(GameCharacter worker,
         EquipmentDefinition definition)
     {
         if (worker == null || !worker.IsAlive || definition?.craftRequirements == null) return false;
@@ -1294,6 +1316,11 @@ public sealed partial class BlacksmithWorkshopSystem
         }
 
         BlacksmithJob job = queue[index];
+        if (job.Progress >= 1f)
+        {
+            message = "成品等待入库，请先腾出仓库空间。";
+            return false;
+        }
         if (job.IsBlueprintJob)
         {
             if (job.blessed) Blessing.Release(false);
@@ -1336,7 +1363,7 @@ public sealed partial class BlacksmithWorkshopSystem
         foreach (var queue in queues)
             foreach (var job in queue)
             {
-                if (job == null || job.Progress >= 1f) continue;
+                if (job == null) continue;
                 if (job.elapsedSeconds <= 0) waiting.Add(job);
                 else if (job.worker?.CanWork == true && busy.Add(job.worker)) running.Add(job);
             }
@@ -1363,9 +1390,6 @@ public sealed partial class BlacksmithWorkshopSystem
         Schedule();
         for (int functionIndex = 0; functionIndex < FunctionCount; functionIndex++)
         {
-            List<GameCharacter> functionWorkers = workers[functionIndex];
-            if (functionWorkers.Count == 0) continue;
-
             List<BlacksmithJob> queue = queues[functionIndex];
             // 同一工艺每名在岗工匠并行处理一件。
             if (queue.Count == 0) continue;
@@ -1382,9 +1406,9 @@ public sealed partial class BlacksmithWorkshopSystem
                     continue;
                 }
 
-                if (job.Progress >= 1f) continue;
-                if (!running.Contains(job)) continue;
+                if (job.Progress < 1f && !running.Contains(job)) continue;
 
+                if (job.elapsedSeconds <= 0 && deltaSeconds > 0) CraftAudio.Play(Cue.Work);
                 job.elapsedSeconds += deltaSeconds;
                 if (job.Progress < 1f) continue;
 
@@ -1440,7 +1464,7 @@ public sealed partial class BlacksmithWorkshopSystem
                 }
                 if (!stored)
                 {
-                    job.elapsedSeconds = Mathf.Max(0f, job.durationSeconds - 0.01f);
+                    job.elapsedSeconds = job.durationSeconds;
                     continue;
                 }
                 JobStored?.Invoke(job);

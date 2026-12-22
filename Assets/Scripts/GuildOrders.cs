@@ -35,15 +35,15 @@ internal sealed class GuildOrder
     internal int grade, tier, fame, target, done, end, minRank;
     internal bool accepted;
     internal GuildRequirements spec=new();
-    internal bool Completed => accepted && (spec.met || (!Delivery && done>=target));
-    internal bool FitsGear(EquipmentItem item) => Gear && !item.isBroken &&
+    internal bool Completed => accepted && (Gear ? done >= target : spec.met || (!Delivery && done>=target));
+    internal bool FitsGear(EquipmentItem item) => Gear && item != null && !item.isBroken && !item.isLocked &&
         item.rank >= minRank && Matches(item) && item.quality >= spec.quality &&
         item.socketedGems.Count == 0 && item.socketedRunes.Count == 0 && item.decorationStyleRank == 0;
     internal bool Gear => goal is Arms or FineArms;
     internal bool Matches(EquipmentItem item) => spec.recipes==null ||
         Array.IndexOf(spec.recipes,EquipmentRegistry.CanonicalId(item.definitionId))>=0;
     internal string TimeLabel(int day) => !accepted ? $"限时 {GuildOffice.Deadlines[grade]} 天" :
-        Completed ? (Delivery ? "已达标 · 待交货" : "已完成 · 待领奖") : $"剩余 {end-day} 天";
+        Completed ? (Delivery && !Gear ? "已达标 · 待交货" : "已完成 · 待领奖") : $"剩余 {end-day} 天";
     internal string Requirement => Completed && spec.targetKind!=GuildTarget.None ? $"已击败指定的{GuildHunt.Name(spec.targetKind)}" :
         spec.enemy==null ? text :
         $"击败{spec.enemy.displayName}  ·  坐标 {spec.enemy.tile.x},{spec.enemy.tile.y}  ·  战力 {NpcPolicy.Power(spec.enemy):N0}";
@@ -87,13 +87,14 @@ internal sealed class GuildOrder
         var items=bag.GetItems();
         foreach (var p in Products)
         {
-            int need=target/Products.Length;
+            int need=Gear ? target-done : target/Products.Length;
+            if (need<=0) continue;
             foreach (var x in items.Where(x=>GuildSupply.Product(x)==p)
                 .OrderBy(x=>x.equipment?.rank ?? x.item.rank).ThenBy(x=>x.equipment?.SalePrice ?? (int)x.item.quality))
             {
                 if (x.equipment is EquipmentItem e)
                 {
-                    if (e.isLocked || bag.Counter?.IsListed(x)==true || !FitsGear(e)) continue;
+                    if (!FitsGear(e)) continue;
                 }
                 else if (x.item.rank<minRank || x.item.quality<Minimum) continue;
                 int n=Math.Min(need,x.quantity);
@@ -106,17 +107,33 @@ internal sealed class GuildOrder
     }
     internal int Progress(InventorySystem bag)
     {
-        if (!Delivery) return done;
+        if (!Delivery || Gear) return done;
         int progress=Take(bag).Sum(x=>x.count);
         if (accepted && progress>=target) spec.met=true;
         return progress;
     }
-    internal bool Ready(InventorySystem bag) => Progress(bag)>=target;
+    internal bool Ready(InventorySystem bag) => Gear ? done + Take(bag).Sum(x=>x.count) >= target : Progress(bag)>=target;
+    internal bool HandOverGear(InventorySystem bag, IReadOnlyDictionary<InventoryItem,int> batch)
+    {
+        if (!accepted || !Gear || batch == null || batch.Count == 0) return false;
+        int count = 0;
+        foreach (var pair in batch)
+        {
+            if (!bag.ContainsItem(pair.Key) || !FitsGear(pair.Key.equipment) || pair.Value <= 0 ||
+                pair.Value > pair.Key.quantity || pair.Value > target - done - count) return false;
+            count += pair.Value;
+        }
+        foreach (var pair in batch) bag.TryRemoveItemQuantity(pair.Key,pair.Value);
+        done += count;
+        return true;
+    }
     internal bool Deliver(InventorySystem bag)
     {
         if (!Delivery) return true;
         var selected=Take(bag);
-        if (selected.Sum(x=>x.count)!=target) return false;
+        if (Gear && done>=target) return true;
+        if (selected.Sum(x=>x.count)!=(Gear ? target-done : target)) return false;
+        if (Gear) return HandOverGear(bag,selected.ToDictionary(x=>x.item,x=>x.count));
         foreach(var pair in selected) bag.TryRemoveItemQuantity(pair.item,pair.count);
         return true;
     }

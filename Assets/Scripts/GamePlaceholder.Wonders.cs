@@ -23,15 +23,20 @@ public sealed partial class GamePlaceholder
         var rng = activities.rng;
         int rolls = id == "Abyss" ? 3 : id is "Arena" or "Exchange" ? 2 : 1;
         var labels = new System.Collections.Generic.List<string>();
+        var icons = new System.Collections.Generic.List<(string,int)>();
         for (int i=0;i<rolls;i++)
         {
             var size = id == "Abyss" || id == "Arena" && i==0 ? ChestSize.Huge : ChestSize.Large;
-            labels.Add(TreasureChest.Award(bag,TreasureChest.Create(rng.Next(3),size,tier,rng),craftBlessing,rng));
+            var chest = TreasureChest.Create(rng.Next(3),size,tier,rng);
+            string label = TreasureChest.Award(bag,chest,craftBlessing,rng);
+            labels.Add(label);
+            icons.Add((chest.item.definitionId,label.Contains("×2") ? 2 : 1));
         }
         void Give(GameItem item,int count=1)
         {
             bag.Receive(item.ToInventoryItem(count));
             labels.Add(item.displayName+" ×"+count);
+            icons.Add((item.definitionId,count));
         }
         switch (id)
         {
@@ -55,13 +60,15 @@ public sealed partial class GamePlaceholder
                 break;
             case "Exchange":
                 int coins=EconomyRules.RewardValue(tier)*4;
-                gold+=coins;
+                EarnGold(coins);
+                icons.Add((CoinId,coins));
                 labels.Add(coins+" 金币");
                 break;
             default:
                 Give(ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId),5*tier);
                 break;
         }
+        AlertPlayer("奇观奖励",icons);
         return "获得 "+string.Join("、",labels)+(bag.Pending.Count>0 ? "（溢出待领取）" : "");
     }
 
@@ -69,6 +76,17 @@ public sealed partial class GamePlaceholder
     {
         if (site.kind==SiteKind.Abyss && !site.CanProgress && activities.ReadyIn("Abyss",BuildingDay)==0)
             CoolWonder("Abyss");
+    }
+
+    // 预览只标识奖励类别，具体宝箱主题、原石种类在领取时抽取。
+    private void DrawWonderPreview(float x, float y, string id, int tier)
+    {
+        if (Event.current.type != EventType.Repaint) return;
+        DrawResource(new Rect(x,y,34,34),TreasureChest.ThemeId(tier,0,ChestSize.Large));
+        Rect extra = new(x+38,y,34,34);
+        if (id is "Mirror" or "Observatory") partySkin.ItemEmblem(extra,ItemType.RawGem);
+        else if (id == "Furnace") partySkin.ItemEmblem(extra,ItemType.Mineral);
+        else DrawResource(extra,id == "Exchange" ? CoinId : EquipmentBlueprintItemRules.ScrollId);
     }
 
     private void DrawWorldWonder(AdventureSite site)
@@ -88,6 +106,7 @@ public sealed partial class GamePlaceholder
         string title=gate ? (other==null ? "另一扇门尚未发现" : $"另一扇门位于 ({other.tile.x}, {other.tile.y})，可随时往返")
             : site.kind==SiteKind.Observatory ? activities.Forecast : "裂口正在闭合，守军将在下一轮重生。";
         GUI.Label(new Rect(28,297,734,36),title,partySkin.center);
+        if (site.kind==SiteKind.Observatory) DrawWonderPreview(148,333,id,WonderTier);
         GUI.Label(new Rect(28,335,734,30),gate ? "队伍与随身物资一同传送 · 无冷却 · 无奖励" :
             site.kind==SiteKind.Observatory ? "观测奖励 · 大型宝箱和两颗星辉原石" : "仅限英雄参战",partySkin.center);
         bool enabled=GUI.enabled;
@@ -142,8 +161,9 @@ public sealed partial class GamePlaceholder
                 CityBuildingKind.Mirror=>"星光鉴赏 · 大型宝箱、两颗原石",
                 _=>"熔山出炉 · 大型宝箱、完美矿物"
             };
+            DrawWonderPreview(26,h-102,id,WonderTier);
             GUI.enabled=enabled && ready;
-            if (GUI.Button(new Rect(26,h-106,w-52,42),prize+"    "+(wait>0?remaining:$"领取 · 冷却 {WonderDelay(id)} 天"),buttonStyle))
+            if (GUI.Button(new Rect(106,h-106,w-132,42),prize+"    "+(wait>0?remaining:$"领取 · 冷却 {WonderDelay(id)} 天"),buttonStyle))
             {
                 CoolWonder(id);
                 serviceNotice=WonderPrize(id,TeamBag,WonderTier);
@@ -166,8 +186,10 @@ public sealed partial class GamePlaceholder
             a.raises=0;
         }
         int bid=a.price;
-        GUI.Label(new Rect(26,163,w-52,32),$"本期拍品    {a.lot.rank} 阶 {a.lot.DecoratedName}  ·  {a.lot.QualityLabel}  ·  强化点 {a.lot.processingPoints}",labelStyle);
-        GUI.Label(new Rect(26,202,w-52,28),$"每次加价约 10%，仅成交扣款。成交附赠大型宝箱和卷轴。冷却 40 天。",smallStyle);
+        DrawGoodsIcon(new Rect(26,153,64,64),a.lot.ToInventoryItem());
+        GUI.Label(new Rect(100,163,w-126,32),$"本期拍品    {a.lot.rank} 阶 {a.lot.DecoratedName}  ·  {a.lot.QualityLabel}  ·  强化点 {a.lot.processingPoints}",labelStyle);
+        DrawWonderPreview(100,199,"Auction",a.lot.rank);
+        GUI.Label(new Rect(181,202,w-207,28),"每次加价约 10%，仅成交扣款。成交附赠大型宝箱和卷轴。冷却 40 天。",smallStyle);
         GUI.Label(new Rect(26,245,w-52,32),$"持有 {gold:N0} 金币    ·    {(a.raises==0?"即将开拍":"对手已跟价")}    ·    第 {a.raises+1} 轮",labelStyle);
         bool enabled=GUI.enabled;
         GUI.enabled=enabled && gold>=bid;

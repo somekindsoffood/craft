@@ -143,7 +143,7 @@ public sealed class PlayerTeam
 }
 
 /// <summary>所有外勤队伍共享编制科技，基地不参与容量计算。</summary>
-public sealed class PlayerTeamSystem
+public sealed partial class PlayerTeamSystem
 {
     private readonly List<PlayerTeam> teams = new();
     private readonly Vector2Int spawnTile;
@@ -523,8 +523,16 @@ public sealed class PlayerTeamSystem
 
     public PlayerTeam Recruit(PlayerTeam preferred, GameUnit unit)
     {
-        PlayerTeam target = RecruitTarget(preferred, null);
-        target?.Units.AddUnit(unit);
+        if (BaseCity == null || unit == null || unit.TotalUnitCount <= 0) return null;
+        foreach (var current in teams)
+            if (current.Units.Members.Contains(unit)) return null;
+        PlayerTeam target = AtBase(preferred) ? preferred : Base;
+        int added = Reinforce(target, unit);
+        if (unit.TotalUnitCount > 0 && !target.Units.Members.Contains(unit))
+        {
+            Reinforce(Base, unit);
+            if (added == 0) return Base;
+        }
         return target;
     }
 

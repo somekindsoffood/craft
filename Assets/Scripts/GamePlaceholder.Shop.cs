@@ -49,12 +49,13 @@ public sealed partial class GamePlaceholder
             notice = "尚未设置基地。请先让队伍进入城市，点击「设为基地」。";
             return;
         }
-        OpenCityInterface(city);
+        PrepareCityView(city);
         EnterBlacksmith(true);
     }
 
     private void EnterBlacksmith(bool fromShortcut)
     {
+        CraftAudio.Play(Cue.Forge);
         shopFromShortcut = fromShortcut;
         shopOverlay = ShopOverlay.None;
         selectedRequest = null;
@@ -197,7 +198,7 @@ public sealed partial class GamePlaceholder
         }
         GUI.Label(new Rect(34f, 54f, 275f, 24f), $"基地 · {cityInterfaceLocation.name}", partySkin.subtitle);
         if (Teaching && LessonTab != BlacksmithShortcut) Guide(new Rect(view.xMax-112,12,92,32),"离开铁匠铺。");
-        if (Step == Lesson.Sell && !NeedsListing) Guide(default,"等待顾客光临柜台。",2);
+        if (Step == Lesson.Sell && !NeedsListing) Guide(default,"请在柜台等待顾客到访，肖像出现后点击查看出价。",2);
         if (PageCloseButton(view))
         {
             LeaveBlacksmith();
@@ -308,6 +309,12 @@ public sealed partial class GamePlaceholder
             GUI.Label(hint, $"{name}  ·  {level} 级    工匠  {workers}", shopNameStyle);
         }
         ScenePlaque(plaque, queue.Count == 0 ? name : $"{name}  ×{queue.Count}", hover, level);
+        foreach (var worker in blacksmithWorkshop.GetWorkers(function))
+            if (worker!=null && ArtisanGrowth.Points(worker)>0)
+            {
+                SkillMark(new Rect(plaque.xMax-6,plaque.y-6,21,21),worker);
+                break;
+            }
         if (queue.Count > 0)
             DrawProgressBar(new Rect(plaque.x + 10f, plaque.yMax - 4f, plaque.width - 20f, 4f), queue[0].Progress);
         if (Teaching && LessonTab == BlacksmithShortcut && Step is not (Lesson.List or Lesson.Sell) && function == LessonStation)
@@ -349,7 +356,9 @@ public sealed partial class GamePlaceholder
         if (craftBlessing.AbundanceSeconds > 0f)
             status = $"丰饶 {BlessingTime(craftBlessing.AbundanceSeconds)}    ·    来访速度 ×1.5    ·    出价 +{craftBlessing.SaleBonus}%";
         if (worldTimeSeconds < shopNoticeUntil) status = shopNotice;
-        GUI.Label(new Rect(left, mid + 20f, width, 26f), status, shopCaptionStyle);
+        GUI.Label(new Rect(left, mid + 20f, width-114, 26f), status, shopCaptionStyle);
+        if (!Teaching && GUI.Button(new Rect(left+width-112,mid+15,112,33),
+            autoSell ? "自动出售 · 开" : "自动出售 · 关", mapInfoButtonStyle)) autoSell = !autoSell;
 
         for (int i = 0; i < counter.OpenSlots; i++)
         {
@@ -453,6 +462,20 @@ public sealed partial class GamePlaceholder
             ResolveCustomerRequest(request, true);
     }
 
+    private bool autoSell;
+    private void AutoSellCustomers()
+    {
+        var counter = inventory.Counter;
+        for (int i=0; i<counter.OpenSlots; i++)
+        {
+            var request = counter[i];
+            if (request == null || request.Age < 5f) continue;
+            var previous = selectedRequest;
+            ResolveCustomerRequest(request, true);
+            if (previous != request) selectedRequest = previous;
+        }
+    }
+
     private void ResolveCustomerRequest(BlacksmithCounter.Request request, bool sell)
     {
         BlacksmithCounter counter = inventory.Counter;
@@ -463,8 +486,8 @@ public sealed partial class GamePlaceholder
             if (counter.TrySell(request, out int price))
             {
                 if (Step == Lesson.Sell && request.Item.equipment?.definitionId == Sword) LessonState.count++;
-                gold += price;
-                selectedInventoryItemIndex = -1;
+                EarnGold(price);
+                CraftAudio.Play(Cue.Sold);
                 shopNotice = "交易完成";
             }
             else shopNotice = "这件装备已不在待售列表中";

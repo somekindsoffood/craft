@@ -156,11 +156,12 @@ public sealed partial class GamePlaceholder
         bool enabled = GUI.enabled;
         foreach (var item in options)
         {
-            GUI.Label(new Rect(6, y + 3, w - 220, 26), item.displayName, labelStyle);
+            DrawGoodsIcon(new Rect(3,y+4,54,54),item);
+            GUI.Label(new Rect(66, y + 3, w - 286, 26), item.displayName, labelStyle);
             string detail = furnace ? $"{item.item.rank}阶   普通 ×{item.quantity}" :
                 item.equipment != null ? $"{item.equipment.rank}阶   {item.equipment.QualityLabel}   强化点 {item.equipment.processingPoints}" :
                 RawGemRules.AttributeText(item.item);
-            GUI.Label(new Rect(6, y + 32, w - 220, 24), detail, smallStyle);
+            GUI.Label(new Rect(66, y + 32, w - 286, 24), detail, smallStyle);
             GUI.enabled = enabled && ready;
             string action = furnace ? $"精炼 ×{Mathf.Min(CityWonderService.FurnaceBatch, item.quantity)}" :
                 item.equipment != null ? "增加强化点" : "照鉴原石";

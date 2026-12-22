@@ -35,11 +35,11 @@ public sealed partial class BattleSystem
         if (s.steam < cost || !Nearest(a).Any()) return;
         s.steam -= cost;
         Announce(a, h);
-        var first = Nearest(a).First();
+        var front = Nearest(a).ToArray();
         if (h == 活塞冲程) Extra(a, Pick(Nearest(a), 1, x => -x.ActiveGuard)[0], 115 * K(a));
         if (h == 安全阀) foreach (var t in Low(a, 2, true)) Shield(a, t, h, 15 * K(a));
         if (h == 全速运转) foreach (var t in Pick(Nearest(a), 2)) Extra(a, t, 125 * K(a));
-        Cut(first, h == 活塞冲程 ? 20 : h == 安全阀 ? 25 : 35);
+        foreach (var unit in front) Cut(unit, h == 活塞冲程 ? 20 : h == 安全阀 ? 25 : 35);
     }
     private void OnGuard(A a)
     {

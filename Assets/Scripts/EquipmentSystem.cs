@@ -362,43 +362,38 @@ public sealed class BlueprintProficiencyTracker
     private readonly Dictionary<string, float> masteryPoints = new();
     private readonly Dictionary<string, BlueprintUpgrades> upgrades = new();
     private readonly bool persistChanges;
+    // 保留旧世界存档中的字段，读档时将待学习图纸迁入共享的已解锁集合。
     private readonly Dictionary<string, int> copies = new();
 
-    public int Copies(string id) => id != null && copies.TryGetValue(id, out int count) ? count : 0;
-    public bool HasBlueprint(string id) => IsUnlocked(id) || Copies(id) > 0;
-
-    public bool Grant(string id, int amount = 1)
+    internal void LearnLegacyCopies()
     {
-        if (amount <= 0 || string.IsNullOrEmpty(id)) return false;
-        id = EquipmentRegistry.CanonicalId(id);
-        if (!IsKnownBlueprint(id) || amount > int.MaxValue - Copies(id)) return false;
-        copies[id] = Copies(id) + amount;
-        Save();
-        return true;
+        foreach (var pair in copies)
+        {
+            string id = EquipmentRegistry.CanonicalId(pair.Key);
+            if (pair.Value > 0 && IsKnownBlueprint(id)) unlockedBlueprints.Add(id);
+        }
+        copies.Clear();
     }
 
-    public bool Learn(string id)
-    {
-        if (Copies(id) <= 0 || !unlockedBlueprints.Add(id)) return false;
-        copies[id]--;
-        Save();
-        return true;
-    }
+    public bool HasBlueprint(string id) => IsUnlocked(id);
 
+    public bool Grant(string id, int amount = 1) =>
+        amount > 0 && !string.IsNullOrWhiteSpace(id) && (IsUnlocked(id) || Unlock(id));
 
     public BlueprintUpgrades GetUpgrades(string id) =>
         id != null && upgrades.TryGetValue(id, out var levels) ? levels : default;
 
     public bool TryUpgrade(string id, BlueprintTrack track, int level, InventorySystem inventory)
     {
+        if (track < BlueprintTrack.Material || track > BlueprintTrack.Commerce) return false;
+        id = EquipmentRegistry.CanonicalId(id);
         EquipmentDefinition definition = EquipmentRegistry.Find(id);
         if (definition == null || !IsUnlocked(id)) return false;
         BlueprintUpgrades current = GetUpgrades(id);
         if (level < 1 || level > 3 || level != current.Level(track) + 1) return false;
         int cost = EquipmentBlueprintItemRules.ScrollCost(definition.rank);
-        if (Copies(id) < 1 || inventory == null ||
+        if (inventory == null ||
             !inventory.TryConsumeItem(EquipmentBlueprintItemRules.ScrollId, cost, out _)) return false;
-        copies[id]--;
 
         upgrades[id] = new BlueprintUpgrades(
             track == BlueprintTrack.Material ? level : current.material,
@@ -416,11 +411,12 @@ public sealed class BlueprintProficiencyTracker
 
     public bool IsUnlocked(string blueprintId)
     {
-        return !string.IsNullOrWhiteSpace(blueprintId) && unlockedBlueprints.Contains(blueprintId);
+        return !string.IsNullOrWhiteSpace(blueprintId) && unlockedBlueprints.Contains(EquipmentRegistry.CanonicalId(blueprintId));
     }
 
     public bool Unlock(string blueprintId)
     {
+        blueprintId = EquipmentRegistry.CanonicalId(blueprintId);
         if (string.IsNullOrWhiteSpace(blueprintId) || !IsKnownBlueprint(blueprintId) ||
             !unlockedBlueprints.Add(blueprintId)) return false;
         Save();
@@ -534,7 +530,8 @@ public sealed class BlueprintProficiencyTracker
             if (string.IsNullOrWhiteSpace(record)) continue;
             string[] fields = record.Split('|');
             if (fields.Length < 3) continue;
-            bool unlocked = fields[1] == "1";
+            bool unlocked = fields[1] == "1" ||
+                (fields.Length >= 8 && int.TryParse(fields[7], out int count) && count > 0);
             if (!float.TryParse(fields[2], System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out float points)) continue;
             // 两个历史猎弓编号可同时存在。按原编号去重后合并，避免重复累计同一条存档。
@@ -554,8 +551,6 @@ public sealed class BlueprintProficiencyTracker
             // 前六列兼容已有图纸进度。旧记录不能从熟练度反推各品质数量。
             if (unlocked && fields.Length >= 7)
                 Collection.LoadCounts(EquipmentRegistry.Find(blueprintId), fields[6]);
-            if (fields.Length >= 8 && int.TryParse(fields[7], out int count) && count > 0)
-                copies[blueprintId] = (int)Math.Min(int.MaxValue, (long)Copies(blueprintId) + count);
             if (points > 0f) AddMastery(blueprintId, points);
         }
     }
@@ -571,14 +566,13 @@ public sealed class BlueprintProficiencyTracker
         var records = new List<string>();
         var ids = new HashSet<string>(unlockedBlueprints);
         ids.UnionWith(masteryPoints.Keys);
-        ids.UnionWith(copies.Keys);
         foreach (string id in ids)
         {
             string points = GetMasteryPoints(id).ToString(System.Globalization.CultureInfo.InvariantCulture);
             BlueprintUpgrades levels = GetUpgrades(id);
             string counts = Collection.SaveCounts(id);
             records.Add($"{id}|{(IsUnlocked(id) ? 1 : 0)}|{points}|{levels.material}|{levels.quality}|{levels.commerce}" +
-                (counts.Length > 0 ? counts : "|") + $"|{Copies(id)}");
+                (counts.Length > 0 ? counts : "|") + "|0");
         }
         return string.Join(";", records);
     }
@@ -985,6 +979,7 @@ public sealed class EquipmentItem
     [System.Runtime.Serialization.OptionalField] public bool isBroken;
     [System.Runtime.Serialization.OptionalField] public bool isLocked;
     [System.Runtime.Serialization.OptionalField] private bool percentageHealth = true;
+    [System.Runtime.Serialization.OptionalField] private bool currentEfficiency = true;
     // 旧档用列表存储多颗宝石，迁移后最多保留一颗。
     public List<GameItem> socketedGems = new();
     public List<BoundGemSkill> GemSkills
@@ -1004,16 +999,28 @@ public sealed class EquipmentItem
     {
         definitionId = EquipmentRegistry.CanonicalId(definitionId);
         displayName = EquipmentRegistry.RestoreName(definitionId, displayName);
-        if (!percentageHealth)
-        {
-            var definition = EquipmentRegistry.Find(definitionId);
-            if (definition != null) baseCombatStats = definition.baseCombatStats.Copy();
-            percentageHealth = true;
-        }
+        RestoreEfficiency();
         // 旧存档的符文消耗可能不同，以现有定义重算，保留刻印所得容量。
         if (socketedRunes == null || socketedRunes.Count == 0) return;
         runeSlotUsed = socketedRunes.Count;
         magicValue = RuneMagicCost;
+    }
+
+    internal void RestoreEfficiency()
+    {
+        if (percentageHealth && currentEfficiency) return;
+        var definition = EquipmentRegistry.Find(definitionId);
+        if (definition != null)
+        {
+            if (!percentageHealth || baseCombatStats == null) baseCombatStats = definition.baseCombatStats.Copy();
+            else
+            {
+                baseCombatStats.attackEfficiency = definition.baseCombatStats.attackEfficiency;
+                baseCombatStats.guardEfficiency = definition.baseCombatStats.guardEfficiency;
+                baseCombatStats.breakthroughEfficiency = definition.baseCombatStats.breakthroughEfficiency;
+            }
+        }
+        percentageHealth = currentEfficiency = true;
     }
 
     // 沿用旧存档字段 socketCount，含义为唯一宝石凹槽的等级。0 级未开启。
@@ -1955,6 +1962,7 @@ public static class EquipmentCraftingSystem
     {
         EquipmentItem result = definition.CreateInstance();
         result.playerCrafted = true;
+        if (UnityEngine.Random.value < .20f) result.processingPoints++;
         result.SetQuality(EquipmentCraftQualityRules.RollQuality(score, materialScore,
             proficiencyScore, UnityEngine.Random.value, upgrades.PromoteLowGrades));
         upgrades.ApplyTo(result, upgrades.quality >= 1 ? UnityEngine.Random.value : 1f);
@@ -1966,7 +1974,10 @@ public static class EquipmentCraftingSystem
     internal static bool StoreOutput(InventorySystem inventory, EquipmentItem result, bool doubleOutput,
         CraftBlessing blessing)
     {
-        inventory.EnsureFreeSlots(doubleOutput ? 2 : 1);
+        int required = doubleOutput ? 2 : 1;
+        if ((inventory.IsWarehouse || inventory.Limited) && inventory.Capacity - inventory.Used < required)
+            return false;
+        inventory.EnsureFreeSlots(required);
         InventoryItem first = result.ToInventoryItem();
         if (!inventory.AddItemToEnd(first) && !inventory.AddItem(first)) return false;
         if (doubleOutput)
@@ -2014,7 +2025,7 @@ public static class EquipmentCraftingSystem
 
         if (proficiency == null || !proficiency.IsUnlocked(definition.id))
         {
-            message = "尚未学习该装备图纸。";
+            message = "尚未获得该装备图纸。";
             return false;
         }
 

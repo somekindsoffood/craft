@@ -21,6 +21,7 @@ public sealed class Faction
     public bool isCityFaction, defeated;
     public NpcStyle style;
     public int upkeepRemainder;
+    [System.Runtime.Serialization.OptionalField] internal int mobilizeDay;
     public int PlayerReputation { get; private set; }
     public Standing PlayerStanding => !ActiveCity ? Standing.Stranger :
         PlayerReputation >= 500 ? Standing.Respected : PlayerReputation >= 200 ? Standing.Trusted :
@@ -41,6 +42,13 @@ public sealed class Faction
         int gain = Mathf.Clamp(amount, 0, 1000 - PlayerReputation);
         PlayerReputation += gain;
         return gain;
+    }
+
+    internal int LoseReputation(int amount)
+    {
+        int lost = Mathf.Clamp(amount,0,PlayerReputation);
+        PlayerReputation -= lost;
+        return lost;
     }
 
     public bool ActiveCity => isCityFaction && !defeated;

@@ -7,9 +7,10 @@ public enum NpcStyle { Commercial, Industrial, Expansionist, Military, Defensive
 public static class NpcPolicy
 {
     public const int MaxArmies = 4;
+    public const int CoreArmies = 2, CoreStacks = 3, ReserveStacks = 4;
     public const int MiningRadius = 18;
-    public const int UpkeepDivisor = 20;
-    public const int WarDays = 30, TruceDays = 15;
+    public const int UpkeepDivisor = 40;
+    public const int WarDays = 30, TruceDays = 18, ConsolidationDays = 10;
     public const int PurchaseInterval = 3;
     public const int UpgradeReserveDays = 2;
     public const int UpgradeUpkeepPercent = 90;
@@ -71,11 +72,12 @@ public static class NpcPolicy
         };
     }
 
-    // 支出以招募价为单位累加，合计后再除 20，余数滚入次日。
+    // 支出以招募价为单位累加，合计后再除 40，余数滚入次日。
     public static long Payroll(IReadOnlyList<GameUnit> units, IReadOnlyList<GameCharacter> characters)
     {
         long cost = 0;
-        foreach (var unit in units) cost += (long)unit.TotalUnitCount * unit.RecruitmentCost;
+        foreach (var unit in units)
+            if (!unit.OnLoan) cost += (long)unit.TotalUnitCount * unit.RecruitmentCost;
         foreach (var hero in characters)
             if (hero.Role == CharacterRole.Hero) cost += TavernRecruitmentSystem.HeroCost(hero);
         return cost;

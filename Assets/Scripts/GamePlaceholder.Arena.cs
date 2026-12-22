@@ -53,7 +53,8 @@ public sealed partial class GamePlaceholder
             var style = i == match ? partySkin.onJade : partySkin.center;
             string state = i == series.wins ? $"可领 · {i} 胜" : i == match ? $"本场 · {i} 胜" : $"{i} 胜";
             GUI.Label(new Rect(box.x, box.y+5, box.width, 24), state, style);
-            GUI.Label(new Rect(box.x, box.y+31, box.width, 23), ArenaSeries.PrizeLabel(i), style);
+            DrawResource(new Rect(box.x+3,box.y+30,27,27),TreasureChest.ThemeId(tier,0,(ChestSize)Mathf.Min(3,i-1)));
+            GUI.Label(new Rect(box.x+29, box.y+31, box.width-30, 23), ArenaSeries.PrizeLabel(i), style);
         }
         var kit = series.Kit;
         GUI.Label(new Rect(26, 257, w, 26),
@@ -143,6 +144,8 @@ public sealed partial class GamePlaceholder
         activeTeam.encounter = battle;
         activities.challenges.Add(battle, "Arena");
         battleEncounters.Add(battle);
+        CraftAudio.Play(Cue.Battle);
+        NotifyBattle(activeTeam);
         return battle;
     }
 
@@ -167,6 +170,7 @@ public sealed partial class GamePlaceholder
             var chest = TreasureChest.Create(rng.Next(3), (ChestSize)(wins-1), tier, rng);
             int pending = team.Bag.Pending.Count;
             prize = "获得 " + TreasureChest.Award(team.Bag, chest, craftBlessing, rng);
+            AlertPlayer("竞技场奖励",new(){(chest.item.definitionId,prize.Contains("×2") ? 2 : 1)});
             if (team.Bag.Pending.Count > pending) prize += "（溢出待领取）";
         }
         return $"{reason} · 结算 {wins} 胜档，{prize}";

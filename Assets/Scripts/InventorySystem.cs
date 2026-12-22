@@ -131,7 +131,8 @@ public sealed partial class InventorySystem
 
     internal bool Back()
     {
-        if (GearTools?.Invoke() is GearBrowser browser && browser.open) browser.open = false;
+        if (discard != null) discard = null;
+        else if (GearTools?.Invoke() is GearBrowser browser && browser.open) browser.open = false;
         else if (saleMenuPosition.HasValue) saleMenuPosition = null;
         else if (draggedItem != null) CloseDrag();
         else if (openingChest != null || showingRewards)
@@ -252,6 +253,7 @@ public sealed partial class InventorySystem
         EnsureFreeSlots(GetAdditionalSlotsRequired(item));
     }
 
+    internal System.Action<Rect,string> ResourceMarker;
     internal System.Action<InventorySystem> StockAdded;
 
     public bool AddItem(InventoryItem item)
@@ -356,7 +358,7 @@ public sealed partial class InventorySystem
         return true;
     }
 
-    public const int MaterialStackLimit = 100;
+    public const int MaterialStackLimit = 200;
 
     public int GetMaxStackSize(InventoryItem item)
     {
@@ -850,44 +852,42 @@ public sealed partial class InventorySystem
     internal readonly struct SlotGrid
     {
         private readonly Vector2 origin;
-        private readonly float pitchX, pitchY;
+        private readonly float pitch;
         public readonly int rows, columns;
         public int Count => rows * columns;
 
-        public SlotGrid(Rect bounds, float target = 156f)
+        public SlotGrid(Rect bounds, float target = 124f)
         {
             const float padding = 8f;
-            origin = bounds.position + Vector2.one * padding;
             float width = Mathf.Max(1f, bounds.width - padding * 2f);
             float height = Mathf.Max(1f, bounds.height - padding * 2f);
-            // 原单格目标为 104 像素。按 1.5 倍排满可见空间，并优先保证方形。
-            rows = Mathf.Max(1, Mathf.RoundToInt(height / target));
-            // 矮窗口只能放下一行时限制单格高度，避免格子膨胀到原来的两倍。
-            pitchY = Mathf.Min(height / rows, target * 1.1f);
-            origin += Vector2.up * ((height - pitchY * rows) * .5f);
-            columns = Mathf.Max(1, Mathf.RoundToInt(width / pitchY));
-            pitchX = width / columns;
+            // 同一套逻辑尺寸，不随分辨率或筛选栏的显隐改变物品比例。
+            pitch = Mathf.Min(target, Mathf.Min(width, height));
+            columns = Mathf.Max(1, Mathf.FloorToInt(width / pitch));
+            rows = Mathf.Max(1, Mathf.FloorToInt(height / pitch));
+            origin = bounds.center - new Vector2(columns * pitch, rows * pitch) * .5f;
         }
 
         public Rect Cell(int row, int column)
         {
             const float inset = 2f;
             return Rect.MinMaxRect(
-                Mathf.Round(origin.x + column * pitchX) + inset,
-                Mathf.Round(origin.y + row * pitchY) + inset,
-                Mathf.Round(origin.x + (column + 1) * pitchX) - inset,
-                Mathf.Round(origin.y + (row + 1) * pitchY) - inset);
+                Mathf.Round(origin.x + column * pitch) + inset,
+                Mathf.Round(origin.y + row * pitch) + inset,
+                Mathf.Round(origin.x + (column + 1) * pitch) - inset,
+                Mathf.Round(origin.y + (row + 1) * pitch) - inset);
         }
     }
 
     private void ClearSaleSelection()
     {
+        discard = null;
         saleSelection?.Clear();
         saleAnchor = null;
         saleMenuPosition = null;
     }
 
-    private void HandleSaleClick(List<InventorySlotRef> slots, int index, bool control, bool shift)
+    private void HandleSelectionClick(List<InventorySlotRef> slots, int index, bool control, bool shift)
     {
         if (index >= slots.Count)
         {
@@ -929,7 +929,7 @@ public sealed partial class InventorySystem
 
     private void OpenSaleMenu(InventoryItem item, Vector2 position)
     {
-        if (item?.equipment == null) return;
+        if (item == null) return;
         if (!saleSelection.Contains(item))
         {
             ClearSaleSelection();
@@ -939,10 +939,19 @@ public sealed partial class InventorySystem
         saleMenuPosition = position;
     }
 
+    private bool OnlyEquipment
+    {
+        get
+        {
+            foreach (var entry in saleSelection) if (entry.equipment == null) return false;
+            return saleSelection.Count != 0;
+        }
+    }
+
     private Rect SaleMenuBounds(Rect panel, Vector2 point)
     {
         const float width = 168f, gap = 4f;
-        float height = Counter == null ? 78f : 154f;
+        float height = !OnlyEquipment ? 78f : Counter == null ? 116f : 192f;
         float x = point.x + width + gap <= panel.xMax ? point.x + gap : point.x - width - gap;
         float y = point.y + height + gap <= panel.yMax ? point.y + gap : point.y - height - gap;
         return new Rect(Mathf.Clamp(x, panel.x, panel.xMax - width),
@@ -961,21 +970,27 @@ public sealed partial class InventorySystem
     {
         skin.Panel(rect);
         GUI.Label(new Rect(rect.x + 8f, rect.y + 6f, rect.width - 44f, 26f),
-            $"已选 {saleSelection.Count} 件", slotStyle);
+            $"已选 {saleSelection.Count} 组", slotStyle);
         if (GUI.Button(new Rect(rect.xMax - 32f, rect.y + 6f, 24f, 24f), "×", pageStyle))
             saleMenuPosition = null;
-        if (Counter != null)
+        bool equipment = OnlyEquipment;
+        if (equipment && Counter != null)
             DrawSaleActions(new Rect(rect.x + 9f, rect.y + 36f, rect.width - 18f, 33f),
                 new Rect(rect.x + 9f, rect.y + 74f, rect.width - 18f, 33f), true);
-        bool lockItems = false;
+        bool anyUnlocked = false;
         foreach (InventoryItem item in saleSelection)
-            if (!item.equipment.isLocked) { lockItems = true; break; }
-        if (GUI.Button(new Rect(rect.x + 9f, rect.yMax - 42f, rect.width - 18f, 33f),
-            lockItems ? (Counter == null ? "上锁装备" : "上锁并取消待售") : "解锁装备", pageStyle))
+            if (item.equipment?.isLocked != true) { anyUnlocked = true; break; }
+        if (equipment && GUI.Button(new Rect(rect.x + 9f, rect.yMax - 80f, rect.width - 18f, 33f),
+            anyUnlocked ? (Counter == null ? "上锁装备" : "上锁并取消待售") : "解锁装备", pageStyle))
         {
-            foreach (InventoryItem item in saleSelection) SetEquipmentLocked(item, lockItems);
+            foreach (InventoryItem item in saleSelection) SetEquipmentLocked(item, anyUnlocked);
             saleMenuPosition = null;
         }
+        bool enabled = GUI.enabled;
+        GUI.enabled = enabled && anyUnlocked;
+        if (GUI.Button(new Rect(rect.x + 9f, rect.yMax - 42f, rect.width - 18f, 33f),
+            !anyUnlocked ? "已上锁" : saleSelection.Count > 1 ? "批量丢弃" : "丢弃", pageStyle)) BeginDiscard();
+        GUI.enabled = enabled;
     }
 
     private void DrawSaleActions(Rect list, Rect withdraw, bool menu)
@@ -1008,12 +1023,12 @@ public sealed partial class InventorySystem
 
     internal System.Action<Rect, string, InventoryItem> TutorialHint;
     internal bool Draw(Rect panel, PartySkin theme, bool salePicker = false, InventorySystem transferTarget = null,
-        System.Action<Rect, InventoryItem> pickItem = null)
+        System.Action<Rect, InventoryItem> pickItem = null, System.Predicate<InventoryItem> eligible = null)
     {
         skin = theme;
         EnsureStyles();
         lastBounds = panel;
-        var browser = GearTools?.Invoke();
+        var browser = eligible == null ? GearTools?.Invoke() : null;
         if (browser != null && browser.open)
         {
             hoveredItem = null;
@@ -1023,6 +1038,11 @@ public sealed partial class InventorySystem
         if (!salePicker && (openingChest != null || showingRewards)) return DrawChestPanel(panel);
         Event current = Event.current;
         bool enabled = GUI.enabled;
+        if (discard != null && pickItem == null && current.type != EventType.Repaint)
+        {
+            DrawDiscard(panel);
+            return false;
+        }
         if (saleMenuPosition.HasValue && enabled)
         {
             if (current.type == EventType.MouseDown && DismissSaleMenuOutside(panel, current.mousePosition))
@@ -1045,7 +1065,7 @@ public sealed partial class InventorySystem
 
         float tabTop = panel.y + 70f;
         float gridTop = tabTop;
-        if (!salePicker)
+        if (!salePicker && eligible == null)
         {
             int columns = right - left >= 715 ? categoryNames.Length : 6;
             float stride = (right - left + 5f) / columns;
@@ -1085,16 +1105,19 @@ public sealed partial class InventorySystem
         DrawSortButton(new Rect(left + step * 2, footer, step - 4f, 32), "位阶", InventorySortMode.Rank);
         DrawSortButton(new Rect(left + step * 3, footer, step - 4f, 32), "品质", InventorySortMode.Quality);
 
-        List<InventorySlotRef> categorySlots = GetCategorySlots(activeCategory);
+        List<InventorySlotRef> categorySlots = GetCategorySlots(eligible == null ? activeCategory : InventoryCategory.All);
+        if (eligible != null) categorySlots.RemoveAll(slot => !eligible(slot.item));
         int visibleSlots = Limited || IsWarehouse ? categorySlots.Count + CountFreeSlots() : int.MaxValue;
         GUI.Label(new Rect(left, panel.y + 44f, panel.width - 40f, 22f),
+            eligible != null ? $"仅显示可交付物品（{categorySlots.Count} 组） · 左键选择或取消 · 上锁装备已排除" :
             pickItem != null ? "高亮物品可交付，点击选择，再次点击取消。" :
-            selectingSales ? "左键选中    Shift 连选    Ctrl + 左键切换待售    右键上锁或待售" :
+            selectingSales ? "选中后悬停其他装备对比    Shift 连选    Ctrl + 左键切换待售    右键上锁、待售或丢弃" :
             (transferFailed ? "存取失败，请检查目标背包空间。  " : "") +
             $"已用 {Used}/{(Limited || IsWarehouse ? Capacity.ToString() : "不限")} 格   " +
             (transferTarget != null ? "按住 Alt 点击整组存取   " : Limited ? "回基地后可存取   " : "") +
             (pending.Count > 0 ? $"待领取 {pending.Count} 组，清出空间后自动领取   " : "") +
-            (activeCategory == InventoryCategory.Equipment ? "右键上锁或解锁装备" :
+            "Shift 连选 · Ctrl / Cmd 多选 · 右键丢弃    " +
+            (activeCategory == InventoryCategory.Equipment ? "选中后悬停对比 · 右键上锁" :
                 activeCategory == InventoryCategory.Chests ? "双击查看钥匙 / 开箱" : ""), tooltipStyle);
 
         Rect grid = Rect.MinMaxRect(panel.x + 16f, gridTop + 6f, panel.xMax - 16f, footer - 14);
@@ -1163,20 +1186,20 @@ public sealed partial class InventorySystem
                     hoveredItem = null;
                     return false;
                 }
-                if (slotRef?.item?.equipment != null && draggedItem == null && GUI.enabled &&
+                if (slotRef?.item != null && draggedItem == null && GUI.enabled &&
                     current.type == EventType.MouseDown && current.button == 1 && slotRect.Contains(current.mousePosition))
                 {
                     OpenSaleMenu(slotRef.item, current.mousePosition);
                     current.Use();
                 }
+                if (slotRef != null && saleSelection.Contains(slotRef.item) && current.type == EventType.Repaint)
+                    DrawItemFrame(slotRect, new Color32(96, 218, 255, 255));
                 if (selectingSales || saleMenuPosition.HasValue)
                 {
-                    if (slotRef != null && saleSelection.Contains(slotRef.item) && current.type == EventType.Repaint)
-                        DrawItemFrame(slotRect, new Color32(96, 218, 255, 255));
                     if (GUI.enabled && current.type == EventType.MouseDown && current.button == 0 &&
                         slotRect.Contains(current.mousePosition))
                     {
-                        HandleSaleClick(categorySlots, categoryIndex, current.control, current.shift);
+                        HandleSelectionClick(categorySlots, categoryIndex, current.control, current.shift);
                         current.Use();
                     }
                     continue;
@@ -1184,6 +1207,19 @@ public sealed partial class InventorySystem
                 if (GUI.enabled && current.type == EventType.MouseDown && current.button == 0 && slotRect.Contains(current.mousePosition))
                 {
                     InventoryItem slotItem = slotRef?.item;
+                    if (slotItem != null && (current.control || current.command))
+                    {
+                        if (!saleSelection.Add(slotItem)) saleSelection.Remove(slotItem);
+                        saleAnchor = slotItem;
+                        current.Use();
+                        continue;
+                    }
+                    HandleSelectionClick(categorySlots, categoryIndex, false, current.shift);
+                    if (current.shift)
+                    {
+                        current.Use();
+                        continue;
+                    }
                     if (TreasureChest.IsChest(slotItem?.item?.definitionId))
                     {
                         if (current.clickCount >= 2)
@@ -1253,6 +1289,7 @@ public sealed partial class InventorySystem
             hoveredItem = null;
             DrawSaleMenu(SaleMenuBounds(panel, saleMenuPosition.Value));
         }
+        if (discard != null && pickItem == null && current.type == EventType.Repaint) DrawDiscard(panel);
         return false;
     }
 
@@ -1398,6 +1435,7 @@ public sealed partial class InventorySystem
                 GUI.Label(iconRect, label, itemStyle);
             }
         }
+        ResourceMarker?.Invoke(rect,item.item?.definitionId);
         if (showCaption && item.equipment == null)
             GUI.Label(new Rect(rect.x + 5, rect.yMax - 21, rect.width - 10, 18), item.displayName, skin.caption);
         if (item.quantity > 1)
@@ -1764,7 +1802,10 @@ public sealed partial class InventorySystem
 
         if (item.equipment != null)
         {
-            skin.DrawEquipmentTip(item.equipment, new Rect(0, 0, Screen.width, Screen.height), ItemIconProvider);
+            EquipmentItem baseline = null;
+            if (saleSelection.Count == 1)
+                foreach (var entry in saleSelection) baseline = entry.equipment;
+            skin.DrawEquipmentTip(item.equipment, new Rect(0, 0, GameUi.Width, GameUi.Height), ItemIconProvider, baseline);
             return;
         }
         else if (item.item != null)
@@ -1789,6 +1830,7 @@ public sealed partial class InventorySystem
             };
             if (gameItem.quality != ItemQuality.None) lines.Insert(2, $"品质：{gameItem.QualityLabel}");
             TreasureChest.Describe(item, lines);
+            lines.AddRange(MaterialSources.For(gameItem.definitionId));
             if (gameItem.type == ItemType.Gem && gameItem.gemAttributes != null)
             {
                 lines.Add(gameItem.gemAttributes.Format());
@@ -1819,7 +1861,7 @@ public sealed partial class InventorySystem
             }
             else if (gameItem.definitionId == EquipmentBlueprintItemRules.ScrollId)
             {
-                lines.Add("配合同名装备图纸，在图纸页升级。");
+                lines.Add("在图纸页升级已学习的配方，每阶消耗 5 张卷轴。");
             }
         }
         else
@@ -1834,26 +1876,26 @@ public sealed partial class InventorySystem
         {
             contentWidth = Mathf.Max(contentWidth, tooltipStyle.CalcSize(new GUIContent(line)).x);
         }
-        width = Mathf.Clamp(contentWidth + 24f, width, Screen.width - 16f);
-        float rowHeight = Mathf.Clamp((Screen.height - 54f) / Mathf.Max(1, lines.Count), 15f, 20f);
+        width = Mathf.Clamp(contentWidth + 24f, width, GameUi.Width - 16f);
+        float rowHeight = Mathf.Clamp((GameUi.Height - 54f) / Mathf.Max(1, lines.Count), 15f, 20f);
         height = 38f + lines.Count * rowHeight;
         Vector2 mouse = Event.current.mousePosition;
         const float screenMargin = 8f;
         const float cursorGap = 16f;
         float tooltipX = mouse.x + cursorGap;
-        if (tooltipX + width > Screen.width - screenMargin)
+        if (tooltipX + width > GameUi.Width - screenMargin)
         {
             tooltipX = mouse.x - width - cursorGap;
         }
-        tooltipX = Mathf.Clamp(tooltipX, screenMargin, Screen.width - width - screenMargin);
+        tooltipX = Mathf.Clamp(tooltipX, screenMargin, GameUi.Width - width - screenMargin);
 
         // 优先向下显示；下方空间不足时从鼠标上方展开，避免提示框被底部界面覆盖。
         float tooltipY = mouse.y + cursorGap;
-        if (tooltipY + height > Screen.height - screenMargin)
+        if (tooltipY + height > GameUi.Height - screenMargin)
         {
             tooltipY = mouse.y - height - cursorGap;
         }
-        tooltipY = Mathf.Clamp(tooltipY, screenMargin, Screen.height - height - screenMargin);
+        tooltipY = Mathf.Clamp(tooltipY, screenMargin, GameUi.Height - height - screenMargin);
         Rect tooltipRect = new Rect(tooltipX, tooltipY, width, height);
 
         skin.Panel(tooltipRect);
@@ -1890,5 +1932,76 @@ public sealed partial class InventorySystem
                 UnityEngine.Object.DestroyImmediate(target);
             }
         }
+    }
+}
+
+// 仅按配方和物品目录查询，不创建随机实例，不依赖玩家当前的库存和地图视野。
+internal static class MaterialSources
+{
+    internal static List<string> For(string id) => For(id, out _);
+
+    internal static List<string> For(string id, out string title)
+    {
+        var lines = new List<string>();
+        var item = ItemRegistry.Find(id);
+        var gem = item == null ? GemRegistry.Find(id) : null;
+        var rune = item == null && gem == null ? RuneRegistry.Find(id) : null;
+        title = item?.displayName ?? gem?.displayName ?? rune?.displayName;
+        if (title == null) return lines;
+        int rank = item?.rank ?? gem?.rank ?? rune.rank;
+        var type = item?.type ?? (gem != null ? ItemType.Gem : ItemType.Rune);
+        if (GuildSupply.Product(type,id) is not GuildProduct product) return lines;
+        if (CitySupply.Basic(type))
+        {
+            GatheringLocationSystem.DescribeSources(type,rank,lines);
+            var building = Array.Find(CityBuildingPlan.All,b => Array.IndexOf(b.materials,type)>=0);
+            lines.Add($"城市交易区 · {building.names[0]}增供、NPC 采集及战利品");
+            lines.Add("战斗 · 普通战利品、清剿营地、地下城层奖");
+            lines.Add("交易 · 流浪商人、地精商店、材料交易所");
+            bool geology = type is ItemType.Mineral or ItemType.Wood or ItemType.MagicStone or ItemType.Soul;
+            string hunt = geology ? "地质勘探站" : "猎人小屋";
+            bool mine = type == ItemType.Mineral || (rank==1 && System.Linq.Enumerable.Any(EquipmentRegistry.Definitions,
+                d => d.rank==1 && d.materialRequirements.Count is >0 and <=3 &&
+                    System.Linq.Enumerable.Any(d.materialRequirements, part => part.id==id)));
+            lines.Add($"地点 · 风车{(mine ? "、废弃矿井" : "")}、{hunt}标记野兽");
+            lines.Add("宝箱 · 制造材料包（纯粹或完美）");
+            lines.Add(type == ItemType.Mineral ? "熔山巨炉 · 矿物奖励、普通材料提纯" : "熔山巨炉 · 普通材料提纯");
+            if (rank == 1 && item == System.Linq.Enumerable.FirstOrDefault(ItemRegistry.Definitions,
+                d => d.type == type && d.rank == 1 && d.IsStackable && (type != ItemType.Wood || d.displayName == "橡木")))
+                lines.Add("新手教学 · 领主大厅首单备料");
+        }
+        else switch (product)
+        {
+            case GuildProduct.Building:
+                lines.Add("城市交易区、野怪营地"); break;
+            case GuildProduct.Kit:
+                lines.Add("城市交易区、工匠作坊增供、战利品、宝箱精锻包"); break;
+            case GuildProduct.Decor:
+                lines.Add("城市交易区、制革坊增供、战利品、营地、宝箱"); break;
+            case GuildProduct.Raw:
+                lines.Add("城市交易区、矿场增供、宝石商人、宝箱、营地");
+                lines.Add("星陨之夜采集、星穹观测台、镜光塔"); break;
+            case GuildProduct.Stone:
+                lines.Add("铁匠铺宝石加工、宝石商人、矿场增供、宝箱");
+                lines.Add(rank <= 4 ? "星陨之夜采集、拆下已镶嵌宝石" : "拆下已镶嵌宝石"); break;
+            case GuildProduct.Rune:
+                lines.Add("城市交易区秘法祭坛增供、宝箱"); break;
+            case GuildProduct.Relic:
+                lines.Add("击败英雄或强敌、宝箱、城市战利品");
+                lines.Add(rank == 6 ? "深渊裂口、大竞技场五胜奖励" : "大竞技场五胜奖励");
+                break;
+            case GuildProduct.Star:
+                lines.Add("城市交易区、黑市、宝箱、地下城末层、奇观活动"); break;
+            default: return lines;
+        }
+        if (product != GuildProduct.Stone || rank<=4)
+        {
+            var names = new List<string>();
+            for (var g=Guild.Mine; g<=Guild.Lord; g++)
+                if (GuildSupply.Offers(g,product)) names.Add(GuildOffice.Names[(int)g]);
+            if (names.Count>0) lines.Add("行会 · "+string.Join("、",names));
+        }
+        lines.Insert(0,"获取途径（按位阶和刷新情况供应）");
+        return lines;
     }
 }

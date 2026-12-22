@@ -85,6 +85,7 @@ public sealed partial class GamePlaceholder
     private readonly List<(TeamMember member, int rosterIndex)> rowCards = new();
     private Vector2? cardMenuPosition;
     private bool menuFromLower;
+    private int splitCount;
     private bool inspectLower, showCraftsmen, revealPicks;
     private bool showCombatDetails;
     private Vector2 upperCardsScroll, lowerCardsScroll, memberSkillScroll;
@@ -167,7 +168,7 @@ public sealed partial class GamePlaceholder
         return "待命";
     }
 
-    private EquipmentItem hoveredEquipment;
+    private EquipmentItem hoveredEquipment, comparisonEquipment;
 
     private void DrawTeamPanel(Rect rect)
     {
@@ -176,7 +177,7 @@ public sealed partial class GamePlaceholder
             Mathf.Max(1f, Mathf.Min(rect.width / 1560f, rect.height / 904f)));
         bool enabled = GUI.enabled;
         Matrix4x4 previous = GUI.matrix;
-        GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), rect.position);
+        GameUi.ScaleAt(scale, rect.position);
         try
         {
             Rect view = new Rect(rect.position, rect.size / scale);
@@ -196,13 +197,13 @@ public sealed partial class GamePlaceholder
                 else if (current.type == EventType.ScrollWheel) current.Use();
             }
             GUI.enabled = enabled && equipmentSlotIndex < 0 && !(cardMenuPosition.HasValue && current.isMouse);
-            hoveredEquipment = null;
+            hoveredEquipment = comparisonEquipment = null;
             DrawTeamWorkspace(view);
             GUI.enabled = enabled;
             if (equipmentSlotIndex >= 0) DrawEquipmentPicker(view);
             else if (cardMenuPosition.HasValue) DrawCardMenu(CardMenuBounds(view, cardMenuPosition.Value));
             if (enabled && !cardMenuPosition.HasValue && hoveredEquipment != null)
-                partySkin.DrawEquipmentTip(hoveredEquipment, view, GetItemIcon);
+                partySkin.DrawEquipmentTip(hoveredEquipment, view, GetItemIcon, comparisonEquipment);
         }
         finally { GUI.enabled = enabled; GUI.matrix = previous; }
     }
@@ -339,7 +340,7 @@ public sealed partial class GamePlaceholder
             upperTeam == lowerTeam ? "选择两支不同的队伍后即可调动。" :
             upperTeam.encounter != null || lowerTeam.encounter != null ? "交战中的队伍暂时不能调动。" :
             !CanExchange ? $"调动双方都需驻在基地「{playerTeams.BaseCity.name}」。" :
-            "Shift 连选  ·  Ctrl 单张调动  ·  右键批量操作";
+            "Shift 连选  ·  Ctrl 单张调动  ·  右键调动、拆分或合并";
         GUI.Label(new Rect(rect.x + 248f, rect.y, rect.width - 574f, 32f), hint, partySkin.subtitle);
         bool enabled = GUI.enabled;
         if (Step == Lesson.Transfer)
@@ -380,9 +381,11 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private static Rect CardMenuBounds(Rect panel, Vector2 point)
+    private Rect CardMenuBounds(Rect panel, Vector2 point)
     {
-        const float width = 180f, height = 154f, gap = 4f;
+        const float width = 206f, gap = 4f;
+        var selected = menuFromLower ? lowerSelection : upperSelection;
+        float height = selected.Focus.Unit == null || selected.Focus.Unit.OnLoan ? 154f : selected.Cards.Count > 1 ? 194f : 271f;
         float x = point.x + gap + width <= panel.xMax ? point.x + gap : point.x - width - gap;
         float y = point.y + gap + height <= panel.yMax ? point.y + gap : point.y - height - gap;
         return new Rect(Mathf.Clamp(x, panel.x, panel.xMax - width),
@@ -413,6 +416,46 @@ public sealed partial class GamePlaceholder
         {
             cardMenuPosition = null;
             MoveCards(menuFromLower, true);
+        }
+        if (source.Focus.Unit is GameUnit troop && !troop.OnLoan)
+        {
+            PlayerTeam owner = menuFromLower ? lowerTeam : upperTeam;
+            bool here = playerTeams.AtBase(owner);
+            GUI.enabled = enabled && here;
+            action.y += 38;
+            if (partySkin.Button(action, !here ? "驻基地后合并" :
+                source.Cards.Count > 1 ? "合并所选兵牌" : "合并同兵种"))
+            {
+                if (playerTeams.MergeFormations(owner,troop,source.Cards,out teamNotice))
+                {
+                    source.Reset(new TeamMember(troop));
+                    if (upperTeam == lowerTeam) other.Reset();
+                    InspectCard(menuFromLower);
+                }
+                cardMenuPosition = null;
+                GUI.enabled = enabled;
+                return;
+            }
+            if (source.Cards.Count == 1)
+            {
+                int max = troop.formationCount - 1;
+                GUI.enabled = enabled && here && max >= 1;
+                action.y += 38;
+                if (max > 1) splitCount = Mathf.RoundToInt(GUI.HorizontalSlider(
+                    new Rect(action.x+3,action.y+8,action.width-6,20),splitCount,1,max));
+                else GUI.Label(action, max == 1 ? "每队各 1 人" : "至少需要 2 人", partySkin.small);
+                action.y += 35;
+                if (partySkin.Button(action, max > 0 ? $"拆出 {splitCount} 人  ·  留 {troop.formationCount-splitCount} 人" : "拆分编队"))
+                {
+                    if (playerTeams.SplitFormation(owner,troop,splitCount,out var added,out teamNotice))
+                    {
+                        source.Reset(new TeamMember(added));
+                        revealPicks = true;
+                        InspectCard(menuFromLower);
+                    }
+                    cardMenuPosition = null;
+                }
+            }
         }
         GUI.enabled = enabled;
         action.y += 38f;
@@ -455,6 +498,7 @@ public sealed partial class GamePlaceholder
         if (right)
         {
             menuFromLower = lower;
+            splitCount = Mathf.Max(1,(member.Unit?.formationCount ?? 0)/2);
             cardMenuPosition = pointer;
         }
         else if (control) MoveCards(lower, false);
@@ -542,6 +586,13 @@ public sealed partial class GamePlaceholder
                 PartySkin.Meter(new Rect(card.x + 7f, card.yMax - 41f, card.width - 14f, 3f),
                     unit.formationCount, unit.maxFormationCount, PartySkin.Teal);
             }
+            if (unit?.OnLoan == true)
+            {
+                var tag = new Rect(card.x+3,card.y+7,36,18);
+                PartySkin.Fill(tag,PartySkin.Teal,4);
+                GUI.Label(tag,"租借",partySkin.level);
+            }
+            if (showCraftsmen && unit==null) SkillMark(new Rect(card.xMax-23,card.y+2,21,21),member.Character);
             string caption = unit != null ? $"{unit.rank}阶  ×{unit.formationCount}" :
                 showCraftsmen ? $"工匠  Lv.{member.Character.level}" : member.Character.profession;
             if (unit == null && !showCraftsmen)
@@ -569,10 +620,33 @@ public sealed partial class GamePlaceholder
 
     private void DrawMemberMedallion(Rect rect, TeamMember member)
     {
-        bool hero = member.Role == CharacterRole.Hero;
-        var portrait = MemberPortrait(member);
-        partySkin.Portrait(rect, hero ? null : portrait, member.Role == CharacterRole.Craftsman);
-        if (hero) DrawMaskedPortrait(PartySkin.Inset(rect, rect.width * .05f), portrait);
+        if (member.Character == null)
+        {
+            partySkin.Portrait(rect, MemberPortrait(member), false);
+            return;
+        }
+        var portrait = member.Role == CharacterRole.Craftsman
+            ? ArtisanPortrait(member.Character) : HeroPortrait(member.Character);
+        partySkin.Portrait(rect, null, false);
+        DrawMaskedPortrait(PartySkin.Inset(rect, rect.width * .05f), portrait);
+    }
+
+    // 复用现有的种族半身像。用固定标识选取，让同一位工匠在工位、队伍和读档后保持一致。
+    private Texture2D ArtisanPortrait(GameCharacter worker)
+    {
+        uint index = 0;
+        foreach (var c in worker.id ?? worker.displayName ?? "") index = unchecked(index * 31 + c);
+        string id = (worker.race, index % 3) switch
+        {
+            (UnitRace.Dwarf, 0) => "dwarf_blacksmith",
+            (UnitRace.Dwarf, 1) => "dwarf_mechanic_apprentice",
+            (UnitRace.Elf, 0) => "elf_chanter",
+            (UnitRace.Elf, 1) => "elf_nature_child",
+            (UnitRace.Human, 0) => "human_mage_apprentice",
+            (UnitRace.Human, 1) => "human_ranger",
+            _ => ProfessionRegistry.NomadId(worker.race)
+        };
+        return ProfessionPortrait(id);
     }
 
     private Texture2D MemberPortrait(TeamMember member)
@@ -634,7 +708,7 @@ public sealed partial class GamePlaceholder
         GameUnit unit = member.Unit;
         GameCharacter person = member.Character;
         bool worker = member.Role == CharacterRole.Craftsman;
-        string type = unit != null ? "普通编队" : worker ? "工匠" : "英雄";
+        string type = unit != null ? unit.OnLoan ? "租借编队" : "普通编队" : worker ? "工匠" : "英雄";
         PlayerTeam owner = inspectLower ? lowerTeam : upperTeam;
         memberTextStyle = partySkin.body;
         memberHeadingStyle = partySkin.section;
@@ -650,6 +724,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(rect.x + 14f, rect.y + 10f, titleWidth, 32f), title, partySkin.heading);
         if (worker)
         {
+            SkillMark(new Rect(rect.xMax-178,rect.y+14,24,24),member.Character);
             if (Step == Lesson.Hammer && member.Character.id == SmithId)
                 Guide(new Rect(rect.xMax-150,rect.y+10,134,32),"打开初始工匠的技能树。",8);
             if (partySkin.Button(new Rect(rect.xMax - 150f, rect.y + 10f, 134f, 32f), "查看技能树", true))
@@ -796,6 +871,7 @@ public sealed partial class GamePlaceholder
             height += rowHeight;
         }
         string summary = sets != null && sets.Count > 0 ? "装饰套装\n" + string.Join("\n", sets) : null;
+        if (unit != null) summary = TroopTactics.Description(TroopTactics.Role(unit.id));
         if (person != null && !worker)
         {
             var gems = person.GemSkills;
@@ -1018,18 +1094,21 @@ public sealed partial class GamePlaceholder
         partySkin.Panel(viewport);
         viewport = PartySkin.Inset(viewport, 10);
         bool stations = technologyGroup == 1 && !counterResearch;
-        int count = technologyGroup == 0 ? technologyNames.Length :
+        int count = technologyGroup == 0 ? technologyNames.Length + 1 :
             stations ? BlacksmithWorkshopSystem.FunctionCount : divine ? 3 : technologyGroup >= 4 ? 2 : 1;
         Rect content = new Rect(0, 0, viewport.width - 18f, count * ResearchRowHeight);
         technologyScroll = GUI.BeginScrollView(viewport, technologyScroll, content);
         for (int index = 0; index < count; index++)
         {
             var function = (BlacksmithFunction)index;
-            var tech = technologyGroup == 0 ? (Technology)index :
+            bool logistics = technologyGroup == 0 && index == technologyNames.Length;
+            var tech = logistics ? Technology.Logistics : technologyGroup == 0 ? (Technology)index :
                 stations ? GlobalTechnology.Station(function) : Technology.Counter;
-            string title = technologyGroup == 0 ? technologyNames[index] :
+            string title = logistics ? "全局  ·  军需统筹" : technologyGroup == 0 ? technologyNames[index] :
                 stations ? BlacksmithFunctionRules.Label(function) + "工位" : "售卖柜台";
-            string detail = technologyGroup == 0 ? technologyDetails[index] : stations
+            string detail = logistics
+                ? $"基地与全队维护费每级降低 {GlobalTechnology.LogisticsStep}%，最高 25%，当前减免 {GlobalTechnology.PayrollScale - tree.PayrollFactor}%。"
+                : technologyGroup == 0 ? technologyDetails[index] : stations
                 ? "增加一个并行栏位，需指派工匠。同工艺每项技能取最高等级。"
                 : "增加一个独立接待顾客的柜台，顾客只需求已标记的待售装备。";
             if (divine)
@@ -1053,7 +1132,7 @@ public sealed partial class GamePlaceholder
             {
                 tech = index == 0 ? Technology.MaterialStacks : Technology.WarehouseSlots;
                 title = index == 0 ? "分级封装" : "库房扩建";
-                int current = 100 + 50 * tree[tech];
+                int current = InventorySystem.StorageLimit(tech, tree[tech]);
                 detail = index == 0 ? $"基地和各队同种同品质材料限一格，当前 {current} 件，每级 +50。" :
                     $"基地仓库当前 {current} 格，每级增加 50 格。";
             }

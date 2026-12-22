@@ -23,7 +23,8 @@ public sealed partial class GamePlaceholder
         nameof(decision), nameof(decidingTeam), nameof(deferred), nameof(patrolRandom),
         nameof(gatheringRandom), nameof(siteRandom), nameof(npcLootRandom), nameof(playerLootRandom),
         nameof(pan), nameof(zoom), nameof(centeredOnPlayer), nameof(quickMaxRank),
-        nameof(quickHighFirst), nameof(blacksmithMaterialQualityMasks), nameof(blacksmithPreferHighQualityMaterials), nameof(guilds), nameof(activities), nameof(arena),
+        nameof(quickHighFirst), nameof(blacksmithMaterialQualityMasks), nameof(blacksmithPreferHighQualityMaterials), nameof(guilds), nameof(activities), nameof(arena), nameof(playerUpkeepHundredths),
+        nameof(favoritePlans), nameof(watchedPlans), nameof(autoSell), nameof(fealty),
     };
 
     private sealed class SharedState
@@ -39,6 +40,7 @@ public sealed partial class GamePlaceholder
     internal sealed class Session
     {
         private SharedState shared;
+        private bool legacyFormations;
         private readonly Dictionary<string, object> values = new();
         private static readonly FieldInfo[] fields = SaveFields.Select(name =>
             typeof(GamePlaceholder).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)).ToArray();
@@ -67,6 +69,24 @@ public sealed partial class GamePlaceholder
             shared = (SharedState)archive.Transfer(typeof(SharedState));
             foreach (var field in fields)
             {
+                if (field.Name == nameof(fealty) && reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name, new Fealty());
+                    ((CampaignProgress)values[nameof(campaign)])?.tutorial?.practice?.UpgradeLegacyTasks();
+                    continue;
+                }
+                if ((field.Name == nameof(favoritePlans) || field.Name == nameof(watchedPlans) || field.Name == nameof(autoSell)) &&
+                    reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name, field.Name == nameof(autoSell) ? (object)false : new HashSet<string>());
+                    continue;
+                }
+                if (field.Name == nameof(playerUpkeepHundredths) && reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name, 0);
+                    legacyFormations = true;
+                    continue;
+                }
                 // 尾部添加的新区域在旧存档中不存在。
                 if ((field.Name == nameof(guilds) || field.Name == nameof(activities) || field.Name == nameof(arena)) &&
                     reader.BaseStream.Position == reader.BaseStream.Length)
@@ -74,7 +94,13 @@ public sealed partial class GamePlaceholder
                     values.Add(field.Name, field.Name == nameof(activities) ? new WorldActivities() : null);
                     continue;
                 }
-                if (reader.ReadString() != field.Name) throw new InvalidDataException("存档字段版本不匹配");
+                string savedName = reader.ReadString();
+                if (field.Name == nameof(playerUpkeepHundredths) && savedName == "playerUpkeepFraction")
+                {
+                    values.Add(field.Name, GlobalTechnology.LegacyPayrollFraction((int)archive.Transfer(typeof(int))));
+                    continue;
+                }
+                if (savedName != field.Name) throw new InvalidDataException("存档字段版本不匹配");
                 values.Add(field.Name, archive.Transfer(field.FieldType));
             }
             var map = (GeneratedWorld)values[nameof(world)];
@@ -100,6 +126,13 @@ public sealed partial class GamePlaceholder
             CharacterNameRegistry.fallbackRandom = shared.nameRandom;
             TreasureChest.random = shared.chestRandom;
             CityEconomy.GameDayDurationSeconds = shared.daySeconds;
+            if (legacyFormations)
+            {
+                foreach (var team in game.playerTeams.Teams)
+                    foreach (var unit in team.Units.Members) UnitRegistry.RefreshFormationSkills(unit);
+                foreach (var army in game.mapWarbands)
+                    foreach (var unit in army.Members) UnitRegistry.RefreshFormationSkills(unit);
+            }
             game.RestoreRuntime(Time.time - shared.clock);
             UnityEngine.Random.state = shared.unityRandom;
         }
@@ -117,8 +150,11 @@ public sealed partial class GamePlaceholder
 
     private void RestoreRuntime(float clockShift)
     {
+        fealty.RestoreContract();
+        if (fealty.realm != null) RefreshPactRelations();
         activities.cooldown.Remove("Gate");
         playerTeams.TechnologyTree.UpgradeGuildCapacity();
+        inventory.Blueprints.LearnLegacyCopies();
         ProceduralWorldGenerator.RenderSavedWorld(world);
         InitializeExploration();
         if (exploration != null)
@@ -128,6 +164,7 @@ public sealed partial class GamePlaceholder
         {
             var site = loc.site;
             site.equipmentProgress = site.IsMerchant ? MerchantProgress : SiteEquipmentProgress;
+            if (site.IsYield) site.RefreshYield(SiteTime);
             if (!siteLayers.ContainsKey(site.kind))
                 siteLayers.Add(site.kind, ProceduralWorldGenerator.CreateSiteLayer(site.kind));
         }

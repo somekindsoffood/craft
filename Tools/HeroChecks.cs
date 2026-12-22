@@ -322,6 +322,8 @@ public static class HeroChecks
     {
         GemInfluenceChecks();
         var worker = CharacterRegistry.CreateInstance("character_004");
+        // 基础概率与火眼金睛分别验证，避免随机特质改变掷点范围。
+        worker.trait = default;
         worker.AddProductionExperience(20000);
         worker.skills.Clear();
         for (int tier = 1; tier <= 7; tier++)
@@ -333,6 +335,12 @@ public static class HeroChecks
             Check(risk.Roll(200, (lo, hi) => lo == 0 ? risk.Chance - 1 : hi - 1) == 200 - risk.MaxLoss &&
                 risk.Roll(200, (lo, hi) => risk.Chance) == 200 && risk.Roll(10, (lo, hi) => lo) == 10, "loss boundaries");
         }
+        worker.trait = new CharacterTrait(TraitId.火眼金睛);
+        var protectedRisk = new GemCutRisk(worker);
+        Check(protectedRisk.ChanceFor(0)==4.2f &&
+            protectedRisk.Roll(200,(lo,hi)=>lo==0?41:lo)==198 &&
+            protectedRisk.Roll(200,(lo,hi)=>42)==200,"trait loss boundaries");
+        worker.trait = default;
         GameItem Gem(int id, int value) => GemRegistry.CreateInstance("gem_" + id,
             new GemAttributes { quality = value, luster = value, pattern = value });
         Check(GemCraftingSystem.TryCreate(GemRegistry.Find("gem_25"),

@@ -7,6 +7,8 @@ using UnityEngine;
 public sealed class NpcWorldSave
 {
     public int seed, playerRemainder;
+    [System.Runtime.Serialization.OptionalField] public int playerFraction; // 旧档以 1024 为分母
+    [System.Runtime.Serialization.OptionalField] public int playerHundredths;
     [System.Runtime.Serialization.OptionalField] public List<MapIntel> intel;
     [System.Runtime.Serialization.OptionalField] public List<TradeConvoy> shipments;
     [System.Runtime.Serialization.OptionalField] public WildSave wild;
@@ -21,6 +23,7 @@ public sealed class NpcWorldSave
         public string id;
         public int remainder;
         [System.Runtime.Serialization.OptionalField] public int reputation;
+        [System.Runtime.Serialization.OptionalField] public int mobilizeDay;
         public NpcStyle style;
     }
 
@@ -52,10 +55,10 @@ public sealed partial class GamePlaceholder
 
     private NpcWorldSave CaptureNpcWorld()
     {
-        var data = new NpcWorldSave { shipments = convoys, seed = settings.seed, wild = campManager?.CaptureWild(), conflicts = conflicts, playerRemainder = playerUpkeepRemainder };
+        var data = new NpcWorldSave { shipments = convoys, seed = settings.seed, wild = campManager?.CaptureWild(), conflicts = conflicts, playerRemainder = playerUpkeepRemainder, playerHundredths = playerUpkeepHundredths };
         if (exploration != null) data.intel = new List<MapIntel>(lastSeen.Values);
         foreach (var f in FactionRegistry.Factions)
-            if (f.ActiveCity) data.realms.Add(new NpcWorldSave.Realm { id = f.id, reputation = f.PlayerReputation, remainder = f.upkeepRemainder, style = f.style });
+            if (f.ActiveCity) data.realms.Add(new NpcWorldSave.Realm { id = f.id, reputation = f.PlayerReputation, remainder = f.upkeepRemainder, mobilizeDay = f.mobilizeDay, style = f.style });
         foreach (var a in mapWarbands)
         {
             // 军营的驻军随建筑保存。
@@ -86,6 +89,7 @@ public sealed partial class GamePlaceholder
         convoys.Clear();
         if (data.shipments != null) convoys.AddRange(data.shipments);
         playerUpkeepRemainder = data.playerRemainder;
+        playerUpkeepHundredths = data.playerHundredths + GlobalTechnology.LegacyPayrollFraction(data.playerFraction);
         worldTimeSeconds = (previousBuildingDays - Mathf.Floor(previousBuildingDays)) * CityEconomy.GameDayDurationSeconds;
         previousBuildingDays = Mathf.Floor(previousBuildingDays);
         foreach (var city in world.regionCities)
@@ -96,6 +100,7 @@ public sealed partial class GamePlaceholder
         {
             var f = FactionRegistry.Find(realm.id);
             f.upkeepRemainder = realm.remainder;
+            f.mobilizeDay = realm.mobilizeDay;
             f.style = realm.style;
             f.GainReputation(realm.reputation);
         }

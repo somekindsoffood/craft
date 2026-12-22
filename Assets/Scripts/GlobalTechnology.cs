@@ -10,12 +10,12 @@ public enum Technology
     BattleUses, BattlePower, BattleCharge,
     AbundanceDuration, AbundancePrice, AbundanceCharge,
     LuckDuration, LuckChance, LuckCharge,
-    Construction, GuildContracts, GuildBoard, MaterialStacks, WarehouseSlots
+    Construction, GuildContracts, GuildBoard, MaterialStacks, WarehouseSlots, Logistics
 }
 
 public sealed class GlobalTechnology
 {
-    public const int Count = (int)Technology.WarehouseSlots + 1;
+    public const int Count = (int)Technology.Logistics + 1;
     public const int DivineCount = (int)Technology.LuckCharge - (int)Technology.ForgeQuality + 1;
     public static Technology ChargeTech(BlessingKind kind) => kind switch
     {
@@ -66,7 +66,7 @@ public sealed class GlobalTechnology
 
     public static int Limit(Technology tech) => tech switch
     {
-        Technology.GuildContracts or Technology.GuildBoard => 5,
+        Technology.GuildContracts or Technology.GuildBoard or Technology.Logistics => 5,
         Technology.MaterialStacks or Technology.WarehouseSlots => 10,
         Technology.Teams => 4,
         Technology.Combat => WarbandLimits.Combat,
@@ -88,6 +88,13 @@ public sealed class GlobalTechnology
     };
 
     // 按已开放的栏位数索引。柜台开局已有一个，首个工位仅锻造和制作免费。
+    private static readonly int[] logisticsCosts = { 2000, 5000, 10000, 20000, 40000 };
+
+    // 日结用整数百分比，未满一金币的部分结转至次日。
+    internal const int PayrollScale = 100;
+    internal const int LogisticsStep = 5;
+    internal int PayrollFactor => PayrollScale - LogisticsStep * this[Technology.Logistics];
+    internal static int LegacyPayrollFraction(int fraction) => fraction * PayrollScale / 1024;
     private static readonly int[] storageCosts = { 1000, 2000, 3500, 5500, 8000, 12000, 18000, 25000, 35000, 50000 };
     private static readonly int[] stationCosts = { 1_000, 5_000, 20_000, 50_000 };
     private static readonly int[] counterCosts = { 0, 5_000, 10_000, 20_000, 40_000, 80_000 };
@@ -119,6 +126,7 @@ public sealed class GlobalTechnology
             Technology.Craftsmen => current == 1 ? 5_000 : 15_000,
             Technology.GuildContracts => current switch { 2 => 5_000, 3 => 20_000, _ => 50_000 },
             Technology.GuildBoard => current == 3 ? 20_000 : 50_000,
+            Technology.Logistics => logisticsCosts[current],
             Technology.Counter => counterCosts[current],
             Technology.MaterialStacks or Technology.WarehouseSlots => storageCosts[current],
             _ when tech >= Technology.ForgeQuality => current == 0 ? 20_000 : 50_000,

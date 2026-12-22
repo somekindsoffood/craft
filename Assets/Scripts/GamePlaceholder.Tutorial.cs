@@ -17,6 +17,7 @@ public enum Lesson
 [Serializable]
 public sealed class TutorialProgress
 {
+    [System.Runtime.Serialization.OptionalField] internal PracticeProgress practice;
     public Lesson step;
     public int count;
     public Vector2Int[] sites;
@@ -138,6 +139,7 @@ public sealed partial class GamePlaceholder
         lessonDeposit.events = new LocationEventState(settings.seed,lessonDeposit.gathering,1,state.step <= Lesson.Fight);
     }
 
+    private readonly List<(string,int)> lessonGoods = new();
     private void IssueMaterials()
     {
         foreach (var type in new[] { ItemType.Mineral, ItemType.Wood, ItemType.Leather, ItemType.Bone,
@@ -145,6 +147,7 @@ public sealed partial class GamePlaceholder
         {
             var item = ItemRegistry.Definitions.First(d => d.type == type && (type != ItemType.Wood || d.displayName == "橡木") && d.rank == ItemRegistry.MaterialTier(1) && d.IsStackable).CreateInstance();
             item.SetQuality(ItemQuality.Normal);
+            lessonGoods.Add((item.definitionId,100));
             inventory.Receive(item.ToInventoryItem(100));
         }
     }
@@ -171,23 +174,60 @@ public sealed partial class GamePlaceholder
             gear.SetQuality(EquipmentQuality.Qualified);
             LessonState.kitIds[i] = gear.instanceId;
             gear.processingPoints = 1;
+            lessonGoods.Add((gear.definitionId,1));
             inventory.Receive(gear.ToInventoryItem());
             foreach (var part in EquipmentRefinementRules.GetRequirements(gear))
+            {
+                lessonGoods.Add((part.ItemId,part.amount));
                 inventory.Receive(ItemRegistry.CreateInstance(part.ItemId).ToInventoryItem(part.amount));
+            }
         }
     }
 
     private static int Bonus(Lesson step) => step switch
     {
         Lesson.Audience => 3000, Lesson.DeliverSwords => 1800, Lesson.DeliverBows => 2400,
-        Lesson.Sell => 1500, Lesson.Counter => 1200, Lesson.Hammer => 2500,
-        Lesson.Home => 3000, Lesson.Polish => 3000, Lesson.Return => 5000,
+        Lesson.Sell => 1500, Lesson.Counter => 1200, Lesson.Hammer or Lesson.Home or Lesson.Polish => 1500,
+        Lesson.Return => 0,
         _ => 100
     };
 
+    // 交付由委托结算，其余步骤由 AdvanceLesson 结算。提示共用同一张奖励表。
+    private string LessonPayout(Lesson step, bool grant)
+    {
+        var rewards = new TutorialRewards(this, grant);
+        rewards.Coins(Bonus(step));
+        switch (step)
+        {
+            case Lesson.Hammer: rewards.Materials(EquipmentRegistry.Find(Sword), 8); break;
+            case Lesson.Home: rewards.Supplies(4); break;
+            case Lesson.Polish: rewards.Scrolls(5); break;
+            case Lesson.Return: rewards.Plan(1, EquipmentType.Accessory); rewards.Chest(1, 2, ChestSize.Small); break;
+        }
+        if (grant)
+        {
+            if (step == Lesson.Audience || step == Lesson.AssignMaker)
+                rewards.icons.Add((EquipmentBlueprintItemRules.GetItemId(step == Lesson.Audience ? Sword : Bow),0));
+            rewards.icons.AddRange(lessonGoods);
+            lessonGoods.Clear();
+            RewardWindow(chapterNames[Chapter-1],rewards.ToString()+LessonExtra(step),rewards.icons);
+        }
+        return rewards.ToString();
+    }
+
+    private string LessonReward => "奖励 " + LessonPayout(Step, false) + LessonExtra(Step);
+    private string LessonExtra(Lesson step) => (step switch
+    {
+        Lesson.Audience => " + 铁剑图纸、八类材料各100",
+        Lesson.AssignMaker => " + 猎弓图纸",
+        Lesson.DeliverSwords when FirstOrderTraining > 0 => $" + 锻造经验 {FirstOrderRewardXP}",
+        Lesson.Gift => " + 三件装备和精锻材料",
+        _ => ""
+    });
+
     private void AdvanceLesson()
     {
-        gold += Bonus(LessonState.step);
+        LessonPayout(LessonState.step, true);
         LessonState.count = 0;
         LessonState.step++;
         if (LessonState.step == Lesson.Escort) LessonState.step = Lesson.March;
@@ -249,9 +289,12 @@ public sealed partial class GamePlaceholder
     private int FirstOrderTraining => Mathf.Max(0, ArtisanGrowth.ExperienceForLevel(2)
         - 4 * ArtisanGrowth.CraftExperience(1) - Apprentice(SmithId).productionExperience);
 
+    private int FirstOrderRewardXP => Apprentice(SmithId).trait.Experience(FirstOrderTraining);
+
     private void SettleLessonOrder(MissionInstance order)
     {
         if (order != lessonOrder) return;
+        RewardWindow(chapterNames[Chapter-1],LessonReward,new(){(CoinId,Bonus(Step))});
         if (Step == Lesson.DeliverSwords) GrantProductionExperience(Apprentice(SmithId), FirstOrderTraining);
         // 金币已经通过委托系统结算。
         lessonOrder = null;
@@ -286,7 +329,7 @@ public sealed partial class GamePlaceholder
         inventory.Counter.IsListed(i)).Sum(i => i.quantity);
     private bool NeedsListing => Step == Lesson.List || (Step == Lesson.Sell && Listed + LessonState.count < 3);
     private bool AtHome => playerTeams.AtBase(activeTeam);
-    private bool HaveCargo => TeamBag.GetItems().Count > 0;
+    private bool HaveCargo => TeamBag.Used > 0 || TeamBag.Pending.Count > 0;
     private string HammerId => ArtisanGrowth.SpeedId(ArtisanGrowth.Forging,1);
 
     // 教学只观察正常系统的结果。入队、候选人预览、打开地点等都不算完成。
@@ -298,13 +341,13 @@ public sealed partial class GamePlaceholder
             case Lesson.Audience:
                 if (!missionManager.IsAccepted(lessonOrder)) return;
                 IssueMaterials();
-                blacksmithWorkshop.BlueprintProficiency.Learn(Sword);
+                blacksmithWorkshop.BlueprintProficiency.Grant(Sword);
                 break;
             case Lesson.ForgeStation: case Lesson.AssignMaker: case Lesson.AssignSmith:
                 if (!Stationed(LessonStation,WorkerId)) return;
                 if (Step == Lesson.AssignMaker)
                 {
-                    blacksmithWorkshop.BlueprintProficiency.Learn(Bow);
+                    blacksmithWorkshop.BlueprintProficiency.Grant(Bow);
                     AdvanceLesson();
                     PrepareLessonOrder();
                     return;
@@ -329,7 +372,16 @@ public sealed partial class GamePlaceholder
                 break;
             case Lesson.Team: if (playerTeams.TeamCount < 1) return; break;
             case Lesson.Transfer: if (activeTeam.IsBase || Captain == null) return; break;
-            case Lesson.Home: case Lesson.Return: if (!AtHome || HaveCargo) return; break;
+            case Lesson.Home: case Lesson.Return:
+                if (!AtHome || activeTeam.IsBase) return;
+                // 包括旧档中已经到家、自动入库后仍有余货的队伍。
+                if (HaveCargo)
+                {
+                    if (!TeamBag.DepositAll(inventory, sendOverflowToBase: true)) return;
+                    if (inventory.Pending.Count > 0)
+                        notice = "物资已送回基地，超出容量的部分在仓库待领取，腾出空间后自动入库。";
+                }
+                break;
             case Lesson.Processing: if (playerTeams.TechnologyTree[Technology.Processing] < 1) return; break;
             case Lesson.Gift: IssueArmor(); break;
             case Lesson.Polish:
@@ -347,26 +399,65 @@ public sealed partial class GamePlaceholder
             case Lesson.Harvest: if (lessonDeposit.gathering.miningProgress <= 0) return; break;
             case Lesson.Graduate:
                 if (activeBottomTab >= 0) return;
-                notice = "教学完成！领主奖励 5000 金币。现在可以自由经营，在领主大厅接取新的委托。";
+                notice = "教学完成！" + (inventory.Pending.Count > 0
+                    ? "基地仓库有待领取物资，腾出空间后自动入库。"
+                    : "现在可以自由经营，在领主大厅接取新的委托。");
                 break;
             default: return;
         }
         AdvanceLesson();
     }
     private static readonly string[] chapterNames = { "边境急报", "第二位工匠", "开门迎客", "快锤入门", "第一次远行", "精锻护具", "保卫采集队" };
-    internal static void GuideArrow(Vector2 tip)
+    private string LessonGoal => Step switch
     {
-        tip.x += Mathf.Sin(Time.time*5f)*4;
-        for (int outline = 2; outline >= 0; outline -= 2)
-        {
-            Color color = outline > 0 ? new Color32(79,40, 14,255) : new Color32(255,207,58,255);
-            PartySkin.Fill(new Rect(tip.x-46-outline,tip.y-5-outline,32+2*outline,10+2*outline),color,3);
-            for (int k = 0; k < 18; k++)
-                PartySkin.Fill(new Rect(tip.x-k-outline,tip.y-k-outline,2+2*outline,2*k+1+2*outline),color,0);
-        }
-    }
+        Lesson.Audience => "到领主大厅接下第一份订单，领取开工材料。",
+        Lesson.ForgeStation => "让初始工匠进驻锻造工位，准备打造铁剑。",
+        Lesson.Swords => "为领主锻造一把铁剑。",
+        Lesson.DeliverSwords => "把亲手锻造的铁剑交给领主。",
+        Lesson.HireMaker => "去酒馆招募能制作猎弓的工匠。",
+        Lesson.AssignMaker => "让新工匠进驻制作工位。",
+        Lesson.Bows => "用制作工艺完成领主追加的猎弓订单。",
+        Lesson.DeliverBows => "把猎弓交给领主，领取报酬。",
+        Lesson.Stock => "为铁匠铺打造三把铁剑，准备出售。",
+        Lesson.List => "将三把铁剑标记为待售，吸引顾客。",
+        Lesson.Sell when !NeedsListing && inventory.Counter.WaitingCount == 0 =>
+            $"铁剑已上架，请留在柜台等待顾客来访。肖像出现后点击查看出价，再确认出售。已售 {LessonState.count}/3。",
+        Lesson.Sell => "与柜台前的顾客交易，售出三把铁剑。",
+        Lesson.Counter => "解锁第二个柜台，同时接待更多顾客。",
+        Lesson.Market => "从交易区购买基础材料，补充库存。",
+        Lesson.Practice => "再锻造一把铁剑，让初始工匠升到 2 级。",
+        Lesson.Hammer => "为初始工匠学习快锤，缩短锻造时间。",
+        Lesson.Hero => "在酒馆招募战士雷恩，准备第一次远行。",
+        Lesson.Team => "在基地创建队伍 1。",
+        Lesson.Transfer => "把雷恩从基地调入队伍 1。",
+        Lesson.Water => "带队访问水车，领取金币。",
+        Lesson.Wind => "访问风车，领取随机材料。",
+        Lesson.Mine => "前往废弃矿井，收集矿物。",
+        Lesson.Home or Lesson.Return => "带队返回基地，将收集的物资送入仓库。",
+        Lesson.Processing => "研究工坊科技，解锁加工工位。",
+        Lesson.HireSmith => "到酒馆招募擅长加工的工匠。",
+        Lesson.AssignSmith => "让新工匠进驻加工工位。",
+        Lesson.Gift => "领取领主赠送的装备与精锻材料。",
+        Lesson.Polish => "通过精锻提升领主赠送的三件装备的品质。",
+        Lesson.Equip => "为雷恩穿戴精锻后的三件装备。",
+        Lesson.Soldiers => "在训练场招募民兵，补充队伍战力。",
+        Lesson.March => "前往标记的资源点，开始采集。",
+        Lesson.Fight => "击退袭击者，保护采集队伍。",
+        Lesson.Harvest => "等第一批资源装入队伍背包。",
+        Lesson.Graduate => "返回地图，完成新手教学。",
+        _ => guideHint
+    };
 
-
+    private string ChapterLead => Step switch
+    {
+        Lesson.HireMaker => "第一把铁剑交付了！领主又订了一把猎弓，这回需要一位制作工匠。",
+        Lesson.Stock => "猎弓如期交货，两个工位都能独立开工了。现在试试自己备货开店。",
+        Lesson.Market => "第二个柜台开张了！想让顾客少等一会儿，可以从补足原料、提高工速做起。",
+        Lesson.Hero => "快锤已经学会。工匠们能照看炉火了，找一位英雄带队出城吧。",
+        Lesson.Processing => "第一次远行平安归来！把带回的物资用在装备上，试试精锻。",
+        Lesson.Equip => "三件护具都已精锻。把它们交给雷恩，准备保护采集队。",
+        _ => null
+    };
 
     private int Chapter => Step <= Lesson.DeliverSwords ? 1 : Step <= Lesson.DeliverBows ? 2 :
         Step <= Lesson.Counter ? 3 : Step <= Lesson.Hammer ? 4 : Step <= Lesson.Home ? 5 :
@@ -399,35 +490,68 @@ public sealed partial class GamePlaceholder
     private Vector2 guideOrigin;
     private Rect guideRect;
     private string guideHint;
+    private Vector2 guideSize;
     private int guidePriority;
     private bool guideRightClick;
-    private GUIStyle guideStyle;
+    private readonly TutorialGuide tutorialGuide = new();
     private void Guide(Rect rect, string text, int priority = 5)
     {
         if (!Teaching || Event.current.type != EventType.Repaint || priority <= guidePriority || !GUI.enabled) return;
         guidePriority = priority;
         guideHint = text;
-        guideRect = new Rect(GUIUtility.GUIToScreenPoint(rect.position) - guideOrigin,
-            GUIUtility.GUIToScreenPoint(rect.max) - GUIUtility.GUIToScreenPoint(rect.min));
+        guideRect = rect.width > 0 ? GameUi.RootRect(rect,guideOrigin) : default;
     }
 
     private void OnGUI()
     {
+        var previous = GameUi.Begin();
+        int control = CraftAudio.BeginClick();
+        try
+        {
+            craftTip = null;
+            if (CompletionOpen)
+            {
+                if (Event.current.type == EventType.Repaint)
+                {
+                    bool enabled = GUI.enabled;
+                    GUI.enabled = false;
+                    DrawGuidedGame();
+                    GUI.enabled = enabled;
+                    craftTip = null;
+                }
+                DrawCompletion();
+            }
+            else
+            {
+                DrawGuidedGame();
+                DrawAlerts();
+            }
+            DrawRecipeTip();
+        }
+        finally { GUI.matrix = previous; CraftAudio.EndClick(control); }
+    }
+
+    private void DrawGuidedGame()
+    {
         if (!Teaching || gameSettingsOpen || battleViewOpen || decision != null)
         {
             DrawGameUI();
+            if (PracticeVisible && (!HasMapSelection || !mapInfoRect.Overlaps(new Rect(PracticeBox.position,new Vector2(392,390)))))
+                DrawPractice(PracticeState,PracticeBox,false);
             return;
         }
         var ev = Event.current;
         if (ev.type == EventType.Repaint)
         {
-            guideOrigin = GUIUtility.GUIToScreenPoint(Vector2.zero);
+            guideOrigin = ev.mousePosition;
+            guideSize = new Vector2(Screen.width,Screen.height);
             guidePriority = 0;
             guideRightClick = false;
             guideHint = null;
             guideRect = default;
         }
         // 防止误点消耗教学物资。保留设置、滚动和退格键返回。
+        if (ev.type == EventType.MouseDown && guideSize != new Vector2(Screen.width,Screen.height)) ev.Use();
         if (ev.type == EventType.MouseDown && guideHint != null &&
             !GetSettingsButtonRect(GetMapViewport()).Contains(ev.mousePosition) &&
             (!guideRect.Contains(ev.mousePosition) || ev.button != (guideRightClick ? 1 : 0)))
@@ -446,44 +570,15 @@ public sealed partial class GamePlaceholder
                 var p = TileToMapPoint(dest.tile,GetMapRect(GetMapViewport()));
                 guideRightClick = true;
                 string action = GuideAction == ContextActionType.EnterLocation ? "访问" : ContextActionLabel(GuideAction);
-                Guide(new Rect(p.x-20,p.y-22,40,40),"右键点击" + dest.name + "，选择「" + action + "」。");
+                Guide(new Rect(p.x-20,p.y-22,40,40),dest.name + "，选择「" + action + "」。");
             }
         }
-        DrawGuide();
-    }
-
-    private void DrawGuide()
-    {
-        guideStyle ??= new GUIStyle(labelStyle) { fontSize = 15, wordWrap = true, alignment = TextAnchor.MiddleLeft,
-            normal = { textColor = new Color32(255,241,201,255) } };
-        string message = $"教学 {Chapter}/7 · {chapterNames[Chapter-1]}　  " + (guideHint ?? "按退格键返回，继续教学。");
-        var content = new GUIContent(message);
-        float w = Mathf.Min(Screen.width-28,524);
-        float h = Mathf.Max(44,guideStyle.CalcHeight(content,w-32)+20);
-        float top = guideRect.yMin < h+40 && guideRect.height > 0 ? Screen.height-h-88 : 14;
-        if (blacksmithInterfaceOpen && selectedBlacksmithFunction < 0 && shopOverlay == ShopOverlay.None &&
-            selectedRequest == null && !tradeHallOpen && top == 14)
-            top = 62 * Mathf.Min(Screen.width / 1280f, Screen.height / 720f);
-        var panel = new Rect((Screen.width-w)/2,top,w,h);
-        var amber = new Color32(255,202,83,255);
-        PartySkin.Fill(panel,amber,8);
-        PartySkin.Fill(PartySkin.Inset(panel,2),new Color32(52,35,28,247),7);
-        GUI.Label(new Rect(panel.x+16,panel.y+8,w-32,h-16),content,guideStyle);
-        if (guideRect.width <= 0) return;
-        var r = guideRect;
-        PartySkin.Fill(new Rect(r.x-2,r.y-2,r.width+4,2),amber,0);
-        PartySkin.Fill(new Rect(r.x-2,r.yMax,r.width+4,2),amber,0);
-        PartySkin.Fill(new Rect(r.x-2,r.y,2,r.height),amber,0);
-        PartySkin.Fill(new Rect(r.xMax,r.y,2,r.height),amber,0);
-        if (r.xMin > 60) GuideArrow(new Vector2(r.xMin-4,r.center.y));
-        else
-        {
-            var previous = GUI.matrix;
-            var tip = new Vector2(r.xMax+5,r.center.y);
-            GUIUtility.RotateAroundPivot(180,tip);
-            GuideArrow(tip);
-            GUI.matrix = previous;
-        }
+        string status = guideRect.width > 0 ? LessonGoal : guideHint;
+        if (Step == Lesson.Sell && !NeedsListing && inventory.Counter.WaitingCount == 0)
+            status = LessonGoal;
+        if (ChapterLead != null) status = ChapterLead + "\n" + (status ?? LessonGoal);
+        tutorialGuide.Draw(guideRect, guideRightClick, guideHint,
+            $"教学 {Chapter} / 7　·　{chapterNames[Chapter-1]}", status ?? "按退格键返回，继续教学。");
     }
 
     private void GuideNavigation(Rect button,int tab,string label)
@@ -509,14 +604,14 @@ public sealed partial class GamePlaceholder
         Lesson.Bows => "领主追加了一把猎弓的订单。点击猎弓图纸。",
         Lesson.Stock => "为柜台备货，点击铁剑图纸，再锻造三把。",
         Lesson.Practice => "点击铁剑图纸，再锻造一把，让初始工匠升到 2 级。",
-        _ => $"先核对材料和工时，再点击{name}图纸。"
+        _ => $"核对材料与工时，点击{name}图纸。"
     };
 
     private void GuideCraft(Rect rect, EquipmentDefinition def)
     {
         if (def.id != Recipe || inspectedRecipe != Step || Assigning || selectedBlacksmithFunction != (int)LessonStation) return;
         int done = LessonState.count, queued = Queued;
-        if (done + queued < Goal) Guide(rect,$"选择{def.displayName}加入队列，已完成 {done}/{Goal}，队列中 {queued}。");
+        if (done + queued < Goal) Guide(rect,$"点击 +1 制造{def.displayName}。已完成 {done}/{Goal}，排队 {queued} 件。");
         else Guide(default,$"{def.displayName}已排产，请等待工匠完成（{done}/{Goal}）。");
     }
 }

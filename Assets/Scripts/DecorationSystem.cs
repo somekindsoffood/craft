@@ -100,13 +100,13 @@ public static class DecorationRegistry
 
         AddStyle("deco_human_2", DecorationRace.Human, 2, "狮鹫的凯旋", "狮鹫纹章、冲锋与凯旋",
             new() { stats = { speed = 1 } },
-            new() { stats = { speed = 2, attackEfficiency = 4 } },
-            new() { stats = { speed = 3, attackEfficiency = 8, breakthroughEfficiency = 10, criticalChance = 3 } });
+            new() { stats = { speed = 2, attackEfficiency = 6 } },
+            new() { stats = { speed = 3, attackEfficiency = 12, breakthroughEfficiency = 25, criticalChance = 3 } });
 
         AddStyle("deco_human_3", DecorationRace.Human, 3, "银锤的审判", "银锤、异端审判与神圣誓约",
             new() { stats = { morale = 4 }, healthPercent = 4 },
-            new() { stats = { morale = 7, guardEfficiency = 10 }, healthPercent = 5 },
-            new() { stats = { morale = 12, guardEfficiency = 18, physicalDamageReduction = 6 }, healthPercent = 6 });
+            new() { stats = { morale = 7, guardEfficiency = 25 }, healthPercent = 5 },
+            new() { stats = { morale = 12, guardEfficiency = 45, physicalDamageReduction = 6 }, healthPercent = 6 });
 
         AddStyle("deco_human_4", DecorationRace.Human, 4, "王冠的遗产", "王冠、军功与统率",
             new() { stats = { morale = 5, attackPower = 2 } },
@@ -116,7 +116,7 @@ public static class DecorationRegistry
         AddStyle("deco_human_5", DecorationRace.Human, 5, "帝国的壁垒", "帝国军阵、攻防壁垒",
             new() { defensePercent = 7 },
             new() { defensePercent = 10, attackPercent = 6 },
-            new() { stats = { attackEfficiency = 10 }, defensePercent = 14, attackPercent = 10, shieldPercent = 6 });
+            new() { stats = { attackEfficiency = 15 }, defensePercent = 14, attackPercent = 10, shieldPercent = 6 });
 
         AddStyle("deco_human_6", DecorationRace.Human, 6, "圣堂的荣光", "圣堂、圣火与神性荣光",
             new() { stats = { magicPower = 6, shield = 18 } },
@@ -125,8 +125,8 @@ public static class DecorationRegistry
 
         AddStyle("deco_human_7", DecorationRace.Human, 7, "神选的降临", "神选者、至高降临",
             new() { stats = { morale = 5 }, healthPercent = 9 },
-            new() { stats = { morale = 10, guardEfficiency = 20 }, healthPercent = 15, attackPercent = 4 },
-            new() { stats = { morale = 15, guardEfficiency = 28, enemyMorale = -6 }, healthPercent = 20, attackPercent = 8, skillChance = 8 });
+            new() { stats = { morale = 10, guardEfficiency = 50 }, healthPercent = 15, attackPercent = 4 },
+            new() { stats = { morale = 15, guardEfficiency = 70, enemyMorale = -6 }, healthPercent = 20, attackPercent = 8, skillChance = 8 });
 
         AddStyle("deco_elf_1", DecorationRace.Elf, 1, "初叶的呢喃", "初春新叶、生机",
             new() { healthPercent = 3 },
@@ -134,9 +134,9 @@ public static class DecorationRegistry
             new() { stats = { morale = 7, maxRecoveryRate = 6 }, healthPercent = 8 });
 
         AddStyle("deco_elf_2", DecorationRace.Elf, 2, "藤蔓的拥抱", "缠绕藤棘、拥抱守护",
-            new() { stats = { guardEfficiency = 6, physicalDefense = 2 } },
-            new() { stats = { guardEfficiency = 10, physicalDefense = 4 } },
-            new() { stats = { guardEfficiency = 16, physicalDefense = 7, meleeCounterEfficiency = 12, shield = 18 } });
+            new() { stats = { guardEfficiency = 15, physicalDefense = 2 } },
+            new() { stats = { guardEfficiency = 25, physicalDefense = 4 } },
+            new() { stats = { guardEfficiency = 40, physicalDefense = 7, meleeCounterEfficiency = 12, shield = 18 } });
 
         AddStyle("deco_elf_3", DecorationRace.Elf, 3, "林歌的旋律", "林间低语、旋律与士气",
             new() { stats = { magicPower = 4 } },
@@ -184,14 +184,14 @@ public static class DecorationRegistry
             new() { stats = { magicPower = 12, magicDefense = 8, criticalDamage = 20, magicDamageReduction = 5 } });
 
         AddStyle("deco_dwarf_5", DecorationRace.Dwarf, 5, "雷鸣的裁决", "雷暴铁砧、速度与反击",
-            new() { stats = { speed = 2, attackEfficiency = 3 } },
-            new() { stats = { speed = 3, meleeCounterEfficiency = 15, attackEfficiency = 5 } },
-            new() { stats = { speed = 4, meleeCounterEfficiency = 25, attackEfficiency = 8 }, meleeCounterCount = 1 });
+            new() { stats = { speed = 2, attackEfficiency = 5 } },
+            new() { stats = { speed = 3, meleeCounterEfficiency = 15, attackEfficiency = 8 } },
+            new() { stats = { speed = 4, meleeCounterEfficiency = 25, attackEfficiency = 12 }, meleeCounterCount = 1 });
 
         AddStyle("deco_dwarf_6", DecorationRace.Dwarf, 6, "龙火的誓言", "熔岩龙火、爆发",
             new() { stats = { criticalDamage = 8 }, attackPercent = 6 },
             new() { stats = { criticalDamage = 18, criticalChance = 5 }, attackPercent = 10 },
-            new() { stats = { criticalDamage = 30, criticalChance = 10, breakthroughEfficiency = 18 }, attackPercent = 15 });
+            new() { stats = { criticalDamage = 30, criticalChance = 10, breakthroughEfficiency = 45 }, attackPercent = 15 });
 
         AddStyle("deco_dwarf_7", DecorationRace.Dwarf, 7, "始祖的权柄", "创世熔炉、至高防御",
             new() { defensePercent = 7, healthPercent = 5 },

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -7,7 +8,7 @@ public sealed class MainMenuController : MonoBehaviour
     private Texture2D titleTexture;
     private PartySkin skin;
     private GUIStyle primary, secondary, header, message, input, sliderThumb;
-    private enum Page { Home, World, Tests, Settings, Load }
+    private enum Page { Home, Scenario, World, Tests, Settings, Load }
     private SaveSlotPanel slots;
     private Page page;
     private string statusMessage = "";
@@ -17,12 +18,16 @@ public sealed class MainMenuController : MonoBehaviour
     private float volume = 0.8f;
     private bool fastMode;
     private bool fullscreen = true;
+    private const string WidthKey = "Craft.ResolutionWidth", HeightKey = "Craft.ResolutionHeight";
+    private List<Vector2Int> resolutions;
+    private int resolutionIndex;
 
     private void Awake()
     {
         Application.targetFrameRate = 60;
         volume = PlayerPrefs.GetFloat("Craft.Volume", AudioListener.volume);
         AudioListener.volume = volume;
+        CraftAudio.Start();
         fastMode = PlayerPrefs.GetInt("Craft.FastMode", 0) == 1;
         fullscreen = PlayerPrefs.GetInt("Craft.Fullscreen", 1) == 1;
         ApplyFullscreen(fullscreen);
@@ -46,10 +51,14 @@ public sealed class MainMenuController : MonoBehaviour
 
     private void GoBack()
     {
-        if (page == Page.Settings) PlayerPrefs.Save();
+        if (page == Page.Settings)
+        {
+            fullscreen = PlayerPrefs.GetInt("Craft.Fullscreen", 1) == 1;
+            PlayerPrefs.Save();
+        }
         slots = null;
         GUIUtility.keyboardControl = 0;
-        page = Page.Home;
+        page = page == Page.World ? Page.Scenario : Page.Home;
     }
 
     private void EnsureStyles()
@@ -64,7 +73,12 @@ public sealed class MainMenuController : MonoBehaviour
         input = new GUIStyle(skin.search) { fontSize = 16, padding = new RectOffset(12, 12, 0, 0) };
     }
 
-    private void OnGUI() => DrawScreen(Screen.width, Screen.height);
+    private void OnGUI()
+    {
+        int control = CraftAudio.BeginClick();
+        try { DrawScreen(Screen.width, Screen.height); }
+        finally { CraftAudio.EndClick(control); }
+    }
 
     private void DrawScreen(float width, float height)
     {
@@ -88,7 +102,7 @@ public sealed class MainMenuController : MonoBehaviour
         else PartySkin.Fill(screen, PartySkin.Teal);
 
         if (page != Page.Home) PartySkin.Fill(screen, new Color32(8, 37, 42, 140));
-        float scale = Mathf.Min(width / 1280f, height / 720f);
+        float scale = GameUi.ScaleFor(width, height);
         Matrix4x4 previous = GUI.matrix;
         GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), Vector2.zero);
         try
@@ -99,6 +113,7 @@ public sealed class MainMenuController : MonoBehaviour
                 case Page.Load:
                     if (slots.Draw(skin, w, h)) GoBack();
                     break;
+                case Page.Scenario: DrawScenarios(w, h); break;
                 case Page.World: DrawWorldSetup(w, h); break;
                 case Page.Tests: DrawTestMenu(w, h); break;
                 case Page.Settings: DrawSettings(w, h); break;
@@ -121,8 +136,7 @@ public sealed class MainMenuController : MonoBehaviour
         if (GUI.Button(new Rect(left, y, 224, 50), "新游戏", primary))
         {
             fastMode = false;
-            worldSettings.fogOfWar = false;
-            page = Page.World;
+            page = Page.Scenario;
         }
         if (GUI.Button(new Rect(left, y + 62, 224, 46), "读取存档", secondary))
         {
@@ -130,7 +144,11 @@ public sealed class MainMenuController : MonoBehaviour
             page = Page.Load;
         }
         if (GUI.Button(new Rect(left, y + 120, 224, 46), "游戏设置", secondary))
+        {
+            resolutions = DisplaySizes();
+            resolutionIndex = Mathf.Max(0, resolutions.IndexOf(SavedSize));
             page = Page.Settings;
+        }
         if (GUI.Button(new Rect(left, y + 178, 106, 42), "测试项", secondary))
             page = Page.Tests;
         if (GUI.Button(new Rect(left + 118, y + 178, 106, 42), "退出", secondary))
@@ -291,16 +309,28 @@ public sealed class MainMenuController : MonoBehaviour
 
     private static readonly string[] MapSizes = { "小型", "中型", "大型" };
 
+    private void DrawScenarios(float width, float height)
+    {
+        var area = Dialog(width, height, 660, 350, "选择剧本");
+        void Scenario(int row, bool tutorial, string title, string detail)
+        {
+            float y = area.y + 72 + row * 111;
+            if (skin.Button(new Rect(area.x, y, area.width, 52), title, tutorial))
+            {
+                worldSettings.tutorial = tutorial;
+                worldSettings.fogOfWar = !tutorial;
+                page = Page.World;
+            }
+            GUI.Label(new Rect(area.x+5, y+55, area.width-10, 34), detail, skin.body);
+        }
+        Scenario(0, true, "新手教学", "从第一份领主订单开始，学习打造装备、经营店铺与远行。");
+        Scenario(1, false, "自由世界", "一名工匠、5,000 金币，在迷雾中寻找你的第一座基地。");
+    }
+
     private void DrawWorldSetup(float width, float height)
     {
-        var area = Dialog(width, height, 600, 680, "新游戏");
+        var area = Dialog(width, height, 600, 628, worldSettings.tutorial ? "新手教学 · 世界选项" : "自由世界 · 世界选项");
         float x = area.x, y = area.y + 66;
-        GUI.Label(new Rect(x, y, 102, 40), "选择剧本", skin.section);
-        if (skin.Button(new Rect(x + 112, y, 208, 40), "自由世界", !worldSettings.tutorial))
-            worldSettings.tutorial = false;
-        if (skin.Button(new Rect(x + 330, y, 218, 40), "剧本一 · 新手教学", worldSettings.tutorial))
-            worldSettings.tutorial = true;
-        y += 52;
         GUI.Label(new Rect(x, y, 102, 40), "世界种子", skin.section);
         seedText = Field(new Rect(x + 112, y, 338, 40), seedText);
         if (skin.Button(new Rect(x + 462, y, 86, 40), "随机"))
@@ -341,7 +371,7 @@ public sealed class MainMenuController : MonoBehaviour
 
     private void DrawSettings(float width, float height)
     {
-        var area = Dialog(width, height, 508, 292, "游戏设置");
+        var area = Dialog(width, height, 548, 384, "游戏设置");
         float nextVolume = Slider(new Rect(area.x, area.y + 66, area.width, 44), "主音量", volume, 0, 1, true);
         if (volume != nextVolume)
         {
@@ -352,13 +382,26 @@ public sealed class MainMenuController : MonoBehaviour
 
         GUI.Label(new Rect(area.x, area.y + 124, 102, 40), "显示模式", skin.section);
         bool nextFullscreen = Switch(new Rect(area.x + 112, area.y + 124, 140, 40), fullscreen, "全屏", "窗口");
-        if (nextFullscreen != fullscreen)
+        float y = area.y + 180;
+        GUI.Label(new Rect(area.x, y, 102, 40), "分辨率", skin.section);
+        if (skin.Button(new Rect(area.x + 112, y, 48, 40), "‹"))
+            resolutionIndex = (resolutionIndex + resolutions.Count - 1) % resolutions.Count;
+        if (skin.Button(new Rect(area.xMax - 48, y, 48, 40), "›"))
+            resolutionIndex = (resolutionIndex + 1) % resolutions.Count;
+        var size = resolutions[resolutionIndex];
+        GUI.Label(new Rect(area.x + 168, y, area.width - 224, 40),
+            size == Vector2Int.zero ? "自动适配" : $"{size.x} × {size.y}", skin.strong);
+        GUI.Label(new Rect(area.x, y + 48, area.width, 30),
+            $"当前画面 {Screen.width} × {Screen.height}　选择后点击应用", skin.body);
+        fullscreen = nextFullscreen;
+        if (GUI.Button(new Rect(area.center.x - 100, area.yMax - 44, 200, 44), "应用并返回", primary))
         {
-            fullscreen = nextFullscreen;
-            ApplyFullscreen(fullscreen);
+            PlayerPrefs.SetInt(WidthKey, size.x);
+            PlayerPrefs.SetInt(HeightKey, size.y);
             PlayerPrefs.SetInt("Craft.Fullscreen", fullscreen ? 1 : 0);
+            ApplyFullscreen(fullscreen);
+            GoBack();
         }
-        if (GUI.Button(new Rect(area.center.x - 90, area.yMax - 44, 180, 44), "完成", primary)) GoBack();
     }
 
     private void QuitGame()
@@ -370,21 +413,46 @@ public sealed class MainMenuController : MonoBehaviour
 #endif
     }
 
+    private static Vector2Int SavedSize => new(PlayerPrefs.GetInt(WidthKey), PlayerPrefs.GetInt(HeightKey));
+
+    private static Vector2Int DesktopSize()
+    {
+        var desktop = Screen.currentResolution;
+#if !UNITY_EDITOR && UNITY_STANDALONE
+        var display = Screen.mainWindowDisplayInfo;
+        if (display.width > 0 && display.height > 0) return new Vector2Int(display.width, display.height);
+#endif
+        return new Vector2Int(desktop.width > 0 ? desktop.width : Screen.width,
+            desktop.height > 0 ? desktop.height : Screen.height);
+    }
+
+    internal static List<Vector2Int> AvailableSizes(Vector2Int desktop, Resolution[] supported)
+    {
+        var sizes = new List<Vector2Int> { Vector2Int.zero };
+        void Add(int w, int h)
+        {
+            var size = new Vector2Int(w,h);
+            if (w >= 800 && h >= 540 && w <= desktop.x && h <= desktop.y && !sizes.Contains(size))
+                sizes.Add(size);
+        }
+        foreach (var r in supported) Add(r.width, r.height);
+        Add(960,540); Add(1024,768); Add(1280,720); Add(1280,800); Add(1366,768);
+        Add(1440,810); Add(1440,900); Add(1600,900); Add(1920,1080); Add(1920,1200);
+        Add(2560,1440); Add(2560,1600); Add(3840,2160); Add(desktop.x,desktop.y);
+        sizes.Sort((a,b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
+        return sizes;
+    }
+
+    private static List<Vector2Int> DisplaySizes() => AvailableSizes(DesktopSize(), Screen.resolutions);
+
     internal static void ApplyFullscreen(bool fullscreen)
     {
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-        if (fullscreen)
-        {
-            // 窗口铺满桌面时，Unity 仍可能沿用之前的小窗口渲染尺寸。
-            var display = Screen.mainWindowDisplayInfo;
-            var desktop = Screen.currentResolution;
-            int width = display.width > 0 ? display.width : desktop.width;
-            int height = display.height > 0 ? display.height : desktop.height;
-            Screen.SetResolution(width, height, FullScreenMode.FullScreenWindow);
-        }
-        else Screen.fullScreenMode = FullScreenMode.Windowed;
-#else
-        Screen.fullScreenMode = fullscreen ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
-#endif
+        var desktop = DesktopSize();
+        var size = SavedSize;
+        // 上次使用的显示器可能已断开，自动模式下给窗口标题栏留出空间。
+        if (size.x <= 0 || size.y <= 0 || size.x > desktop.x || size.y > desktop.y)
+            size = fullscreen ? desktop : Vector2Int.RoundToInt((Vector2)desktop * .8f);
+        if (size.x > 0 && size.y > 0)
+            Screen.SetResolution(size.x, size.y, fullscreen ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed);
     }
 }

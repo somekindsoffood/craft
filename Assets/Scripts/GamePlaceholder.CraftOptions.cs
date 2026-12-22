@@ -72,16 +72,14 @@ public sealed partial class GamePlaceholder
     private int DrawBatchButtons(Rect single, string label, bool canMake, int available)
     {
         bool enabled = GUI.enabled;
-        GUI.enabled = enabled && canMake;
-        int quantity = GUI.Button(single, label, buttonStyle) ? 1 : 0;
+        GUI.enabled = enabled && canMake && available > 0;
+        int quantity = GUI.Button(single, canMake ? "+1" : label, buttonStyle) ? 1 : 0;
         if (canMake)
         {
             var ten = new Rect(single.x - 62, single.y, 56, single.height);
             var five = new Rect(single.x - 124, single.y, 56, single.height);
-            GUI.enabled = enabled && available >= 5;
-            if (partySkin.Button(five, "×5")) quantity = 5;
-            GUI.enabled = enabled && available >= 10;
-            if (partySkin.Button(ten, "×10")) quantity = 10;
+            if (partySkin.Button(five, "+5")) quantity = Mathf.Min(5, available);
+            if (partySkin.Button(ten, "+10")) quantity = Mathf.Min(10, available);
         }
         GUI.enabled = enabled;
         return quantity;
@@ -93,7 +91,7 @@ public sealed partial class GamePlaceholder
         int available = BlacksmithWorkshopSystem.GetMaterialCraftableCount(definition, inventory,
             ItemQualityRules.AllMask, blacksmithWorkshop.BlueprintProficiency.GetUpgrades(definition.id), options);
         var button = new Rect(row.x + 124, row.y, Mathf.Min(row.width - 124, 130), row.height);
-        int quantity = DrawBatchButtons(button, learned ? "打造装备" : "未学习图纸",
+        int quantity = DrawBatchButtons(button, learned ? "打造装备" : "未获得图纸",
             learned && skills?.CanWork == true, available);
         if (quantity > 0) CraftFromBlueprint(definition, selectedCraftsman, quantity);
     }

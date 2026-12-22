@@ -31,6 +31,8 @@ internal sealed class WorldArchive
 
     private static bool Persistent(FieldInfo field)
     {
+        // 背包确认框仅供当次操作，读档不能恢复未确认的丢弃。
+        if (field.DeclaringType == typeof(InventorySystem) && field.IsNotSerialized) return false;
         Type t = field.FieldType;
         if (typeof(Delegate).IsAssignableFrom(t) || typeof(UnityEngine.Object).IsAssignableFrom(t)
             || t == typeof(GUIStyle) || t == typeof(PartySkin)) return false;
@@ -58,11 +60,34 @@ internal sealed class WorldArchive
             if (saved != signature)
             {
                 // 仅接受明确支持的上一版字段布局。
-                if (t == typeof(GameCharacter))
+                if (t == typeof(TutorialProgress))
+                    fields = fields.Where(f => f.Name != nameof(TutorialProgress.practice)).ToArray();
+                else if (t == typeof(Fealty))
+                    fields = fields.Where(f => f.Name != nameof(Fealty.temporary) &&
+                        (f.Name != nameof(Fealty.career) || saved.Contains("|career:")) &&
+                        (f.Name != nameof(Fealty.pendingQuality) || saved.Contains("|pendingQuality:"))).ToArray();
+                else if (t == typeof(Fealty.Supply))
+                    fields = fields.Where(f => f.Name != nameof(Fealty.Supply.exact) &&
+                        (f.Name != nameof(Fealty.Supply.minimum) || saved.Contains("|minimum:"))).ToArray();
+                else if (t == typeof(Fealty.Loan))
+                    fields = fields.Where(f => f.Name != nameof(Fealty.Loan.originalCount)).ToArray();
+                else if (t == typeof(PracticeProgress))
+                    fields = fields.Where(f => f.Name != nameof(PracticeProgress.receipts)).ToArray();
+                else if (t == typeof(EquipmentItem) || t == typeof(UnitEquipmentSlot))
+                    fields = fields.Where(f => f.Name != "currentEfficiency").ToArray();
+                else if (t == typeof(Faction))
+                    fields = fields.Where(f => f.Name != nameof(Faction.mobilizeDay)).ToArray();
+                else if (t == typeof(GameCharacter))
                     fields = fields.Where(f => f.Name != nameof(GameCharacter.trait)).ToArray();
                 else if (t == typeof(BattleActor))
-                    fields = fields.Where(f => f.Name != nameof(BattleActor.trait) &&
-                        f.Name != nameof(BattleActor.luckUsed) && f.Name != nameof(BattleActor.calmCredit)).ToArray();
+                {
+                    fields = fields.Where(f => f.Name != nameof(BattleActor.formationReadyRound)).ToArray();
+                    if (!saved.Contains("|trait:"))
+                        fields = fields.Where(f => f.Name != nameof(BattleActor.trait) &&
+                            f.Name != nameof(BattleActor.luckUsed) && f.Name != nameof(BattleActor.calmCredit)).ToArray();
+                }
+                else if (t == typeof(AdventureSite))
+                    fields = fields.Where(f => f.Name != nameof(AdventureSite.supplies)).ToArray();
                 else if (t == typeof(GuildOrder))
                     fields = fields.Where(f => f.Name != nameof(GuildOrder.spec)).ToArray();
                 else if (t == typeof(ArenaSeries))
@@ -202,7 +227,12 @@ internal sealed class WorldArchive
             if (write) Transfer(field.FieldType, field.GetValue(value), depth + 1);
             else field.SetValue(value, Transfer(field.FieldType, null, depth + 1));
         }
-        if (!write && value is GameCharacter person) TraitPool.Ensure(person);
+        if (!write)
+        {
+            if (value is GameCharacter person) TraitPool.Ensure(person);
+            if (value is EquipmentItem gear) gear.RestoreEfficiency();
+            if (value is UnitEquipmentSlot slot) slot.RestoreEfficiency();
+        }
         return value;
     }
 }

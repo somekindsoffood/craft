@@ -153,16 +153,23 @@ public sealed class BattleScreen : MonoBehaviour
         _ => "战斗结束"
     };
 
-    private void OnGUI() => DrawFrame();
+    internal bool ShowTutorialExit;
+    private readonly TutorialGuide tutorialGuide = new();
+
+    private void OnGUI()
+    {
+        var previous = GameUi.Begin();
+        int control = CraftAudio.BeginClick();
+        try { DrawFrame(); }
+        finally { GUI.matrix = previous; CraftAudio.EndClick(control); }
+    }
+
+    // 暂停页也在主界面的逻辑坐标中调用此方法。
     internal void DrawFrame()
     {
         if (battle == null) return;
         EnsureStyles();
-        float scale = Mathf.Min(1, Screen.width / 1024f, Screen.height / 640f);
-        var matrix = GUI.matrix;
-        GUIUtility.ScaleAroundPivot(Vector2.one * scale, Vector2.zero);
-        try { DrawScene(Screen.width / scale, Screen.height / scale); }
-        finally { GUI.matrix = matrix; }
+        DrawScene(GameUi.Width, GameUi.Height);
     }
 
     private void DrawScene(float width, float height)
@@ -373,7 +380,7 @@ public sealed class BattleScreen : MonoBehaviour
     {
         var delta = to - from;
         var previous = GUI.matrix;
-        GUIUtility.RotateAroundPivot(Mathf.Atan2(delta.y,delta.x) * Mathf.Rad2Deg, from);
+        GameUi.RotateAt(Mathf.Atan2(delta.y,delta.x) * Mathf.Rad2Deg, from);
         PartySkin.Fill(new Rect(from.x, from.y - width / 2, delta.magnitude, width), color, width / 2);
         GUI.matrix = previous;
     }
@@ -463,8 +470,8 @@ public sealed class BattleScreen : MonoBehaviour
             lastActor.displayName + " 行动中" : "战斗进行中";
         GUI.Label(new Rect(bar.xMax - 242, bar.center.y - 37, 236, 30), status, label);
         var exit = new Rect(bar.xMax - 195, bar.center.y, 148, 36);
-        if (encounter.EventLocation?.playerOnly == true && encounter.finished)
-            GamePlaceholder.GuideArrow(new Vector2(exit.x - 10, exit.center.y));
+        if (ShowTutorialExit && encounter.finished && Event.current.type == EventType.Repaint)
+            tutorialGuide.Draw(exit, false, ExitLabel, "教学 7 / 7　·　保卫采集队", "战斗结束，返回地图查看采集进度。");
         if (GUI.Button(exit, ExitLabel, buttonStyle)) ExitBattle();
     }
 
@@ -473,13 +480,14 @@ public sealed class BattleScreen : MonoBehaviour
         var a = hoveredActor;
         var mouse = Event.current.mousePosition;
         string skill = battle.HeroSkillStatus(a);
+        if (a.Role != TroopRole.None) skill = "\n" + TroopTactics.Description(a.Role) + skill;
         if (a.trait.id != TraitId.None) skill = $"\n特质 · {a.trait.Label}\n{a.trait.Effect}" + skill;
         string status = a.isCharacter ? $"入场生命 {a.StartingHealth}" :
             $"参战 {a.RemainingStackCount}    负伤 {a.WoundedCount}    阵亡 {a.DeadCount}";
         string speed = battle.Round > 0 ? $"本轮速度 {a.RoundSpeed}" : $"速度 {a.EffectiveSpeed}";
         var content = new GUIContent($"{a.displayName}    士气 {a.morale}    {speed}\n{status}\n" +
             $"生命 {a.health}/{a.maxHealth}    剩余护盾 {a.TotalShield}\n" +
-            $"突破 {a.breakthroughEfficiency}    守护效率 {a.guardEfficiency}    剩余 {a.ActiveGuard}\n" +
+            $"突破 {a.breakthroughEfficiency}    守护效率 {a.guardEfficiency}    当前守护 {a.ActiveGuard}\n" +
             $"暴击率 {a.criticalChance}%    暴击伤害 {a.criticalDamage}%\n" +
             $"最大回复率 {a.maxRecoveryRate}%    当前可治疗 {a.RecoverableHealth}\n" +
             $"本场已回复 {a.RecoveredHealth} / {a.RecoveryLimit}{skill}");

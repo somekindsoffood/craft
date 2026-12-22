@@ -176,6 +176,13 @@ public sealed class EquipmentCombatStats
         return divisor <= 0 ? new EquipmentCombatStats() : Scaled(1f / divisor);
     }
 
+    internal string CompareToGear(EquipmentCombatStats baseline)
+    {
+        var change = Copy();
+        change.Add(baseline, -1);
+        return change.IsEmpty ? "属性相同" : string.Join("   ", change.FormatParts());
+    }
+
     public List<string> FormatParts()
     {
         var parts = new List<string>();
@@ -192,8 +199,8 @@ public sealed class EquipmentCombatStats
         AddPart(parts, "攻击效率", attackEfficiency, "%");
         AddPart(parts, "近战反击效率", meleeCounterEfficiency, "%");
         AddPart(parts, "远程反击效率", rangedCounterEfficiency, "%");
-        AddPart(parts, "突破效率", breakthroughEfficiency, "%");
-        AddPart(parts, "守护效率", guardEfficiency, "%");
+        AddPart(parts, "突破效率", breakthroughEfficiency);
+        AddPart(parts, "守护效率", guardEfficiency);
         AddPart(parts, "最大回复率", maxRecoveryRate, "%");
         AddPart(parts, "物理减伤", physicalDamageReduction, "%");
         AddPart(parts, "魔法减伤", magicDamageReduction, "%");

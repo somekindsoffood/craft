@@ -26,8 +26,40 @@ public static class WorldChecks
         return sword.ToInventoryItem();
     }
 
+    private static void CheckDisplay()
+    {
+        var sizes=MainMenuController.AvailableSizes(new Vector2Int(3840,2160), new[]{
+            new Resolution {width=1920,height=1080},new Resolution {width=9999,height=5000}});
+        Check(sizes[0]==Vector2Int.zero && sizes.Distinct().Count()==sizes.Count &&
+            sizes.Last()==new Vector2Int(3840,2160),"resolution bounds");
+        sizes.Add(new Vector2Int(3440,1440));
+        foreach(var size in sizes.Skip(1))
+        {
+            float scale=GameUi.ScaleFor(size.x,size.y);
+            float w=size.x/scale,h=size.y/scale;
+            var screen=new Rect(0,0,w,h);
+            var grid=new InventorySystem.SlotGrid(new Rect(32,200,w-64,h-400));
+            Rect first=grid.Cell(0,0),last=grid.Cell(grid.rows-1,grid.columns-1);
+            Check(first.width==120 && first.height==120 && screen.Contains(last.max) &&
+                Mathf.Abs(first.width*scale/Mathf.Min(size.x/16f,size.y/9f)-120f/90f)<.001f,"item proportions "+size);
+            foreach(var target in new[]{new Rect(0,0,100,48),new Rect(w-90,h-46,90,46),
+                new Rect(w/2-64,h*.72f-32,128,64),new Rect(30,h*.7f,w-60,66),new Rect(w-180,60,150,256)})
+            {
+                var (label,tip,angle)=TutorialGuide.Marker(screen,target,new Vector2(362,122));
+                Rect marker=Rect.MinMaxRect(Mathf.Min(label.x,tip.x-32),Mathf.Min(label.y,tip.y-32),
+                    Mathf.Max(label.xMax,tip.x+32),Mathf.Max(label.yMax,tip.y+32));
+                var panel=TutorialGuide.GoalPanel(screen,new Vector2(760,110),target,marker);
+                Check(screen.Contains(label.min) && screen.Contains(label.max) && !target.Overlaps(label) &&
+                    screen.Contains(panel.min) && screen.Contains(panel.max) && !target.Overlaps(panel) &&
+                    !marker.Overlaps(panel),"tutorial clearance "+size+" "+target);
+            }
+        }
+    }
+
     public static void Run()
     {
+        CheckDisplay();
+        InventorySystem.DiscardChecks();
         float elapsed=0;
         Check(!GamePlaceholder.SaveInterval(ref elapsed,299f) && GamePlaceholder.SaveInterval(ref elapsed,1.5f) &&
             elapsed==.5f && !GamePlaceholder.SaveInterval(ref elapsed,299f) &&
@@ -38,19 +70,24 @@ public static class WorldChecks
         depot.SetWarehouse();
         var field=InventorySystem.FieldBag();
         field.StorageLevel=depot.StorageLevel;
-        depot.Receive(Ore(96));
+        depot.Receive(Ore(196));
         Check(!depot.CanStoreBatch(new[]{Ore(3),Ore(2)}) &&
             depot.CanStoreBatch(new[]{Ore(4),Ore(2,ItemQuality.Perfect)}),"batch safety");
-        field.Receive(Ore(132));
+        field.Receive(Ore(232));
         Check(!field.DepositAll(depot) && field.Used==1 && field.Pending.Count==1,"partial return");
-        Check(depot.Used==1 && depot.GetItems()[0].quantity==100 && field.Pending[0].quantity==28,"one material stack");
+        Check(depot.Used==1 && depot.GetItems()[0].quantity==200 && field.Pending[0].quantity==28,"one material stack");
         Check(!depot.AddItem(Ore(1)) && !depot.AddItemToEnd(Ore(1)),"no second stack");
-        depot.Receive(Ore(102,ItemQuality.Perfect));
+        depot.Receive(Ore(202,ItemQuality.Perfect));
         Check(depot.Used==2 && depot.Pending.Single().quantity==2,"quality split");
         for(int i=2;i<100;i++) depot.Receive(Sword());
         Check(!depot.HasFreeSlot && depot.Used==100,"100 slots");
         field.Receive(Sword());
         Check(!field.DepositAll(depot) && field.Used==2,"full depot");
+        var tutorialBag=InventorySystem.FieldBag();
+        var sword=Sword();
+        tutorialBag.Receive(sword);
+        Check(tutorialBag.DepositAll(depot,sendOverflowToBase:true) && depot.Used==100 &&
+            depot.Pending.Contains(sword) && tutorialBag.Used==0,"full depot tutorial gear");
         int gold=1000000;
         for(int n=1;n<=10;n++)
         {
@@ -61,11 +98,11 @@ public static class WorldChecks
                 Check(tree.Research(tech,ref gold),"research");
             }
             depot.UpgradeStorage();
-            Check(depot.StackLimit==100+50*n && depot.Capacity==100+50*n && field.StackLimit==depot.StackLimit,"new limits");
+            Check(depot.StackLimit==200+50*n && depot.Capacity==100+50*n && field.StackLimit==depot.StackLimit,"new limits");
             field.DepositAll(depot);
         }
         Check(field.Used==0 && field.Pending.Count==0 && depot.Pending.Count==0 &&
-            depot.GetQuantity("iron_ore_001")==330 && depot.Used==101,"conservation");
+            depot.GetQuantity("iron_ore_001")==630 && depot.Used==102 && depot.ContainsItem(sword),"conservation");
         Check(!tree.Research(Technology.MaterialStacks,ref gold) &&
             !tree.Research(Technology.WarehouseSlots,ref gold),"tech max");
         var old = new InventorySystem(3,false);
@@ -76,7 +113,7 @@ public static class WorldChecks
         pages[2][4]=Sword();
         old.SetWarehouse();
         old.UpgradeStorage();
-        Check(old.Used==2 && old.GetQuantity("iron_ore_001")==100 && old.Pending.Sum(x=>x.quantity)==605,"migration");
+        Check(old.Used==2 && old.GetQuantity("iron_ore_001")==200 && old.Pending.Sum(x=>x.quantity)==505,"migration");
 
         var list=new InventorySystem(2,false);
         list.SetWarehouse();
@@ -112,11 +149,19 @@ public static class WorldChecks
         }
         Check(types.Count==10,"all events");
         const string key="Craft.TestScenario";
+        const string tutorial="Craft.Tutorial";
+        const string size="Craft.World.Size";
+        bool hadSize=PlayerPrefs.HasKey(size);
+        int oldSize=PlayerPrefs.GetInt(size);
+        bool hadTutorial=PlayerPrefs.HasKey(tutorial);
+        int oldTutorial=PlayerPrefs.GetInt(tutorial);
         bool had=PlayerPrefs.HasKey(key);
         int before=PlayerPrefs.GetInt(key);
         try
         {
-            foreach (int scenario in new[]{WorldGenerationSettings.SaleTest,WorldGenerationSettings.AllItemsTest,WorldGenerationSettings.SiteTest})
+            PlayerPrefs.SetInt(tutorial,1);
+            PlayerPrefs.SetInt(size,0); // 无图形模式限制贴图边长为 8192。
+            foreach (int scenario in new[]{WorldGenerationSettings.NoTestScenario,WorldGenerationSettings.SaleTest,WorldGenerationSettings.AllItemsTest,WorldGenerationSettings.SiteTest})
             {
                 PlayerPrefs.SetInt(key,scenario);
                 var go=new GameObject("World checks");
@@ -128,6 +173,8 @@ public static class WorldChecks
         }
         finally
         {
+            if(hadSize)PlayerPrefs.SetInt(size,oldSize); else PlayerPrefs.DeleteKey(size);
+            if(hadTutorial)PlayerPrefs.SetInt(tutorial,oldTutorial); else PlayerPrefs.DeleteKey(tutorial);
             if(had)PlayerPrefs.SetInt(key,before); else PlayerPrefs.DeleteKey(key);
         }
         Debug.Log("WORLD PASS "+checks);
@@ -136,9 +183,61 @@ public static class WorldChecks
 
 public sealed partial class GamePlaceholder
 {
+    private void TutorialReturnTests()
+    {
+        IssueMaterials();
+        activeTeam=playerTeams.CreateTeam(playerTeams.Base);
+        var material=inventory.GetItems().First(i=>i.quantity==100).item;
+        string id=material.definitionId;
+        LessonState.step=Lesson.Home;
+        inventory.Receive(material.Copy().ToInventoryItem(96));
+        TeamBag.Receive(material.Copy().ToInventoryItem(11));
+        TeamBag.Receive(WorldChecks.Sword());
+        activeTeam.moveToTile=playerTeams.BaseCity.tile;
+        activeTeam.stepToPos=playerTeams.Base.displayPos;
+        activeTeam.stepStartTime=Time.time-5;
+        activeTeam.stepDurationSeconds=1;
+        activeTeam.isMoving=true;
+        ObserveLesson();
+        WorldChecks.Check(Step==Lesson.Home && TeamBag.Used==2,"no deposit while moving");
+        AdvanceMovement(activeTeam);
+        ObserveLesson();
+        WorldChecks.Check(Step==Lesson.Processing && TeamBag.Used==0 && TeamBag.Pending.Count==0 &&
+            inventory.GetQuantity(id)==200 && inventory.Pending.Single().quantity==7 &&
+            inventory.GetItems().Any(i=>i.equipment!=null),"tutorial partial stack on arrival");
+        inventory.TryConsumeItem(id,7);
+        inventory.CollectPending();
+        WorldChecks.Check(inventory.GetQuantity(id)==200 && inventory.Pending.Count==0,"tutorial overflow collected");
+
+        // 复现旧存档已经到家、材料满堆且随队还有待领取物资的状态。
+        LessonState.step=Lesson.Return;
+        TeamBag.Receive(material.Copy().ToInventoryItem(204));
+        using var stream=new MemoryStream();
+        Session.Write(new BinaryWriter(stream),this);
+        stream.Position=0;
+        var root=new GameObject("Tutorial return");
+        root.SetActive(false);
+        var copy=root.AddComponent<GamePlaceholder>();
+        new Session(new BinaryReader(stream)).Apply(copy);
+        int before=copy.gold;
+        copy.ObserveLesson();
+        WorldChecks.Check(copy.Step==Lesson.Graduate && copy.gold==before+Bonus(Lesson.Return) &&
+            copy.TeamBag.Used==0 && copy.TeamBag.Pending.Count==0 &&
+            copy.inventory.GetQuantity(id)==200 && copy.inventory.Pending.Sum(i=>i.quantity)==204,"tutorial return after reload");
+        copy.activeBottomTab=-1;
+        copy.ObserveLesson();
+        WorldChecks.Check(copy.Step==Lesson.Complete && copy.inventory.Pending.Sum(i=>i.quantity)==204,"tutorial graduation");
+        copy.TeamBag.Receive(material.Copy().ToInventoryItem(3));
+        copy.ObserveLesson();
+        WorldChecks.Check(!copy.TeamBag.DepositAll(copy.inventory) && copy.TeamBag.GetQuantity(id)==3 &&
+            copy.inventory.Pending.Sum(i=>i.quantity)==204,"normal storage after graduation");
+        UnityEngine.Object.DestroyImmediate(root);
+    }
+
     internal void WorldTest(int scenario)
     {
         Awake();
+        if (settings.tutorial) TutorialReturnTests();
         if (scenario==WorldGenerationSettings.SaleTest)
             WorldChecks.Check(inventory.Used==252,"sale samples");
         if (scenario==WorldGenerationSettings.AllItemsTest)
@@ -389,5 +488,44 @@ public sealed partial class GamePlaceholder
             (live.resultStatus==BattleStatus.LeftVictory ? running.arena.wins==3 : running.arena==null),"arena resumed battle");
         UnityEngine.Object.DestroyImmediate(paused.gameObject);
         UnityEngine.Object.DestroyImmediate(running.gameObject);
+    }
+}
+
+public sealed partial class InventorySystem
+{
+    internal static void DiscardChecks()
+    {
+        var bag=FieldBag();
+        var ore=WorldChecks.Ore(37);
+        var armor=WorldChecks.Sword();
+        var chest=TreasureChest.Create(0, ChestSize.Small, 1, new System.Random(52));
+        bag.Receive(ore);
+        bag.Receive(armor);
+        bag.Receive(chest);
+        WorldChecks.Check(bag.TryDiscard(new[]{(ore,1)}) && ore.quantity==36,"discard one unit");
+        bag.SetEquipmentLocked(armor,true);
+        WorldChecks.Check(!bag.TryDiscard(new[]{(ore,6),(armor,1)}) && ore.quantity==36,"lock validation");
+        var slots=bag.GetCategorySlots(InventoryCategory.All);
+        bag.HandleSelectionClick(slots,0,false,false);
+        bag.HandleSelectionClick(slots,2,false,true);
+        bag.OpenSaleMenu(chest,Vector2.zero);
+        bag.BeginDiscard();
+        WorldChecks.Check(bag.discard.items.Count==2 && bag.discard.locked==1 &&
+            bag.Back() && bag.Used==3 && bag.discard==null,"cancel discard");
+        bag.BeginDiscard();
+        WorldChecks.Check(bag.TryDiscard(bag.discard.items) && bag.Used==1 && bag.ContainsItem(armor) &&
+            bag.discard==null && bag.saleSelection.Count==0,"batch discard");
+        var warehouse=new InventorySystem(2,false);
+        warehouse.SetWarehouse();
+        warehouse.EnableBlacksmithCounter();
+        var sword=WorldChecks.Sword();
+        warehouse.Receive(sword);
+        warehouse.Counter.SetListed(sword,true);
+        warehouse.Receive(WorldChecks.Ore(209));
+        var stack=warehouse.FindItem("iron_ore_001");
+        WorldChecks.Check(!warehouse.TryDiscard(new[]{(stack,1),(stack,1)}) &&
+            !warehouse.TryDiscard(new[]{(stack,1),(chest,1)}) && stack.quantity==200,"atomic selection");
+        WorldChecks.Check(warehouse.TryDiscard(new[]{(stack,15),(sword,1)}) && warehouse.Used==1 &&
+            warehouse.Pending.Count==0 && stack.quantity==194 && warehouse.Counter.ListedCount==0,"discard and refill");
     }
 }

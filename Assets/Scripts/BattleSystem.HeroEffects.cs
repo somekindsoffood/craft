@@ -139,7 +139,7 @@ public sealed partial class BattleSystem
         int damage = SkillBase(a, t, pct, false, false, out _);
         if (owner != null && owner != a)
             damage = Mathf.Min(damage, SkillBase(owner, t, 150, false, false, out _));
-        Deal(a, t, damage, "追加", false);
+        Deal(a, t, damage, "追加", false, attack: true);
     }
     private bool HeroHit(A a, A t, float pct, bool direct, bool force = false, bool overload = false)
     {
@@ -147,16 +147,17 @@ public sealed partial class BattleSystem
         pct *= 1 + H(a).Sum(Fx.Charge, true) / 100;
         int damage = SkillBase(a, t, pct, direct, force, out bool crit);
         if (overload) damage += Mathf.Min(damage / 2, t.TotalShield / 3);
-        Deal(a, t, damage, crit ? "主动暴击" : "主动", direct);
+        Deal(a, t, damage, crit ? "主动暴击" : "主动", direct, attack: true);
         CriticalEffects(a, t, crit, true);
         return crit;
     }
-    private void Deal(A a, A t, int damage, string label, bool direct, bool transfer = false)
+    private void Deal(A a, A t, int damage, string label, bool direct, bool transfer = false, bool attack = false)
     {
         if (!t.IsActive || damage <= 0) return;
         int hp = t.health, shields = t.TotalShield;
         damage = TraitDamage(a, t, damage, Round, false, transfer);
         if (!transfer) damage = Protect(a, t, damage, false, direct);
+        if (damage > 0 && attack) WearGuard(a, t);
         string stack = t.TakeDamage(damage, random, out int absorbed);
         ApplyMoraleLoss(t, CalculateMoraleLoss(t, Mathf.Min(damage, t.maxHealth)), label);
         Emit(BattleEventType.SkillTriggered, a, t,
@@ -286,7 +287,7 @@ public sealed partial class BattleSystem
             if (Proc(t, 磐石))
             {
                 resist += 30 * K(t);
-                if (GetRowGuard(t.team, t.position) > 0 || H(a).blocked && H(a).guardBefore > 0)
+                if (t.ActiveGuard > 0)
                     Give(t, t, 磐石, Fx.Counter, 60);
                 else Shield(t, t, 磐石, 10);
             }

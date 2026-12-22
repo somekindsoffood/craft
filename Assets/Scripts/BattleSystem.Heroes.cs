@@ -91,7 +91,6 @@ public sealed partial class BattleSystem
         public int acted, actions, steam, sword, mountain, hits, lastStance;
         public bool saved, spring, autumn, dodgeCounter, blocked;
         public A duel, protector;
-        public int guardBefore;
         public bool Has(HeroArt h) => learned.ContainsKey(h);
         public int Count(HeroArt h) => counts.GetValueOrDefault(h);
         public Effect Get(Fx f, HeroArt h) => effects.Find(e => e.type == f && e.art == h);
@@ -267,21 +266,19 @@ public sealed partial class BattleSystem
     private void Add(A a, float percent) => a.ActiveGuard += Int(Guard(a) * percent / 100);
     private void Cut(A enemy, float pct, A receiver = null)
     {
-        int total = GetRowGuard(enemy.team, enemy.position);
-        Spend(enemy.team, enemy.position, total, Mathf.FloorToInt(total * pct / 100), receiver);
+        Spend(enemy, Mathf.FloorToInt(enemy.ActiveGuard * pct / 100), receiver);
     }
-    private void Spend(BattleTeam side, UnitPosition row, int total, int cost, A receiver = null)
+    private void Spend(A target, int cost, A receiver = null)
     {
-        if (total <= 0 || cost <= 0) return;
-        ScaleRowGuard(side, row, Mathf.Max(0, total - cost), total);
-        if (receiver != null) receiver.ActiveGuard += Mathf.Min(cost, total);
-        if (heroStates == null || cost < total) return;
-        foreach (var p in actors)
-            if (p.team == side && p.position == row && H(p).stacks.Count > 0 && Proc(p, 森林长城))
-            {
-                Add(p, 80 * K(p));
-                H(p).stacks.RemoveAt(0);
-            }
+        int used = Mathf.Min(target.ActiveGuard, cost);
+        if (used <= 0) return;
+        target.ActiveGuard -= used;
+        if (receiver != null) receiver.ActiveGuard += used;
+        if (heroStates != null && target.ActiveGuard == 0 && H(target).stacks.Count > 0 && Proc(target, 森林长城))
+        {
+            Add(target, 80 * K(target));
+            H(target).stacks.RemoveAt(0);
+        }
     }
     // 仅地下城守军带有主题。速度修正在本轮掷速前生效，战斗结束不写回人物。
     private void ApplyDungeonRound()

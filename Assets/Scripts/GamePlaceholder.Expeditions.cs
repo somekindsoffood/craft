@@ -21,9 +21,11 @@ public sealed partial class GamePlaceholder
             GUI.Label(new Rect(x + 14, 352, 208, 30),
                 $"{unit.RecruitmentCost:N0} × {unit.formationCount} 人  ·  {offer.Price:N0} 金币", siteCaption);
             bool enabled = GUI.enabled;
-            GUI.enabled = enabled && !offer.hired && slots > 0 && gold >= offer.Price;
-            string action = offer.hired ? "已招募" : slots <= 0 ? "战斗名额已满" :
-                gold < offer.Price ? "金币不足" : "招募整队";
+            int room = PlayerTeamSystem.RecruitRoom(activeTeam,unit);
+            bool fits = slots > 0 || room >= unit.TotalUnitCount;
+            GUI.enabled = enabled && !offer.hired && fits && gold >= offer.Price;
+            string action = offer.hired ? "已招募" : !fits ? "战斗名额已满" :
+                gold < offer.Price ? "金币不足" : room > 0 ? "招募并补员" : "招募整队";
             if (GUI.Button(new Rect(x + 14, 393, 210, 44), action, buttonStyle))
                 if (site.Hire(offer, SiteTime, activeTeam, ref gold, out siteNotice))
                     OnGuildSiteAction(site);
@@ -48,6 +50,8 @@ public sealed partial class GamePlaceholder
         activeTeam.ClearOrder();
         activeTeam.encounter = site.DungeonBattle;
         battleEncounters.Add(site.DungeonBattle);
+        CraftAudio.Play(Cue.Battle);
+        NotifyBattle(activeTeam);
         notice = siteNotice;
         // 交战在后台推进，玩家可随时从地下城查看。
         return true;
@@ -86,10 +90,25 @@ public sealed partial class GamePlaceholder
                     GUI.Label(new Rect(369, y, 70, 20), outlookNames[level], siteCaption);
             }
             else GUI.Label(new Rect(332, y, 96, 21), status, sitePrice);
-            string detail = stage.awardedSupplies.HasValue ? stage.RewardLabel :
-                last ? $"必得  {stage.SuppliesLabel}、{stage.chest.displayName}" :
-                $"{AdventureSite.IntermediateSupplyChance}% {stage.gold:N0}金币及{stage.reward.displayName} · {chestChance:0.##}% {stage.chest.displayName}";
-            GUI.Label(new Rect(81, y + 19, 356, 20), detail, siteCaption);
+            float left = 81;
+            bool rolled = stage.awardedSupplies.HasValue;
+            if (!rolled || stage.awardedSupplies == true)
+            {
+                DrawResource(new Rect(left,y+19,19,19),CoinId);
+                GUI.Label(new Rect(left+21,y+19,53,20),stage.gold.ToString("N0"),siteCaption);
+                left += 75;
+                DrawGoodsIcon(new Rect(left,y+19,19,19),stage.reward);
+                string rate = rolled ? "" : last ? "必得" : $"{AdventureSite.IntermediateSupplyChance}%";
+                GUI.Label(new Rect(left+21,y+19,102,20),$"×{stage.reward.quantity}  {rate}",siteCaption);
+                left += 104;
+            }
+            if (!rolled || stage.awardedChestLabel != null)
+            {
+                DrawGoodsIcon(new Rect(left,y+19,19,19),stage.chest);
+                GUI.Label(new Rect(left+21,y+19,154,20),rolled ? stage.awardedChestLabel :
+                    (last ? "必得 " : $"{chestChance:0.##}% ")+stage.chest.displayName,siteCaption);
+            }
+            if (rolled && !stage.HasReward) GUI.Label(new Rect(81,y+19,356,20),stage.RewardLabel,siteCaption);
         }
 
         partySkin.Panel(new Rect(452, 147, 313, 299), true);

@@ -40,7 +40,9 @@ public sealed partial class GamePlaceholder
         {
             if (marker.slot >= MaxTeamMarkers || !marker.bounds.Overlaps(viewport) ||
                 marker.warband?.CanFight != true) continue;
-            DrawOutlook(marker.bounds,NpcPolicy.Power(marker.warband));
+            if (marker.warband.faction?.IsEnemy(FactionRegistry.PlayerFactionId) == true)
+                DrawOutlook(marker.bounds,NpcPolicy.Power(marker.warband));
+            else DrawPeace(marker.bounds);
         }
     }
 
@@ -99,6 +101,29 @@ public sealed partial class GamePlaceholder
         GUI.Label(tip, mapBadgeHint, mapLabelStyle);
     }
 
+    private void DrawPeace(Rect marker)
+    {
+        float size = Mathf.Clamp(marker.width * .5f, 18, 30);
+        var badge = new Rect(marker.center.x-size/2,marker.yMax-size*.2f,size,size*.7f);
+        PartySkin.Fill(badge, new Color32(22,61,58,239),5);
+        var matrix = GUI.matrix;
+        var color = new Color32(255,221,154,255);
+        void Stroke(float x,float y,float w,float h,float angle,Color tint)
+        {
+            var r = new Rect(badge.x+x*size,badge.y+y*size,w*size,h*size);
+            GameUi.RotateAt(angle,r.center);
+            PartySkin.Fill(r,tint,1);
+            GUI.matrix = matrix;
+        }
+        Stroke(.06f,.20f,.18f,.32f,23,Color.white);
+        Stroke(.76f,.20f,.18f,.32f,-23,Color.white);
+        Stroke(.22f,.24f,.48f,.24f,30,color);
+        Stroke(.41f,.21f,.36f,.22f,-24,color);
+        Stroke(.35f,.23f,.24f,.11f,-35,PartySkin.Teal);
+        Stroke(.34f,.18f,.26f,.09f,-35,Color.white);
+        if (badge.Contains(guiMousePosition)) mapBadgeHint = "非敌对势力";
+    }
+
     private void DrawOutlook(Rect marker, long power, bool heroesOnly = false)
     {
         if (power <= 0) return;
@@ -123,6 +148,8 @@ public sealed partial class GamePlaceholder
         var badge = PixelRect(x - size * (left ? .25f : .75f), marker.y + size * .12f, size, size);
         DrawMapSymbol(badge, (int)symbol, false);
         if (!overview && badge.Contains(guiMousePosition)) mapBadgeHint = symbolNames[(int)symbol];
+        if (TrackedSite(loc.gathering?.Definition))
+            DrawPin(new Rect(marker.center.x-9,marker.y+1,18,18));
         if (overview) return;
         var stage = loc.site?.CurrentStage;
         if (stage == null && loc.events?.Pending is not (LocationEventKind.Attack or LocationEventKind.GuardedCache)) return;

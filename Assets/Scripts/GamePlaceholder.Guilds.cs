@@ -84,6 +84,7 @@ public sealed partial class GamePlaceholder
     {
         UpdateGuilds();
         guildHall=tradeHallOpen=true;
+        CraftAudio.Play(Cue.Guild);
         guildListScroll=portraitScroll=Vector2.zero;
         guildFilter=0;
         var first=guilds.offices.FirstOrDefault(g=>g.board.Any(t=>t.accepted)) ?? guilds.offices[0];
@@ -111,9 +112,9 @@ public sealed partial class GamePlaceholder
         UpdateGuilds();
         if (!office.Visible(BuildingDay)) SelectOffice(guilds.offices[0],0);
         var matrix=GUI.matrix;
-        float scale=Mathf.Min((Screen.width-TownRailWidth)/1160f,Screen.height/680f);
+        float scale=Mathf.Min((GameUi.Width-TownRailWidth)/1160f,GameUi.Height/680f);
         GUIUtility.ScaleAroundPivot(Vector2.one*scale,Vector2.zero);
-        var panel=new Rect(((Screen.width+TownRailWidth)/scale-1140)/2,(Screen.height/scale-660)/2,1140,660);
+        var panel=new Rect(((GameUi.Width+TownRailWidth)/scale-1140)/2,(GameUi.Height/scale-660)/2,1140,660);
         partySkin.Panel(panel);
         GUI.BeginGroup(panel);
         bool enabled=GUI.enabled;
@@ -240,7 +241,7 @@ public sealed partial class GamePlaceholder
         string benefit = office.kind switch {
             Guild.Mine=>"信赖保底完美矿物，尊敬可偏向矿物、魔石或建材。",
             Guild.Forest=>"信赖开放精英营地情报，尊敬可指定常规栏兽材或木材。",
-            Guild.Forge=>"友善可选类别，信赖优先未持有图纸，尊敬优先重复图纸。",
+            Guild.Forge=>"友善可选类别，信赖与尊敬增加查缺补漏的图纸栏。",
             Guild.Jewel=>"友善可选系列，信赖保底高属性原石，尊敬保底宝石图纸。",
             Guild.Magic=>"友善可选符文类型，信赖可选起源，尊敬保底同起源组合。",
             Guild.Knight=>"信赖保底史诗装备，尊敬特供装备优先匹配现有英雄，并保底圣遗物。",
@@ -291,7 +292,7 @@ public sealed partial class GamePlaceholder
         bool can=local || TradeConvoy.Eligible(city,home) && city.nextRemoteOrder<=TradeDay;
         GUI.Label(new Rect(320,192,796,31),$"{3-guilds.day%3} 天后换货    ·    "+(local ? $"{(city==home ? "基地仓库" : "随队背包")}   ·   剩余收购 {branch.remaining} 组" :
             !TradeConvoy.Eligible(city,home) ? "友善城市可远程采购，出售需到当地" :
-            !can ? $"车队冷却 {city.nextRemoteOrder-TradeDay:0.0} 天" : "远程采购由车队配送，与贸易大厅共用 5 天冷却"),smallStyle);
+            !can ? $"车队冷却 {city.nextRemoteOrder-TradeDay:0.0} 天" : $"远程采购由车队配送，与贸易大厅共用 {TradeConvoy.OrderDelay(city,fealty.realm,fealty.Tier)} 天冷却"),smallStyle);
         var items=guildSelling ? bag.GetItems().Where(x=>GuildBranch.Buys(office,bag,x)).ToList() : null;
         int count=items?.Count ?? branch.stock.Count;
         if(count==0) GUI.Label(new Rect(329,243,720,37),"暂无符合本组织采购偏好的物品。",labelStyle);
@@ -313,8 +314,12 @@ public sealed partial class GamePlaceholder
                 if (lot!=null) AskGuild($"支付 {price} 金币"+(local ? (city==home ? "，直接入库" : "，放入随队背包") : "，由车队运回基地")+"\n"+Bundle(lot),
                     ()=>BuyGuildGoods(branch,lot));
                 else AskGuild($"整组出售，获得 {price} 金币\n"+Describe(x,quantity),()=>
-                    GuildTradeBag(branch.city)==bag && office.branches.Contains(branch) && branch.Sell(office,bag,x,quantity,price,ref gold)
-                        ? $"已出售，获得 {price:N0} 金币。" : "货物或分会已变化，请重新选择。");
+                {
+                    if (GuildTradeBag(branch.city)!=bag || !office.branches.Contains(branch) ||
+                        !branch.Sell(office,bag,x,quantity,price,ref gold)) return "货物或分会已变化，请重新选择。";
+                    PracticeAction(PracticeEvent.Income,price);
+                    return $"已出售，获得 {price:N0} 金币。";
+                });
             }
             GUI.enabled=enabled;
         }
@@ -343,7 +348,7 @@ public sealed partial class GamePlaceholder
                 tile=city.tile,destination=home.tile,route=path};
             cart.cargo.AddRange(lot.goods);
             convoys.Add(cart);
-            city.nextRemoteOrder=TradeDay+TradeConvoy.CooldownDays;
+            city.nextRemoteOrder=TradeDay+TradeConvoy.OrderDelay(city,fealty.realm,fealty.Tier);
         }
         gold-=lot.price;
         lot.sold=true;

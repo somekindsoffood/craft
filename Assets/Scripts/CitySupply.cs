@@ -13,6 +13,17 @@ public static class CitySupply
 
     public static bool Basic(ItemType type) => Array.IndexOf(materials, type) >= 0;
 
+    // 货架保留原价。按整组计算，避免重复打开市场或装载存档时再次折价。
+    public static int PurchasePrice(WorldLocation city, MarketGood good, string swornRealm, int tier=0)
+    {
+        if (string.IsNullOrEmpty(swornRealm) || city?.ownerFactionId != swornRealm ||
+            good.isEquipment || good.price <= 0 || ItemRegistry.Find(good.definitionId) is not ItemDefinition def)
+            return good.price;
+        if (Basic(def.type) || def.type is ItemType.BuildingMaterial or ItemType.ProcessingSupply or ItemType.Decoration)
+            return Math.Max(1, (int)((good.price * (90L-5L*tier) + 50) / 100));
+        return good.price;
+    }
+
     // 普通货源只取当前物品表中的有效类别。卷轴与圣遗物另有供货和回购规则。
     public static bool TradableItem(ItemDefinition def) => def != null &&
         (Basic(def.type) || def.type is ItemType.BuildingMaterial or ItemType.RawGem or ItemType.Decoration

@@ -135,7 +135,8 @@ public static class TreasureChest
         chest.pool.Describe(chest.size, lines);
     }
 
-    public static bool Open(InventorySystem bag, InventoryItem chest, InventoryItem key, Random rng, out string message)
+    public static bool Open(InventorySystem bag, InventoryItem chest, InventoryItem key, Random rng, out string message,
+        List<(string text, List<string> icons)> receipt = null)
     {
         message = "无法打开宝箱。";
         if (bag == null || chest?.item == null || !catalog.TryGetValue(chest.item.definitionId, out var info))
@@ -154,7 +155,23 @@ public static class TreasureChest
         int draws = Draws(info.size, rng);
         for (int i = 0; i < draws; i++)
         {
-            labels.Add(info.pool.Draw(chest.item.rank, info.size, i, rng, bag.Blueprints.IsUnlocked, items, blueprints));
+            int oldItems = items.Count, oldPlans = blueprints.Count;
+            string label = info.pool.Draw(chest.item.rank, info.size, i, rng, bag.Blueprints, items, blueprints);
+            labels.Add(label);
+            if (receipt == null) continue;
+            var icons = new List<string>();
+            for (int k=oldItems; k<items.Count; k++)
+            {
+                string id = items[k].equipment?.definitionId ?? items[k].item?.definitionId;
+                if (id != null && !icons.Contains(id)) icons.Add(id);
+            }
+            for (int k=oldPlans; k<blueprints.Count; k++)
+            {
+                string id = blueprints[k];
+                icons.Add(GemRegistry.Find(id) != null ? GemBlueprintItemRules.GetItemId(id) :
+                    EquipmentBlueprintItemRules.GetItemId(id));
+            }
+            receipt.Add((label,icons));
         }
         if (!bag.ConsumeChestAndKey(chest, key)) return false;
         foreach (string id in blueprints) bag.Blueprints.Grant(id);

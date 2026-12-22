@@ -72,6 +72,12 @@ public sealed partial class GamePlaceholder
 
     private bool NeededGear(EquipmentItem e)
     {
+        foreach (var contract in fealty.Contracts)
+            foreach (var supply in contract.orders)
+                if (supply.Left > 0 && supply.Matches(e)) return true;
+        foreach (var job in fealty.temporary.active)
+            foreach (var supply in job.delivery.orders)
+                if (supply.Left > 0 && supply.Matches(e)) return true;
         if (missionManager != null)
             foreach (var m in missionManager.Accepted)
                 if (m.state == MissionState.Accepted && MissionManager.MatchesDelivery(m,e)) return true;

@@ -24,14 +24,38 @@ public sealed partial class GamePlaceholder
         float size = width * .8f;
         GUI.DrawTexture(new Rect(portrait.center.x - size / 2, portrait.center.y - size / 2 - 20, size, size),
             GetItemIcon(gem.id), ScaleMode.ScaleToFit);
-        int copies = blacksmithWorkshop.BlueprintProficiency.Copies(gem.id);
-        GUI.Label(new Rect(portrait.x, portrait.yMax - 52, width, 28), $"持有图纸 ×{copies}", partySkin.strong);
+        GUI.Label(new Rect(portrait.x, portrait.yMax - 52, width, 28), "已解锁", partySkin.strong);
         area.xMin = portrait.xMax + 12;
         partySkin.Panel(area, true);
         DrawGemBlueprintInspector(area, gem);
     }
 
     private bool blueprintCraftOpen;
+    private string hoveredMaterialId;
+
+    private void SourceHint(Rect cell, string id)
+    {
+        if (GUI.enabled && Event.current.type == EventType.Repaint && cell.Contains(Event.current.mousePosition))
+            hoveredMaterialId = id;
+    }
+
+    private void DrawMaterialHint()
+    {
+        if (hoveredMaterialId == null || Event.current.type != EventType.Repaint) return;
+        var lines = MaterialSources.For(hoveredMaterialId, out string title);
+        if (lines.Count == 0) return;
+        float w = Mathf.Min(GameUi.Width - 16, 512);
+        var content = new GUIContent(string.Join("\n",lines));
+        var style = new GUIStyle(partySkin.body) { wordWrap = true };
+        float h = style.CalcHeight(content, w - 28) + 54;
+        var mouse = Event.current.mousePosition;
+        float x = mouse.x + w + 20 < GameUi.Width ? mouse.x + 14 : mouse.x - w - 14;
+        var box = new Rect(Mathf.Max(8,x), Mathf.Clamp(mouse.y+12,8,GameUi.Height-h-8),w,h);
+        partySkin.Panel(box);
+        GUI.Label(new Rect(box.x+14,box.y+9,w-28,26),title,partySkin.heading);
+        GUI.Label(new Rect(box.x+14,box.y+38,w-28,h-44),content,style);
+    }
+
     private int selectedUpgrade;
     private GUIStyle upgradeTitleStyle;
     private GUIStyle upgradeTextStyle;
@@ -59,7 +83,6 @@ public sealed partial class GamePlaceholder
         int scrolls = 0;
         foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
         {
-            blacksmithWorkshop.BlueprintProficiency.Grant(definition.id, 9);
             scrolls += 9 * EquipmentBlueprintItemRules.ScrollCost(definition.rank);
         }
         InventoryItem supply = ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId)
@@ -116,6 +139,7 @@ public sealed partial class GamePlaceholder
         float width = inner.width - 18;
         bool compact = inner.height < 300;
         int columns = Mathf.Max(1, Mathf.FloorToInt(width / (compact ? 140f : 166f)));
+        if (skills > 0) columns = Mathf.Max(1, Mathf.FloorToInt(width / 192f));
         float cell = width / columns;
         float row = compact ? 40 : 48;
         float materialsY = compact ? 48 : 56;
@@ -135,8 +159,8 @@ public sealed partial class GamePlaceholder
 
         void Section(float y, string name)
         {
-            GUI.Label(new Rect(0, y, 112, 26), name, partySkin.section);
-            float start = name.Length * 16 + 14;
+            GUI.Label(new Rect(0, y, width, 26), name, partySkin.section);
+            float start = Mathf.Min(width, partySkin.section.CalcSize(new GUIContent(name)).x + 10);
             PartySkin.Fill(new Rect(start, y + 13, width - start, 1), PartySkin.Rule);
         }
         Rect Requirement(float y, int index)
@@ -146,12 +170,13 @@ public sealed partial class GamePlaceholder
             return tile;
         }
 
-        Section(materialsY, "需要材料");
+        Section(materialsY, "需要材料  ·  悬停查看来源");
         int i = 0;
         foreach (var material in gear.materialRequirements)
         {
             int amount = options.RequiredAmount(upgrades, material.amount);
             Rect tile = Requirement(materialsY, i++);
+            SourceHint(tile, material.id);
             Rect badge = new Rect(tile.xMax - 50, tile.center.y - 12, 43, 24);
             PartySkin.Fill(badge, PartySkin.Teal, 5);
             GUI.Label(badge, $"×{amount}", partySkin.onJade);
@@ -164,14 +189,18 @@ public sealed partial class GamePlaceholder
         if (i == 0) GUI.Label(new Rect(10, materialsY + 30, width, 36), "无", labelStyle);
         Section(statsY, "属性加成");
         GUI.Label(new Rect(12, statsY + 30, width - 24, statsHeight), attributes, partySkin.body);
-        Section(skillsY, "制造技能需求");
+        var workers = BlueprintSkills(gear);
+        Section(skillsY, workers == null ? "制造技能需求  ·  暂无可用工匠" : "制造技能需求  ·  当前 / 要求");
         i = 0;
         foreach (var skill in gear.craftRequirements)
         {
             if (skill.isTool) continue;
             Rect tile = Requirement(skillsY, i++);
+            int have = workers?.GetSkillLevel(skill.id, SkillType.Production) ?? 0;
+            bool missing = have < skill.level;
+            if (missing) PartySkin.Fill(tile, new Color32(244, 202, 164, 255), 5);
             GUI.Label(new Rect(tile.x + row - 3, tile.y, tile.width - row, tile.height),
-                $"{skill.displayName}  Lv.{skill.level}", compact ? partySkin.notes : labelStyle);
+                $"{skill.displayName}  {have}/{skill.level}" + (missing ? " 缺" : ""), partySkin.notes);
             Rect art = new Rect(tile.x + 5, tile.y + 3, row - 12, row - 12);
             var node = ProductionSkillTreeRegistry.FindNode(skill.id);
             if (node != null) DrawProductionIcon(art, node, skill.level);
@@ -195,6 +224,7 @@ public sealed partial class GamePlaceholder
         float y = materialsTop;
         foreach (var material in gear.materialRequirements)
         {
+            SourceHint(new Rect(0,y,width,24),material.id);
             GUI.Label(new Rect(0, y, width, 24),
                 $"{material.displayName}    {inventory.GetConsumableQuantity(material.id)} / {options.RequiredAmount(upgrades, material.amount)}", labelStyle);
             y += 24;
@@ -248,7 +278,7 @@ public sealed partial class GamePlaceholder
         float scale = Mathf.Min(1.5f, (viewport.width - 2f * margin) / width,
             (viewport.height - 2f * margin) / height);
         Matrix4x4 previous = GUI.matrix;
-        GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), viewport.center);
+        GameUi.ScaleAt(scale, viewport.center);
         GUI.BeginGroup(new Rect(viewport.center.x - width / 2, viewport.center.y - height / 2, width, height));
         Rect frame = new Rect(0, 0, width, height);
         partySkin.Panel(frame);
@@ -259,8 +289,6 @@ public sealed partial class GamePlaceholder
 
         BlueprintProficiencyTracker tracker = blacksmithWorkshop.BlueprintProficiency;
         BlueprintUpgrades upgrades = tracker.GetUpgrades(definition.id);
-        bool learned = tracker.IsUnlocked(definition.id);
-        int copies = tracker.Copies(definition.id);
         int scrolls = inventory.GetConsumableQuantity(EquipmentBlueprintItemRules.ScrollId);
 
         partySkin.Panel(new Rect(20, 57, 226, 360), true);
@@ -269,11 +297,10 @@ public sealed partial class GamePlaceholder
         Rect art = new Rect(45, 128, 176, 176);
         partySkin.Panel(art);
         GUI.DrawTexture(new Rect(53, 136, 160, 160), GetEquipmentIcon(definition), ScaleMode.ScaleToFit, true);
-        GUI.Label(new Rect(26, 313, 214, 24), learned
-            ? $"已学习    升级进度 {upgrades.material + upgrades.quality + upgrades.commerce} / 9"
-            : "未学习", upgradeTextStyle);
+        GUI.Label(new Rect(26, 313, 214, 24),
+            $"升级进度 {upgrades.material + upgrades.quality + upgrades.commerce} / 9", upgradeTextStyle);
         FantasyUITheme.DrawDivider(new Rect(42, 343, 182, 2));
-        GUI.Label(new Rect(28, 352, 210, 22), $"持有同名图纸  × {copies}", upgradeTextStyle);
+        GUI.Label(new Rect(28, 352, 210, 22), "升级只需升星卷轴", upgradeTextStyle);
         GUI.Label(new Rect(28, 377, 210, 22), $"持有升星卷轴  × {scrolls}", upgradeTextStyle);
 
         for (int row = 0; row < 3; row++)
@@ -288,7 +315,7 @@ public sealed partial class GamePlaceholder
                 int index = row * 3 + col;
                 Rect card = new Rect(266 + col * 230, top + 28, 214, 88);
                 bool active = col < current;
-                bool next = learned && col == current;
+                bool next = col == current;
                 bool selected = index == selectedUpgrade;
                 if (col > 0)
                     DrawUpgradeTint(new Rect(card.x - 16, card.center.y, 16, 2),
@@ -313,21 +340,18 @@ public sealed partial class GamePlaceholder
         int cost = EquipmentBlueprintItemRules.ScrollCost(definition.rank);
         bool done = upgrades.Level(track) >= level;
         bool locked = upgrades.Level(track) + 1 < level;
-        bool enough = copies > 0 && scrolls >= cost;
+        bool enough = scrolls >= cost;
         GUI.Label(new Rect(26, 442, 912, 26), upgradeNodes[selectedUpgrade].detail, labelStyle);
-        string hint = !learned ? "学习消耗 1 张同名图纸，解锁此装备的制造和升级。" :
-            done ? "此项已解锁，后续制造自动生效。" : locked ? "请先解锁本路线左侧的升级。" :
-            $"本次消耗    同名图纸 × 1    升星卷轴 × {cost}    （{definition.rank} 阶 × 5）";
+        string hint = done ? "此项已解锁，后续制造自动生效。" : locked ? "请先解锁本路线左侧的升级。" :
+            $"本次消耗    升星卷轴 × {cost}    （{definition.rank} 阶 × 5）";
         GUI.Label(new Rect(26, 481, 660, 26), hint, labelStyle);
         bool enabled = GUI.enabled;
-        GUI.enabled = enabled && (learned ? !locked && !done && enough : copies > 0);
-        string action = !learned ? "学习并解锁制造" : done ? "已解锁" : locked ? "前置未解锁" :
+        GUI.enabled = enabled && !locked && !done && enough;
+        string action = done ? "已解锁" : locked ? "前置未解锁" :
             !enough ? "材料不足" : $"升级 · {upgradeNodes[selectedUpgrade].name}";
         if (GUI.Button(new Rect(727, 472, 211, 42), action, mapInfoButtonStyle))
         {
-            bool changed = learned ? tracker.TryUpgrade(definition.id, track, level, inventory)
-                : tracker.Learn(definition.id);
-            if (changed) SavePlayerTeams();
+            if (tracker.TryUpgrade(definition.id, track, level, inventory)) SavePlayerTeams();
         }
         GUI.enabled = enabled;
         GUI.EndGroup();

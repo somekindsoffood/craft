@@ -55,7 +55,7 @@ public sealed partial class GamePlaceholder
         ShopFill(viewport, new Color32(4, 8, 14, 156), 0f);
         float scale = Mathf.Min(1f, viewport.width / (w + 20f), viewport.height / (h + 20f));
         Matrix4x4 previous = GUI.matrix;
-        GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), viewport.center);
+        GameUi.ScaleAt(scale, viewport.center);
         GUI.BeginGroup(new Rect(viewport.center - new Vector2(w, h) * 0.5f, new Vector2(w, h)));
         try
         {

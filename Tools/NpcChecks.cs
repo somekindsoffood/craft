@@ -41,6 +41,9 @@ public static class NpcChecks
         Set("activeTeam", teams.FirstTeam);
         Set("gold", 0);
         var builder = teams.FirstTeam.Characters.Members.First(person => person.HasProductionProfession);
+        // 单测仅计算技能和科技，排除随机建筑师特质的额外减时。
+        foreach (var member in teams.FirstTeam.Characters.Members)
+            if (member.CanWork) member.trait = new CharacterTrait(TraitId.巧手);
         builder.AddProductionExperience(540);
         for (int rank = 1; rank <= 2; rank++)
             Check(ArtisanGrowth.Train(builder, RecruitmentBuildingSystem.BuildSkillId(rank)),
@@ -84,7 +87,13 @@ public static class NpcChecks
         bag.Receive(project.Second.CreateInstance().ToInventoryItem(project.Amount));
         Set("cityInterfaceLocation", town);
         Day(5.25f);
-        Call("DeliverProject", order);
+        Set("cityInterfaceOpen", true);
+        Set("activeBuildingIndex", 2);
+        Call("OpenDelivery", order);
+        var chosen = (Dictionary<InventoryItem,int>)typeof(GamePlaceholder).GetField("deliveryItems",flags).GetValue(game);
+        foreach (var entry in bag.GetItems())
+            if ((bool)Call("DeliveryCandidate", entry)) chosen[entry] = project.Amount;
+        Call("ConfirmDelivery");
         Check(project.Building && project.durationDays == project.Days(30) && Cash() == 0 &&
             bag.GetQuantity(project.First.id) == 0 && project.site.construction == project, "delivery starts work");
         var school = (RecruitmentBuildingSystem)Call("GetOrCreateCityBuildingSystem", town);
@@ -224,6 +233,7 @@ public static class NpcChecks
         var cm = new CampManager(world, bands, 11);
         cm.InitializeStartingCamps(0);
         Set("campManager", cm);
+        Set("inventory", new InventorySystem(2, false));
         Call("InitializeSites");
         var mm = new MissionManager(world, bands, cm, 44, 0, c => (int)Call("LocalCityStrength", c));
         Set("missionManager", mm);
@@ -241,13 +251,14 @@ public static class NpcChecks
         long cash = owner.treasury;
         long cost = bands.Where(a => a.faction == owner).Sum(a => NpcPolicy.Payroll(a.Members, a.Characters));
         Call("ChargeMaintenance");
-        Check(Get<int>("gold") == 50000 - bill / 20 && owner.treasury == Math.Max(0, cash - cost / 20), "upkeep");
+        Check(Get<int>("gold") == 50000 - bill / 40 && owner.treasury == Math.Max(0, cash - cost / 40), "upkeep");
+        Check(CityEconomy.CalculateDailyIncome(1000) == 3600 && CityEconomy.CalculateDailyIncome(7000) == 25200, "90% daily revenue");
         var drops = new GatheringResult { success = true };
         drops.drops.Add(new GatheringDropStack { definitionId = "sample", quantity = 3, totalValue = 33 });
         cash = owner.treasury;
         Call("SupplyFromMine", city, drops);
         Call("SupplyFromMine", city, drops);
-        Check(owner.treasury - cash == 33 && city.marketGoods.Single(g => g.fromMine).quantity == 3, "mine split");
+        Check(owner.treasury - cash == 30 && city.marketGoods.Single(g => g.fromMine).quantity == 3, "mine split");
         Check(!NpcPolicy.CanChallenge(89, 100) && NpcPolicy.CanChallenge(90, 100), "combat threshold");
         int maxField = 0, maxHeroes = 0, occupied = 0;
         bool war = false, bought = false, truce = false;
@@ -259,6 +270,12 @@ public static class NpcChecks
             Call("TickDailyFactionIncome");
             Call("TickFactionRecruitment");
             Call("TickCityPatrols");
+            if (day==1)
+            {
+                var opening = bands.Where(a=>a.isFieldArmy).ToList();
+                Check(world.regionCities.All(c=>opening.Count(a=>a.homeLocation==c)==2), "two first-day field armies per city");
+                Debug.Log($"RESULT day1 cities={world.regionCities.Count} armies={opening.Count} formations={opening.Sum(a=>a.FormationCount)} soldiers={opening.Sum(a=>a.TotalUnits)}");
+            }
             int steps = (int)(daySeconds / 3);
             for (int step = 0; step < steps; step++)
             {
@@ -336,6 +353,8 @@ public static class NpcChecks
         Check(!(bool)Call("FightNpc", raider, invader) && source.marketGoods.Count > beforeDefense &&
             old.treasury > beforeRaid && target.marketGoods.Any(g => g.isRelief), "defender victory");
         var sale = listed.First(g => g.soldEquipment != null);
+        // 模拟后获胜方可能恰好是基地城。此处和后续材料购买均测试队伍收货。
+        Set("tradeFromField", true);
         Set("cityInterfaceLocation", source);
         Set("gold", sale.price);
         Call("BuyMarketGood", sale);
@@ -390,6 +409,8 @@ public static class NpcChecks
             Math.Max(1, CityEconomy.CalculateDailyIncome(target.prosperity)/10) &&
             target.marketGoods.Count(g => g.isRelief) == relief + 1, "defender loss grants gold and material");
         Call("ConquerCity", invader, target);
+        int mobilize = winner.mobilizeDay;
+        Check(mobilize >= NpcPolicy.ConsolidationDays, "consolidate after conquest");
         Check(!target.marketGoods.Any(g => g.isRelief), "conqueror does not inherit relief");
         Check(target.ownerFactionId == winner.id && invader.isGarrison && !invader.isFieldArmy, "transfer");
         Check(old.defeated == (live[0].Count() == 1) && !FactionRegistry.Wild.defeated && !FactionRegistry.Player.defeated, "extinction");
@@ -443,6 +464,7 @@ public static class NpcChecks
         Call("SetupFactionsAndWarbands", start);
         Call("RestoreCities");
         Check(next.regionCities.Select(c => c.ownerFactionId).SequenceEqual(owners), "restored ownership");
+        Check(FactionRegistry.Find(winner.id).mobilizeDay == mobilize, "restored consolidation");
         Check(count == bands.Count && bands.All(a => a.faction.id == a.homeLocation.ownerFactionId), "restored armies");
         Check(next.locations.Count(s => s.gathering != null) == saved.npcWorld.mines.Count, "restored mines");
         Check(next.regionCities.Single(c => c.tile == source.tile).marketGoods.Count(g => g.fromBattle) == stock,

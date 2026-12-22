@@ -13,12 +13,12 @@ internal sealed partial class PartySkin
         readonly EquipmentItem gear;
         readonly Func<string, Texture2D> icons;
         readonly bool expanded;
-        readonly string basics, stats, skill;
+        readonly string basics, stats, skill, comparison;
         readonly GameItem gem;
         readonly DecorationStyle style;
         readonly List<RuneResonanceLevel> resonances;
 
-        internal EquipmentTip(PartySkin skin, EquipmentItem gear, Func<string, Texture2D> icons, bool expanded)
+        internal EquipmentTip(PartySkin skin, EquipmentItem gear, Func<string, Texture2D> icons, bool expanded, EquipmentItem baseline = null)
         {
             this.skin = skin;
             this.gear = gear;
@@ -26,6 +26,13 @@ internal sealed partial class PartySkin
             this.expanded = expanded;
             basics = InventorySystem.EquipmentBasics(gear, expanded);
             stats = string.Join("    ", gear.CombatStats.FormatParts());
+            if (baseline != null && gear != baseline)
+            {
+                var previous = baseline.isBroken ? new EquipmentCombatStats() : baseline.CombatStats;
+                var current = gear.isBroken ? new EquipmentCombatStats() : gear.CombatStats;
+                comparison = $"相对 {baseline.DecoratedName}（{baseline.rank}阶{baseline.QualityLabel}）\n" +
+                    current.CompareToGear(previous) + $"\n强化点 {gear.processingPoints-baseline.processingPoints:+0;-0;0}    凹槽等级 {gear.SocketLevel-baseline.SocketLevel:+0;-0;0}    符文槽 {gear.runeSlotCount-baseline.runeSlotCount:+0;-0;0}";
+            }
             gem = gear.SocketedGem;
             style = gear.DecorationStyle;
             skill = BoundGemSkill.DescribeItem(gem);
@@ -117,6 +124,11 @@ internal sealed partial class PartySkin
             var rows = new Rows(skin, box, gear.DecoratedName, expanded ? "松开 Alt 收起" : "按住 Alt 查看详情");
             rows.Text(basics, skin.body);
             rows.Divide();
+            if (comparison != null)
+            {
+                rows.Text(comparison, skin.body);
+                rows.Divide();
+            }
             rows.Field(skin, "属性加成", stats.Length > 0 ? stats : "无", 68);
             rows.Divide();
             if (gem == null) rows.Field(skin, "宝石", gear.SocketLabel, 68);
@@ -225,7 +237,7 @@ internal sealed partial class PartySkin
             var previous = GUI.matrix;
             try
             {
-                if (scale < 1) GUIUtility.ScaleAroundPivot(Vector2.one * scale, pos);
+                if (scale < 1) GameUi.ScaleAt(scale, pos);
                 summary.position += pos;
                 Summary(summary);
                 if (!expanded) return;
@@ -240,9 +252,9 @@ internal sealed partial class PartySkin
         }
     }
 
-    internal void DrawEquipmentTip(EquipmentItem gear, Rect bounds, Func<string, Texture2D> icons)
+    internal void DrawEquipmentTip(EquipmentItem gear, Rect bounds, Func<string, Texture2D> icons, EquipmentItem baseline = null)
     {
         if (Event.current.type != EventType.Repaint) return;
-        new EquipmentTip(this, gear, icons, InventorySystem.EquipmentDetailsHeld).Draw(Inset(bounds, 8));
+        new EquipmentTip(this, gear, icons, InventorySystem.EquipmentDetailsHeld, baseline).Draw(Inset(bounds, 8));
     }
 }

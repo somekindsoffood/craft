@@ -54,7 +54,7 @@ public enum EquipmentType
 }
 
 [Serializable]
-public sealed class UnitEquipmentSlot
+public sealed partial class UnitEquipmentSlot
 {
     public EquipmentType type;
     // rank is the documented baseline rank that grants 100% armament.
@@ -94,6 +94,31 @@ public sealed class UnitEquipmentSlot
             bonus = bonus, original = original.Copy(), runes = runes?.Copy(), rate = rate, wear = wear };
     }
     [System.Runtime.Serialization.OptionalField] private List<RefiningGroup> refining;
+    [System.Runtime.Serialization.OptionalField] private bool currentEfficiency = true;
+
+    internal void RestoreEfficiency()
+    {
+        if (currentEfficiency) return;
+        currentEfficiency = true;
+        if (equippedQuantity <= 0) return;
+        if (equippedItem != null)
+        {
+            equippedItem.RestoreEfficiency();
+            equippedCombatStatTotal = equippedItem.CombatStats.Scaled(equippedQuantity);
+            return;
+        }
+        // 普通兵编队只保存汇总，不能还原单件装备或旧符文名称。
+        EnsureRefiningGroups();
+        foreach (var group in refining)
+        {
+            group.original.attackEfficiency *= 4;
+            group.original.guardEfficiency *= 10;
+            group.original.breakthroughEfficiency *= 10;
+            if (group.runes != null) group.runes.attackEfficiency *= 2;
+        }
+        Recount(equippedQuantity);
+    }
+
     public EquipmentItem equippedItem;
     public EquipmentItem ActiveItem => equippedItem?.isBroken == false ? equippedItem : null;
     public List<string> allowedNames = new();
@@ -422,6 +447,7 @@ public sealed class GameUnit
 {
     // 兵种 ID 可以相同，战损按玩家编队实例区分。
     internal string PlayerFormationKey { get; set; }
+    internal bool OnLoan => PlayerFormationKey?.StartsWith("loan:",StringComparison.Ordinal) == true;
     public string id;
     public string displayName;
     public int rank;
@@ -465,6 +491,8 @@ public sealed class GameUnit
     private void RestoreCombatDefaults(System.Runtime.Serialization.StreamingContext context)
     {
         AttackRules.Normalize(ref attackMethod, ref attackType, attackRange, attackPower, magicPower);
+        if (equipmentSlots != null)
+            foreach (var slot in equipmentSlots) slot?.RestoreEfficiency();
         // 旧档缺少暴击伤害，不能把缺失字段当作玩家主动设置的 0% 回复率。
         if (criticalDamage != 0) return;
         morale = maxMorale = 100;
@@ -657,8 +685,12 @@ public sealed class GameUnit
         string value = current < full ? $"{current}→{full}" : current.ToString();
         if (skill.armamentExtraValue > 0 && current < full + skill.armamentExtraValue)
             value += $"→{full + skill.armamentExtraValue}";
-        return skill.effect switch
+        string kind = skill.FormationActive ? $"主动 {skill.FormationChance}% · 冷却{skill.FormationCooldown}回合 · " : "被动 · ";
+        return kind + (skill.effect switch
         {
+            BattleSkillEffect.FormationStrike => $"首次打击伤害 +{value}%",
+            BattleSkillEffect.FormationAim => $"首次打击暴击率 +{value}个百分点",
+            BattleSkillEffect.FormationArc => $"溅射另一目标 {value}%伤害，单目标减半",
             BattleSkillEffect.Healing => $"回合末治疗一队 {value}%（基础概率55%）",
             BattleSkillEffect.GroupRecovery => $"第3回合末治疗三队 {value}%",
             BattleSkillEffect.MoraleDamageOnAttack => $"削减少量士气 {value}（基础概率60%）",
@@ -675,7 +707,7 @@ public sealed class GameUnit
             BattleSkillEffect.CriticalDamage => $"暴击伤害 +{value}%",
             BattleSkillEffect.MaxRecoveryRateBonus => $"最大回复率 +{value}%",
             _ => skill.displayName
-        };
+        });
     }
 
     private static int FullSkillValue(GameSkill skill) => skill.armamentFullValue > 0
@@ -685,9 +717,10 @@ public sealed class GameUnit
     {
         if (skill.armamentThreshold == 0) return skill.effectValue;
         float armament = SkillArmament(skill);
+        if (armament < skill.armamentThreshold) return 0;
         int full = FullSkillValue(skill);
         if (armament >= 100f)
-            return full + Mathf.FloorToInt(skill.armamentExtraValue * Mathf.InverseLerp(100f, 150f, armament));
+            return full + Mathf.RoundToInt(skill.armamentExtraValue * Mathf.InverseLerp(100f, 140f, armament));
         float progress = Mathf.InverseLerp(skill.armamentThreshold, 100f, armament);
         return Mathf.RoundToInt(Mathf.Lerp(skill.effectValue, full, progress));
     }
@@ -966,6 +999,14 @@ public static class UnitRegistry
     public static IReadOnlyList<GameUnit> Units => registeredUnits;
 
     // 优先保留同类别的已配发装备。旧版只有汇总，取消的类别按原顺序转到剩余新栏。
+    internal static void RefreshFormationSkills(GameUnit unit)
+    {
+        var template = registeredUnits.Find(candidate => candidate.id == unit.id);
+        if (template == null || !Formations.TryGetValue(unit.id, out var original)) return;
+        unit.attackEfficiency += template.attackEfficiency - original.efficiency;
+        unit.skills = template.skills.ConvertAll(skill => skill.Copy());
+    }
+
     public static void RestoreEquipmentRules(GameUnit unit)
     {
         unit.Normalize();
@@ -1009,23 +1050,23 @@ public static class UnitRegistry
         }
     }
 
-    // 按兵种位阶设定 100% 武装度的效果，解锁时获得约三分之二。
+    // 兵种只在注册模板时平衡一次，读档直接复制模板的攻击效率和技能。
     private static void AssignFormationSkills(GameUnit unit)
     {
-        int tierBonus = Mathf.Clamp(unit.rank - 3, 0, 4);
-        int standard = 6 + tierBonus;
-        int support = Mathf.RoundToInt(standard * 1.5f);
-        void Add(string name, BattleSkillEffect effect, int full, int slot, int gate, int extra = 0)
+        int tierBonus = unit.rank - 1;
+        int standard = 7 + tierBonus;
+        int support = 9 + tierBonus;
+        void Add(string name, BattleSkillEffect effect, int full, int slot, int gate)
         {
-            string requirement = slot == 0 ? "总武装度" : $"装备{slot}武装度";
+            string requirement = slot == 0 ? "总武装度" : unit.equipmentSlots[slot-1].CategoryLabel + "武装度";
             unit.skills.Add(new GameSkill($"formation_{unit.id}_{unit.skills.Count}", name, SkillType.Combat)
             {
-                effect = effect, effectValue = Mathf.RoundToInt(full * 2f / 3f),
-                armamentFullValue = full, armamentExtraValue = extra,
+                effect = effect, effectValue = Mathf.Max(1, Mathf.RoundToInt(full * .35f)),
+                armamentFullValue = full, armamentExtraValue = Mathf.Max(2, Mathf.RoundToInt(full * .4f)),
                 battleTriggerTiming = effect is BattleSkillEffect.Healing or BattleSkillEffect.GroupRecovery
                     ? BattleSkillTriggerTiming.RoundEnd : BattleSkillTriggerTiming.None,
                 armamentSlot = slot, armamentThreshold = gate,
-                unlockDescription = $"{requirement}达到{gate}%，{(extra > 0 ? 150 : 100)}%满效"
+                unlockDescription = $"{requirement}{gate}%解锁，100%基准，140%满效"
             });
         }
         int weapon = Mathf.Max(1, unit.equipmentSlots.FindIndex(slot => slot.type == EquipmentType.Weapon) + 1);
@@ -1033,14 +1074,27 @@ public static class UnitRegistry
         if (armor == 0) armor = unit.EquipmentSlotCount;
         switch (unit.id)
         {
+            case "human_skirmisher": case "human_crusader": case "human_champion_swordsman":
+            case "human_dragon_knight": case "elf_centaur": case "elf_war_dancer": case "elf_stag_knight":
+            case "dwarf_mine_cart": case "dwarf_giant_butcher": case "dwarf_hammerer": case "dwarf_steel_ram":
+                Add("破阵猛击", BattleSkillEffect.FormationStrike, 24 + 3 * tierBonus, weapon, 40);
+                break;
+            case "archer_001": case "human_musketeer": case "human_ranger": case "elf_huntress":
+            case "elf_wind_guardian": case "dwarf_gunner": case "dwarf_airship":
+                Add("锁定要害", BattleSkillEffect.FormationAim, 16 + 2 * tierBonus, weapon, 40);
+                break;
+            case "human_catapult": case "human_artillery_mage": case "elf_sprite": case "elf_elementalist":
+            case "elf_moon_dragon": case "dwarf_cannon": case "dwarf_firework": case "dwarf_war_mountain":
+                Add("迸裂冲击", BattleSkillEffect.FormationArc, 28 + 3 * tierBonus, 0, 40);
+                break;
             case "human_priest": case "elf_fairy": case "elf_nature_spirit": case "dwarf_nanobot":
                 Add("战地治疗", BattleSkillEffect.Healing, support, weapon, 35);
                 break;
             case "human_battle_angel": case "elf_dream_guardian":
-                Add("群体复苏", BattleSkillEffect.GroupRecovery, 18, 0, 40);
+                Add("群体复苏", BattleSkillEffect.GroupRecovery, 13, 0, 40);
                 break;
             case "human_thug": case "elf_charm_witch": case "dwarf_demolitionist":
-                Add("威慑", BattleSkillEffect.MoraleDamageOnAttack, 3 + tierBonus, weapon, 40);
+                Add("威慑", BattleSkillEffect.MoraleDamageOnAttack, 4 + tierBonus / 2, weapon, 40);
                 break;
             case "elf_scout": case "elf_forest_wolf": case "dwarf_hound": case "human_shadow_assassin":
                 Add("猎手直觉", BattleSkillEffect.CriticalChance, standard, weapon, 40);
@@ -1059,21 +1113,20 @@ public static class UnitRegistry
                     Add("强击", BattleSkillEffect.AttackPercent, standard, weapon, 40);
                 break;
         }
-        if (unit.rank == 1) return;
-        if (unit.skills[0].armamentSlot == 0)
-            Add("护体", BattleSkillEffect.ShieldPercent, standard, armor, 70);
-        else if (unit.skills[0].effect == BattleSkillEffect.Healing)
-            Add("救护", BattleSkillEffect.MaxRecoveryRateBonus, support, 0, 60);
-        else if (unit.attackMethod == AttackMethod.Ranged && unit.id != "elf_charm_witch" && unit.id != "elf_elementalist")
-            Add("要害打击", BattleSkillEffect.CriticalDamage, standard * 3, 0, 60);
-        else if (unit.race == UnitRace.Elf)
-            Add("灵巧", BattleSkillEffect.RangedReduction, standard, 0, 60);
-        else if (unit.race == UnitRace.Dwarf)
-            Add("坚守", BattleSkillEffect.MoraleBonus, standard, 0, 60);
-        else
-            Add("格挡反击", BattleSkillEffect.MeleeCounterEfficiency, support, 0, 60);
-        if (unit.id is "human_dragon_knight" or "elf_moon_dragon" or "dwarf_war_mountain")
-            Add("不屈", BattleSkillEffect.MagicReduction, standard, 0, 85, extra: 2);
+        switch (unit.id)
+        {
+            case "human_pikeman": case "elf_treant": case "dwarf_steam_tank":
+                Add("护体", BattleSkillEffect.ShieldPercent, standard, armor, 60);
+                break;
+            case "human_priest": case "elf_nature_spirit": case "dwarf_nanobot":
+                Add("救护", BattleSkillEffect.MaxRecoveryRateBonus, support, 0, 60);
+                break;
+            case "human_dragon_knight": case "elf_moon_dragon": case "dwarf_war_mountain":
+                Add("不屈", BattleSkillEffect.MagicReduction, standard, armor, 60);
+                break;
+            default: return;
+        }
+        unit.attackEfficiency -= 5;
     }
 
     public static bool Register(GameUnit unit)
@@ -1875,5 +1928,68 @@ public sealed class PartySystem
         if (SelectedIndex > index) SelectedIndex--;
         else if (SelectedIndex == index) SelectedIndex = Mathf.Max(0, members.Count - 1);
         return true;
+    }
+}
+
+// 固有兵种定位只作用于对局，不占用武装技能栏，不改变英雄或基础面板。
+internal enum TroopRole { None, Shield, Pike, Raider, Charger, Marksman, Siege, Duelist, Mystic, Support }
+
+internal static class TroopTactics
+{
+    internal static TroopRole Role(string id) => id switch
+    {
+        "guard_001" or "human_legion_infantry" or "human_arcane_guardian" or "elf_treant" or
+        "elf_mountain_giant" or "elf_ancient_treant" or "dwarf_warrior" or "dwarf_steam_tank" or
+        "dwarf_war_mountain" => TroopRole.Shield,
+        "human_militia" or "human_pikeman" or "elf_young_warrior" or "elf_centaur" or
+        "dwarf_miner" or "dwarf_longbeard" => TroopRole.Pike,
+        "human_skirmisher" or "human_shadow_assassin" or "elf_scout" or "elf_forest_wolf" or
+        "elf_war_dancer" or "dwarf_hound" or "dwarf_spider" => TroopRole.Raider,
+        "human_ranger" or "human_royal_griffin" or "human_templar_knight" or "human_dragon_knight" or
+        "elf_stag_knight" or "elf_unicorn" or "dwarf_mine_cart" or "dwarf_steel_ram" => TroopRole.Charger,
+        "archer_001" or "human_musketeer" or "elf_huntress" or "elf_wind_guardian" or
+        "dwarf_gunner" or "dwarf_balloon" or "dwarf_airship" => TroopRole.Marksman,
+        "human_catapult" or "human_artillery_mage" or "elf_elementalist" or "dwarf_cannon" or
+        "dwarf_demolitionist" or "dwarf_firework" or "dwarf_giant_butcher" => TroopRole.Siege,
+        "human_thug" or "human_crusader" or "human_champion_swordsman" or "elf_warrior" or
+        "dwarf_hammerer" or "dwarf_rune_warrior" => TroopRole.Duelist,
+        "human_spellblade" or "elf_sprite" or "elf_charm_witch" or "elf_raven_prophet" or
+        "elf_moon_dragon" or "dwarf_alchemy_giant" => TroopRole.Mystic,
+        "human_priest" or "human_battle_angel" or "elf_fairy" or "elf_nature_spirit" or
+        "elf_dream_guardian" or "dwarf_probe_robot" or "dwarf_nanobot" => TroopRole.Support,
+        _ => TroopRole.None
+    };
+
+    internal static string Description(TroopRole role) => role switch
+    {
+        TroopRole.Shield => "重卫 · 受到远程攻击伤害 −15%",
+        TroopRole.Pike => "拒马 · 对冲锋兵伤害 +20%",
+        TroopRole.Raider => "突袭 · 对中后排伤害 +15%",
+        TroopRole.Charger => "冲锋 · 前两回合对非拒马单位伤害 +12%",
+        TroopRole.Marksman => "追猎 · 对生命低于一半的敌人伤害 +15%",
+        TroopRole.Siege => "破壁 · 对重卫伤害 +20%",
+        TroopRole.Duelist => "缠斗 · 第三回合起对近战伤害 +12%",
+        TroopRole.Mystic => "破魔 · 对魔法攻击单位伤害 +15%",
+        TroopRole.Support => "庇护 · 生命低于一半时受到攻击伤害 −12%",
+        _ => ""
+    };
+
+    internal static float DamageFactor(BattleActor source, BattleActor target, int round)
+    {
+        var defender = target.Role;
+        float attack = source.Role switch
+        {
+            TroopRole.Pike when defender == TroopRole.Charger => 1.20f,
+            TroopRole.Raider when target.position != UnitPosition.Front => 1.15f,
+            TroopRole.Charger when round <= 2 && defender != TroopRole.Pike => 1.12f,
+            TroopRole.Marksman when target.health * 2 < target.maxHealth => 1.15f,
+            TroopRole.Siege when defender == TroopRole.Shield => 1.20f,
+            TroopRole.Duelist when round >= 3 && target.attackMethod == AttackMethod.Melee => 1.12f,
+            TroopRole.Mystic when target.attackType == AttackType.Magic => 1.15f,
+            _ => 1f
+        };
+        if (defender == TroopRole.Shield && source.attackMethod == AttackMethod.Ranged) return attack * .85f;
+        if (defender == TroopRole.Support && target.health * 2 < target.maxHealth) return attack * .88f;
+        return attack;
     }
 }

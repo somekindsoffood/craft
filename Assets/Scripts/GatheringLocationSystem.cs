@@ -401,6 +401,32 @@ public static class GatheringLocationSystem
         };
     }
 
+    internal static bool Supplies(GatheringLocationDefinition site,ItemDefinition item)
+    {
+        if (item.rank < site.rank-2 || item.rank > site.rank+1) return false;
+        if (ToItemType(site.resourceType) == item.type) return true;
+        foreach (var other in companionTypes[(int)site.resourceType])
+            if (ToItemType(other)==item.type) return true;
+        return false;
+    }
+
+    internal static void DescribeSources(ItemType item, int rank, List<string> lines)
+    {
+        var primary = new List<string>();
+        var other = new List<string>();
+        foreach (var d in Definitions)
+        {
+            if (rank < d.rank - 2 || rank > d.rank + 1) continue;
+            if (ToItemType(d.resourceType) == item) primary.Add(d.displayName);
+            else
+                foreach (var extra in companionTypes[(int)d.resourceType])
+                    if (ToItemType(extra) == item) { other.Add(d.displayName); break; }
+        }
+        lines.Add("主产 · " + string.Join("、", primary));
+        for (int i = 0; i < other.Count; i += 4)
+            lines.Add((i == 0 ? "伴生 · " : "　　   ") + string.Join("、", other.GetRange(i, Math.Min(4, other.Count-i))));
+    }
+
     private static GatheringResourceType RollResourceType(GatheringResourceType primary,
         System.Random random)
     {

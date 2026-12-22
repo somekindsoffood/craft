@@ -139,7 +139,7 @@ public sealed partial class BattleSystem
             if (h == 甘露 && (Life(a) * 100 >= gem.secondary || a.RecoverableHealth <= 0)) continue;
             if (h == 振心 && !MoraleMissing(a)) continue;
             if (h == 月轮 && !Row(target).Any(x => x != target)) continue;
-            if (h == 裂隙 && GetRowGuard(target.team, target.position) <= 0) continue;
+            if (h == 裂隙 && target.ActiveGuard <= 0) continue;
             state.counts[h] = 1;
             if (random.NextDouble() * 100 >= gem.Chance(a.morale, a.skillChanceBonus)) continue;
             int v = gem.value;

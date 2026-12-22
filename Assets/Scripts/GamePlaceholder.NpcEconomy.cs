@@ -5,17 +5,19 @@ using Random = System.Random;
 
 public sealed partial class GamePlaceholder
 {
-    private int playerUpkeepRemainder;
+    private int playerUpkeepRemainder, playerUpkeepHundredths;
+    private const int PlayerDivisor = NpcPolicy.UpkeepDivisor * GlobalTechnology.PayrollScale;
 
     private long PlayerPayroll()
     {
-        long total = playerUpkeepRemainder;
+        long total = 0;
         foreach (var team in playerTeams.Teams)
             total += NpcPolicy.Payroll(team.Units.Members, team.Characters.Members);
-        return total;
+        return total * playerTeams.TechnologyTree.PayrollFactor +
+            playerUpkeepRemainder * GlobalTechnology.PayrollScale + playerUpkeepHundredths;
     }
 
-    private long PlayerUpkeep() => settings.IsTestScenario ? 0 : PlayerPayroll() / NpcPolicy.UpkeepDivisor;
+    private long PlayerUpkeep() => settings.IsTestScenario ? 0 : PlayerPayroll() / PlayerDivisor;
 
     private long FactionPayroll(Faction owner)
     {
@@ -28,8 +30,9 @@ public sealed partial class GamePlaceholder
     private void ChargeMaintenance()
     {
         long bill = PlayerPayroll();
-        int due = (int)(bill / NpcPolicy.UpkeepDivisor);
-        playerUpkeepRemainder = (int)(bill % NpcPolicy.UpkeepDivisor);
+        int due = (int)(bill / PlayerDivisor);
+        playerUpkeepRemainder = (int)(bill % PlayerDivisor) / GlobalTechnology.PayrollScale;
+        playerUpkeepHundredths = (int)(bill % GlobalTechnology.PayrollScale);
         if (gold < due) notice = $"今日维护费 {due:N0} 金币，余额不足，已扣除现有金币。";
         gold = Math.Max(0, gold - due);
         foreach (var owner in FactionRegistry.Factions)
@@ -53,7 +56,7 @@ public sealed partial class GamePlaceholder
     private long RecruitmentBudget(Faction owner, WorldLocation city)
     {
         long income = RealmIncome(owner);
-        int percent = 60 + NpcPolicy.Aggression(owner.style) / 4 + city.militaryTradition / 10;
+        int percent = 58 + NpcPolicy.Aggression(owner.style) / 4 + city.militaryTradition / 10;
         long room = income * percent * NpcPolicy.UpkeepDivisor / 100 - FactionPayroll(owner);
         return Math.Max(0, Math.Min(room, owner.treasury));
     }
@@ -94,6 +97,55 @@ public sealed partial class GamePlaceholder
         return army;
     }
 
+    // 首两队先分驻军，再从已建成的招募建筑出钱补员。不能凭空复制兵牌。
+    private void MusterCoreArmies(Faction owner, WorldLocation city, List<RecruitmentBuildingDefinition> built)
+    {
+        var home = FindCityGarrison(owner, city);
+        if (home == null) return;
+        var armies = mapWarbands.FindAll(a => a.isFieldArmy && a.homeLocation == city && a.faction == owner);
+        while (armies.Count < NpcPolicy.CoreArmies && home.FormationCount >= NpcPolicy.ReserveStacks + 2)
+        {
+            var army = NewDetachment(home,false,2);
+            if (army == null) break;
+            armies.Add(army);
+            mapWarbands.Add(army);
+        }
+        if (armies.Count == 0 || built.Count == 0) return;
+        // 按编队完整度照顾较弱的队伍。优先补缺，避免花光国库只组建了一支大军。
+        float Strength(MapWarband army)
+        {
+            float n = 0;
+            foreach (var u in army.Members) n += (float)u.TotalUnitCount / Math.Max(1,u.maxFormationCount);
+            return n;
+        }
+        if (armies.Count > NpcPolicy.CoreArmies) armies.RemoveRange(NpcPolicy.CoreArmies,armies.Count-NpcPolicy.CoreArmies);
+        armies.RemoveAll(a=>a.tile != city.tile || a.patrolStepActive || Strength(a) >= NpcPolicy.CoreStacks);
+        armies.Sort((a,b)=>Strength(a).CompareTo(Strength(b)));
+        for (int i=0; i<armies.Count; i++)
+        {
+            var army = armies[i];
+            GameUnit pick = null;
+            foreach (var troop in army.Members)
+                if (troop.TotalUnitCount < troop.maxFormationCount && built.Exists(b=>b.unitId==troop.id) &&
+                    missionManager?.HasOrder(troop)!=true) { pick = troop; break; }
+            bool create = pick == null;
+            if (create)
+            {
+                if (army.FreeCombatSlots == 0 || army.FormationCount >= NpcPolicy.CoreStacks) continue;
+                pick = UnitRegistry.CreateInstance(built[0].unitId);
+                if (pick == null) continue;
+                pick.formationCount = 0;
+            }
+            int cost = Math.Max(1,pick.RecruitmentCost);
+            long available = RecruitmentBudget(owner,city);
+            int count = (int)Math.Min(pick.maxFormationCount - pick.TotalUnitCount, available / (armies.Count-i) / cost);
+            if (count < 1 || create && !army.TryAddUnit(pick)) continue;
+            pick.formationCount += count;
+            pick.Normalize();
+            owner.treasury -= count * cost;
+        }
+    }
+
     private void DevelopForces(Faction owner, WorldLocation city, int stage,
         List<RecruitmentBuildingDefinition> buildings, Random rng)
     {
@@ -107,8 +159,8 @@ public sealed partial class GamePlaceholder
             TransferTroops(home, army, Math.Min(home.FormationCount - guard, 17 - army.FormationCount));
         }
 
-        if (forces.Count < NpcPolicy.MaxArmies && home.FormationCount >= guard + 5 &&
-            (forces.Count == 0 || BuildingDay >= forces.Count * (12 - NpcPolicy.Aggression(owner.style) / 10)))
+        if (forces.Count >= NpcPolicy.CoreArmies && forces.Count < NpcPolicy.MaxArmies && home.FormationCount >= guard + 5 &&
+            (forces.Count == 0 || BuildingDay >= forces.Count * (13 - NpcPolicy.Aggression(owner.style) / 10)))
         {
             var army = NewDetachment(home, false, home.FormationCount - guard);
             if (army != null)

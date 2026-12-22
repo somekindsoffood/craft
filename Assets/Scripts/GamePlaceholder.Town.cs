@@ -73,13 +73,20 @@ public sealed partial class GamePlaceholder
     {
         // 共用城镇入口，切换时清理上一栋建筑的临时选择，保留排队和交易进度。
         var city = cityInterfaceLocation;
-        OpenCityInterface(city);
+        PrepareCityView(city);
+        lordPage = 0;
+        oathMessage = null;
+        confirmOath = false;
+        loanRecipient = null;
+        if (index != 1) CraftAudio.Play(index switch
+        {
+            0 => Cue.Tavern, 2 => Cue.Lord, 3 => Cue.Drill, 4 => Cue.Market, _ => Cue.Build
+        });
         tradeHallOpen = false;
         shopOverlay = ShopOverlay.None;
         selectedRequest = null;
         selectedMission = null;
         selectedTavernRecruitIndex = selectedRecruitmentBuildingIndex = -1;
-        selectedInventoryItemIndex = -1;
         activeBuildingIndex = index;
         if (index == 1) EnterBlacksmith(false);
     }
@@ -88,9 +95,9 @@ public sealed partial class GamePlaceholder
     {
         bool rail = visitingBuilding == null && blacksmithWorkerPickerSlot < 0 &&
             selectedRequest == null && shopOverlay == ShopOverlay.None;
-        float scale = Mathf.Min(Screen.width / 1280f, Screen.height / 720f);
+        float scale = Mathf.Min(GameUi.Width / 1280f, GameUi.Height / 720f);
         float top = Mathf.Max(96, 92 * scale);
-        float step = Mathf.Min(75, (Screen.height * .74f - top - 8) / BuildingNames.Length);
+        float step = Mathf.Min(75, (GameUi.Height * .74f - top - 8) / BuildingNames.Length);
         var strip = new Rect(6, top, TownRailWidth - 10, step * BuildingNames.Length + 8);
         bool enabled = GUI.enabled;
         if (rail && Event.current.isMouse && strip.Contains(Event.current.mousePosition)) GUI.enabled = false;

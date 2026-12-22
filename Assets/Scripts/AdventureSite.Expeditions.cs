@@ -86,10 +86,10 @@ public sealed partial class AdventureSite
         { message = "该编队已离开。"; return false; }
         if (team == null || team.IsBase || !team.IsDeployed || team.encounter != null || team.isMoving)
         { message = "请由停驻在此的队伍招募。"; return false; }
-        if (team.CombatCount >= team.CombatCapacity)
+        if (team.CombatCount >= team.CombatCapacity && PlayerTeamSystem.RecruitRoom(team, offer.unit) < offer.unit.TotalUnitCount)
         { message = "战斗名额已满，请先回基地调整编队。"; return false; }
         if (gold < offer.Price) { message = "金币不足。"; return false; }
-        if (!team.Units.AddUnit(offer.unit.Copy())) { message = "无法加入此队伍。"; return false; }
+        if (PlayerTeamSystem.Reinforce(team, offer.unit.Copy()) != offer.unit.TotalUnitCount) { message = "无法加入此队伍。"; return false; }
         gold -= offer.Price;
         offer.hired = true;
         message = $"{offer.unit.displayName} ×{offer.unit.formationCount} 已加入{team.Name}。";

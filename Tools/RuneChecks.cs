@@ -80,7 +80,7 @@ public static class RuneChecks
         var repeats = Gear("渡鸦 渡鸦 双狼 神驹");
         Conditions(repeats, "战斗（2）");
         Check(repeats.magicValue == 6 && repeats.runeSlotUsed == 4 &&
-            repeats.CombatStats.attackPower == 4 && repeats.CombatStats.attackEfficiency == 3 &&
+            repeats.CombatStats.attackPower == 4 && repeats.CombatStats.attackEfficiency == 6 &&
             repeats.CombatStats.morale == 3, "同名基础属性叠加或共鸣去重");
         Conditions(Gear("渡鸦 渡鸦 龙息 赤翼"), "毁灭（2）");
         Conditions(Gear("鬼火 丧钟 梦魇 死印 血月 永夜 无面"), "诅咒（6）", "冥界（3）", "虚空（4）");
@@ -95,7 +95,7 @@ public static class RuneChecks
         var bonuses = all.ResonanceCombatStats;
         Check(bonuses.attackPower == 3 && bonuses.magicPower == 3 && bonuses.health == 18 &&
             bonuses.criticalDamage == 9 && bonuses.maxRecoveryRate == 2 &&
-            bonuses.attackEfficiency == 3 && bonuses.physicalDefense == 2, "七起源覆盖四起源");
+            bonuses.attackEfficiency == 6 && bonuses.physicalDefense == 2, "七起源覆盖四起源");
         Check(!RuneSocketSystem.TrySocketRuneDirect(all, Items("渡鸦")[0], out _) &&
             all.magicValue == 9 && all.runeSlotUsed == 7, "槽位上限");
 
@@ -107,7 +107,7 @@ public static class RuneChecks
             preview.All(x => x.requiredCount == 6), "预览改变了装备");
         Check(RuneSocketSystem.TrySocketRunesDirect(gear, extras, out _) && gear.magicValue == 15 &&
             gear.ActiveResonances.SequenceEqual(preview), "预览与结果不一致");
-        Check(gear.CombatStats.attackPower == 18 && gear.CombatStats.attackEfficiency == 8 &&
+        Check(gear.CombatStats.attackPower == 18 && gear.CombatStats.attackEfficiency == 16 &&
             gear.CombatStats.meleeCounterEfficiency == 12, "双六档数值");
         var copy = gear.Copy();
         Check(RuneSocketSystem.TryUnsocketRune(copy, copy.socketedRunes[6], out _) &&
@@ -125,7 +125,7 @@ public static class RuneChecks
         gear.quality = EquipmentQuality.Holy;
         var stats = gear.CombatStats;
         Check(stats.criticalChance == 14 && stats.criticalDamage == 45 && stats.attackPower == 3 &&
-            stats.magicPower == 3 && stats.attackEfficiency == 5 && stats.enemyMorale == 0,
+            stats.magicPower == 3 && stats.attackEfficiency == 10 && stats.enemyMorale == 0,
             "符文错误地受到品质倍率影响");
         var hero = new GameCharacter { id = "test", displayName = "test", maxHealth = 200, health = 200 };
         foreach (var item in new[] { gear, Gear("渡鸦"), Gear("双狼") })
@@ -170,7 +170,10 @@ public static class RuneChecks
             var gear = Gear("渡鸦 双狼 神驹 女武神");
             gear.processingPoints = 0;
             Check(bag.AddItem(gear.ToInventoryItem()), "测试护甲");
-            Check(smith.AssignWorker(station, CharacterRegistry.CreateInstance("character_004"), out var msg), msg);
+            var worker = CharacterRegistry.CreateCraftsman("rune_test", UnitRace.Human);
+            string id = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing).branches.Find(b=>b.id=="runes").nodes[0].id;
+            Check(ArtisanGrowth.Train(worker,id), "学习附魔");
+            Check(smith.AssignWorker(station,worker,out var msg),msg);
             foreach (var rune in Items("雷神 龙牙 虹桥"))
                 Check(bag.AddItem(rune.ToInventoryItem()), "测试符文");
 
