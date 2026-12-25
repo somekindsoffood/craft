@@ -15,8 +15,7 @@ public sealed partial class GamePlaceholder
     private static string TravelTime(float seconds)
     {
         if (seconds < 0) return "等待通路";
-        int t = Mathf.CeilToInt(seconds);
-        return $"{t / 60:00}:{t % 60:00}";
+        return $"{Mathf.CeilToInt(seconds / CityEconomy.GameDayDurationSeconds)} 天";
     }
 
     private void TickConvoys(float delta)
@@ -79,6 +78,7 @@ public sealed partial class GamePlaceholder
 
     private void OpenTradeHall()
     {
+        if (DistrictMode) return;
         guildHall = false;
         tradeHallOpen = true;
         CraftAudio.Play(Cue.Market);
@@ -97,7 +97,7 @@ public sealed partial class GamePlaceholder
         GUI.BeginGroup(panel);
         GUI.Label(new Rect(26,14,970,36), $"贸易大厅    ·    基地 {playerTeams.BaseCity.name}    ·    {gold:N0} 金币", headingStyle);
         if (PageCloseButton(new Rect(0,0,1140,660))) tradeHallOpen = false;
-        GUI.Label(new Rect(26,52,1100,26),$"友善及以上外城可远程采购，每城独立冷却 5 天{(fealty.Tier>0 ? $"，效忠势力 {5-fealty.Tier} 天" : "")}。车队每格 5 秒，到达后自动入库。",smallStyle);
+        GUI.Label(new Rect(26,52,1100,26),$"友善及以上外城可远程采购，每城独立冷却 5 天{(fealty.Tier>0 ? $"，效忠势力 {5-fealty.Tier} 天" : "")}。车队在日结时运输，到达后自动入库。",smallStyle);
         var home = playerTeams.BaseCity;
         if (remoteCity != null && !TradeConvoy.Eligible(remoteCity, home))
         {
@@ -201,7 +201,7 @@ public sealed partial class GamePlaceholder
         bool cooling = remoteCity.nextRemoteOrder > TradeDay;
         GUI.enabled = enabled && !cooling && routeLength>0 && remoteCart.Count>0 && price<=gold;
         if (GUI.Button(new Rect(910,442,194,40),cooling ? "采购冷却中" : price > gold ? "金币不足" : "确认采购",mapInfoButtonStyle)
-            && TradeConvoy.Dispatch(remoteCity,playerTeams.BaseCity,TradeDay,remoteCart,ref gold,FindPath,convoys,out orderNotice,fealty.realm,fealty.Tier))
+            && !DistrictMode && TradeConvoy.Dispatch(remoteCity,playerTeams.BaseCity,TradeDay,remoteCart,ref gold,FindPath,convoys,out orderNotice,fealty.realm,fealty.Tier))
         {
             remoteCart.Clear();
             SavePlayerTeams();

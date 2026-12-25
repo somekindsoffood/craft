@@ -15,9 +15,9 @@ internal sealed class ShortContract
         ("精锐试制",1,50,15,"交付 5 件指定二阶装备，优质及以上。","到期为所属势力配装。","未学会的二阶装备图纸 ×1，集齐后改发升星卷轴 ×10"),
         ("矿区开拓",2,40,10,"每期采集矿物、木材合计 60 份，无需上交。","本势力领地内矿物、木材产量 +20%。","一阶原石 ×1"),
         ("战备征收",1,80,10,"交付两种指定一阶基础材料各 50 份，普通及以上。","可分批交付，优先扣除低品质材料。","二阶小型宝箱 ×1"),
-        ("猎场承包",2,55,10,"每期击败 2 支野兽队伍，采集皮革、毛绒、骨质或血液合计 30 份。","可在猎人小屋或地质勘探站追踪野兽。野兽战斗普通材料 +20%。","随机优良动物材料 ×30"),
+        ("猎场承包",2,55,10,"每期击败 2 支野兽队伍，采集皮革、毛绒、骨质或血液合计 30 份。","追击领地内的游荡兽群。野兽战斗普通材料 +20%。","随机优良动物材料 ×30"),
         ("临时征召",2,100,10,"每期击败 2 支野怪队伍。","一、二阶编队租借费七折，维护仍按租借时实付价计算。","声望奖励"),
-        ("营地清剿",2,90,15,"每期清剿 1 座指定低阶营地。签署后可定位。","清剿营地的常规战利品 +15%。","随机一或二阶小型宝箱 ×1")
+        ("营地清剿",2,90,15,"每期清剿 1 座指定低阶营地。签约后可定位。","清剿营地的常规战利品 +15%。","随机一或二阶小型宝箱 ×1")
     };
 
     internal ShortKind kind;
@@ -30,7 +30,16 @@ internal sealed class ShortContract
     internal string Title => Terms[(int)kind].title;
     internal int Income => Terms[(int)kind].income;
     internal int Periods => Terms[(int)kind].periods;
-    internal int Deadline => start + period * Fealty.Period;
+    // 未记录周期长度的旧约继续使用签约时的十回合规则。
+    internal int term;
+    internal int Length => term>0 ? term : Fealty.Period;
+    internal static int Duration(ShortKind kind) => kind switch {
+        ShortKind.Mine or ShortKind.Muster=>5,
+        ShortKind.Hunt or ShortKind.Militia or ShortKind.Levy=>6,
+        ShortKind.Camp or ShortKind.Uniform=>7,
+        _=>8
+    };
+    internal int Deadline => start + period * Length;
     internal bool Completed => receipt!=null;
     internal int Collected => paidDays*Income;
     internal int Fine => (Collected*3+1)/2;
@@ -76,7 +85,7 @@ internal sealed class ShortBoard
     internal List<ShortContract> offers=new(), active=new();
     internal bool Has(ShortKind kind) => active.Exists(c=>c.kind==kind);
     internal int Daily => active.Sum(c=>c.Income);
-    internal void Refresh(int day,int seed,Func<EquipmentDefinition,int> priority)
+    internal void Refresh(int day,int seed,Func<EquipmentDefinition,int> priority,bool districts=false)
     {
         int next=day/Fealty.Period;
         if(batch==next) return;
@@ -87,7 +96,7 @@ internal sealed class ShortBoard
         var pool=Enum.GetValues(typeof(ShortKind)).Cast<ShortKind>().Where(k=>!Has(k)).OrderBy(_=>rng.Next());
         foreach(var k in pool.Take(count))
         {
-            var offer=new ShortContract{kind=k};
+            var offer=new ShortContract{kind=k,term=districts?ShortContract.Duration(k):Fealty.Period};
             offer.Generate(rng,priority);
             offers.Add(offer);
         }

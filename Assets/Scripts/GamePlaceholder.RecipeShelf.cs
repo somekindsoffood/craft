@@ -176,7 +176,7 @@ public sealed partial class GamePlaceholder
         if (Mini(Cell(5),"↑",blacksmithPreferHighQualityMaterials.Contains(id),"优先使用高品质原料"))
             if (!blacksmithPreferHighQualityMaterials.Add(id)) blacksmithPreferHighQualityMaterials.Remove(id);
         var opt=blacksmithWorkshop.OptionsFor(id);
-        if (Mini(Cell(6),"◎",opt.precise,"精密制造 · 用料增加一半，工时翻倍"))
+        if (Mini(Cell(6),"◎",opt.precise,"精密制造 · 用料增加一半，产能消耗翻倍"))
             blacksmithWorkshop.SetOptions(id,new CraftOptions(!opt.precise,opt.relic));
         if (Mini(Cell(7),opt.relic==null?"◆":"",opt.relic!=null,opt.relic?.displayName??"添加圣遗物"))
             relicPickerRecipe=id;

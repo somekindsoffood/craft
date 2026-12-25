@@ -211,7 +211,7 @@ public sealed partial class GamePlaceholder
     private void DrawTeamWorkspace(Rect panel)
     {
         Rect header = new Rect(panel.x, panel.y, panel.width, Mathf.Clamp(panel.height * 0.13f, 82f, 140f));
-        partySkin.Backdrop(panel, header);
+        partySkin.Backdrop(panel, header, DistrictMode ? "驻军管理" : "队伍管理");
         float left = panel.x + 18f, right = panel.xMax - 18f;
         float buttonTop = header.center.y - 18f;
         if (partySkin.Button(new Rect(right - 84f, buttonTop, 84f, 36f), "关闭"))
@@ -220,6 +220,7 @@ public sealed partial class GamePlaceholder
             return;
         }
         float width = right - left;
+        if (DistrictMode) { upperTeam=playerTeams.Base; lowerTeam=null; inspectLower=false; }
         PlayerTeam focusedTeam = inspectLower ? lowerTeam : upperTeam;
         string status = focusedTeam == null ? "点击队伍名称显示或收起兵牌" :
             focusedTeam.IsBase ? $"基地   ·   {playerTeams.BaseCity?.name ?? "尚未选址"}   ·   容量不限" :
@@ -240,6 +241,15 @@ public sealed partial class GamePlaceholder
         float rowHeight = Mathf.Clamp(panel.height * 0.174f, 112f, 166f);
         float rowTop = panel.yMax - 12f - rowHeight * 2 - 8f;
         float sidebar = Mathf.Clamp(width * 0.155f, 176f, 220f);
+        if (DistrictMode)
+        {
+            rowTop = panel.yMax - rowHeight - 12;
+            DrawTeamMemberInfo(new Rect(left,header.yMax+10,width,rowTop-58-header.yMax));
+            DrawExchangeBar(new Rect(left,rowTop-40,width,32));
+            DrawCardRow(new Rect(left,rowTop,width,rowHeight),sidebar,false);
+            if (Event.current.type==EventType.Repaint) revealPicks=false;
+            return;
+        }
         Rect list = new Rect(left, header.yMax + 10f, sidebar, rowTop - 58f - header.yMax);
         DrawTeamSelector(list);
         DrawTeamMemberInfo(new Rect(list.xMax + 10f, list.y, right - list.xMax - 10f, list.height));
@@ -334,6 +344,12 @@ public sealed partial class GamePlaceholder
             showCraftsmen = workers;
             ResetTeamCards();
         }
+        if (DistrictMode)
+        {
+            GUI.Label(new Rect(rect.x+248,rect.y,rect.width-254,32),
+                teamNotice ?? "驻军   ·   Shift 连选，右键拆分或合并兵牌", partySkin.subtitle);
+            return;
+        }
         string hint = teamNotice != null ? teamNotice :
             playerTeams.BaseCity == null ? "请先进入城市设立基地，再组建或调整队伍。" :
             upperTeam == null || lowerTeam == null ? "点击队伍名称填入空排，再次点击可收起。" :
@@ -386,6 +402,7 @@ public sealed partial class GamePlaceholder
         const float width = 206f, gap = 4f;
         var selected = menuFromLower ? lowerSelection : upperSelection;
         float height = selected.Focus.Unit == null || selected.Focus.Unit.OnLoan ? 154f : selected.Cards.Count > 1 ? 194f : 271f;
+        if (DistrictMode) height-=76;
         float x = point.x + gap + width <= panel.xMax ? point.x + gap : point.x - width - gap;
         float y = point.y + gap + height <= panel.yMax ? point.y + gap : point.y - height - gap;
         return new Rect(Mathf.Clamp(x, panel.x, panel.xMax - width),
@@ -404,26 +421,30 @@ public sealed partial class GamePlaceholder
 
         bool enabled = GUI.enabled;
         Rect action = new Rect(rect.x + 9f, rect.y + 36f, rect.width - 18f, 33f);
-        GUI.enabled = enabled && CanExchange;
-        if (partySkin.Button(action, menuFromLower ? "移至上排" : "移至下排"))
+        if (DistrictMode) action.y -= 38;
+        else
         {
-            cardMenuPosition = null;
-            MoveCards(menuFromLower, false);
-        }
-        action.y += 38f;
-        GUI.enabled = enabled && CanExchange && other.Cards.Count > 0;
-        if (partySkin.Button(action, $"互换兵牌（对排 {other.Cards.Count} 张）"))
-        {
-            cardMenuPosition = null;
-            MoveCards(menuFromLower, true);
+            GUI.enabled = enabled && CanExchange;
+            if (partySkin.Button(action, menuFromLower ? "移至上排" : "移至下排"))
+            {
+                cardMenuPosition = null;
+                MoveCards(menuFromLower, false);
+            }
+            action.y += 38f;
+            GUI.enabled = enabled && CanExchange && other.Cards.Count > 0;
+            if (partySkin.Button(action, $"互换兵牌（对排 {other.Cards.Count} 张）"))
+            {
+                cardMenuPosition = null;
+                MoveCards(menuFromLower, true);
+            }
         }
         if (source.Focus.Unit is GameUnit troop && !troop.OnLoan)
         {
             PlayerTeam owner = menuFromLower ? lowerTeam : upperTeam;
-            bool here = playerTeams.AtBase(owner);
+            bool here = playerTeams.AtBase(owner) && !AssignedUnit(troop);
             GUI.enabled = enabled && here;
             action.y += 38;
-            if (partySkin.Button(action, !here ? "驻基地后合并" :
+            if (partySkin.Button(action, !here ? (DistrictMode ? "派遣中，暂不可合并" : "驻基地后合并") :
                 source.Cards.Count > 1 ? "合并所选兵牌" : "合并同兵种"))
             {
                 if (playerTeams.MergeFormations(owner,troop,source.Cards,out teamNotice))
@@ -501,7 +522,7 @@ public sealed partial class GamePlaceholder
             splitCount = Mathf.Max(1,(member.Unit?.formationCount ?? 0)/2);
             cardMenuPosition = pointer;
         }
-        else if (control) MoveCards(lower, false);
+        else if (control && !DistrictMode) MoveCards(lower, false);
     }
 
     private void DrawCardRow(Rect rect, float sidebar, bool lower)
@@ -519,7 +540,7 @@ public sealed partial class GamePlaceholder
         partySkin.Banner(new Rect(rect.x + 6f, rect.y + 6f, sidebar - 6f, rect.height - 12f));
         float centerY = rect.center.y - (multiple ? 9f : 0f);
         GUI.Label(new Rect(rect.x + 4f, centerY - 40f, sidebar - 8f, 30f),
-            $"{rowName}排  ·  {team.Name}", partySkin.bright);
+            DistrictMode ? "基地驻军" : $"{rowName}排  ·  {team.Name}", partySkin.bright);
         string Count(int current, int max) => team.IsBase ? current.ToString() : $"{current}/{max}";
         GUI.Label(new Rect(rect.x + 5f, centerY - 7f, sidebar - 10f, 22f),
             showCraftsmen ? $"工匠  {Count(team.Characters.CraftsmanCount, team.CraftsmanCapacity)}"
@@ -591,6 +612,12 @@ public sealed partial class GamePlaceholder
                 var tag = new Rect(card.x+3,card.y+7,36,18);
                 PartySkin.Fill(tag,PartySkin.Teal,4);
                 GUI.Label(tag,"租借",partySkin.level);
+            }
+            if (DistrictMode && !showCraftsmen && (unit!=null?AssignedUnit(unit):AssignedHero(member.Character)))
+            {
+                var assignment=new Rect(card.xMax-39,card.y+7,36,18);
+                PartySkin.Fill(assignment,CraftBlue,4);
+                GUI.Label(assignment,"派遣",partySkin.level);
             }
             if (showCraftsmen && unit==null) SkillMark(new Rect(card.xMax-23,card.y+2,21,21),member.Character);
             string caption = unit != null ? $"{unit.rank}阶  ×{unit.formationCount}" :
@@ -772,7 +799,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(stats.x, stats.y + 23f, stats.width, 22f),
             unit != null ? $"兵力 {unit.formationCount}/{unit.maxFormationCount}   负伤 {unit.injuredCount}" :
             !worker && person.IsInjured
-                ? (playerTeams.AtBase(owner) ? $"基地疗养中 · 剩余 {person.BaseRecoveryRemaining} 秒" : "负伤 · 返回基地疗养")
+                ? (DistrictMode ? $"疗养中 · {person.RestTurns} 次结算后可参战" : playerTeams.AtBase(owner) ? $"基地疗养中 · 剩余 {Mathf.CeilToInt(person.BaseRecoveryRemaining / CityEconomy.GameDayDurationSeconds)} 天" : "负伤 · 返回基地疗养")
                 : CharacterSummary(person), memberTextStyle);
         if (worker)
         {
@@ -893,23 +920,12 @@ public sealed partial class GamePlaceholder
         }
         bool canTrain = detailed && person != null && !worker && person.rank > 0 &&
             (inspectLower ? lowerTeam : upperTeam)?.encounter == null;
-        bool testTraining = canTrain && settings.IsTestScenario && person.level < HeroGrowth.MaxLevel;
         var promotions = canTrain && person.level >= HeroGrowth.MaxLevel
             ? ProfessionRegistry.FindPromotions(person.professionId) : null;
-        if (testTraining) height += 32f;
         if (promotions != null) height += 32f * promotions.Count;
         Rect content = new Rect(0f, 0f, skills.width - 18f, height);
         memberSkillScroll = GUI.BeginScrollView(skills, memberSkillScroll, content);
         float y = 0f;
-        if (testTraining)
-        {
-            if (partySkin.Button(new Rect(0, y, content.width, 29f), "测试 · 升至 10 级", true))
-            {
-                HeroGrowth.Gain(person, int.MaxValue);
-                memberSkillScroll = Vector2.zero;
-            }
-            y += 32f;
-        }
         if (promotions != null)
         {
             foreach (var next in promotions)
@@ -953,13 +969,12 @@ public sealed partial class GamePlaceholder
         GUI.EndScrollView();
     }
 
-    private static readonly string[] technologyNames = { "队伍数量", "战斗容量", "英雄容量", "工匠容量" };
+    private static readonly string[] technologyNames = { "队伍数量", "战斗容量", "英雄容量" };
     private static readonly string[] technologyDetails =
     {
         "增加一个队伍名额。返回基地后，在队伍栏组建新队伍。",
         "只扩充所选队伍，普通编队与英雄共用战斗名额。",
         "所选队伍可多带一名英雄，仍受战斗总容量限制。",
-        "所选队伍可多带一名工匠，不占用战斗名额。"
     };
 
     private BlessingKind divineTab;
@@ -978,10 +993,10 @@ public sealed partial class GamePlaceholder
             Technology.BattleUses => ("不落战旗", "所有队伍共享的赐福场数 1 → 2 → 3。"),
             Technology.BattlePower => ("雷霆战意", "暴击率 +15% → +20% → +25%，暴击伤害 +20% → +30% → +40%。"),
             Technology.BattleCharge => ("战鼓回响", charge),
-            Technology.AbundanceDuration => ("长夏之歌", "丰饶持续时间 120 → 180 → 240 秒。"),
-            Technology.AbundancePrice => ("金穗满仓", "铁匠铺柜台售价加成 +20% → +35% → +50%。"),
+            Technology.AbundanceDuration => ("长夏之歌", "丰饶赐福作用于接下来完成的 1 → 2 → 3 单访客任务。"),
+            Technology.AbundancePrice => ("金穗满仓", "访客任务的金币、谢礼、贡献和声望 ×2 → ×2.5 → ×3。"),
             Technology.AbundanceCharge => ("丰饶之角", charge),
-            Technology.LuckDuration => ("星夜未央", "幸运持续时间 120 → 180 → 240 秒。"),
+            Technology.LuckDuration => ("星夜未央", "幸运持续时间 1 → 2 → 3 回合。"),
             Technology.LuckChance => ("命运双星", "额外获得同类宝箱的概率 5% → 10% → 15%。"),
             Technology.LuckCharge => ("许愿之泉", charge),
             _ => throw new System.ArgumentOutOfRangeException(nameof(tech))
@@ -1028,7 +1043,7 @@ public sealed partial class GamePlaceholder
             if (Step is Lesson.Counter or Lesson.Processing && technologyGroup != 1 && i == 1)
                 Guide(new Rect(rect.x+i*tabWidth,rect.y,tabWidth-6,34),"打开工坊科技。");
             if (partySkin.Button(new Rect(rect.x + i * tabWidth, rect.y, tabWidth - 6, 34),
-                researchTabs[i],
+                DistrictMode && i==0 ? "驻军" : researchTabs[i],
                 false, technologyGroup == i) && technologyGroup != i)
             {
                 technologyGroup = i;
@@ -1036,7 +1051,7 @@ public sealed partial class GamePlaceholder
             }
         }
         bool divine = technologyGroup == 2;
-        if (technologyGroup == 0)
+        if (technologyGroup == 0 && !DistrictMode)
         {
             if (researchTeam == null || researchTeam.IsBase) researchTeam = playerTeams.TeamCount > 0 ? playerTeams.FirstTeam : null;
             int maximum = GlobalTechnology.Limit(Technology.Teams);
@@ -1066,7 +1081,7 @@ public sealed partial class GamePlaceholder
                 bool counterTab = i == 1;
                 if (Step is Lesson.Counter or Lesson.Processing && counterTab == (Step == Lesson.Counter) && counterTab != counterResearch)
                     Guide(tab,counterTab ? "切换到商店柜台。" : "切换到工艺工位。");
-                if (partySkin.Button(tab, counterTab ? "商店柜台" : "工艺工位",
+                if (partySkin.Button(tab, counterTab ? "商店柜台" : "工艺产能",
                     counterTab == counterResearch) && counterTab != counterResearch)
                 {
                     counterResearch = counterTab;
@@ -1094,23 +1109,23 @@ public sealed partial class GamePlaceholder
         partySkin.Panel(viewport);
         viewport = PartySkin.Inset(viewport, 10);
         bool stations = technologyGroup == 1 && !counterResearch;
-        int count = technologyGroup == 0 ? technologyNames.Length + 1 :
+        int count = technologyGroup == 0 ? (DistrictMode ? 1 : technologyNames.Length + 1) :
             stations ? BlacksmithWorkshopSystem.FunctionCount : divine ? 3 : technologyGroup >= 4 ? 2 : 1;
         Rect content = new Rect(0, 0, viewport.width - 18f, count * ResearchRowHeight);
         technologyScroll = GUI.BeginScrollView(viewport, technologyScroll, content);
         for (int index = 0; index < count; index++)
         {
             var function = (BlacksmithFunction)index;
-            bool logistics = technologyGroup == 0 && index == technologyNames.Length;
+            bool logistics = technologyGroup == 0 && (DistrictMode || index == technologyNames.Length);
             var tech = logistics ? Technology.Logistics : technologyGroup == 0 ? (Technology)index :
                 stations ? GlobalTechnology.Station(function) : Technology.Counter;
             string title = logistics ? "全局  ·  军需统筹" : technologyGroup == 0 ? technologyNames[index] :
-                stations ? BlacksmithFunctionRules.Label(function) + "工位" : "售卖柜台";
+                stations ? BlacksmithFunctionRules.Label(function) + "产能" : "访客柜台";
             string detail = logistics
                 ? $"基地与全队维护费每级降低 {GlobalTechnology.LogisticsStep}%，最高 25%，当前减免 {GlobalTechnology.PayrollScale - tree.PayrollFactor}%。"
                 : technologyGroup == 0 ? technologyDetails[index] : stations
-                ? "增加一个并行栏位，需指派工匠。同工艺每项技能取最高等级。"
-                : "增加一个独立接待顾客的柜台，顾客只需求已标记的待售装备。";
+                ?  $"当前 {blacksmithWorkshop.DailyCapacity(function)} 产能 / 天。每级增加 120，只影响该工艺。"
+                : "增加一个柜台并扩充委托簿。下回合接待新访客。";
             if (divine)
             {
                 tech = GlobalTechnology.ChargeTech(divineTab) - (2 - index);
@@ -1143,8 +1158,6 @@ public sealed partial class GamePlaceholder
             int limit = GlobalTechnology.Limit(tech);
             int cost = tree.ResearchCost(tech, target);
             bool maxed = value >= limit;
-            bool locked = stations && value == 0;
-            if (locked) detail = "解锁首个工位后，可在铁匠铺指派一名工匠开工。";
             Rect row = new Rect(0, index * ResearchRowHeight, content.width, 94f);
             if (index > 0) PartySkin.Fill(new Rect(4, row.y - 3, row.width - 8, 1), PartySkin.Rule);
             Rect symbol = new Rect(12, row.y + 12, 70, 70);
@@ -1178,7 +1191,7 @@ public sealed partial class GamePlaceholder
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && !maxed && gold >= cost;
             string label = maxed ? "已达上限" : gold < cost ? $"金币不足 · 需 {cost:N0}" :
-                locked ? $"解锁  ·  {cost:N0} 金币" : $"研究 +{tree.ResearchGain(tech, target)}  ·  {cost:N0} 金币";
+                stations ? $"+120  ·  {cost:N0} 金币" : $"研究 +{tree.ResearchGain(tech, target)}  ·  {cost:N0} 金币";
             if (Step == Lesson.Counter && tech == Technology.Counter || Step == Lesson.Processing && tech == Technology.Processing)
                 Guide(new Rect(row.xMax-202,row.y+24,182,44),Step == Lesson.Counter ? "研究第二个柜台。" : "解锁加工工艺。");
             if (partySkin.Button(new Rect(row.xMax - 202f, row.y + 24f, 182f, 44f), label, true))

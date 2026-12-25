@@ -340,7 +340,7 @@ public sealed partial class GamePlaceholder
         {
             string hint = showSpecializations ? "专精升至 10 级需要工匠达到 20 级，且至少一项基础技能达到 5 阶。" : selectedProductionSkillTree switch
             {
-                ProductionSkillTreeType.Forging => "每项提速可学 2 级，每级缩短对应制造耗时 3%。点满后可学习下一项。",
+                ProductionSkillTreeType.Forging => "每项提速可学 2 级，每级降低对应制造产能消耗 3%。点满后可学习下一项。",
                 ProductionSkillTreeType.Processing => "第二行是加工衍生技能。升到几级就需要几阶加工，点击图标查看升级条件。",
                 ProductionSkillTreeType.Gathering => "工匠每升 4 级可多学一级采集专长，每升 2 级可多学一级寻宝或战利品搜集。",
                 _ => "点击建筑查看协建加成和学习条件。"

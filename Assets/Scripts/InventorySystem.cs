@@ -255,6 +255,7 @@ public sealed partial class InventorySystem
 
     internal System.Action<Rect,string> ResourceMarker;
     internal System.Action<InventorySystem> StockAdded;
+    internal System.Action UseArtisanScroll;
 
     public bool AddItem(InventoryItem item)
     {
@@ -550,7 +551,6 @@ public sealed partial class InventorySystem
         saleSelection?.Remove(item);
         if (saleAnchor == item) saleAnchor = null;
         if (saleSelection?.Count == 0) saleMenuPosition = null;
-        Counter?.Withdraw(item);
     }
 
     /// <summary>从背包移除指定物品实例。</summary>
@@ -897,7 +897,8 @@ public sealed partial class InventorySystem
         InventoryItem item = slots[index].item;
         if (control)
         {
-            Counter?.Toggle(item);
+            if(!saleSelection.Add(item)) saleSelection.Remove(item);
+            saleAnchor=item;
             return;
         }
 
@@ -913,16 +914,9 @@ public sealed partial class InventorySystem
             saleSelection.Add(slots[i].item);
     }
 
-    private void SetSelectionListed(bool listed)
-    {
-        foreach (InventoryItem item in saleSelection) Counter.SetListed(item, listed);
-        saleMenuPosition = null;
-    }
-
     public bool SetEquipmentLocked(InventoryItem item, bool locked)
     {
         if (item?.equipment == null || !ContainsItem(item)) return false;
-        if (locked) Counter?.Withdraw(item);
         item.equipment.isLocked = locked;
         return true;
     }
@@ -951,7 +945,7 @@ public sealed partial class InventorySystem
     private Rect SaleMenuBounds(Rect panel, Vector2 point)
     {
         const float width = 168f, gap = 4f;
-        float height = !OnlyEquipment ? 78f : Counter == null ? 116f : 192f;
+        float height = !OnlyEquipment ? 78f : 116f;
         float x = point.x + width + gap <= panel.xMax ? point.x + gap : point.x - width - gap;
         float y = point.y + height + gap <= panel.yMax ? point.y + gap : point.y - height - gap;
         return new Rect(Mathf.Clamp(x, panel.x, panel.xMax - width),
@@ -974,14 +968,11 @@ public sealed partial class InventorySystem
         if (GUI.Button(new Rect(rect.xMax - 32f, rect.y + 6f, 24f, 24f), "×", pageStyle))
             saleMenuPosition = null;
         bool equipment = OnlyEquipment;
-        if (equipment && Counter != null)
-            DrawSaleActions(new Rect(rect.x + 9f, rect.y + 36f, rect.width - 18f, 33f),
-                new Rect(rect.x + 9f, rect.y + 74f, rect.width - 18f, 33f), true);
         bool anyUnlocked = false;
         foreach (InventoryItem item in saleSelection)
             if (item.equipment?.isLocked != true) { anyUnlocked = true; break; }
         if (equipment && GUI.Button(new Rect(rect.x + 9f, rect.yMax - 80f, rect.width - 18f, 33f),
-            anyUnlocked ? (Counter == null ? "上锁装备" : "上锁并取消待售") : "解锁装备", pageStyle))
+            anyUnlocked ? "上锁装备" : "解锁装备", pageStyle))
         {
             foreach (InventoryItem item in saleSelection) SetEquipmentLocked(item, anyUnlocked);
             saleMenuPosition = null;
@@ -991,31 +982,6 @@ public sealed partial class InventorySystem
         if (GUI.Button(new Rect(rect.x + 9f, rect.yMax - 42f, rect.width - 18f, 33f),
             !anyUnlocked ? "已上锁" : saleSelection.Count > 1 ? "批量丢弃" : "丢弃", pageStyle)) BeginDiscard();
         GUI.enabled = enabled;
-    }
-
-    private void DrawSaleActions(Rect list, Rect withdraw, bool menu)
-    {
-        int listed = 0, available = 0;
-        foreach (InventoryItem item in saleSelection)
-            if (Counter.IsListed(item)) listed++;
-            else if (!item.equipment.isLocked) available++;
-        bool enabled = GUI.enabled;
-        GUI.enabled = enabled && available > 0;
-        if (GUI.enabled) TutorialHint?.Invoke(list,"待售",null);
-        if (GUI.Button(list, menu ? "待售" : "设为待售", pageStyle))
-            SetSelectionListed(true);
-        GUI.enabled = enabled && listed > 0;
-        if (GUI.Button(withdraw, "取消待售", pageStyle))
-            SetSelectionListed(false);
-        GUI.enabled = enabled;
-    }
-
-    private void DrawSaleToolbar(Rect rect)
-    {
-        GUI.Label(new Rect(rect.x, rect.y + 6f, rect.width - 208f, 22f),
-            $"已选 {saleSelection.Count} 件    待售共 {Counter.ListedCount} 件", tooltipStyle);
-        DrawSaleActions(new Rect(rect.xMax - 200f, rect.y, 96f, rect.height),
-            new Rect(rect.xMax - 96f, rect.y, 96f, rect.height), false);
     }
 
     // 宿主统一绘制页面背景和标题，网格与鼠标判定共用同一套格子坐标。
@@ -1074,16 +1040,6 @@ public sealed partial class InventorySystem
                     stride - 5, 30), categoryNames[i], i == 0 ? InventoryCategory.All : (InventoryCategory)(i - 1));
             gridTop += 34 * ((categoryNames.Length + columns - 1) / columns);
         }
-        bool canMark = pickItem == null && Counter != null && activeCategory == InventoryCategory.Equipment;
-        if (canMark && !salePicker && GUI.Button(new Rect(right - 194f, panel.y + 12f, 106f, 32f),
-            markingSales ? "退出标记" : "标记待售", pageStyle))
-        {
-            CloseDrag();
-            ClearSaleSelection();
-            markingSales = !markingSales;
-        }
-        bool selectingSales = canMark && (salePicker || markingSales);
-
         if (activeCategory == InventoryCategory.Equipment)
         {
             float space = browser == null ? 0 : 106;
@@ -1111,27 +1067,16 @@ public sealed partial class InventorySystem
         GUI.Label(new Rect(left, panel.y + 44f, panel.width - 40f, 22f),
             eligible != null ? $"仅显示可交付物品（{categorySlots.Count} 组） · 左键选择或取消 · 上锁装备已排除" :
             pickItem != null ? "高亮物品可交付，点击选择，再次点击取消。" :
-            selectingSales ? "选中后悬停其他装备对比    Shift 连选    Ctrl + 左键切换待售    右键上锁、待售或丢弃" :
             (transferFailed ? "存取失败，请检查目标背包空间。  " : "") +
             $"已用 {Used}/{(Limited || IsWarehouse ? Capacity.ToString() : "不限")} 格   " +
             (transferTarget != null ? "按住 Alt 点击整组存取   " : Limited ? "回基地后可存取   " : "") +
             (pending.Count > 0 ? $"待领取 {pending.Count} 组，清出空间后自动领取   " : "") +
             "Shift 连选 · Ctrl / Cmd 多选 · 右键丢弃    " +
             (activeCategory == InventoryCategory.Equipment ? "选中后悬停对比 · 右键上锁" :
-                activeCategory == InventoryCategory.Chests ? "双击查看钥匙 / 开箱" : ""), tooltipStyle);
+                activeCategory == InventoryCategory.Chests ? "双击查看钥匙 / 开箱" :
+                activeCategory == InventoryCategory.Special && UseArtisanScroll!=null ? "双击使用工匠技能卷轴" : ""), tooltipStyle);
 
         Rect grid = Rect.MinMaxRect(panel.x + 16f, gridTop + 6f, panel.xMax - 16f, footer - 14);
-        if (selectingSales)
-        {
-            float toolsRight = right - (salePicker ? 102f : 240f);
-            if (toolsRight - left >= 392f)
-                DrawSaleToolbar(new Rect(toolsRight - 392f, panel.y + 12f, 392f, 32f));
-            else
-            {
-                DrawSaleToolbar(new Rect(left, grid.y, right - left, 30f));
-                grid.yMin += 36f;
-            }
-        }
         skin.Panel(grid, true);
         var layout = new SlotGrid(grid);
         int categoryPageCount = Mathf.Max(1, Mathf.CeilToInt(categorySlots.Count / (float)layout.Count));
@@ -1176,7 +1121,7 @@ public sealed partial class InventorySystem
                     if (slotRef != null) pickItem(slotRect, slotRef.item);
                     continue;
                 }
-                if (!selectingSales && transferTarget != null && GUI.enabled && slotRef != null && current.alt &&
+                if (transferTarget != null && GUI.enabled && slotRef != null && current.alt &&
                     current.type == EventType.MouseDown && current.button == 0 &&
                     slotRect.Contains(current.mousePosition))
                 {
@@ -1194,7 +1139,7 @@ public sealed partial class InventorySystem
                 }
                 if (slotRef != null && saleSelection.Contains(slotRef.item) && current.type == EventType.Repaint)
                     DrawItemFrame(slotRect, new Color32(96, 218, 255, 255));
-                if (selectingSales || saleMenuPosition.HasValue)
+                if (saleMenuPosition.HasValue)
                 {
                     if (GUI.enabled && current.type == EventType.MouseDown && current.button == 0 &&
                         slotRect.Contains(current.mousePosition))
@@ -1219,6 +1164,15 @@ public sealed partial class InventorySystem
                     {
                         current.Use();
                         continue;
+                    }
+                    if (slotItem?.item?.definitionId == ItemRegistry.ArtisanScroll && current.clickCount >= 2 &&
+                        !salePicker && pickItem == null && eligible == null && UseArtisanScroll != null)
+                    {
+                        CloseDrag();
+                        current.Use();
+                        UseArtisanScroll();
+                        hoveredItem = null;
+                        return false;
                     }
                     if (TreasureChest.IsChest(slotItem?.item?.definitionId))
                     {
@@ -1445,13 +1399,6 @@ public sealed partial class InventorySystem
             var badge = new Rect(rect.xMax - w - 4, rect.y + 4, w, 18);
             PartySkin.Fill(badge, PartySkin.Teal, 5);
             GUI.Label(badge, quantity, quantityStyle);
-        }
-        if (item.equipment != null && Counter?.IsListed(item) == true)
-        {
-            float inset = PartySkin.EquipmentPadding(rect) + 2;
-            Rect badge = new Rect(rect.xMax - 34 - inset, rect.y + inset, 34, 18);
-            PartySkin.Fill(badge, new Color32(142, 77, 21, 250), 3);
-            GUI.Label(badge, "待售", itemStyle);
         }
     }
 
@@ -1859,6 +1806,10 @@ public sealed partial class InventorySystem
                 lines.Add("可交易 · " + relic.Effect);
                 lines.Add(relic.lore);
             }
+            else if (gameItem.definitionId == ItemRegistry.ArtisanScroll)
+                lines.Add("学院出产 · 在基地仓库双击使用，永久增加 1 点工匠技能点。");
+            else if (gameItem.definitionId == ItemRegistry.EventPriorityScroll)
+                lines.Add("每张让派遣提前 1 回合，可连续使用。抢占领主计划需 1 张，同时提前 1 回合。");
             else if (gameItem.definitionId == EquipmentBlueprintItemRules.ScrollId)
             {
                 lines.Add("在图纸页升级已学习的配方，每阶消耗 5 张卷轴。");
@@ -1954,8 +1905,13 @@ internal static class MaterialSources
         if (CitySupply.Basic(type))
         {
             GatheringLocationSystem.DescribeSources(type,rank,lines);
-            var building = Array.Find(CityBuildingPlan.All,b => Array.IndexOf(b.materials,type)>=0);
-            lines.Add($"城市交易区 · {building.names[0]}增供、NPC 采集及战利品");
+            foreach (var plan in CityBuildingPlan.All)
+            {
+                if (!plan.Industry) continue;
+                for (int i=0;i<4;i++)
+                    if (LandIndustry.Product(plan.kind,i)==type)
+                        lines.Add($"领地及城市交易区 · {plan.names[0]}{(i<2?"主产":"副产")}");
+            }
             lines.Add("战斗 · 普通战利品、清剿营地、地下城层奖");
             lines.Add("交易 · 流浪商人、地精商店、材料交易所");
             bool geology = type is ItemType.Mineral or ItemType.Wood or ItemType.MagicStone or ItemType.Soul;
@@ -1975,23 +1931,23 @@ internal static class MaterialSources
             case GuildProduct.Building:
                 lines.Add("城市交易区、野怪营地"); break;
             case GuildProduct.Kit:
-                lines.Add("城市交易区、工匠作坊增供、战利品、宝箱精锻包"); break;
+                lines.Add("领地及城市交易区 · 宝石工坊、战利品、宝箱精锻包"); break;
             case GuildProduct.Decor:
-                lines.Add("城市交易区、制革坊增供、战利品、营地、宝箱"); break;
+                lines.Add("领地及城市交易区 · 古纹工坊、战利品、营地、宝箱"); break;
             case GuildProduct.Raw:
-                lines.Add("城市交易区、矿场增供、宝石商人、宝箱、营地");
+                lines.Add("领地及城市交易区 · 宝石工坊、宝石商人、宝箱、营地");
                 lines.Add("星陨之夜采集、星穹观测台、镜光塔"); break;
             case GuildProduct.Stone:
-                lines.Add("铁匠铺宝石加工、宝石商人、矿场增供、宝箱");
+                lines.Add("铁匠铺宝石加工、宝石商人、宝箱");
                 lines.Add(rank <= 4 ? "星陨之夜采集、拆下已镶嵌宝石" : "拆下已镶嵌宝石"); break;
             case GuildProduct.Rune:
-                lines.Add("城市交易区秘法祭坛增供、宝箱"); break;
+                lines.Add("领地及城市交易区 · 古纹工坊、宝箱"); break;
             case GuildProduct.Relic:
                 lines.Add("击败英雄或强敌、宝箱、城市战利品");
                 lines.Add(rank == 6 ? "深渊裂口、大竞技场五胜奖励" : "大竞技场五胜奖励");
                 break;
             case GuildProduct.Star:
-                lines.Add("城市交易区、黑市、宝箱、地下城末层、奇观活动"); break;
+                lines.Add("领地及城市交易区 · 古纹工坊、黑市、宝箱、地下城末层、奇观活动"); break;
             default: return lines;
         }
         if (product != GuildProduct.Stone || rank<=4)

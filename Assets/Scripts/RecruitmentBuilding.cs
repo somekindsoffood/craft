@@ -95,11 +95,11 @@ public sealed class RecruitmentBuildingSystem
     public static decimal MilitaryPercent(int tradition) => 75m + Mathf.Clamp(tradition, 0, 100) * 0.5m;
 
     // 按城市记录玩家实际招走的人数。声望或领主变化时只重算上限。
-    public (int remaining, int limit) PlayerQuota(GameUnit unit, Standing standing, int tradition, int day, bool regularArmy=false)
+    public (int remaining, int limit) PlayerQuota(GameUnit unit, Standing standing, int tradition, int day, bool regularArmy=false, bool barracks=false)
     {
         if (unit == null) return (0, 0);
         int limit = (int)Math.Ceiling(unit.maxFormationCount * RecruitPercent(standing)
-            * MilitaryPercent(tradition) * (regularArmy ? 1.25m : 1m) / 10000m);
+            * MilitaryPercent(tradition) * (regularArmy ? 1.25m : 1m) * (barracks ? 1.15m : 1m) / 10000m);
         int stock = Math.Min(day+1, DaysPerWeek)*limit - Used(unit.id,day,limit);
         return (Math.Max(0, stock), DaysPerWeek*limit);
     }

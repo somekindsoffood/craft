@@ -49,13 +49,13 @@ public static class BalanceChecks
                 b = loaded.blessing;
                 b.RecordCraft(EquipmentQuality.Holy, 1);
                 Check(b.Charge == 5 && b.ForgeBonus == .75f && b.ForgeUses == 8 &&
-                    b.AbundanceDuration == 180 && b.LuckDuration == 180 && b.DoubleChestChance == 10 &&
-                    b.SaleBonus == 35 && b.BattleUses == 2 && b.CritChance == 20 && b.CritDamage == 30,
+                    b.AbundanceUses == 2 && b.LuckDuration == 2 && b.DoubleChestChance == 10 &&
+                    b.AbundanceMultiplier == 2.5 && b.BattleUses == 2 && b.CritChance == 20 && b.CritDamage == 30,
                     "level one effects, fractional charge survives save");
             }
         }
-        Check(money == 0 && b.ForgeBonus == 1f && b.ForgeUses == 11 && b.AbundanceDuration == 240 &&
-            b.LuckDuration == 240 && b.DoubleChestChance == 15 && b.SaleBonus == 50 && b.BattleUses == 3 &&
+        Check(money == 0 && b.ForgeBonus == 1f && b.ForgeUses == 11 && b.AbundanceUses == 3 &&
+            b.LuckDuration == 3 && b.DoubleChestChance == 15 && b.AbundanceMultiplier == 3 && b.BattleUses == 3 &&
             b.CritChance == 25 && b.CritDamage == 40, "level two effects");
         b.AddCharge(1000);
         Check(b.TryActivate() && b.Charge == 200 && b.Remaining == 11, "one activation from three");
@@ -63,11 +63,11 @@ public static class BalanceChecks
         b.RecordCraft(EquipmentQuality.Holy, 2);
         var sale = EquipmentRegistry.Definitions[0].CreateInstance();
         sale.SetQuality(EquipmentQuality.Holy);
-        b.RecordSale(sale, 2);
-        Check(b.Charge == 200 && b.ChargeFor(BlessingKind.Abundance) == 6, "reserved forge blocks only forge, three per item");
+        b.CompleteVisitor(160);
+        Check(b.Charge == 200 && b.ChargeFor(BlessingKind.Abundance) == 6, "reserved forge blocks only forge, four base points");
         sale.SetQuality(EquipmentQuality.Fine);
-        b.RecordSale(sale, 2);
-        Check(b.ChargeFor(BlessingKind.Abundance) == 9, "abundance tech scales lower tier sales");
+        b.CompleteVisitor(40);
+        Check(b.ChargeFor(BlessingKind.Abundance) == 9, "abundance tech scales order value");
         for (int i=0; i<11; i++) b.Release(true);
         Check(b.TryActivate() && b.Charge == 100, "second forge activation");
         b.AddCharge(BlessingKind.Abundance, 10000);
@@ -77,16 +77,14 @@ public static class BalanceChecks
         stock.Counter.Blessing = b;
         var listed = sale.ToInventoryItem();
         stock.AddItem(listed);
-        stock.Counter.SetListed(listed, true);
-        stock.Counter.Tick(20);
         for (int i=2; i>=0; i--)
         {
             Check(b.TryActivateAbundance() && b.TryActivateLuck() && !b.TryActivateLuck() &&
-                !b.TryActivateAbundance() && b.AbundanceSeconds == 240 && b.LuckSeconds == 240 &&
-                b.ChargeFor(BlessingKind.Abundance) == i*300 && b.ChargeFor(BlessingKind.Luck) == i*100,
+                !b.TryActivateAbundance() && b.OrdersLeft == 3 && b.LuckTurns == 3 &&
+                b.ChargeFor(BlessingKind.Abundance) == i*100 && b.ChargeFor(BlessingKind.Luck) == i*100,
                 "three consecutive timed blessings, no overlap");
-            Check(stock.Counter[0].Price == (int)Math.Round(sale.SalePrice * 1.5), "max abundance quote");
-            b.Tick(240);
+            Check(b.VisitorMultiplier==3, "max abundance quote");
+            for (int day=0; day<3; day++) { b.FinishDay(); b.CompleteVisitor(1000); }
         }
         stock.Dispose();
         Check(!b.TryActivateAbundance() && !b.TryActivateLuck(), "timed reserves depleted");
@@ -137,24 +135,22 @@ public static class BalanceChecks
         Check(!b.TryActivate() && !b.TryActivateLuck() && !b.TryActivateAbundance(), "battle only");
         b.AddCharge(BlessingKind.Forge, 100);
         b.AddCharge(BlessingKind.Luck, 100);
-        b.AddCharge(BlessingKind.Abundance, 299);
-        Check(!b.TryActivateAbundance(), "abundance costs 300");
+        b.AddCharge(BlessingKind.Abundance, 99);
+        Check(!b.TryActivateAbundance(), "abundance costs 100");
         b.AddCharge(BlessingKind.Abundance, 1);
         Check(b.TryActivateBattle()
             && b.ChargeFor(BlessingKind.Battle) == 0 && b.CanActivate, "only battle meter spent");
         b.AddCharge(BlessingKind.Battle, 100);
-        Check(!b.TryActivateBattle() && b.TryActivateLuck() && b.LuckSeconds == 120f
+        Check(!b.TryActivateBattle() && b.TryActivateLuck() && b.LuckTurns == 1
             && b.ChargeFor(BlessingKind.Luck) == 0, "single pending battle");
-        b.Tick(24.5f);
         b.AddCharge(BlessingKind.Luck, 100);
         Check(!b.TryActivateLuck() && b.TryActivateAbundance() && b.ChargeFor(BlessingKind.Abundance) == 0
             && b.TryActivate() && b.Charge == 0 && b.Available == 5, "four concurrent blessings");
         b.AddCharge(BlessingKind.Abundance, 23);
         b.AddCharge(BlessingKind.Forge, 57);
-        b.Tick(10);
         var snapshot = new PlayerTeamSystem.Snapshot { blessing = b };
         b = PlayerTeamSystem.Snapshot.Deserialize(snapshot.Serialize()).blessing;
-        Check(b.LuckSeconds == 85.5f && b.AbundanceSeconds == 110 && b.InEffect(BlessingKind.Battle)
+        Check(b.LuckTurns == 1 && b.OrdersLeft == 1 && b.InEffect(BlessingKind.Battle)
             && b.Available == 5 && b.Charge == 0 && b.ChargeFor(BlessingKind.Abundance) == 0
             && b.ChargeFor(BlessingKind.Luck) == 0 && b.ChargeFor(BlessingKind.Battle) == 0, "active meters paused across save");
         using var a = new GameWarband("left", "A");
@@ -188,48 +184,36 @@ public static class BalanceChecks
         counter.Blessing = b;
         for (int i = 0; i < BlacksmithCounter.Capacity; i++)
             bag.AddItem(EquipmentRegistry.Definitions[i].CreateInstance().ToInventoryItem());
-        foreach (var item in bag.GetItems()) counter.SetListed(item,true);
-        counter.Tick(10);
-        Check(counter.WaitingCount == 6, "all six slots ready within ten seconds");
-        var soldRequest = counter[0];
+        Check(counter.OpenSlots==6, "counter technology");
         battle.RunToCompletion();
         b.SettleBattle(battle);
         Check(b.BattlesLeft == 0 && b.ChargeFor(BlessingKind.Battle) == 0, "last fight cannot charge");
-        int basePrice = counter[0].Item.equipment.SalePrice;
-        int quote = counter[0].Price;
-        Check(quote == Mathf.RoundToInt(basePrice * 1.2f) && counter.TrySell(counter[0], out int sale)
-            && sale == quote, "blessed price and payout");
-        Check(!counter.TrySell(soldRequest, out _) && b.ChargeFor(BlessingKind.Abundance) == 0,
-            "one completed sale, never charge a stale offer");
-        b.Tick(85.5f);
-        Check(b.LuckSeconds == 0f && b.AbundanceSeconds == 24.5f, "independent expiration");
-        b.Tick(25);
-        Check(b.AbundanceSeconds == 0 && counter[1].Price == counter[1].Item.equipment.SalePrice, "pending offer after expiry");
-        int earned = CraftBlessing.SaleCharge(counter[1].Item.equipment.quality);
-        Check(counter.TrySell(counter[1], out _) && b.ChargeFor(BlessingKind.Abundance) == earned,
-            "counter charges after expiry");
+        Check(b.VisitorMultiplier==2 && b.ChargeFor(BlessingKind.Abundance)==0,"boosted order");
+        b.FinishDay();
+        Check(b.LuckTurns==0 && b.OrdersLeft==1,"only luck expires with time");
+        b.CompleteVisitor(1000);
+        Check(b.OrdersLeft==0 && b.ChargeFor(BlessingKind.Abundance)==0,"boost consumed");
+        b.CompleteVisitor(1000);
+        Check(b.ChargeFor(BlessingKind.Abundance)==10,"visitor charge");
         bag.Dispose();
 
         var meter = new CraftBlessing();
         var goods = new InventorySystem(1, false);
-        int[] points = { 1, 1, 1, 1, 2, 2, 3, 3, 3 };
         var vendor = new AdventureSite(SiteKind.Wanderer, 0, 42);
-        int cash = 0, expected = 0;
-        for (int i = 0; i < points.Length; i++)
+        int cash = 0;
+        for (int i = 0; i < 9; i++)
         {
             var gear = EquipmentRegistry.Definitions[i].CreateInstance();
             gear.quality = (EquipmentQuality)i;
             Check(EquipmentCraftingSystem.StoreOutput(goods, gear, i == 4, meter), "store gear " + i);
             var item = goods.GetItems()[0];
             if (i == 4) item.quantity = 2;
-            expected += points[i] * item.quantity;
             Check(vendor.Sell(item, 0, goods, ref cash, out _, meter) &&
                 !vendor.Sell(item, 0, goods, ref cash, out _, meter) &&
-                meter.ChargeFor(BlessingKind.Abundance) == expected, "sale by quality and quantity " + i);
+                meter.ChargeFor(BlessingKind.Abundance) == 0, "non-visitor sale excluded " + i);
             foreach (var extra in goods.GetItems()) goods.RemoveItem(extra);
         }
-        meter.RecordSale(null, 10);
-        Check(meter.Charge == 6 && meter.ChargeFor(BlessingKind.Abundance) == expected &&
+        Check(meter.Charge == 6 && meter.ChargeFor(BlessingKind.Abundance) == 0 &&
             meter.ChargeFor(BlessingKind.Battle) == 0, "excellent threshold, double output and independent meters");
         goods.Dispose();
 
@@ -269,9 +253,9 @@ public static class BalanceChecks
         warehouse.UpgradeStorage();
         field.DepositAll(warehouse);
         Check(warehouse.Used == 124 && field.Pending.Count == 0, "deposit never rolls again");
-        b.Tick(120);
+        b.FinishDay();
         TreasureChest.Award(field, Chest(), b, rolls);
-        Check(field.Used == 1, "luck expires at exactly 120 seconds");
+        Check(field.Used == 1, "luck expires at day close");
         TreasureChest.Award(field, Chest(), meter);
         field.DepositAll(warehouse);
         Check(meter.ChargeFor(BlessingKind.Luck) == 5, "one chest, no deposit charge");
@@ -1186,9 +1170,9 @@ public static class BalanceChecks
             key.equipment.SetQuality(EquipmentQuality.Damaged);
             Check(!TreasureChest.Open(testBag, chest, key, random, out _), "bad key");
             key.equipment.SetQuality(chest.key.quality);
-            testBag.Counter.SetListed(key, true);
-            Check(!TreasureChest.Open(testBag, chest, key, random, out _), "listed key");
-            testBag.Counter.SetListed(key, false);
+            testBag.SetEquipmentLocked(key,true);
+            Check(!TreasureChest.Open(testBag, chest, key, random, out _), "locked key");
+            testBag.SetEquipmentLocked(key,false);
             key.equipment.rank--;
             Check(!TreasureChest.Open(testBag, chest, key, random, out _), "too low rank");
             key.equipment.rank++;
@@ -1586,14 +1570,6 @@ public static class BalanceChecks
         Check(!settings.FogOfWarEnabled, "new world defaults to visible");
         settings.fogOfWar = true;
         Check(settings.FogOfWarEnabled, "normal world can enable fog");
-        for (int scenario = WorldGenerationSettings.ResourceGatheringTest;
-            scenario <= WorldGenerationSettings.EquipmentEffectsTest; scenario++)
-        {
-            settings.testScenario = scenario;
-            Check(!settings.FogOfWarEnabled, "no fog in test " + scenario);
-        }
-        settings.testScenario = WorldGenerationSettings.NoTestScenario;
-        Check(settings.FogOfWarEnabled, "test leaves world fog selection intact");
         var explored = new MapExploration(24,24);
         Check(explored.Reveal(new Vector2Int(12,12),5) == 91 &&
             explored.Reveal(new Vector2Int(12,12),5) == 0, "watchtower range");
@@ -2544,14 +2520,10 @@ public static class BalanceChecks
         {
             var artisan = TestArtisan("processor_" + station, UnitRace.Human);
             artisans.Add(station, artisan);
-            Check(shop.GetUnlockedWorkerSlots(station) == 0 &&
-                !shop.AssignWorker(station, artisan, out var msg) &&
-                !shop.ReplaceWorker(station, 0, artisan, out _) &&
-                !shop.CanProcessEquipment(station, gear, bag, out var why) && why.Contains("解锁"),
-                "locked first station " + station);
+            Check(shop.DailyCapacity(station)==240, "initial capacity " + station);
             int firstSlot = 1_000;
             Check(shop.TechnologyTree.Research(GlobalTechnology.Station(station), ref firstSlot) &&
-                firstSlot == 0 && shop.AssignWorker(station, artisan, out _), "unlock " + station);
+                firstSlot == 0 && shop.DailyCapacity(station)==360 && shop.AssignWorker(station, artisan, out _), "expanded " + station);
         }
         for (int tier = 1; tier <= 7; tier++)
         {
@@ -2649,7 +2621,9 @@ public static class BalanceChecks
             gear.socketedGems.Count == 1 && gear.SocketLevel == 5, "only one gem even in max socket");
         Check(!shop.TryEnqueue(BlacksmithFunction.Processing, gear, bag, EquipmentProcessingOption.Socket, out reason)
             && gear.processingPoints == 3 && bag.GetItems().Exists(i => i.equipment == gear), "max socket no charge");
-        Check(shop.TryRemoveGem(gear, bag, out reason) && Stone()?.item.gemAttributes.quality == 177 &&
+        Check(shop.TryRemoveGem(gear, bag, out reason) && Stone() == null, "removal queued");
+        shop.FinishDay(bag);
+        Check(Stone()?.item.gemAttributes.quality == 177 &&
             gear.SocketLevel == 5 && gear.SocketedGem == null && !shop.TryRemoveGem(gear, bag, out _), "remove once");
         Check(shop.TryEnqueueGemSocket(gear, Stone(), bag, out reason), reason);
         shop.Tick(1000, bag);
@@ -2673,8 +2647,9 @@ public static class BalanceChecks
             Check(shop.TryEnqueue(enchant, target, bag, EquipmentProcessingOption.Engrave, out reason), reason);
         shop.Tick(1f, bag);
         var queue = shop.GetQueue(enchant);
-        Check(queue[0].worker == specialists[enchant] && queue[1].worker == artisans[enchant] &&
-            queue[0].elapsedSeconds > 0 && queue[1].elapsedSeconds > 0, "shared skills in parallel");
+        Check(queue[0].elapsedSeconds == 1 && queue[1].elapsedSeconds == 0, "enchanting in queue order");
+        shop.FinishDay(bag);
+        Check(queue.Count==0 && gear.processingPoints==2 && other.processingPoints==0,"daily engraving");
         bag.Dispose();
     }
 
@@ -3289,8 +3264,8 @@ public static class BalanceChecks
         CheckPrices(Technology.Heroes, 10_000, 30_000);
         CheckPrices(Technology.Craftsmen, 5_000, 15_000);
         CheckPrices(Technology.Counter, 5_000, 10_000, 20_000, 40_000, 80_000);
-        CheckPrices(Technology.Forging, 5_000, 20_000, 50_000);
-        CheckPrices(Technology.Crafting, 5_000, 20_000, 50_000);
+        CheckPrices(Technology.Forging, 1_000, 5_000, 20_000, 50_000);
+        CheckPrices(Technology.Crafting, 1_000, 5_000, 20_000, 50_000);
         foreach (var tech in new[] { Technology.Processing, Technology.Socketing, Technology.Enchanting, Technology.Decoration })
             CheckPrices(tech, 1_000, 5_000, 20_000, 50_000);
         for (int i = 0; i < GlobalTechnology.DivineCount; i++)
@@ -3310,45 +3285,28 @@ public static class BalanceChecks
         cash = 300_000;
         Check(tree.Research(Technology.Teams, ref cash) && party.TeamCapacity == 2 && cash == 299_000, "team research");
         for (int i = 0; i < 6; i++) bag.Receive(recipe.CreateInstance().ToInventoryItem());
-        foreach (var item in bag.GetItems()) bag.Counter.SetListed(item, true);
+
         for (int i = 1; i <= 6; i++)
         {
-            bag.Counter.Tick(20);
-            Check(bag.Counter.OpenSlots == i && bag.Counter.WaitingCount == i, "counter capacity " + i);
+            Check(bag.Counter.OpenSlots == i, "counter capacity " + i);
             if (i < 6) Check(tree.Research(Technology.Counter, ref cash), "counter research");
         }
         var people = new List<GameCharacter>();
         foreach (var team in party.Teams)
             foreach (var person in team.Characters.Members)
                 if (person.CanWork) people.Add(person);
-        for (int i = 1; i <= 3; i++)
-        {
-            var person = CharacterRegistry.CreateCraftsman("helper" + i, UnitRace.Elf);
-            people.Add(person);
-            party.Base.Characters.Add(person);
-        }
-        // 本例只验证共享技能和并行工位，排除随机工匠特质带来的额外提速。
-        foreach (var artisan in people) artisan.trait = new CharacterTrait(TraitId.建筑师);
+        smith.BindArtisan(people[0]);
+        people[0].trait = new CharacterTrait(TraitId.建筑师);
         people[0].AddProductionExperience(20000);
         GrantBases(people[0]);
         for (int i = 0; i < 10; i++) Check(ArtisanGrowth.Train(people[0], ArtisanGrowth.SpeedId(ArtisanGrowth.Forging, 1+i/2)), "speed");
         string spec = EquipmentSpecializationRules.SkillIdForCategory(recipe.category);
-        people[1].skills.Add(SkillRegistry.CreateInstance(spec, 6));
-        people[2].skills.Add(SkillRegistry.CreateInstance(spec, 4));
-        for (int i = 0; i < 4; i++)
-        {
-            if (i > 0)
-            {
-                Check(!smith.AssignWorker(forge, people[i], out _), "locked slot");
-                Check(tree.Research(Technology.Forging, ref cash), "forge upgrade");
-            }
-            Check(smith.AssignWorker(forge, people[i], out var error), error);
-        }
-        int prior = cash;
+        people[0].skills.Add(SkillRegistry.CreateInstance(spec, 6));
+        for (int i=1;i<=4;i++)
+            Check(tree.Research(Technology.Forging, ref cash) && smith.DailyCapacity(forge)==240+120*i,"capacity research");
+        int prior=cash;
         Check(!tree.Research(Technology.Forging, ref cash) && !tree.Research(Technology.Counter, ref cash)
-            && cash == prior && smith.GetUnlockedWorkerSlots(BlacksmithFunction.Crafting) == 1, "cap and separate research");
-        Check(smith.StationSkills(forge).GetSkillLevel(spec, SkillType.Production) == 6 &&
-            people[0].GetSkillLevel(spec, SkillType.Production) == 0, "shared max, no teaching");
+            && cash==prior && smith.DailyCapacity(BlacksmithFunction.Crafting)==240,"cap and separate research");
         foreach (var part in recipe.materialRequirements) bag.Receive(ItemRegistry.CreateInstance(part.id).ToInventoryItem(100));
         var winners = new HashSet<GameCharacter>();
         smith.CraftExperience = (person, xp) => winners.Add(person);
@@ -3373,7 +3331,9 @@ public static class BalanceChecks
         smith.Tick(10,spare);
         Check(blocked[0].equipment==waiting && !smith.TryCancelJob(forge,blocked[0].id,spare,out _),"no reroll");
         spare.WarehouseSize=()=>4;
-        smith.Tick(1,spare);
+        smith.CollectFinished(spare);
+        Check(blocked.Count==2 && spare.Used==2, "retry without spending tomorrow's capacity");
+        smith.FinishDay(spare);
         Check(blocked.Count==0 && spare.Used==4 && spare.GetItems().Exists(i=>i.equipment==waiting),"room resumes once");
         winners.Clear();
         spare.Dispose();
@@ -3387,21 +3347,12 @@ public static class BalanceChecks
         smith.Tick(1, bag);
         var jobs = smith.GetQueue(forge);
         for (int i = 0; i < 5; i++)
-            Check(jobs[i].elapsedSeconds == (i == 4 ? 0 : 1) && Mathf.Approximately(jobs[i].durationSeconds, 7f) &&
-                jobs[i].specializationQualityScore == EquipmentSpecializationRules.CalculateScore(6, 1), "four concurrent jobs");
-        smith.Tick(20, bag);
-        Check(jobs.Count == 1 && winners.Count == 4, "experience follows each worker");
-        // 新增和替换都不能绕过工艺互斥，清完队列后可以撤下并换岗。
+            Check(jobs[i].elapsedSeconds == (i == 0 ? 1 : 0) && Mathf.Approximately(jobs[i].durationSeconds, 7f) &&
+                jobs[i].specializationQualityScore == EquipmentSpecializationRules.CalculateScore(6, 1), "first order gets all available points");
+        smith.Tick(20,bag);
+        Check(jobs.Count == 2 && winners.Count == 1 && winners.Contains(smith.Artisan), "one artisan, three finished");
         const BlacksmithFunction cut = BlacksmithFunction.Processing;
-        Check(tree.Research(Technology.Processing, ref cash), "first processing slot");
-        Check(!smith.AssignWorker(cut, people[0], out var info) &&
-            !smith.ReplaceWorker(cut, 0, people[0], out _) && smith.GetWorkers(cut).Count == 0 &&
-            !smith.RemoveWorker(forge, people[0], out _), "busy artisan cannot transfer");
-        smith.Tick(20, bag);
-        Check(jobs.Count == 0 && !smith.AssignWorker(cut, people[0], out _) &&
-            smith.RemoveWorker(forge, people[0], out _) && smith.AssignWorker(cut, people[0], out info), info);
-        Check(!smith.ReplaceWorker(cut, 0, people[1], out _) && smith.GetWorkers(cut)[0] == people[0] &&
-            smith.GetWorkers(forge)[0] == people[1], "occupied slot unchanged");
+        string info;
         var stone = GemRegistry.Find("gem_1");
         Check(ArtisanGrowth.Train(people[0], ArtisanGrowth.GemSkillIds[0]), "gem protection");
         smith.BlueprintProficiency.Unlock(stone.id);
@@ -3414,25 +3365,15 @@ public static class BalanceChecks
         smith.Tick(1, bag);
         Check(gemJob.worker == people[0] && gemJob.elapsedSeconds == 1 &&
             new GemCutRisk(gemJob.gemSkillsAtStart).tier == 7, "reassigned artisan starts processing");
-        Check(tree.Research(Technology.Processing, ref cash) && smith.RemoveWorker(forge, people[1], out _) &&
-            smith.ReplaceWorker(cut, 1, people[1], out info), info);
+        Check(jobs[0].elapsedSeconds==1 && gemJob.elapsedSeconds==1, "independent queue progress");
         var snapshot = party.Capture(1, cash);
-        snapshot.stationWorkers = smith.CaptureWorkers();
-        // 模拟旧存档中同一人同时出现在锻造和制作栏。
-        snapshot.stationWorkers[(int)BlacksmithFunction.Crafting * BlacksmithWorkshopSystem.MaxWorkers] = people[2].id;
         var loaded = PlayerTeamSystem.Snapshot.Deserialize(snapshot.Serialize());
-        Check(party.Restore(loaded, _ => Vector2.zero), "restore technology");
-        var next = new BlacksmithWorkshopSystem(false, party.TechnologyTree);
-        next.RestoreWorkers(loaded.stationWorkers, party);
-        Check(party.TeamCapacity == 2 && next.GetWorkers(forge).Count == 2 && next.GetUnlockedWorkerSlots(forge) == 4 &&
-            next.GetWorkers(BlacksmithFunction.Crafting).Count == 0 &&
-            next.TechnologyTree[Technology.Counter] == 6 && next.GetWorkers(cut).Count == 2 &&
-            tree[Technology.Processing] == 2 && tree[Technology.Socketing] == 0 &&
-            tree[Technology.Enchanting] == 0 && tree[Technology.Decoration] == 0, "restore assignments and locked stations");
+        Check(party.Restore(loaded,_=>Vector2.zero) && party.TeamCapacity==2 &&
+            tree[Technology.Counter]==6 && tree[Technology.Forging]==4 && tree[Technology.Processing]==0,"restore capacity research");
         loaded.technology = null;
         Check(party.Restore(loaded, _ => Vector2.zero) && party.TeamCapacity == 2 &&
-            tree[Technology.Counter] == 6 && tree[Technology.Forging] == 1 && tree[Technology.Processing] == 1 &&
-            tree[Technology.Socketing] == 1 && tree[Technology.Enchanting] == 1 && tree[Technology.Decoration] == 1,
+            tree[Technology.Counter] == 6 && tree[Technology.Forging] == 0 && tree[Technology.Processing] == 0 &&
+            tree[Technology.Socketing] == 0 && tree[Technology.Enchanting] == 0 && tree[Technology.Decoration] == 0,
             "legacy save retains all six initial stations");
         bag.Dispose();
         Debug.Log("TECH PASS " + checks);

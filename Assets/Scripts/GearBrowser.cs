@@ -3,50 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-// 仅自动管理规则接管的上架记录。手动撤销对这件装备有效，重新应用规则时重置。
+// 只用于反序列化旧版 WorldActivities，旧引用在加载后释放。
 internal sealed class SalesPolicy
 {
     internal int ceiling = -1, reserve = 1;
     internal bool rare = true, contracts = true;
     internal HashSet<InventoryItem> automatic = new(), excluded = new();
 
-    internal void Manual(InventoryItem entry, bool listed)
-    {
-        if (entry?.equipment == null) return;
-        automatic.Remove(entry);
-        if (!listed && ceiling >= 0) excluded.Add(entry);
-        else excluded.Remove(entry);
-    }
-
-    internal void Apply(InventorySystem bag, Func<EquipmentItem, bool> needed)
-    {
-        var counter = bag.Counter;
-        if (counter == null || ceiling < 0 && automatic.Count == 0) return;
-        var gear = bag.GetItems().Where(x => x.equipment != null).ToList();
-        var keep = new HashSet<InventoryItem>();
-        excluded.RemoveWhere(x => !gear.Contains(x));
-        if (ceiling >= 0)
-        {
-            foreach (var group in gear.GroupBy(x => EquipmentRegistry.CanonicalId(x.equipment.definitionId)))
-            {
-                // 手动上架的物品不算保留库存。优先售出低品质、低价值的多余成品。
-                var stock = group.Where(x => !counter.IsListed(x) || automatic.Contains(x)).ToList();
-                int sellable = Math.Max(0, stock.Count - reserve);
-                foreach (var x in stock.OrderBy(x => x.equipment.quality).ThenBy(x => x.equipment.SalePrice))
-                {
-                    if (sellable == 0) break;
-                    var item = x.equipment;
-                    if (item.isLocked || item.isBroken || excluded.Contains(x) || (int)item.quality > ceiling ||
-                        rare && item.quality >= EquipmentQuality.Legendary || contracts && needed(item)) continue;
-                    keep.Add(x);
-                    sellable--;
-                }
-            }
-        }
-        foreach (var x in automatic) if (!keep.Contains(x)) counter.Withdraw(x);
-        foreach (var x in keep) counter.AutoList(x);
-        automatic = keep;
-    }
 }
 
 internal sealed class GearBrowser
@@ -54,8 +17,6 @@ internal sealed class GearBrowser
     internal bool open;
     internal PlayerTeamSystem rosters;
     internal Func<EquipmentItem, bool> needed;
-    internal SalesPolicy rules;
-    internal Action apply;
     private Vector2 scroll;
     private int rank, quality, points, arms, gem, rune, decor, task, set;
     private GameUnit unit;
@@ -98,7 +59,7 @@ internal sealed class GearBrowser
     internal void Draw(Rect panel, PartySkin skin, GUIStyle button)
     {
         float x = panel.x+20, w = panel.width-40;
-        GUI.Label(new Rect(x, panel.y+12,w-210,32),"装备筛选与自动待售",skin.heading);
+        GUI.Label(new Rect(x, panel.y+12,w-210,32),"装备筛选",skin.heading);
         if (GUI.Button(new Rect(x+w-200,panel.y+12,94,32),"重置筛选",button))
         {
             Reset();
@@ -107,7 +68,7 @@ internal sealed class GearBrowser
         if (GUI.Button(new Rect(x+w-98,panel.y+12,98,32),"返回装备",button)) open = false;
         Rect view = new Rect(x,panel.y+58,w,panel.height-72);
         float width = w-20, half = width*.5f;
-        scroll = GUI.BeginScrollView(view,scroll,new Rect(0,0,width,rules == null ? 272 : 443));
+        scroll = GUI.BeginScrollView(view,scroll,new Rect(0,0,width,272));
         int Field(int row,int col,string title,int value,int size,Func<int,string> text,bool wide=false)
         {
             float left = col*half, right = left+(wide ? width : half)-8, y = row*38;
@@ -142,27 +103,6 @@ internal sealed class GearBrowser
         int next = Field(5,0,"可装备给",Math.Max(0,current),actors.Count,v=>actors[v].name,true);
         (_,unit,hero) = actors[next];
         GUI.Label(new Rect(0,226,width,30),"类别在装备页用图标选择。普通编队按空缺装备栏计算武装度，其他情况按同阶优质折算。",skin.caption);
-        if (rules != null)
-        {
-            PartySkin.Fill(new Rect(0,260,width,1),PartySkin.Rule);
-            GUI.Label(new Rect(0,267,width,26),"基地自动待售  ·  设置即时生效",skin.heading);
-            int threshold = Field(8,0,"品质上限",rules.ceiling+1,10,v=>v==0?"关闭":Quality(v)+"及以下")-1;
-            int reserve = Field(8,1,"每款保留",rules.reserve,101,v=>v+" 件");
-            bool rare = Field(9,0,"保护传说+",rules.rare?1:0,2,v=>v==0?"关闭":"开启")==1;
-            bool tasks = Field(9,1,"保护任务",rules.contracts?1:0,2,v=>v==0?"关闭":"开启")==1;
-            if (threshold!=rules.ceiling || reserve!=rules.reserve || rare!=rules.rare || tasks!=rules.contracts)
-            {
-                rules.ceiling=threshold; rules.reserve=reserve; rules.rare=rare; rules.contracts=tasks;
-                apply();
-            }
-            GUI.Label(new Rect(0,380,width,28),"锁定、损坏品不自动上架。保留件数按同图纸合并各品质计算，优先出售低品质。",skin.caption);
-            if (GUI.Button(new Rect(0,410,212,30),"重新应用自动规则",button))
-            {
-                rules.excluded.Clear();
-                apply();
-            }
-        }
-        if (rules!=null) GUI.Label(new Rect(218,410,width-218,30),"手动上架可覆盖保护。手动撤销后，重新应用才会再上架。",skin.caption);
         GUI.EndScrollView();
     }
 }

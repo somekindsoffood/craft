@@ -1,0 +1,114 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Random = System.Random;
+
+// 仅保存订单数据。关联的行会与英雄由 WorldArchive 保留引用。
+internal sealed class VisitorBook
+{
+    internal int lastDay, lastHero;
+    internal Visitor[] slots = new Visitor[BlacksmithCounter.Capacity];
+    internal List<Visitor> accepted = new();
+    internal List<WorkSample> samples = new();
+    internal sealed class WorkSample
+    {
+        internal int day, count;
+        internal string category;
+    }
+    internal bool Waiting(Visitor v) => v!=null && Array.IndexOf(slots,v)>=0;
+    internal bool Remove(Visitor v)
+    {
+        int i=Array.IndexOf(slots,v);
+        if(i<0) return accepted.Remove(v);
+        slots[i]=null;
+        return true;
+    }
+}
+
+internal enum VisitorType { Soldier, Guild, Hero, Lord }
+internal enum FinishRequest { Plain, Gem, Rune, Decoration }
+
+internal sealed class VisitorLine
+{
+    internal string id;
+    internal EquipmentQuality quality;
+    internal ItemQuality materialQuality;
+    internal int amount, delivered, heroSlot=-1;
+    internal FinishRequest finish;
+    internal int level, itemValue;
+    internal string requestedName;
+    internal int Left => amount-delivered;
+    internal EquipmentDefinition Gear => EquipmentRegistry.Find(id);
+    internal string Label => Gear is EquipmentDefinition d ?
+        $"{d.rank}阶 {d.displayName} ≥{EquipmentQualityRules.Label(quality)}" + (finish switch {
+            FinishRequest.Gem=>$" · 已镶 ≥{level}阶宝石", FinishRequest.Rune=>$" · 已镶 ≥{level}枚符文",
+            FinishRequest.Decoration=>" · 已完成装饰", _=>"" }) :
+        (requestedName ?? ItemRegistry.Find(id)?.displayName) + (materialQuality>=0 ? " ≥"+ItemQualityRules.Label(materialQuality) : "");
+
+    // 非指定加工默认保护。玩家可以明确允许使用带有其他加工的成品。
+    internal bool Matches(EquipmentItem e,EquipmentQuality cap=EquipmentQuality.Holy,bool allowExtra=false)
+    {
+        if(e==null || EquipmentRegistry.CanonicalId(e.definitionId)!=id || e.isLocked || e.isBroken || e.quality<quality || e.quality>cap) return false;
+        bool gem=e.socketedGems.Count>0, rune=e.socketedRunes.Count>0, decor=e.decorationStyleRank>0;
+        if(!allowExtra && (gem && finish!=FinishRequest.Gem || rune && finish!=FinishRequest.Rune ||
+                           decor && finish!=FinishRequest.Decoration)) return false;
+        return finish switch {
+            FinishRequest.Gem=>e.socketedGems.Any(x=>x.rank>=level),
+            FinishRequest.Rune=>e.socketedRunes.Count>=level,
+            FinishRequest.Decoration=>decor, _=>true
+        };
+    }
+    internal bool Matches(InventoryItem x,EquipmentQuality cap,bool extras) => x.equipment!=null
+        ? Matches(x.equipment,cap,extras)
+        : x.item!=null && x.item.definitionId==id && x.item.quality>=materialQuality && x.key==null;
+}
+
+internal sealed class Visitor
+{
+    internal VisitorType type;
+    internal string name, story, soldierId;
+    internal GameCharacter hero;
+    internal GuildOffice office;
+    internal int style, tier, grade, staysUntil, duration, due, rate, fame;
+    internal List<VisitorLine> lines=new();
+    internal List<GuildLot> wares=new();
+    internal List<InventoryItem> prize=new();
+    internal List<InventoryItem> held=new();
+    internal bool Complete => lines.Count>0 && lines.All(x=>x.Left==0);
+    internal int Points => office==null ? 0 : GuildOffice.Scale(GuildOffice.Rewards[grade],tier);
+    internal string Action => lines.Count==0 ? "出售商品" : wares.Any(x=>!x.sold) ? "采购兼售货" : "采购";
+    internal static readonly string[] Styles={"弱装","常装","精装"};
+    internal static readonly string[] Titles={"成员","采购员","执事","首席代表"};
+    internal string Title => type switch {
+        VisitorType.Soldier=>Styles[style]+" · "+name,
+        VisitorType.Hero=>hero.rank+"阶"+hero.profession+" · "+hero.displayName,
+        _=>office.Name+" · "+name
+    };
+
+    // 索引为装备位阶减一。优质、精良等品质均为验收下限。
+    private static readonly int[] min={3,3,2,2,1,1,1}, max={11,9,8,6,5,4,3};
+    internal static int Quantity(int rank,Random rng) => rng.Next(min[rank-1],max[rank-1]+1);
+    private static readonly int[,] soldier={
+        {55,95,100,100},{15,70,97,100},{ 3,30,85,100}
+    };
+    internal static EquipmentQuality Minimum(int style,int roll)
+    {
+        int i=0;
+        while (i<3 && roll>=soldier[style,i]) i++;
+        return EquipmentQuality.Poor+i;
+    }
+    private static readonly int[,] heroGrades={
+        {5500,9500,10000,10000,10000},{2000,7500,9900,10000,10000},
+        {500,4000,9000,9900,10000},{0,1500,7000,9700,9990}
+    };
+    internal static EquipmentQuality HeroQuality(int rank,int roll)
+    {
+        int i=0;
+        while(i<5 && roll>=heroGrades[rank-1,i]) i++;
+        return EquipmentQuality.Fine+i;
+    }
+    internal static int Officer(int level,int roll) => level switch {
+        0=>0,1=>roll<45?0:1,2=>roll<25?0:roll<70?1:2,
+        _=>roll<15?0:roll<50?1:roll<85?2:3
+    };
+}

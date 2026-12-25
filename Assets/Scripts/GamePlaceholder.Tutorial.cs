@@ -241,24 +241,16 @@ public sealed partial class GamePlaceholder
     private bool GuaranteedPolish(EquipmentItem e) => Step == Lesson.Polish && Kit(e);
     private bool Stationed(BlacksmithFunction f, string id) => blacksmithWorkshop.GetWorkers(f).Any(c => c.id == id);
     private bool InBase(string id) => playerTeams.Base.Characters.Members.Any(c => c.id == id);
-    private string RecruitId => Step switch
-    {
-        Lesson.HireMaker => MakerId, Lesson.HireSmith => RefinerId, Lesson.Hero => CaptainId, _ => null
-    };
+    private string RecruitId => Step == Lesson.Hero ? CaptainId : null;
     private void OfferRecruit(TavernRecruitmentSystem tavern)
     {
         string id = RecruitId;
         if (id == null || cityInterfaceLocation != playerTeams.BaseCity || InBase(id) ||
             tavern.Recruits.Any(r => r.character.id == id)) return;
-        bool hero = id == CaptainId;
-        var person = hero ? CharacterRegistry.CreateProfessionInstance("human_warrior",UnitRace.Human,id,new System.Random(settings.seed))
-            : CharacterRegistry.CreateCraftsman(id,UnitRace.Human);
-        if (hero) person.displayName = "雷恩";
-        else ArtisanGrowth.Train(person,id == MakerId ? "production_forging_crafting_1" :
-            ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing).branches.First(b => b.id == "craftsmanship").nodes[0].id);
-        tavern.Offer(new TavernRecruit { character = person, cost = hero ? TavernRecruitmentSystem.HeroCost(person) : 300 });
-        selectedTavernRecruitIndex = -1;
-        tavernListScroll = Vector2.zero;
+        var person = CharacterRegistry.CreateProfessionInstance("human_warrior",UnitRace.Human,id,new System.Random(settings.seed));
+        person.displayName = "雷恩";
+        tavern.Offer(new TavernRecruit { character = person, cost = TavernRecruitmentSystem.HeroCost(person) });
+
     }
 
     // 普通委托池会随城市刷新，读档时根据教学进度重建领主订单。
@@ -325,8 +317,7 @@ public sealed partial class GamePlaceholder
         _ => lessonOrder.requestedQuantity
     };
     private int Queued => blacksmithWorkshop.GetQueue(LessonStation).Count(j => j.blueprintId == Recipe);
-    private int Listed => inventory.GetItems().Where(i => i.equipment?.definitionId == Sword &&
-        inventory.Counter.IsListed(i)).Sum(i => i.quantity);
+    private int Listed => inventory.GetItems().Count(i=>i.equipment?.definitionId==Sword);
     private bool NeedsListing => Step == Lesson.List || (Step == Lesson.Sell && Listed + LessonState.count < 3);
     private bool AtHome => playerTeams.AtBase(activeTeam);
     private bool HaveCargo => TeamBag.Used > 0 || TeamBag.Pending.Count > 0;
@@ -414,20 +405,20 @@ public sealed partial class GamePlaceholder
         Lesson.ForgeStation => "让初始工匠进驻锻造工位，准备打造铁剑。",
         Lesson.Swords => "为领主锻造一把铁剑。",
         Lesson.DeliverSwords => "把亲手锻造的铁剑交给领主。",
-        Lesson.HireMaker => "去酒馆招募能制作猎弓的工匠。",
+        Lesson.HireMaker => "使用初始工匠学习制作猎弓的技能。",
         Lesson.AssignMaker => "让新工匠进驻制作工位。",
         Lesson.Bows => "用制作工艺完成领主追加的猎弓订单。",
         Lesson.DeliverBows => "把猎弓交给领主，领取报酬。",
         Lesson.Stock => "为铁匠铺打造三把铁剑，准备出售。",
-        Lesson.List => "将三把铁剑标记为待售，吸引顾客。",
-        Lesson.Sell when !NeedsListing && inventory.Counter.WaitingCount == 0 =>
+        Lesson.List => "准备三把铁剑，在柜台洽谈订单。",
+        Lesson.Sell when !NeedsListing && visitors.slots.All(x=>x==null) =>
             $"铁剑已上架，请留在柜台等待顾客来访。肖像出现后点击查看出价，再确认出售。已售 {LessonState.count}/3。",
         Lesson.Sell => "与柜台前的顾客交易，售出三把铁剑。",
         Lesson.Counter => "解锁第二个柜台，同时接待更多顾客。",
         Lesson.Market => "从交易区购买基础材料，补充库存。",
         Lesson.Practice => "再锻造一把铁剑，让初始工匠升到 2 级。",
         Lesson.Hammer => "为初始工匠学习快锤，缩短锻造时间。",
-        Lesson.Hero => "在酒馆招募战士雷恩，准备第一次远行。",
+        Lesson.Hero => "在铁匠铺完成英雄采购订单并邀请英雄加入。",
         Lesson.Team => "在基地创建队伍 1。",
         Lesson.Transfer => "把雷恩从基地调入队伍 1。",
         Lesson.Water => "带队访问水车，领取金币。",
@@ -435,7 +426,7 @@ public sealed partial class GamePlaceholder
         Lesson.Mine => "前往废弃矿井，收集矿物。",
         Lesson.Home or Lesson.Return => "带队返回基地，将收集的物资送入仓库。",
         Lesson.Processing => "研究工坊科技，解锁加工工位。",
-        Lesson.HireSmith => "到酒馆招募擅长加工的工匠。",
+        Lesson.HireSmith => "让初始工匠学习加工技能。",
         Lesson.AssignSmith => "让新工匠进驻加工工位。",
         Lesson.Gift => "领取领主赠送的装备与精锻材料。",
         Lesson.Polish => "通过精锻提升领主赠送的三件装备的品质。",
@@ -509,6 +500,8 @@ public sealed partial class GamePlaceholder
         try
         {
             craftTip = null;
+            if(reportOpen) { DrawTurnSummary(); return; }
+            if (pendingPactDay!=0) { DrawPactHandoff(); return; }
             if (CompletionOpen)
             {
                 if (Event.current.type == EventType.Repaint)
@@ -574,7 +567,7 @@ public sealed partial class GamePlaceholder
             }
         }
         string status = guideRect.width > 0 ? LessonGoal : guideHint;
-        if (Step == Lesson.Sell && !NeedsListing && inventory.Counter.WaitingCount == 0)
+        if (Step == Lesson.Sell && !NeedsListing && visitors.slots.All(x=>x==null))
             status = LessonGoal;
         if (ChapterLead != null) status = ChapterLead + "\n" + (status ?? LessonGoal);
         tutorialGuide.Draw(guideRect, guideRightClick, guideHint,
@@ -593,9 +586,7 @@ public sealed partial class GamePlaceholder
     private void GuideInventory(Rect r, string control, InventoryItem item)
     {
         if (control == "关闭" && Step == Lesson.Sell && !NeedsListing) Guide(r,"返回柜台，等顾客挑好商品。",10);
-        if (control == "待售" && NeedsListing) Guide(r,"把选中的铁剑设为待售。",12);
-        if (control == "物品" && NeedsListing && item?.equipment?.definitionId == Sword && !inventory.Counter.IsListed(item))
-            Guide(r,$"选择铁剑，准备上架（{Listed + (Step == Lesson.Sell ? LessonState.count : 0)}/3）。",10);
+
     }
 
     private Lesson inspectedRecipe;

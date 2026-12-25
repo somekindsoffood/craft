@@ -30,8 +30,19 @@ public sealed partial class GamePlaceholder
     private bool ReservedCamp(MapWarband army) => army?.camp!=null &&
         fealty.temporary.active.Exists(c=>c.camp==army.camp && !c.Completed);
 
-    private CampInstance ShortCamp(int day)
+    private CampInstance ShortCamp(int day,int length)
     {
+        if (DistrictMode)
+        {
+            var agenda=districtEvents.At(playerTeams.BaseCity);
+            if(agenda==null || agenda.entries.Count>=50) return null;
+            var rng=new Random(unchecked(settings.seed^day*1187));
+            var target=NewDistrictIncident(DistrictKind.Camp,rng.Next(),1,length);
+            target.guards=BuildDistrictGuards(target,agenda.city,rng);
+            target.name="契约 · "+target.name;
+            agenda.Add(target,rng);
+            return target.guards.camp;
+        }
         int today=Math.Max(0,day-Mathf.FloorToInt(previousBuildingDays));
         var home=playerTeams.BaseCity;
         var cities=world.regionCities.Where(OwnLord).OrderBy(c=>c==home?0:1);
@@ -55,9 +66,9 @@ public sealed partial class GamePlaceholder
     {
         if (!OwnLord(city) || city!=cityInterfaceLocation || !IsPlayerAtLocation(city)) return false;
         var board=fealty.temporary;
-        board.Refresh(BuildingDay,settings.seed,SupplyPriority);
+        board.Refresh(BuildingDay,settings.seed,SupplyPriority,DistrictMode);
         if(!board.offers.Contains(job) || board.active.Count>=ShortLimit || board.Has(job.kind)) return false;
-        if(job.kind==ShortKind.Camp && (job.camp=ShortCamp(BuildingDay))==null)
+        if(job.kind==ShortKind.Camp && (job.camp=ShortCamp(BuildingDay,job.Length))==null)
         {
             oathMessage="未找到可抵达的低阶营地，未占用契约名额。";
             return false;
@@ -66,7 +77,7 @@ public sealed partial class GamePlaceholder
         board.active.Add(job);
         job.start=BuildingDay;
         job.period=1;
-        oathMessage=$"已签署{job.Title}契约，第 {job.Deadline} 天首次结算。";
+        oathMessage=$"已签署{job.Title}契约，第 {job.Deadline+1} 天首次结算。";
         return true;
     }
 
@@ -76,13 +87,13 @@ public sealed partial class GamePlaceholder
         foreach(var job in board.active.ToArray())
         {
             // 入账天数只随日结推进。达标不提前终止、重复载入同一天也不重复发放。
-            if(day<=job.start+(job.period-1)*Fealty.Period+job.paidDays) continue;
+            if(day<=job.start+(job.period-1)*job.Length+job.paidDays) continue;
             job.paidDays++;
-            fealty.influence+=job.Income;
+            fealty.Credit+=job.Income;
             if(day<job.Deadline)
             {
                 if(day==job.Deadline-2 && !job.Completed)
-                    AlertPlayer($"{job.Title}契约还有 2 天到期，未达标将扣回本期已发影响力的 150%。");
+                    AlertPlayer($"{job.Title}契约还有 2 天到期，未达标将扣回本期已发贡献点的 150%。");
                 continue;
             }
             oathMessage=null;
@@ -92,9 +103,9 @@ public sealed partial class GamePlaceholder
             else
             {
                 int loss=job.Done==0?15:job.Done*2<job.Goal?10:job.Done*5<job.Goal*4?5:0;
-                fealty.influence-=job.Fine;
+                fealty.Credit-=job.Fine;
                 int lost=fealty.Lord.LoseReputation(loss);
-                line+=$" · 未完成，扣 {job.Fine} 影响力、{lost} 声望";
+                line+=$" · 未完成，扣 {job.Fine} 贡献点、{lost} 声望";
             }
             if(issued>0) line+=$" · 配发 {issued} 件";
             if(job.period==job.Periods) board.active.Remove(job);
@@ -102,7 +113,7 @@ public sealed partial class GamePlaceholder
             {
                 job.period++;
                 job.Generate(new Random(unchecked(settings.seed^day*389^(int)job.kind*941)),SupplyPriority);
-                if(job.kind==ShortKind.Camp && (job.camp=ShortCamp(day))==null)
+                if(job.kind==ShortKind.Camp && (job.camp=ShortCamp(day,job.Length))==null)
                 {
                     board.active.Remove(job);
                     line+=" · 无可达营地，免除下期";
@@ -150,12 +161,14 @@ public sealed partial class GamePlaceholder
         int rep=fealty.Lord.GainReputation(ShortContract.Terms[(int)job.kind].standing);
         rewards.Add("声望 +"+rep);
         job.receipt=string.Join("、",rewards);
-        AlertPlayer($"{job.Title}本期完成，获得{job.receipt}。影响力继续按日结算。");
+        AlertPlayer($"{job.Title}本期完成，获得{job.receipt}。贡献点继续按日结算。");
     }
 
     private int SubmitLevy(WorldLocation city,ShortContract job,int index)
     {
-        if(!OwnLord(city) || city!=cityInterfaceLocation || !IsPlayerAtLocation(city) || !fealty.temporary.active.Contains(job) ||
+        if(pendingPactDay>0 ? !CanSupplyAtHandoff(job.delivery,job) :
+            !OwnLord(city) || city!=cityInterfaceLocation || !IsPlayerAtLocation(city)) return 0;
+        if(!fealty.temporary.active.Contains(job) ||
             job.kind!=ShortKind.Levy || job.Completed || index<0 || index>=2) return 0;
         int sent=0;
         foreach(var item in SupplyBag.GetItems().Where(x=>x.item?.definitionId==job.materials[index] &&
@@ -175,7 +188,7 @@ public sealed partial class GamePlaceholder
     {
         if(!result.success || fealty.temporary.active.Count==0) return;
         var p=location.tile;
-        int region=world.regionOwner[p.y*world.width+p.x];
+        int region=DistrictMode ? world.regionCities.IndexOf(playerTeams.BaseCity) : world.regionOwner[p.y*world.width+p.x];
         bool local=region>=0 && region<world.regionCities.Count && OwnLord(world.regionCities[region]);
         foreach(var job in fealty.temporary.active)
         {
@@ -201,11 +214,11 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private BattleLoot.ContractBonus ShortVictory(MapWarband source,CampInstance camp)
+    private BattleLoot.ContractBonus ShortVictory(MapWarband source,CampInstance camp,DistrictIncident incident=null)
     {
         if((source==null && camp==null) || fealty.temporary.active.Count==0) return BattleLoot.ContractBonus.None;
         bool wild=source?.faction==FactionRegistry.Wild || camp!=null;
-        bool beast=source?.huntOrigin!=null || (source!=null && !source.isCamp &&
+        bool beast=incident!=null ? incident.kind==DistrictKind.Beast : source?.huntOrigin!=null || (source!=null && !source.isCamp &&
             (wild || GuildHunt.Private(source)) && source.Members.Any() &&
             source.Members.All(AdventureSite.IsHuntBeast));
         var bonus=BattleLoot.ContractBonus.None;

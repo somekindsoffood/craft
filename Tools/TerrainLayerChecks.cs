@@ -12,7 +12,7 @@ public static class TerrainLayerChecks
     {
         CheckEdges(2);
         CheckEdges(3);
-        var settings = new WorldGenerationSettings { testScenario = WorldGenerationSettings.SiteTest };
+        var settings = new WorldGenerationSettings { terrainVersion=2, mapSize=0 };
         var world = Generator.Generate(settings);
         try
         {

@@ -2,43 +2,17 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private enum ShopOverlay { None, Progress, Listings, Collection }
+    private enum ShopOverlay { None, Progress, Orders, Collection }
 
     private Texture2D workshopInterior, counterArt, bellArt;
     private Texture2D stationArt, masterArt, stationBackArt, masterBackArt;
     private ShopOverlay shopOverlay;
-    private BlacksmithCounter.Request selectedRequest;
+    private Visitor selectedRequest;
+    private bool autoSell; // 仅兼容旧存档
     private GUIStyle shopNameStyle, shopCaptionStyle;
     private string shopNotice;
     private float shopNoticeUntil;
     private bool shopFromShortcut;
-
-    private static void AddSaleTestItems(InventorySystem bag)
-    {
-        // 同款装备各自持有独立实例，开局不替玩家上架。
-        const int perRank = 12;
-        const int copies = 3;
-        bag.EnsureFreeSlots(perRank * copies * (EquipmentQualityRules.MaxRank - EquipmentQualityRules.MinRank + 1));
-        var choices = new System.Collections.Generic.List<EquipmentDefinition>();
-        for (int rank = EquipmentQualityRules.MinRank; rank <= EquipmentQualityRules.MaxRank; rank++)
-        {
-            choices.Clear();
-            foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
-                if (definition.rank == rank) choices.Add(definition);
-            int count = Mathf.Min(choices.Count, perRank);
-            for (int i = 0; i < count; i++)
-            {
-                var definition = choices[(2 * i + 1) * choices.Count / (2 * count)];
-                for (int copy = 0; copy < copies; copy++)
-                {
-                    var equipment = definition.CreateInstance();
-                    equipment.SetQuality((EquipmentQuality)((rank + i) % ((int)EquipmentQuality.Holy + 1)));
-                    if (!bag.AddItem(equipment.ToInventoryItem()))
-                        throw new System.InvalidOperationException("出售测试背包空间不足");
-                }
-            }
-        }
-    }
 
     private void OpenBaseBlacksmith()
     {
@@ -90,7 +64,6 @@ public sealed partial class GamePlaceholder
         }
         blacksmithInterfaceOpen = false;
         selectedBlacksmithFunction = -1;
-        CloseBlacksmithPickers();
         activeBuildingIndex = -1;
     }
 
@@ -104,7 +77,7 @@ public sealed partial class GamePlaceholder
         if (firstBase && lowerTeam == null) lowerTeam = playerTeams.Base;
         SavePlayerTeams();
         shopNotice = $"基地已设在{cityInterfaceLocation.name}";
-        shopNoticeUntil = worldTimeSeconds + 4f;
+        shopNoticeUntil = Time.unscaledTime + 4f;
     }
 
     private static readonly Color32 Brass = new(207, 155, 78, 255);
@@ -114,7 +87,7 @@ public sealed partial class GamePlaceholder
     private void DrawBlacksmithShop(Rect screen)
     {
         if (screen.width <= 0 || screen.height <= 0) return;
-        if (selectedRequest != null && inventory.Counter[selectedRequest.SlotIndex] != selectedRequest)
+        if (selectedRequest != null && !visitors.Waiting(selectedRequest) && !visitors.accepted.Contains(selectedRequest))
             selectedRequest = null;
         workshopInterior ??= Resources.Load<Texture2D>("UI/Town/shopBG");
         shopNameStyle ??= new GUIStyle(labelStyle)
@@ -146,20 +119,13 @@ public sealed partial class GamePlaceholder
                 var panel = new Rect(view.center.x - 600, view.center.y - 334, 1200, 668);
                 if (!DrawEquipmentCollection(panel)) shopOverlay = ShopOverlay.None;
             }
-            else if (selectedRequest != null) DrawCustomerRequest(view, selectedRequest);
+            else if (selectedRequest != null) DrawVisit(view,selectedRequest);
+            else if (shopOverlay == ShopOverlay.Orders) DrawVisitBook(view);
         }
         finally
         {
             GUI.enabled = enabled;
             GUI.matrix = previous;
-        }
-
-        // 背包提示框使用屏幕坐标，恢复原始矩阵后再绘制。
-        if (shopOverlay == ShopOverlay.Listings)
-        {
-            Rect panel = DrawPartyPage(screen, "待售装备");
-            if (inventory.Draw(panel, partySkin, true)) shopOverlay = ShopOverlay.None;
-            else inventory.DrawTooltipOverlay();
         }
     }
 
@@ -189,7 +155,7 @@ public sealed partial class GamePlaceholder
         DrawCraftBlessing(new Rect(184f, 17f, 265f, 32f));
         if (GUI.Button(new Rect(464, 17, 112, 32), "收藏室", mapInfoButtonStyle))
             shopOverlay = ShopOverlay.Collection;
-        if (GUI.Button(new Rect(590, 17, 122, 32), "贸易大厅", mapInfoButtonStyle)) OpenTradeHall();
+        if (!DistrictMode && GUI.Button(new Rect(590, 17, 122, 32), "贸易大厅", mapInfoButtonStyle)) OpenTradeHall();
         if (GUI.Button(new Rect(726, 17, 122, 32), "行会大厅", mapInfoButtonStyle)) OpenGuildHall();
         if (GUI.Button(new Rect(862, 17, 122, 32), "工艺科技", mapInfoButtonStyle))
         {
@@ -225,7 +191,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(panel.x + 26f, panel.y + 68f, 508f, 36f),
             moving ? $"{playerTeams.BaseCity.name}   →   {city}" : $"将{city}设为基地？", partySkin.strong);
         GUI.Label(new Rect(panel.x + 26f, panel.y + 110f, 508f, 40f),
-            moving ? "铁匠铺随基地搬迁，保留工艺进度、待售装备和顾客需求。"
+            moving ? "铁匠铺随基地搬迁，保留工艺进度、到访顾客和已接委托。"
                    : "设为基地后，可从地图左下角随时进入这间铁匠铺。", labelStyle);
         if (GUI.Button(new Rect(panel.center.x - 100f, panel.yMax - 72f, 200f, 44f),
             moving ? "搬迁至此" : "设为基地", mapInfoButtonStyle)) SetBaseHere();
@@ -237,8 +203,7 @@ public sealed partial class GamePlaceholder
         for (int i = 0; i < Workstations[0].Length; i++)
         {
             var function = (BlacksmithFunction)i;
-            int level = blacksmithWorkshop.GetUnlockedWorkerSlots(function);
-            if (level == 0) continue;
+            int level = 1 + blacksmithWorkshop.TechnologyTree[GlobalTechnology.Station(function)];
             DrawWorkstation(view, function, level, hovered == i);
         }
     }
@@ -260,8 +225,7 @@ public sealed partial class GamePlaceholder
         for (int i = Workstations[0].Length - 1; i >= 0; i--)
         {
             var function = (BlacksmithFunction)i;
-            int level = blacksmithWorkshop.GetUnlockedWorkerSlots(function);
-            if (level == 0) continue;
+            int level = 1 + blacksmithWorkshop.TechnologyTree[GlobalTechnology.Station(function)];
             var part = Workstations[level >= 2 ? 1 : 0][i];
             var canvas = StationCanvas(view, function);
             if (part.Label(canvas, 108, 31).Contains(mouse) || part.Contains(canvas, mouse)) return i;
@@ -306,9 +270,13 @@ public sealed partial class GamePlaceholder
             string workers = BuildBlacksmithWorkerNames(blacksmithWorkshop.GetWorkers(function));
             Rect hint = new Rect(view.center.x - 330, 90, 660, 28);
             partySkin.Banner(ShopInset(hint, -4));
-            GUI.Label(hint, $"{name}  ·  {level} 级    工匠  {workers}", shopNameStyle);
+            GUI.Label(hint, $"{name}  ·  日产能 {blacksmithWorkshop.DailyCapacity(function)}    待产 {blacksmithWorkshop.WorkRemaining(function):0.#}    工匠 {workers}", shopNameStyle);
         }
         ScenePlaque(plaque, queue.Count == 0 ? name : $"{name}  ×{queue.Count}", hover, level);
+        var badge=new Rect(plaque.center.x-43,plaque.yMax+1,86,27);
+        partySkin.Banner(badge);
+        partySkin.DrawEmblem(new Rect(badge.x+4,badge.y+2,23,23),CapacityIcon(function));
+        GUI.Label(new Rect(badge.x+29,badge.y,54,26),blacksmithWorkshop.DailyCapacity(function).ToString(),partySkin.bright);
         foreach (var worker in blacksmithWorkshop.GetWorkers(function))
             if (worker!=null && ArtisanGrowth.Points(worker)>0)
             {
@@ -321,6 +289,7 @@ public sealed partial class GamePlaceholder
             Guide(hit, "进入" + name + "工作台。");
         if (ClickPart(button, hover))
         {
+            visitorRecipe=null;
             selectedBlacksmithFunction = (int)function;
             selectedBlacksmithProcessingOption = function == BlacksmithFunction.Processing
                 ? EquipmentProcessingOption.Polish : EquipmentProcessingOption.None;
@@ -330,6 +299,7 @@ public sealed partial class GamePlaceholder
     private void DrawSalesCounter(Rect view)
     {
         BlacksmithCounter counter = inventory.Counter;
+        visitorStock=inventory.GetItems();
         counterArt ??= Resources.Load<Texture2D>("UI/Town/Counters");
         var desk = new Rect(-view.width * .046f, view.height * .747f, view.width * 1.092f, view.height * .29f);
         DrawCutout(desk, counterArt, new Rect(22, counter.OpenSlots >= 3 ? 588 : 130, 1492, 331));
@@ -341,42 +311,33 @@ public sealed partial class GamePlaceholder
         float mid = (top + view.yMax) * .5f + 16;
         ShopFill(new Rect(left - 10, mid - 67, width + 20, 122), Walnut, 10);
         GUI.Label(new Rect(left, mid - 65f, width, 30f),
-            $"待售 {counter.ListedCount} 件     ·     顾客 {counter.WaitingCount}/{counter.OpenSlots}     ·     {gold} 金币", shopNameStyle);
+            $"访客 {System.Array.FindAll(visitors.slots,v=>v!=null).Length}/{counter.OpenSlots}     ·     委托 {visitors.accepted.Count}     ·     {gold:N0} 金币", shopNameStyle);
         float half = (width - 12f) / 2f;
-        if (NeedsListing) Guide(new Rect(left,mid-27,half,36),"打开待售装备列表。");
-        if (GUI.Button(new Rect(left, mid - 27f, half, 36f), "选择待售装备", mapInfoButtonStyle))
-        {
-            inventory.OpenAtFirstPage(InventoryCategory.Equipment);
-            shopOverlay = ShopOverlay.Listings;
-        }
+        if (GUI.Button(new Rect(left, mid - 27f, half, 36f), $"委托簿  ·  可交付 {visitors.accepted.FindAll(VisitReady).Count}", mapInfoButtonStyle))
+            shopOverlay=ShopOverlay.Orders;
         if (GUI.Button(new Rect(left + half + 12f, mid - 27f, half, 36f), "工艺进度", mapInfoButtonStyle))
             shopOverlay = ShopOverlay.Progress;
-        string status = counter.ListedCount == 0 ? "先标记待售装备，顾客就会前来选购" :
-            counter.WaitingCount == 0 ? "等待顾客光临" : "点击肖像或装备查看顾客需求";
-        if (craftBlessing.AbundanceSeconds > 0f)
-            status = $"丰饶 {BlessingTime(craftBlessing.AbundanceSeconds)}    ·    来访速度 ×1.5    ·    出价 +{craftBlessing.SaleBonus}%";
-        if (worldTimeSeconds < shopNoticeUntil) status = shopNotice;
-        GUI.Label(new Rect(left, mid + 20f, width-114, 26f), status, shopCaptionStyle);
-        if (!Teaching && GUI.Button(new Rect(left+width-112,mid+15,112,33),
-            autoSell ? "自动出售 · 开" : "自动出售 · 关", mapInfoButtonStyle)) autoSell = !autoSell;
+        string status = craftBlessing.OrdersLeft>0 ? $"丰饶 · 奖励 ×{craftBlessing.VisitorMultiplier:0.#} · 余 {craftBlessing.OrdersLeft} 单" : "点击肖像洽谈 · 空柜台下回合补充";
+        if (Time.unscaledTime < shopNoticeUntil) status = shopNotice;
+        GUI.Label(new Rect(left, mid + 20f, width, 26f), status, shopCaptionStyle);
 
         for (int i = 0; i < counter.OpenSlots; i++)
         {
             float x = center + (i - counter.OpenSlots * .5f) * step;
             Rect slot = new Rect(x + 4, top, step - 8, 122);
-            DrawSalesSlot(slot, counter[i], i);
+            DrawSalesSlot(slot, visitors.slots[i], i);
         }
     }
 
-    private void DrawSalesSlot(Rect slot, BlacksmithCounter.Request request, int index)
+    private void DrawSalesSlot(Rect slot, Visitor request, int index)
     {
         Rect target = slot;
         target.yMin -= 26;
         target.yMax = slot.yMax + 20;
         bool hover = GUI.enabled && request != null && target.Contains(Event.current.mousePosition);
         Color trim = hover ? LitBrass : Brass;
-        Rect label = new Rect(slot.center.x - 45, slot.yMax - 8, 90, 28);
-        ScenePlaque(label, request == null ? $"柜台 {index + 1}" : "查看出价", hover);
+        Rect label = new Rect(slot.center.x - 56, slot.yMax - 8, 112, 28);
+        ScenePlaque(label, request == null ? $"柜台 {index + 1}" : $"{request.Action} · {request.staysUntil-Today+1}", hover);
         if (request == null)
         {
             bellArt ??= Resources.Load<Texture2D>("UI/Town/Bells");
@@ -386,11 +347,17 @@ public sealed partial class GamePlaceholder
             return;
         }
         if (hover) GUI.DrawTexture(ShopInset(slot, -30), navigationGlowTexture);
-        var (portrait, badge) = CustomerLayout(slot, request.Age);
-        GUI.DrawTexture(portrait, GetUnitPortrait(request.Customer), ScaleMode.ScaleToFit, true);
-        if (badge.width > 10f) DrawRequestBlueprint(badge, request.Item.equipment, trim);
-        if (Step == Lesson.Sell && !NeedsListing) Guide(target,$"查看顾客出价，已成交 {LessonState.count}/3。");
-        if (GUI.Button(target, GUIContent.none, GUIStyle.none)) selectedRequest = request;
+        var (portrait, badge) = CustomerLayout(slot, 1);
+        if(VisitReady(request))
+            ShopFill(ShopInset(portrait,-3),new Color(.2f,.72f,.34f,.5f),48);
+        VisitorPortrait(portrait,request);
+        var tag=new Rect(portrait.x-4,portrait.y-12,48,22);
+        ShopFill(tag,Walnut,5);
+        GUI.Label(tag,request.hero!=null?"英雄":request.office!=null?(request.office.lord==null?"行会":"领主"):Visitor.Styles[request.style],shopCaptionStyle);
+        ShopFill(badge,Walnut,9);
+        if(request.lines.Count>0) DrawResource(ShopInset(badge,3),request.lines[0].id);
+        else DrawResource(ShopInset(badge,3),CoinId);
+        if (GUI.Button(target, GUIContent.none, GUIStyle.none)) InspectVisit(request);
     }
 
     private static (Rect portrait, Rect badge) CustomerLayout(Rect slot, float age)
@@ -417,82 +384,4 @@ public sealed partial class GamePlaceholder
         return rightNavigationIcons[0];
     }
 
-    private void DrawRequestBlueprint(Rect badge, EquipmentItem equipment, Color trim)
-    {
-        if (Event.current.type != EventType.Repaint) return;
-        ShopFill(ShopInset(badge, -2f), Walnut, 7f);
-        ShopFill(badge, trim, 6f);
-        var slot = ShopInset(badge, 2f);
-        ShopFill(slot, PartySkin.Cream, 4f);
-        inventory.DrawEquipmentSlot(partySkin, slot, equipment, RequestEquipmentIcon(equipment));
-    }
-
-    private void DrawCustomerRequest(Rect view, BlacksmithCounter.Request request)
-    {
-        Rect panel = new Rect(view.center.x - 310f, view.center.y - 159f, 620f, 318f);
-        partySkin.Panel(panel);
-        GUI.Label(new Rect(panel.x + 26f, panel.y + 16f, 410f, 34f),
-            $"顾客需求   ·   {request.SlotIndex + 1} 号柜台", headingStyle);
-        if (PageCloseButton(panel))
-        {
-            selectedRequest = null;
-            return;
-        }
-
-        InventoryItem item = request.Item;
-        EquipmentItem equipment = item.equipment;
-        GUI.DrawTexture(new Rect(panel.x + 26f, panel.y + 58f, 130f, 155f),
-            GetUnitPortrait(request.Customer), ScaleMode.ScaleToFit, true);
-        GUI.Label(new Rect(panel.x + 16f, panel.y + 214f, 150f, 26f),
-            request.Customer.displayName, partySkin.strong);
-        DrawRequestBlueprint(new Rect(panel.x + 180f, panel.y + 78f, 84f, 84f), equipment, Brass);
-        float x = panel.x + 286f;
-        GUI.Label(new Rect(x, panel.y + 74f, 310f, 32f), equipment.DecoratedName, labelStyle);
-        GUI.Label(new Rect(x, panel.y + 108f, 310f, 26f),
-            $"{equipment.rank} 阶    ·    {equipment.QualityLabel}    ·    1 件", labelStyle);
-        GUI.Label(new Rect(x, panel.y + 142f, 310f, 30f), $"出价  {request.Price} 金币", labelStyle);
-        GUI.Label(new Rect(panel.x + 180f, panel.y + 188f, 412f, 50f),
-            string.Join("    ", equipment.CombatStats.FormatParts()), smallStyle);
-
-        if (Step == Lesson.Sell) Guide(new Rect(panel.x+354,panel.yMax-64,238,40),"确认出售，收取金币。",10);
-        if (GUI.Button(new Rect(panel.x + 180f, panel.yMax - 64f, 158f, 40f), "拒绝", mapInfoButtonStyle))
-            ResolveCustomerRequest(request, false);
-        else if (GUI.Button(new Rect(panel.x + 354f, panel.yMax - 64f, 238f, 40f),
-            $"确认出售    +{request.Price} 金币", mapInfoButtonStyle))
-            ResolveCustomerRequest(request, true);
-    }
-
-    private bool autoSell;
-    private void AutoSellCustomers()
-    {
-        var counter = inventory.Counter;
-        for (int i=0; i<counter.OpenSlots; i++)
-        {
-            var request = counter[i];
-            if (request == null || request.Age < 5f) continue;
-            var previous = selectedRequest;
-            ResolveCustomerRequest(request, true);
-            if (previous != request) selectedRequest = previous;
-        }
-    }
-
-    private void ResolveCustomerRequest(BlacksmithCounter.Request request, bool sell)
-    {
-        BlacksmithCounter counter = inventory.Counter;
-        if (!sell)
-            counter.Dismiss(request);
-        else
-        {
-            if (counter.TrySell(request, out int price))
-            {
-                if (Step == Lesson.Sell && request.Item.equipment?.definitionId == Sword) LessonState.count++;
-                EarnGold(price);
-                CraftAudio.Play(Cue.Sold);
-                shopNotice = "交易完成";
-            }
-            else shopNotice = "这件装备已不在待售列表中";
-            shopNoticeUntil = worldTimeSeconds + 4f;
-        }
-        selectedRequest = counter.NextWaitingAfter(request.SlotIndex);
-    }
 }

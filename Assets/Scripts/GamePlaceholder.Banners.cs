@@ -28,6 +28,7 @@ public sealed partial class GamePlaceholder
     private Faction LocationFaction(WorldLocation location)
     {
         if (location == null) return null;
+        if (IsEstatePlot(location)) return FactionRegistry.Player;
         if (location.building != null) return FactionRegistry.Find(location.building.city.ownerFactionId);
         if (!string.IsNullOrEmpty(location.ownerFactionId)) return FactionRegistry.Find(location.ownerFactionId);
         if (location.gathering?.occupied != true) return null;

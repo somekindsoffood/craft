@@ -85,7 +85,7 @@ public static class TreasureChest
     {
         bag.Receive(chest);
         blessing?.AddCharge(BlessingKind.Luck, CraftBlessing.ChargePerChest);
-        if (blessing?.LuckSeconds > 0f && (luckRoll ?? random).Next(100) < blessing.DoubleChestChance)
+        if (blessing?.LuckTurns > 0f && (luckRoll ?? random).Next(100) < blessing.DoubleChestChance)
         {
             // 同一图鉴条目决定主题、大小、位阶。新实例在入包时独立生成钥匙。
             var extra = ItemRegistry.CreateInstance(chest.item.definitionId).ToInventoryItem();
@@ -144,9 +144,9 @@ public static class TreasureChest
         if (!bag.IsWarehouse) { message = "请先把宝箱存入基地仓库。"; return false; }
         var stored = bag.GetItems();
         if (!stored.Contains(chest) || !stored.Contains(key) || chest.key?.Matches(key?.equipment) != true ||
-            bag.Counter?.IsListed(key) == true)
+            key.equipment.isLocked)
         {
-            message = "请选择仓库中符合条件且未待售的装备。";
+            message = "请选择仓库中符合条件且未上锁的装备。";
             return false;
         }
         var items = new List<InventoryItem>();

@@ -17,77 +17,10 @@ public sealed partial class GamePlaceholder
     private Vector2 siteScroll;
     private string siteNotice;
     private float SiteTime => worldTimeSeconds / CityEconomy.GameDayDurationSeconds;
-    private bool SiteTest => settings.testScenario == WorldGenerationSettings.SiteTest;
-
     private void InitializeSites()
     {
-        if (settings.IsTestScenario && !SiteTest) return;
+        if (DistrictMode) { InitializeDistrictLandmarks(); return; }
         siteRandom = new System.Random(settings.seed ^ 0x31d78fa);
-        if (SiteTest)
-        {
-            gold = 1000000;
-            // 用同一支半配发、有伤员的编队验证精炼和治疗。
-            var militia = UnitRegistry.CreateInstance("human_militia");
-            militia.formationCount = 8;
-            militia.injuredCount = 2;
-            var sword = EquipmentRegistry.Find("iron_sword_001").CreateInstance();
-            sword.SetQuality(EquipmentQuality.Fine);
-            militia.EquipEquipment(0, sword, 4);
-            activeTeam.Units.AddUnit(militia);
-            // 样箱放在行旅测试镇的仓库，给队伍留出原有的交易物资格子。
-            var sampleRandom = new System.Random(settings.seed ^ 0x43721);
-            for (int tier = 1; tier <= 7; tier++)
-            {
-                var chest = TreasureChest.Create((tier - 1) % 3, (ChestSize)((tier - 1) % 4), tier, sampleRandom);
-                inventory.Receive(chest);
-                foreach (var recipe in EquipmentRegistry.Definitions)
-                {
-                    if (recipe.rank != chest.key.rank || recipe.category != chest.key.category) continue;
-                    var gear = recipe.CreateInstance();
-                    gear.SetQuality(chest.key.quality);
-                    inventory.Receive(gear.ToInventoryItem());
-                    break;
-                }
-            }
-            var origin = world.playerSpawnTile ?? activeTeam.currentTile;
-            var tiles = new List<Vector2Int>();
-            foreach (var candidate in SiteTiles(origin, int.MaxValue)) tiles.Add(candidate.tile);
-            bool Fits(SiteKind kind, Vector2Int tile) =>
-                AdventureSite.TerrainFor(kind).Allows(world.terrain[tile.y * world.width + tile.x]);
-            // 优先给地形要求严格的地点分配附近的格子。
-            var kinds = new List<SiteKind>(AdventureSite.Kinds);
-            var counts = new Dictionary<SiteKind, int>();
-            foreach (var kind in kinds) counts[kind] = tiles.FindAll(tile => Fits(kind, tile)).Count;
-            kinds.Sort((a, b) => counts[a] != counts[b] ? counts[a].CompareTo(counts[b]) : a.CompareTo(b));
-            foreach (var kind in kinds)
-            {
-                AdventureSite site = null;
-                int copies = kind == SiteKind.Dungeon ? DungeonThemes.Count : Mathf.Max(1, AdventureSite.WonderCount(kind));
-                for (int i = 0; i < copies; i++)
-                {
-                    int index = tiles.FindIndex(tile => Fits(kind, tile));
-                    if (index < 0)
-                        throw new System.InvalidOperationException($"地点测试地图没有合适地形可放置 {kind}。");
-                    site = AddSite(kind, 0, tiles[index], kind == SiteKind.Dungeon ? (DungeonTheme)i : null).site;
-                    tiles.RemoveAt(index);
-                }
-                if (site.kind == SiteKind.Exchange)
-                    foreach (var offer in site.offers)
-                        TeamBag.AddItem(offer.payment.CreateInstance().ToInventoryItem(3));
-                if (site.kind == SiteKind.Caravan)
-                    foreach (string category in site.wanted)
-                        foreach (var d in EquipmentRegistry.Definitions)
-                            if (d.category == category)
-                            {
-                                TeamBag.AddItem(d.CreateInstance().ToInventoryItem());
-                                break;
-                            }
-            }
-            if (tiles.Count > 0) campManager.CreateTestCamp(tiles[0]);
-            PrepareSiteSamples();
-            return;
-        }
-
         if (settings.tutorial) PlaceTutorialSites();
         int cities = world.regionCities.Count;
         if (cities == 0) return;
@@ -105,6 +38,7 @@ public sealed partial class GamePlaceholder
 
     private void SpawnSite(SiteKind kind, int day, Vector2Int? previous = null)
     {
+        if (DistrictMode) return;
         for (int attempt = 0; attempt < world.regionCities.Count; attempt++)
         {
             var city = world.regionCities[siteCityIndex++ % world.regionCities.Count];
@@ -129,7 +63,7 @@ public sealed partial class GamePlaceholder
         foreach (var team in playerTeams.Teams)
             if (!team.IsBase)
                 best = Mathf.Max(best, team.CombatCapacity - 5 + team.HeroCapacity - 1 + team.CraftsmanCapacity - 1);
-        int researched = playerTeams.TeamCapacity - 1 + best;
+        int researched = DistrictMode ? 0 : playerTeams.TeamCapacity - 1 + best;
         int total = GlobalTechnology.Limit(Technology.Teams) - 1
             + GlobalTechnology.Limit(Technology.Combat) - 5
             + GlobalTechnology.Limit(Technology.Heroes) - 1
@@ -289,8 +223,7 @@ public sealed partial class GamePlaceholder
             world.locations.Remove(loc);
             int day = Mathf.FloorToInt(now);
             if (activities.extraSites.Remove(loc)) continue;
-            if (SiteTest) AddSite(site.kind, day, loc.tile, site.kind == SiteKind.Dungeon ? site.Theme : null);
-            else SpawnSite(site.kind, day, loc.tile);
+            SpawnSite(site.kind, day, loc.tile);
         }
         if (battleViewOpen && (visitedSite?.site.kind is SiteKind.Dungeon or SiteKind.Abyss)) return;
         if (visitedSite != null && !CanVisit(visitedSite)) CloseSite();
@@ -382,7 +315,11 @@ public sealed partial class GamePlaceholder
                 return LocationLayer(loc.type, (int)camp.race) ?? landmarkTexture;
             return LocationLayer(loc.type) ?? landmarkTexture;
         }
-        SiteKind kind = loc.site.kind;
+        return SiteArtwork(loc.site.kind);
+    }
+
+    private Texture2D SiteArtwork(SiteKind kind)
+    {
         if (!siteIcons.TryGetValue(kind, out Texture2D texture))
         {
             texture = Resources.Load<Texture2D>(ProceduralWorldGenerator.SiteResource(kind));
@@ -403,8 +340,7 @@ public sealed partial class GamePlaceholder
 
     private string SiteCountdown(float deadline)
     {
-        int seconds = Mathf.CeilToInt(Mathf.Max(0, deadline - SiteTime) * CityEconomy.GameDayDurationSeconds);
-        return $"{seconds / 60:00}:{seconds % 60:00}";
+        return $"{Mathf.CeilToInt(Mathf.Max(0, deadline - SiteTime))} 天";
     }
 
     private string SiteStatus(AdventureSite site) =>
@@ -609,7 +545,7 @@ public sealed partial class GamePlaceholder
         }
         else DrawSiteItem(current, 435, 148, 314);
         bool paid = chosen?.payment != null;
-        string detail = sellingAtSite ? (TeamBag.Counter?.IsListed(current) == true ? "出售后将撤销铁匠铺待售标记" : "确认后交付所选整组物品") :
+        string detail = sellingAtSite ? "确认后交付所选整组物品" :
             paid ? $"需普通{chosen.payment.displayName} ×3   持有 {TeamBag.GetQuantity(chosen.payment.id, ItemQuality.Normal)}" :
             $"购买数量  ×{current?.quantity ?? 1}";
         if (paid) DrawResource(new Rect(435,350,32,32),chosen.payment.id);

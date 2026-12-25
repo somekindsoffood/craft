@@ -15,13 +15,13 @@ public static class HeroGrowth
         : $"{hero.experience}/{Required(hero.rank, hero.level)}";
 
     // 只计战斗结束时仍倒下的敌人。先合计再开方，拆分编队或反复复活不会增加经验。
-    public static int VictoryExperience(BattleSystem battle, out int defeated)
+    public static int VictoryExperience(BattleSystem battle, out int defeated,BattleTeam foes=BattleTeam.Right)
     {
         defeated = 0;
         int weight = 0;
         foreach (var actor in battle.Actors)
         {
-            if (actor.team != BattleTeam.Right || actor.StartingHealth <= 0) continue;
+            if (actor.team != foes || actor.StartingHealth <= 0) continue;
             int lost = actor.stackCount - actor.RemainingStackCount;
             if (lost <= 0) continue;
             var entry = actor.SourceFormation;

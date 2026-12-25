@@ -28,7 +28,7 @@ internal sealed class GuildOffice
     internal static readonly string[] Seals = {"深岩调拨卷","苍林征集卷","红炉调货卷","七曜寻珍卷","星环秘藏卷","白银军需卷","远行补给卷"};
     internal static readonly string[] Ranks = {"陌生","友善","信赖","尊敬"};
     internal static readonly int[] Thresholds = {0,50,200,500,1000};
-    internal static readonly int[] Deadlines = {18,27,36,45,60};
+    internal static readonly int[] Deadlines = {12,18,24,30,40};
     internal static readonly string[] Grades = {"普通","困难","精英","大师","传奇"};
     internal static readonly int[] Rewards = {60,120,220,360,600};
     internal static readonly int[] Chance = {5,12,25,50,100};
@@ -131,7 +131,8 @@ internal sealed partial class GuildLeague
     internal Func<string,bool> hasPlan;
     internal int Capacity => technology?.Invoke(Technology.GuildContracts) ?? 2;
     internal int BoardSize => technology?.Invoke(Technology.GuildBoard) ?? 3;
-    internal int Active => offices.Sum(g => g.board.Count(t=>t.accepted));
+    internal Func<int> visitorCount;
+    internal int Active => (visitorCount?.Invoke() ?? 0) + offices.Sum(g => g.board.Count(t=>t.accepted));
     internal GuildLeague(int seed) { rng = new Random(seed); }
     internal void RefreshStanding(Faction owner,InventorySystem bag)
     {
@@ -150,6 +151,7 @@ internal sealed partial class GuildLeague
                 g.lots[1]=GuildSupply.Roll(g,1,null,rng);
         }
     }
+#if UNITY_EDITOR
     internal void SeedExchangeTest(InventorySystem bag)
     {
         foreach(var g in offices)
@@ -165,6 +167,7 @@ internal sealed partial class GuildLeague
             Fill(g);
         }
     }
+#endif
     internal bool Remove(GuildOffice g,GuildOrder t)
     {
         if(!g.board.Remove(t)) return false;
@@ -256,7 +259,7 @@ internal sealed partial class GuildLeague
         if (g.closed>=0 || !g.board.Contains(order) || order.accepted) return "委托已失效。";
         if (Active>=Capacity) return $"当前最多同时接取 {Capacity} 份，可研究「多方缔约」。";
         if (order.spec?.targetKind!=GuildTarget.None && spawnTarget?.Invoke(g,order)!=true)
-            return "附近暂无可达的空地，请移动队伍后再接取。";
+            return "当前没有可用的目标位置，请稍后再接取。";
         order.accepted=true;
         order.end=day+GuildOffice.Deadlines[order.grade];
         if (order.Delivery && bag!=null && order.Ready(bag)) return $"「{order.title}」已备齐，可直接交货。";

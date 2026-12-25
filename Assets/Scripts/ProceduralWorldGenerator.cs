@@ -130,7 +130,7 @@ public sealed class MarketGood
         ? EquipmentRegistry.Find(definitionId) != null
         : CitySupply.TradableProduct(definitionId, soldGem));
     public bool BatchMaterial => !string.IsNullOrEmpty(materialSource);
-    public bool IsBasicMaterial => BatchMaterial || fromMine ||
+    public bool IsBasicMaterial => fromMine ||
         (!isEquipment && ItemRegistry.Find(definitionId) is ItemDefinition def && CitySupply.Basic(def.type));
     [System.Runtime.Serialization.OnDeserialized]
     private void RestoreGood(System.Runtime.Serialization.StreamingContext context)
@@ -187,12 +187,13 @@ public sealed class GeneratedWorld
     internal readonly Dictionary<TerrainType, ProceduralWorldGenerator.TerrainTextureData[]> thumbnails = new();
     internal readonly ProceduralWorldGenerator.TerrainTextureData[] crowns = new ProceduralWorldGenerator.TerrainTextureData[ProceduralWorldGenerator.TerrainVariantCount];
     internal readonly HashSet<int> thumbnailForeground = new();
+    [NonSerialized] internal bool districts;
     public int[] regionOwner;                 // 每格所属区域索引（对应 regionCities），-1=无归属
     public List<WorldLocation> regionCities;  // 区域中心城市，索引即区域编号
-    public TerrainType[] regionLandforms;    // 每个区域的主导地形，旧地图与测试地图不指定
+    public TerrainType[] regionLandforms;    // 每个区域的主导地形，旧地图不指定
     public Texture2D regionTexture;           // 区域底色覆盖层
     public Texture2D[] regionMaskTextures;    // 每个区域的白色遮罩（用于高亮显示）
-    public Vector2Int? playerSpawnTile;       // 测试地图等固定出生点；普通地图保持为空
+    public Vector2Int? playerSpawnTile;       // 地区世界的基地出生点
 }
 
 public static partial class ProceduralWorldGenerator
@@ -282,37 +283,6 @@ public static partial class ProceduralWorldGenerator
 
     public static GeneratedWorld Generate(WorldGenerationSettings settings)
     {
-        if (settings.testScenario == WorldGenerationSettings.ResourceGatheringTest)
-        {
-            return GenerateResourceGatheringTest(settings);
-        }
-        if (settings.testScenario == WorldGenerationSettings.ForgingTest ||
-            settings.testScenario == WorldGenerationSettings.ForgingProcessingTest ||
-            settings.testScenario == WorldGenerationSettings.BlueprintTest ||
-            settings.testScenario == WorldGenerationSettings.EquipmentEffectsTest ||
-            settings.testScenario == WorldGenerationSettings.AllItemsTest ||
-            settings.testScenario == WorldGenerationSettings.BlacksmithTest ||
-            settings.testScenario == WorldGenerationSettings.GuildTest ||
-            settings.testScenario == WorldGenerationSettings.SaleTest ||
-            settings.testScenario == WorldGenerationSettings.SiteTest ||
-            settings.testScenario == WorldGenerationSettings.TeamTest ||
-            settings.testScenario == WorldGenerationSettings.HeroEquipmentTest)
-        {
-            return GenerateForgingTest(settings);
-        }
-        if (settings.testScenario == WorldGenerationSettings.GemTest)
-        {
-            return GenerateGemTest(settings);
-        }
-        if (settings.testScenario == WorldGenerationSettings.EnchantTest)
-        {
-            return GenerateEnchantTest(settings);
-        }
-        if (settings.testScenario == WorldGenerationSettings.DecorationTest)
-        {
-            return GenerateDecorationTest(settings);
-        }
-
         var world = GenerateLayout(settings);
         RenderSavedWorld(world);
         return world;
@@ -321,6 +291,7 @@ public static partial class ProceduralWorldGenerator
     internal static void RenderSavedWorld(GeneratedWorld world)
     {
         world.texture = Render(world);
+        if (HasDistricts(world)) return;
         world.regionTexture = RenderRegions(world);
         world.regionMaskTextures = RenderRegionMasks(world);
     }
@@ -328,6 +299,7 @@ public static partial class ProceduralWorldGenerator
     // 普通世界布局可独立于纹理生成，用于无图形环境的模拟与回归检查。
     public static GeneratedWorld GenerateLayout(WorldGenerationSettings settings)
     {
+        if (settings.Districts) return DistrictLayout(settings);
         int width = settings.Width;
         int height = settings.Height;
         var terrain = new TerrainType[width * height];
@@ -448,268 +420,6 @@ public static partial class ProceduralWorldGenerator
             ShapeCityRegions(world, heightField, settings.seed);
         PlaceGatheringLocations(world, random);
         return world;
-    }
-
-    private static GeneratedWorld GenerateResourceGatheringTest(WorldGenerationSettings settings)
-    {
-        var spawn = new Vector2Int(12, 12);
-        GeneratedWorld world = CreateTestWorld(settings, spawn);
-
-        var city = new WorldLocation
-        {
-            name = "采集测试站",
-            type = WorldLocationType.City,
-            tile = new Vector2Int(12, 17),
-            race = SettlementRace.Human,
-            prosperity = 1000,
-            militaryTradition = 50,
-            craftsmanship = 50,
-            mineralDiscovery = 50,
-            ecologyRichness = 50,
-            stability = 100
-        };
-        world.locations.Add(city);
-
-        Vector2Int[] resourceTiles =
-        {
-            new(13, 12), new(12, 13), new(11, 12), new(11, 11),
-            new(12, 11), new(13, 11), new(14, 12), new(10, 12)
-        };
-        var random = new System.Random(unchecked(settings.seed ^ 0x2f6e2b1));
-        for (int typeIndex = 0; typeIndex < resourceTiles.Length; typeIndex++)
-        {
-            GatheringResourceType resourceType = (GatheringResourceType)typeIndex;
-            GatheringLocationDefinition definition = null;
-            foreach (GatheringLocationDefinition candidate in GatheringLocationSystem.Definitions)
-            {
-                if (candidate.resourceType != resourceType || candidate.rank != 1) continue;
-                definition = candidate;
-                break;
-            }
-            if (definition == null) continue;
-
-            world.locations.Add(new WorldLocation
-            {
-                name = definition.displayName,
-                type = WorldLocationType.Gathering,
-                tile = resourceTiles[typeIndex],
-                gathering = GatheringLocationSystem.CreateState(
-                    definition, GatheringRichness.Barren, random)
-            });
-        }
-
-        AssignRegions(world);
-        world.texture = Render(world);
-        world.regionTexture = RenderRegions(world);
-        world.regionMaskTextures = RenderRegionMasks(world);
-        return world;
-    }
-
-    private static GeneratedWorld GenerateForgingTest(WorldGenerationSettings settings)
-    {
-        var spawn = new Vector2Int(12, 12);
-        GeneratedWorld world = CreateTestWorld(settings, spawn);
-        if (settings.testScenario == WorldGenerationSettings.SiteTest)
-        {
-            // 出生点第 2–3 圈内准备林地和高地，测试也遵守正式地点的地形限制。
-            for (int y = spawn.y - 3; y <= spawn.y + 3; y++)
-            {
-                world.terrain[y * world.width + spawn.x - 3] = TerrainType.Forest;
-                world.terrain[y * world.width + spawn.x - 2] = TerrainType.Hills;
-                world.terrain[y * world.width + spawn.x + 2] = TerrainType.Mountains;
-            }
-        }
-        bool saleTest = settings.testScenario == WorldGenerationSettings.SaleTest;
-        if (saleTest)
-        {
-            world.locations.Add(new WorldLocation
-            {
-                name = "出售测试镇", type = WorldLocationType.City, tile = spawn,
-                race = SettlementRace.Human, prosperity = 1000, stability = 100
-            });
-        }
-        world.locations.Add(new WorldLocation
-        {
-            name = settings.testScenario switch
-            {
-                WorldGenerationSettings.SiteTest => "行旅测试镇",
-                WorldGenerationSettings.TeamTest => "队伍测试基地",
-                WorldGenerationSettings.SaleTest => "搬迁测试镇",
-                WorldGenerationSettings.ForgingProcessingTest => "加工测试镇",
-                WorldGenerationSettings.BlueprintTest => "图纸测试镇",
-                WorldGenerationSettings.EquipmentEffectsTest => "装备特效测试镇",
-                WorldGenerationSettings.AllItemsTest => "物品测试镇",
-                WorldGenerationSettings.BlacksmithTest => "铁匠测试镇",
-                WorldGenerationSettings.GuildTest => "行会测试镇",
-                WorldGenerationSettings.HeroEquipmentTest => "英雄装备测试镇",
-                _ => "锻造测试镇"
-            },
-            type = WorldLocationType.City,
-            tile = settings.testScenario is WorldGenerationSettings.EquipmentEffectsTest or WorldGenerationSettings.AllItemsTest
-                or WorldGenerationSettings.BlacksmithTest or WorldGenerationSettings.GuildTest ? spawn : new Vector2Int(13, 12),
-            race = SettlementRace.Human,
-            prosperity = 1000,
-            militaryTradition = 50,
-            craftsmanship = 100,
-            mineralDiscovery = 100,
-            ecologyRichness = 50,
-            stability = 100
-        });
-
-        AssignRegions(world);
-        world.texture = Render(world);
-        world.regionTexture = RenderRegions(world);
-        world.regionMaskTextures = RenderRegionMasks(world);
-        return world;
-    }
-
-    private static GeneratedWorld GenerateGemTest(WorldGenerationSettings settings)
-    {
-        var spawn = new Vector2Int(12, 12);
-        GeneratedWorld world = CreateTestWorld(settings, spawn);
-        world.locations.Add(new WorldLocation
-        {
-            name = "宝石测试站",
-            type = WorldLocationType.City,
-            tile = new Vector2Int(13, 12),
-            race = SettlementRace.Human,
-            prosperity = 1000,
-            militaryTradition = 50,
-            craftsmanship = 100,
-            mineralDiscovery = 100,
-            ecologyRichness = 50,
-            stability = 100
-        });
-
-        AssignRegions(world);
-        world.texture = Render(world);
-        world.regionTexture = RenderRegions(world);
-        world.regionMaskTextures = RenderRegionMasks(world);
-        return world;
-    }
-
-    private static GeneratedWorld GenerateEnchantTest(WorldGenerationSettings settings)
-    {
-        // 附魔/刻印测试：出生点直接落在城市地块上，进入游戏即可使用城中铁匠铺的加工工艺。
-        var spawn = new Vector2Int(12, 12);
-        GeneratedWorld world = CreateTestWorld(settings, spawn);
-        world.locations.Add(new WorldLocation
-        {
-            name = "附魔测试城",
-            type = WorldLocationType.City,
-            tile = spawn,
-            race = SettlementRace.Human,
-            prosperity = 3000,
-            militaryTradition = 50,
-            craftsmanship = 100,
-            mineralDiscovery = 100,
-            ecologyRichness = 50,
-            stability = 100
-        });
-
-        AssignRegions(world);
-        world.texture = Render(world);
-        world.regionTexture = RenderRegions(world);
-        world.regionMaskTextures = RenderRegionMasks(world);
-        return world;
-    }
-
-    private static GeneratedWorld GenerateDecorationTest(WorldGenerationSettings settings)
-    {
-        // 装饰测试：出生点直接落在城市地块上，进入游戏即可使用城中铁匠铺的装饰工艺。
-        var spawn = new Vector2Int(12, 12);
-        GeneratedWorld world = CreateTestWorld(settings, spawn);
-        world.locations.Add(new WorldLocation
-        {
-            name = "装饰测试城",
-            type = WorldLocationType.City,
-            tile = spawn,
-            race = SettlementRace.Human,
-            prosperity = 3000,
-            militaryTradition = 50,
-            craftsmanship = 100,
-            mineralDiscovery = 100,
-            ecologyRichness = 50,
-            stability = 100
-        });
-
-        AssignRegions(world);
-        world.texture = Render(world);
-        world.regionTexture = RenderRegions(world);
-        world.regionMaskTextures = RenderRegionMasks(world);
-        return world;
-    }
-
-    // 第一岛保留可交互测试，另外三岛只展示美术，海峡隔开地点寻路与刷新范围。
-    private static void PrepareSiteIslands(TerrainType[] terrain, int width, int height)
-    {
-        const int span = 24, step = WorldGenerationSettings.SiteIslandStep;
-        TerrainType[] bases = { TerrainType.Plains, TerrainType.Plains, TerrainType.Desert, TerrainType.Snow };
-        TerrainType[][] features =
-        {
-            new[] { TerrainType.Garden, TerrainType.Marsh, TerrainType.Desert, TerrainType.DesertHills,
-                TerrainType.Oasis, TerrainType.Snow, TerrainType.SnowHills, TerrainType.SnowMountains },
-            new[] { TerrainType.Forest, TerrainType.Hills, TerrainType.Mountains, TerrainType.Marsh, TerrainType.Garden },
-            new[] { TerrainType.DesertHills, TerrainType.Oasis },
-            new[] { TerrainType.SnowHills, TerrainType.SnowMountains }
-        };
-        for (int y = 0; y < height; y++)
-        for (int x = 0; x < width; x++)
-        {
-            int island = x / step, local = x % step;
-            if (local >= span)
-            {
-                terrain[y * width + x] = TerrainType.DeepWater;
-                continue;
-            }
-            int edge = Mathf.Min(Mathf.Min(local, span - 1 - local), Mathf.Min(y, height - 1 - y));
-            var type = edge == 0 ? TerrainType.DeepWater : edge == 1 ? TerrainType.ShallowWater : bases[island];
-            // 展示区中间 10×8 个位置保持纯底座，沿岸可同时检查没有地点时的地貌。
-            if (edge >= 2 && (y >= 20 || y == 2 || (island == 0 && (y >= 18 || y <= 5))))
-            {
-                var band = features[island];
-                type = band[(local - 2) * band.Length / (span - 4)];
-            }
-            terrain[y * width + x] = type;
-        }
-    }
-
-    private static GeneratedWorld CreateTestWorld(WorldGenerationSettings settings,
-        Vector2Int spawn)
-    {
-        int width = settings.Width, height = settings.Height;
-        int tileCount = width * height;
-        var terrain = new TerrainType[tileCount];
-        for (int y = 0; y < height; y++)
-        {
-            for (int x = 0; x < width; x++)
-            {
-                int edgeDistance = Mathf.Min(x, y, width - 1 - x, height - 1 - y);
-                terrain[y * width + x] = edgeDistance == 0
-                    ? TerrainType.DeepWater
-                    : edgeDistance == 1 ? TerrainType.ShallowWater : TerrainType.Plains;
-            }
-        }
-
-        if (settings.testScenario == WorldGenerationSettings.SiteTest)
-            PrepareSiteIslands(terrain, width, height);
-
-        return new GeneratedWorld
-        {
-            width = width,
-            height = height,
-            terrain = terrain,
-            grassVariants = CreateTerrainVariants(width, height, settings.seed),
-            hillVariants = CreateTerrainVariants(width, height, unchecked(settings.seed + 7919)),
-            forestVariants = CreateTerrainVariants(width, height, unchecked(settings.seed + 15401)),
-            mountainVariants = CreateTerrainVariants(width, height,
-                unchecked(settings.seed + 23003), MountainVariantCount),
-            marshVariants = CreateTerrainVariants(width, height, unchecked(settings.seed + 30803)),
-            climateTerrainVariants = CreateTerrainVariants(width, height,
-                unchecked(settings.seed + 38609), 252),
-            locations = new List<WorldLocation>(),
-            playerSpawnTile = spawn
-        };
     }
 
     private static byte[] CreateTerrainVariants(int width, int height, int worldSeed,
@@ -1800,7 +1510,7 @@ public static partial class ProceduralWorldGenerator
         new(1, 1), new(0, 1), new(-1, 1), new(-1, 0), new(0, -1), new(1, 0)
     };
 
-    private static Vector2Int[] GetRegionNeighbors(int column) =>
+    internal static Vector2Int[] GetRegionNeighbors(int column) =>
         (column & 1) == 0 ? EvenNeighbors : OddNeighbors;
 
     // 为每个区域生成白色遮罩纹理，供地图面板高亮选中的区域

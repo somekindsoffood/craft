@@ -78,6 +78,8 @@ internal static class QuestArt
         else Seal(rect, kind);
     }
 
+    internal static void TaskBadge(Rect rect) => Tasks.Draw(rect,13);
+
     internal static void Mission(Rect rect, MissionInstance m, bool lesson)
     {
         var site = m.targetLocation?.site;

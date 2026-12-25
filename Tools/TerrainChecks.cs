@@ -11,7 +11,7 @@ public static class TerrainChecks
         foreach (int size in new[] { 0, 1, 2 })
         foreach (int seed in new[] { 12345, 632, 42, 12988081, -19660017, 0 })
         {
-            var settings = new WorldGenerationSettings { mapSize = size, seed = seed };
+            var settings = new WorldGenerationSettings { terrainVersion = 2, mapSize = size, seed = seed };
             var world = ProceduralWorldGenerator.GenerateLayout(settings);
             var again = ProceduralWorldGenerator.GenerateLayout(settings);
             if (!world.terrain.SequenceEqual(again.terrain) ||

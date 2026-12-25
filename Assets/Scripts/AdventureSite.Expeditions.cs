@@ -273,10 +273,10 @@ public sealed partial class AdventureSite
         CreateDungeon(seed, DungeonTheme.Void);
     }
 
-    private void CreateDungeon(int seed, DungeonTheme? theme)
+    private void CreateDungeon(int seed, DungeonTheme? theme, int? floorCount = null)
     {
-        int count = kind == SiteKind.Abyss ? 7 : random.Next(3, 8);
-        // 层数、主题、层奖各用独立抽取。测试页指定主题时也消耗同一抽。
+        int count = kind == SiteKind.Abyss ? 7 : floorCount ?? random.Next(3, 8);
+        // 层数、主题、层奖各用独立抽取。指定主题时也消耗同一抽。
         var rolledTheme = (DungeonTheme)random.Next(DungeonThemes.Count);
         Theme = theme ?? rolledTheme;
         int rank = kind == SiteKind.Abyss ? 7 : Mathf.Clamp(Mathf.RoundToInt(equipmentProgress?.Invoke() ?? 1f), 1, 7);
@@ -299,19 +299,20 @@ public sealed partial class AdventureSite
     public void LeaveDungeon() => challengingTeam = null;
 
     public bool BeginStage(PlayerTeam team, Vector2Int tile, float now, BattleRules battleRules, out string message,
-        System.Action<BattleSystem> beforeFirstRound = null)
+        System.Action<BattleSystem> beforeFirstRound = null, IReadOnlyCollection<GameCharacter> selected = null)
     {
-        if (now >= Expires) { message = "地下城已到期。"; return false; }
+        bool district=selected!=null;
+        if (!district && now >= Expires) { message = "地下城已到期。"; return false; }
         if (!CanProgress) { message = DungeonStatus; return false; }
         if (DungeonBattle != null) { message = "地下城正在交战。"; return false; }
-        if (team == null || team.IsBase || team.encounter != null || team.isMoving || team.currentTile != tile)
+        if (team == null || (team.IsBase && !district) || team.encounter != null || team.isMoving || team.currentTile != tile)
         { message = "请在地下城入口停驻。"; return false; }
         if (AttemptActive && challengingTeam != team)
         { message = "请先让当前队伍离开地下城。"; return false; }
         GameWarband heroes = null;
         foreach (var person in team.Characters.Members)
         {
-            if (!person.CanFight) continue;
+            if (!person.CanFight || selected!=null && !System.Linq.Enumerable.Contains(selected,person)) continue;
             heroes ??= new GameWarband($"heroes_{team.Number}", $"{team.Name} · 英雄");
             heroes.AddCharacter(person);
         }

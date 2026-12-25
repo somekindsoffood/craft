@@ -22,13 +22,33 @@ public enum EquipmentProcessingOption
     Socket = 2,
     Engrave = 3,
     GemCraft = 4,
-    Enchant = 5
+    Enchant = 5,
+    RemoveGem = 6
 }
 
 public static class EquipmentProcessingRules
 {
     public const int DefaultProcessingPoints = 0;
-    public const float Chance = 0.5f;
+    public const float Chance = 0.5f; // 凹槽升级的基础概率
+    public const EquipmentQuality PolishLimit = EquipmentQuality.Excellent;
+    public static int PolishPercent(GameCharacter worker, EquipmentQuality quality)
+    {
+        int chance = quality switch
+        {
+            EquipmentQuality.Damaged => 80,
+            EquipmentQuality.Poor => 65,
+            EquipmentQuality.Qualified => 45,
+            EquipmentQuality.Fine => 25,
+            _ => 0
+        };
+        if (chance == 0 || worker == null) return 0;
+        var nodes = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing)
+            .branches.Find(b => b.id == "craftsmanship").nodes;
+        for (int i = nodes.Count - 1; i >= 0; i--)
+            if (worker.GetSkillLevel(nodes[i].id, SkillType.Production) > 0) return chance + 2 * i;
+        return 0;
+    }
+
     public const float InitialSocketChance = 0.25f;
     public const float SocketingDurationSeconds = 10f;
     public const int MaxSocketLevel = 5;
@@ -62,6 +82,7 @@ public static class EquipmentProcessingRules
             EquipmentProcessingOption.Engrave => "刻印",
             EquipmentProcessingOption.GemCraft => "宝石加工",
             EquipmentProcessingOption.Enchant => "附魔",
+            EquipmentProcessingOption.RemoveGem => "拆下宝石",
             _ => "加工"
         };
     }

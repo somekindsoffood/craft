@@ -204,6 +204,13 @@ public sealed class MissionManager
 
     public IReadOnlyList<MissionInstance> Accepted => accepted;
 
+    internal void RetireTutorialOrder(MissionInstance order)
+    {
+        if (order == null) return;
+        accepted.Remove(order);
+        foreach (var list in available.Values) list.Remove(order);
+    }
+
     public bool IsAccepted(MissionInstance mission) => mission != null && accepted.Contains(mission);
 
     public int ConsumePendingGoldPenalty()
@@ -641,7 +648,7 @@ public sealed class MissionManager
         {
             int tier = Tier(city);
             var recipe = EconomyRules.OrderRecipe(tier);
-            if (recipe != null && !accepted.Exists(m => m.publisher == city && m.type == MissionType.CraftOrder))
+            if (!ProceduralWorldGenerator.HasDistricts(world) && recipe != null && !accepted.Exists(m => m.publisher == city && m.type == MissionType.CraftOrder))
             {
                 int batch = Mathf.Max(3, 6 - tier / 2);
                 EquipmentQuality quality = tier <= 2 ? EquipmentQuality.Poor : tier <= 5 ? EquipmentQuality.Qualified : EquipmentQuality.Fine;
@@ -726,7 +733,7 @@ public sealed class MissionManager
             if (Opening) PostPriorityOrder(order);
             else list.Add(order);
         }
-        Add(MissionType.GuildGather, "公会 · 野外采样", "在任意采集点成功采集 3 次", 3);
+        if (!ProceduralWorldGenerator.HasDistricts(world)) Add(MissionType.GuildGather, "公会 · 野外采样", "在任意采集点成功采集 3 次", 3);
         Add(MissionType.GuildTrade, "公会 · 补充物资", "在本城交易区购买 2 批基础材料", 2);
     }
 
@@ -802,9 +809,15 @@ public sealed class MissionManager
     // 本轮刚发出的采购单，自动采购不能立即填满同一栏位。
     private readonly HashSet<(GameUnit, GameCharacter, int)> offered = new();
 
+    internal void RetirePurchases()
+    {
+        foreach(var list in available.Values)
+            list.RemoveAll(m=>m.state==MissionState.Available && m.IsDelivery);
+    }
+
     public void OfferEquipment(WorldLocation city, int day)
     {
-        if (!available.TryGetValue(city, out var list) ||
+        if (ProceduralWorldGenerator.HasDistricts(world) || !available.TryGetValue(city, out var list) ||
             list.Exists(m => m.type is MissionType.GarrisonEquipment or MissionType.HeroEquipment)) return;
         var options = new List<MissionCandidate>();
         AddGarrisonCandidates(city, day, list, options);
@@ -829,8 +842,11 @@ public sealed class MissionManager
         var candidates = new List<MissionCandidate>();
         AddCampCandidates(city, currentDay, existing, candidates);
         AddTeamCandidates(city, currentDay, existing, candidates);
-        AddGarrisonCandidates(city, currentDay, existing, candidates);
-        AddHeroCandidates(city, currentDay, existing, candidates);
+        if (!ProceduralWorldGenerator.HasDistricts(world))
+        {
+            AddGarrisonCandidates(city, currentDay, existing, candidates);
+            AddHeroCandidates(city, currentDay, existing, candidates);
+        }
         if (candidates.Count == 0) return null;
 
         var availableTypes = new List<MissionType>();

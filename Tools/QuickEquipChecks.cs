@@ -57,12 +57,7 @@ public static class QuickEquipChecks
         high.equipment.isBroken = false;
 
         Check(bag.TransferTo(warehouse, reserve), "入库");
-        counter.SetListed(reserve, true);
-        counter.Tick(1000);
-        var request = counter[0];
-        Check(request != null && warehouse.SetEquipmentLocked(reserve, true), "待售装备上锁");
-        counter.Toggle(reserve);
-        Check(!counter.IsListed(reserve) && counter.WaitingCount == 0 && !counter.TrySell(request, out _), "撤销柜台订单");
+        Check(warehouse.SetEquipmentLocked(reserve, true), "仓库装备上锁");
         Check(warehouse.TransferTo(bag, reserve) && Equip(null) == 0, "存取后仍上锁");
         var site = new AdventureSite(SiteKind.Wanderer, 1, 42);
         int gold = 0;

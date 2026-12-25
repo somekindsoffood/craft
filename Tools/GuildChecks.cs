@@ -324,14 +324,10 @@ public static class GuildChecks
     }
     static void ExchangeScenario()
     {
-        const string key="Craft.TestScenario";
-        bool had=PlayerPrefs.HasKey(key);
-        int saved=PlayerPrefs.GetInt(key);
         var root=new GameObject("Guild exchange test");
         root.SetActive(false);
         try
         {
-            PlayerPrefs.SetInt(key,WorldGenerationSettings.GuildTest);
             var game=root.AddComponent<GamePlaceholder>();
             const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
             object Read(string name)=>typeof(GamePlaceholder).GetField(name,flags).GetValue(game);
@@ -339,6 +335,11 @@ public static class GuildChecks
             Call("Awake");
             var league=(GuildLeague)Read("guilds");
             var bag=(InventorySystem)Read("inventory");
+            league.forge=league.battle=league.gem=7;
+            Call("OpenBaseBlacksmith");
+            Call("OpenGuildHall");
+            league.SeedExchangeTest(bag);
+            Call("SelectOffice",league.offices[0],1);
             Check((bool)Read("guildHall") && (bool)Read("tradeHallOpen") && (int)Read("guildTab")==1,"exchange test entry");
             Check(league.offices.Count>=8 && league.offices.All(o=>o.Level==3 && o.credit==1000000 &&
                 bag.GetQuantity(o.Seal)==100 && o.board.Count==3 && o.lots.Count==12),"exchange test offices");
@@ -385,8 +386,6 @@ public static class GuildChecks
         }
         finally
         {
-            if (had) PlayerPrefs.SetInt(key,saved);
-            else PlayerPrefs.DeleteKey(key);
             UnityEngine.Object.DestroyImmediate(root);
         }
     }
@@ -456,9 +455,7 @@ public static class GuildChecks
         Check(auto.Count==2 && auto.Keys.All(x=>x.equipment.quality==gear.spec.quality),"batch ceiling and locks");
         first.equipment.isLocked=false;
         bag.EnableBlacksmithCounter(new GlobalTechnology());
-        bag.Counter.SetListed(first,true);
-        Check(bag.Counter.IsListed(first) && gear.HandOverGear(bag,batch) && !bag.Counter.IsListed(first),
-            "withdraw listed gear");
+        Check(gear.HandOverGear(bag,batch) && !bag.ContainsItem(first),"unlocked gear");
         Check(!gear.Completed && gear.Progress(bag)==1 && l.Active==1,"partial delivery");
         var rest=new Dictionary<InventoryItem,int>();
         GamePlaceholder.FillDelivery(bag,x=>gear.FitsGear(x.equipment),gear.target-gear.done,rest);

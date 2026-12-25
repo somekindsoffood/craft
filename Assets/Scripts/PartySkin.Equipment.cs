@@ -38,7 +38,7 @@ internal sealed partial class PartySkin
         DrawEquipmentPoints(slot, gear);
         if (gear.isLocked)
         {
-            // 右上角与待售标记互斥，避开左侧的加工和装饰点。
+            // 右上角避开左侧的加工和装饰点。
             var badge = new Rect(art.xMax - 20, art.y + 1, 19, 21);
             Color ink = Rgb(0x49321f);
             Fill(badge, ink, 4);

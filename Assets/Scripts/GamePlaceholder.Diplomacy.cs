@@ -50,7 +50,7 @@ public sealed partial class GamePlaceholder
             if (link.atWar) SetWar(link, false);
             else conflicts.RemoveAt(i);
         }
-        if (BuildingDay % 5 != 0) return;
+        if (BuildingDay % 5 != 0 || DistrictMode && BuildingDay<20) return;
         var rng = new System.Random(settings.seed ^ BuildingDay * 3571);
         var power = new Dictionary<Faction, long>();
         foreach (var army in mapWarbands)
@@ -64,11 +64,12 @@ public sealed partial class GamePlaceholder
         foreach (var city in world.regionCities)
         {
             var owner = FactionRegistry.Find(city.ownerFactionId);
-            if (owner?.ActiveCity != true || BuildingDay < owner.mobilizeDay || FieldCount(city) == 0 || owner.treasury < 500 ||
+            if (owner?.ActiveCity != true || BuildingDay < owner.mobilizeDay || (!DistrictMode && FieldCount(city) == 0) || owner.treasury < 500 ||
                 conflicts.Exists(c => c.atWar && c.Includes(owner.id))) continue;
             if (!decisions.TryGetValue(owner, out bool willing))
                 decisions[owner] = willing = rng.Next(100) < NpcPolicy.Aggression(owner.style) * (During(SeasonEvent.War) ? 2 : 1);
             if (!willing) continue;
+            var adjacent=DistrictMode ? ProceduralWorldGenerator.AdjacentDistricts(world,city) : null;
             WorldLocation closest = null;
             int distance = int.MaxValue;
             foreach (var other in world.regionCities)
@@ -80,7 +81,9 @@ public sealed partial class GamePlaceholder
                     conflicts.Exists(c => c.Includes(owner.id) && c.Includes(target.id))) continue;
                 power.TryGetValue(target, out long defense);
                 if (!NpcPolicy.CanChallenge(power[owner], defense)) continue;
-                if (FindPath(city.tile, other.tile) == null) continue;
+                if (DistrictMode ? (!adjacent.Contains(world.regionCities.IndexOf(other)) ||
+                    owner.GetRelation(target.id)==FactionRelation.Ally || target.mobilizeDay>BuildingDay)
+                    : FindPath(city.tile,other.tile)==null) continue;
                 closest = other;
                 distance = d;
             }

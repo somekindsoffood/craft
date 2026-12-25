@@ -110,7 +110,6 @@ public sealed partial class InventorySystem
         foreach (var entry in all)
         {
             if (StoreAvailable(entry)) continue;
-            Counter?.Withdraw(entry);
             pending.Add(entry);
         }
         CollectPending();
@@ -213,7 +212,7 @@ public sealed partial class InventorySystem
     {
         if (!IsWarehouse || chest == key || !ContainsItem(chest) || !ContainsItem(key) ||
             chest.quantity != 1 || key.quantity != 1 || chest.key?.Matches(key.equipment) != true ||
-            Counter?.IsListed(key) == true) return false;
+            key.equipment.isLocked) return false;
         RemoveItem(key);
         RemoveItem(chest);
         ChestOpened?.Invoke();
@@ -280,11 +279,11 @@ public sealed partial class InventorySystem
         float inset = TryDrawItemIcon(new Rect(iconX, y - 7, 46, 46), chest.item.definitionId) ? 55 : 0;
         GUI.Label(new Rect(x + inset, y, w - inset, 32f), title, slotStyle);
         y += 42f;
-        var matches = GetItems().FindAll(e => chest.key.Matches(e.equipment) && Counter?.IsListed(e) != true);
+        var matches = GetItems().FindAll(e => chest.key.Matches(e.equipment) && !e.equipment.isLocked);
         // 优先展示售价低的候选，避免误耗允许替代的高阶装备。
         matches.Sort((a, b) => a.equipment.SalePrice.CompareTo(b.equipment.SalePrice));
         string hint = !IsWarehouse ? "回到基地，将宝箱和钥匙装备存入仓库后开启。" :
-            matches.Count == 0 ? "仓库中没有可用的钥匙装备。请检查类别、最低位阶、最低品质和待售状态。" :
+            matches.Count == 0 ? "仓库中没有可用的钥匙装备。请检查类别、最低位阶、最低品质和锁定状态。" :
             "选择一件装备作为钥匙。开启后将永久消耗选中的装备及其加工、镶嵌和装饰。";
         GUI.Label(new Rect(x, y, w, 40f), chestResult ?? hint, tooltipStyle);
         if (!IsWarehouse || matches.Count == 0) return false;

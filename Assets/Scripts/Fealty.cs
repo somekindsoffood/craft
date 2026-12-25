@@ -14,7 +14,17 @@ internal sealed class Fealty
     internal const int InitialInfluence = 3000, DailyIncome = 120, RentDivisor = 40;
     internal string realm;
     internal SettlementRace race;
-    internal int influence, remainder;
+    internal int influence, remainder; // 旧档余额，仅迁移时使用
+    internal Func<GuildOffice> account;
+    internal long Credit
+    {
+        get => account?.Invoke()?.credit ?? influence;
+        set
+        {
+            if (account?.Invoke() is GuildOffice office) office.credit=value;
+            else influence=checked((int)value);
+        }
+    }
     // 保留旧版单契约的存档字段，读档后将其迁入独立的基础契约。
     internal int deadline;
     internal int daily = DailyIncome;
@@ -131,7 +141,7 @@ internal sealed class Fealty
         contract.StartPeriod(race,day,seed,priority);
         Contracts.Add(contract);
         Contracts.Sort((a,b)=>a.tier.CompareTo(b.tier));
-        if (tier>0 && career.paid.Add(realm+":"+tier)) influence+=Reward[tier];
+        if (tier>0 && career.paid.Add(realm+":"+tier)) Credit+=Reward[tier];
         return contract;
     }
 
@@ -179,7 +189,7 @@ internal sealed class Fealty
     internal void SettleDailyIncome()
     {
         long bill = CostBasis + remainder;
-        influence += LongIncome - (int)(bill / RentDivisor);
+        Credit += LongIncome - (int)(bill / RentDivisor);
         remainder = (int)(bill % RentDivisor);
     }
 

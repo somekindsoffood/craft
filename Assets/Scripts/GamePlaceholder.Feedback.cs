@@ -46,6 +46,7 @@ public sealed partial class GamePlaceholder
     }
     private void NotifyCraft(BlacksmithJob job)
     {
+        ledger.products++;
         if (!job.IsBlueprintJob || job.IsGemBlueprintJob || job.equipment==null || craftThreshold<0 ||
             (int)job.equipment.quality<craftThreshold) return;
         AlertPlayer($"制造完成   {job.equipment.QualityLabel} · {job.equipment.displayName}",

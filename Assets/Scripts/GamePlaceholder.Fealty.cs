@@ -33,7 +33,7 @@ public sealed partial class GamePlaceholder
         fealty.race = city.race;
         fealty.ResetTerms();
         fealty.statement = null;
-        fealty.influence = fealty.signed.Contains(lord.id) ? 0 : Fealty.InitialInfluence;
+        fealty.Credit += fealty.signed.Contains(lord.id) ? 0 : Fealty.InitialInfluence;
         if (!fealty.signed.Contains(lord.id)) fealty.signed.Add(lord.id);
         lord.GainReputation(Fealty.JoinReputation);
         fealty.Open(0,BuildingDay,settings.seed);
@@ -50,10 +50,10 @@ public sealed partial class GamePlaceholder
         fealty.realm = null;
         confirmOath=false;
         oathMessage=null;
-        fealty.influence = fealty.remainder = 0;
+        fealty.remainder = 0;
         RefreshPactRelations();
         SettleReturns();
-        string end = defaulted ? "影响力已达 −100 或更低，契约解除，扣除声望并强制归还租兵。" :
+        string end = defaulted ? "贡献点已达 −100 或更低，契约解除，扣除声望并强制归还租兵。" :
             penalize ? "已解除效忠，租兵归还原势力。" : "效忠势力已灭亡，契约终止。";
         fealty.statement = defaulted ? fealty.statement+"  "+end : end;
         AlertPlayer(fealty.statement);
@@ -66,7 +66,7 @@ public sealed partial class GamePlaceholder
 
     private bool SuppliesFrom(MapWarband force) => force != null && force.faction == fealty.Lord &&
         force.homeLocation?.IsSettlement == true && (force.isFieldArmy || force.isGarrison) && !force.isPatrolSquad;
-    private bool CanLend(MapWarband force, GameUnit unit) => SuppliesFrom(force) && force.Members.Contains(unit) &&
+    private bool CanLend(MapWarband force, GameUnit unit) => SuppliesFrom(force) && !ReservedForCity(unit) && force.Members.Contains(unit) &&
         unit.formationCount > 0 && unit.IsAlive && !unit.IsInjured && !unit.OnLoan &&
         missionManager?.HasOrder(unit) != true &&
         (force.Members.Any(u=>u!=unit && u.formationCount>0 && u.IsAlive && !u.IsInjured) || force.Characters.Any(h=>h.CanFight));
@@ -77,11 +77,11 @@ public sealed partial class GamePlaceholder
             fealty.loans.Any(l=>l.recalled) || !mapWarbands.Contains(source) ||
             !CanLend(source,unit)) return false;
         int power = LoanPrice(unit);
-        if (power < 1 || power > fealty.influence) return false;
+        if (power < 1 || power > fealty.Credit) return false;
         if (!recipient.Units.AddUnit(unit)) return false;
         source.RemoveUnitAt(source.Members.ToList().IndexOf(unit));
         unit.PlayerFormationKey = "loan:" + Guid.NewGuid().ToString("N");
-        fealty.influence -= power;
+        fealty.Credit -= power;
         fealty.loans.Add(new Fealty.Loan { unit=unit, power=power, originalCount=unit.TotalUnitCount, origin=source.id, realm=fealty.realm });
         PracticeAction(PracticeEvent.Borrow);
         return true;
@@ -99,6 +99,9 @@ public sealed partial class GamePlaceholder
             if (!loan.recalled && loan.unit.TotalUnitCount > 0) continue;
             var holder = Holder(loan);
             if (holder?.encounter != null) continue; // 等战损写回后返还幸存者
+            if(DistrictMode && districtEvents.At(playerTeams.BaseCity) is CityAgenda board)
+                foreach(var e in board.entries)
+                    if(e.dispatch?.units.Contains(loan.unit)==true) CancelDispatch(board,e,"租兵归还");
             fealty.loans.RemoveAt(i);
             if (holder == null || !holder.Units.Remove(loan.unit)) continue;
             loan.unit.PlayerFormationKey = null;
@@ -192,7 +195,7 @@ public sealed partial class GamePlaceholder
             }
             oathMessage=null;
             int fine=current.Penalty;
-            fealty.influence-=fine;
+            fealty.Credit-=fine;
             int issued=IssueToLord(current);
             int previous=fealty.career.benefits.Count;
             fealty.ClosePeriod(current,day,settings.seed);
@@ -203,27 +206,27 @@ public sealed partial class GamePlaceholder
         }
         if(reports.Count>0)
         {
-            fealty.statement=$"第 {day} 天  "+string.Join("   /   ",reports);
-            if(fealty.influence>Fealty.ForfeitAt) AlertPlayer(fealty.statement);
+            fealty.statement=$"第 {day+1} 天  "+string.Join("   /   ",reports);
+            if(fealty.Credit>Fealty.ForfeitAt) AlertPlayer(fealty.statement);
         }
-        if (fealty.influence <= Fealty.ForfeitAt)
+        if (fealty.Credit <= Fealty.ForfeitAt)
         {
-            if (reports.Count==0) fealty.statement = $"第 {day} 天影响力 {fealty.influence}。";
+            if (reports.Count==0) fealty.statement = $"第 {day+1} 天贡献点 {fealty.Credit}。";
             EndOath(true,true);
             return;
         }
-        if (fealty.influence <= Fealty.RecallAt && fealty.loans.Any(l=>!l.recalled))
+        if (fealty.Credit <= Fealty.RecallAt && fealty.loans.Any(l=>!l.recalled))
         {
             foreach (var loan in fealty.loans) loan.recalled = true;
             SettleReturns();
-            AlertPlayer($"影响力 {fealty.influence}，已强制归还全部租兵。交战编队在战后归还。");
+            AlertPlayer($"贡献点 {fealty.Credit}，已强制归还全部租兵。交战编队在战后归还。");
         }
-        else if (fealty.influence < 0) AlertPlayer(fealty.loans.Count>0 ?
-            $"影响力 {fealty.influence}，降至 −50 将强制归还全部租兵。" :
-            $"影响力 {fealty.influence}，降至 −100 将解除效忠。");
+        else if (fealty.Credit < 0) AlertPlayer(fealty.loans.Count>0 ?
+            $"贡献点 {fealty.Credit}，降至 −50 将强制归还全部租兵。" :
+            $"贡献点 {fealty.Credit}，降至 −100 将解除效忠。");
     }
 
-    private InventorySystem SupplyBag => cityInterfaceLocation == playerTeams.BaseCity ? inventory : TeamBag;
+    private InventorySystem SupplyBag => pendingPactDay>0 || cityInterfaceLocation == playerTeams.BaseCity ? inventory : TeamBag;
     private int SupplyCount(Fealty.Supply order, EquipmentQuality cap) =>
         SupplyBag.GetItems().Where(i=>order.Matches(i.equipment) && i.equipment.quality<=cap).Sum(i=>i.quantity);
 
@@ -231,7 +234,9 @@ public sealed partial class GamePlaceholder
     {
         var temporary=fealty.temporary.active.Find(c=>c.delivery.orders.Contains(order));
         var contract=temporary?.delivery ?? fealty.Contracts.Find(c=>c.orders.Contains(order));
-        if (contract==null || !OwnLord(city) || city!=cityInterfaceLocation || !IsPlayerAtLocation(city) || order.Left<=0) return 0;
+        if (contract==null || order.Left<=0) return 0;
+        if (pendingPactDay>0 ? !CanSupplyAtHandoff(contract,temporary) :
+            !OwnLord(city) || city!=cityInterfaceLocation || !IsPlayerAtLocation(city)) return 0;
         int sent = 0;
         foreach (var entry in SupplyBag.GetItems().Where(e=>order.Matches(e.equipment) && e.equipment.quality<=cap)
             .OrderBy(e=>e.equipment.quality))
@@ -263,13 +268,13 @@ public sealed partial class GamePlaceholder
         return issued;
     }
 
-    private int IssueRank(int rank,int[] pending)
+    private int IssueRank(int rank,int[] pending,Faction issuer=null)
     {
         int offset=(rank-1)*Fealty.Grades;
         int issued=0, quality=Fealty.Grades-1;
         while (quality>=0 && pending[offset+quality]==0) quality--;
         if (quality<0) return 0;
-        var troops = mapWarbands.Where(SuppliesFrom).SelectMany(b=>b.Members)
+        var troops = mapWarbands.Where(b=>issuer==null ? SuppliesFrom(b) : b.faction==issuer && b.isGarrison).SelectMany(b=>b.Members)
             .Where(u=>u.formationCount > 0 && u.IsAlive && !u.OnLoan)
             .OrderBy(u=>Math.Abs(u.rank-rank)).ThenBy(u=>u.TotalArmamentPercent);
         foreach (var unit in troops)

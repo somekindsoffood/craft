@@ -59,6 +59,8 @@ internal static class ItemIconAtlas
         for (int col = 0; col < 4; col++)
             Add($"deco_item_{race}_{col + 1}", Trims, race * 4 + col);
         Add(EquipmentBlueprintItemRules.ScrollId, Trims, 15);
+        Add(ItemRegistry.EventPriorityScroll, Trims, 15);
+        Add(ItemRegistry.ArtisanScroll, Trims, 15);
 
         // 每阶三个主题，按列排布。每行对应一种箱体大小。
         var sheets = new[] { Chests1, Chests2, Chests3 };

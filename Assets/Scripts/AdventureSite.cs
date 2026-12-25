@@ -135,14 +135,14 @@ public sealed partial class AdventureSite
         or SiteKind.Jeweler or SiteKind.Blueprint or SiteKind.Exchange or SiteKind.Caravan;
 
     public AdventureSite(SiteKind kind, int day, int seed, Func<float> equipmentProgress = null,
-        Func<float> merchantProgress = null, DungeonTheme? dungeonTheme = null, Func<string, bool> hasPlan = null)
+        Func<float> merchantProgress = null, DungeonTheme? dungeonTheme = null, Func<string, bool> hasPlan = null, int? floorCount = null)
     {
         this.kind = kind;
         this.equipmentProgress = IsMerchant ? merchantProgress ?? equipmentProgress : equipmentProgress;
         random = new Random(seed);
         Expires = Permanent ? int.MaxValue : day + Period;
         if (IsRecruitment) StockRecruits(day);
-        else if (kind == SiteKind.Dungeon) CreateDungeon(seed, dungeonTheme);
+        else if (kind == SiteKind.Dungeon) CreateDungeon(seed, dungeonTheme, floorCount);
         else if (IsYield) RollReward();
         else if (IsMerchant) StockShop(hasPlan);
     }
@@ -413,7 +413,6 @@ public sealed partial class AdventureSite
         { message = "收购已结束或物品已不在背包。"; return false; }
         if (kind == SiteKind.Caravan) RemainingOrders--;
         gold += price;
-        blessing?.RecordSale(item.equipment, item.quantity);
         message = $"已出售 {item.displayName} ×{item.quantity}，获得 {price} 金币。";
         return true;
     }

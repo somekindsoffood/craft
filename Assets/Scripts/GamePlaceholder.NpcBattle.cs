@@ -38,6 +38,21 @@ public sealed partial class GamePlaceholder
         BattleEncounter.SettleEquipment(battle, new System.Random(seed));
         BattleLoot.SettleCity(attacker, BattleTeam.Left, battle, npcLootRandom, RefreshCityMarket);
         BattleLoot.SettleCity(defender, BattleTeam.Right, battle, npcLootRandom, RefreshCityMarket);
+        ApplyNpcBattleLosses(battle);
+        bool victory = result == BattleStatus.LeftVictory;
+        if (result == BattleStatus.RightVictory || !attacker.CanFight) RemoveForce(attacker);
+        else
+        {
+            RemoveEmptyRanks(attacker);
+            if (!victory) attacker.idleUntilDay = BuildingDay + 1;
+        }
+        if (victory || !defender.CanFight) RemoveForce(defender);
+        else RemoveEmptyRanks(defender);
+        return victory && attacker.CanFight;
+    }
+
+    private static void ApplyNpcBattleLosses(BattleSystem battle)
+    {
         // 同一兵种可能有多个编队，按实际参战对象回写，不能按兵种 ID 合并。
         foreach (var actor in battle.Actors)
         {
@@ -55,16 +70,6 @@ public sealed partial class GamePlaceholder
                 hero.isInjured = hero.health <= 0;
             }
         }
-        bool victory = result == BattleStatus.LeftVictory;
-        if (result == BattleStatus.RightVictory || !attacker.CanFight) RemoveForce(attacker);
-        else
-        {
-            RemoveEmptyRanks(attacker);
-            if (!victory) attacker.idleUntilDay = BuildingDay + 1;
-        }
-        if (victory || !defender.CanFight) RemoveForce(defender);
-        else RemoveEmptyRanks(defender);
-        return victory && attacker.CanFight;
     }
 
     private void RemoveEmptyRanks(MapWarband force)
@@ -83,8 +88,10 @@ public sealed partial class GamePlaceholder
         foreach (var force in mapWarbands)
         {
             if (!force.faction.ActiveCity || force.homeLocation?.tile != force.tile) continue;
+            int hospice=DistrictMode ? CityBuilding.Level(force.homeLocation,CityBuildingKind.Hospice) : 0;
             foreach (var unit in force.Members)
             {
+                if (DistrictMode) { HealFormation(unit,hospice);continue; }
                 if (unit.injuredCount == 0) continue;
                 unit.formationCount += unit.injuredCount;
                 unit.injuredCount = 0;
@@ -92,6 +99,7 @@ public sealed partial class GamePlaceholder
             }
             foreach (var hero in force.Characters)
             {
+                if(DistrictMode) { hero.RecoverTurn(hospice);continue; }
                 hero.health = hero.maxHealth;
                 hero.isInjured = false;
             }

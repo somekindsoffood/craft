@@ -172,7 +172,7 @@ public sealed partial class GamePlaceholder
         DrawGuildCoin(new Rect(461,491,25,25));
         GUI.Label(new Rect(497,483,590,40),RewardLine(t)+
             $"      {office.SealName} ×{(t.grade==4 ? "1–2" : "1")}   {GuildOffice.Chance[t.grade]}%",labelStyle);
-        string note=t.Gear ? "可分批交付，含待售。须完好、未锁定，无镶嵌和装饰。" :
+        string note=t.Gear ? "可分批交付。须完好、未锁定，无镶嵌和装饰。" :
             t.spec.targetKind!=GuildTarget.None ? "专属战队只与玩家交战，放弃委托后撤销。" :
             $"行业 {t.tier} 阶  ·  下期每组织 {guilds.BoardSize} 份委托";
         GUI.Label(new Rect(346,526,395,55),note,smallStyle);

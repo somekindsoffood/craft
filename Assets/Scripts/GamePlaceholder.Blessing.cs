@@ -43,11 +43,7 @@ public sealed partial class GamePlaceholder
     private string BlessingMeterText => $"{craftBlessing.Charge}/{craftBlessing.CapacityFor(BlessingKind.Forge)}";
     private bool blessingPanelOpen;
 
-    private static string BlessingTime(float seconds)
-    {
-        int left = Mathf.CeilToInt(seconds);
-        return $"{left / 60}:{left % 60:00}";
-    }
+    private static string BlessingTime(float turns) => $"剩余 {Mathf.CeilToInt(turns)} 回合";
 
     private void DrawBlessingPanel(Rect viewport)
     {
@@ -99,15 +95,15 @@ public sealed partial class GamePlaceholder
                 pending ? "生效中" : null) && b.TryActivateBattle())
                 notice = $"战斗之神已赐福，所有队伍共享 {b.BattlesLeft} 场。";
 
-            if (Row(242, BlessingKind.Abundance, $"铁匠铺顾客来访速度 ×1.5，售价 +{b.SaleBonus}%",
-                $"持续 {b.AbundanceDuration} 秒   ·   售卖充能 ×{b.ChargeRate(BlessingKind.Abundance):0.##}，每件最多 3 点",
-                b.AbundanceSeconds > 0 ? BlessingTime(b.AbundanceSeconds) : null) && b.TryActivateAbundance())
-                notice = $"丰饶之神已赐福，铁匠铺加成持续 {b.AbundanceDuration} 秒。";
+            if (Row(242, BlessingKind.Abundance, $"接下来 {b.AbundanceUses} 单访客任务奖励 ×{b.AbundanceMultiplier:0.#}",
+                $"交齐后按订单价值充能，每单 1–30 点 ×{b.ChargeRate(BlessingKind.Abundance):0.##}",
+                b.OrdersLeft > 0 ? $"剩余 {b.OrdersLeft} 单" : null) && b.TryActivateAbundance())
+                notice = $"丰饶之神已赐福，接下来 {b.OrdersLeft} 单访客任务奖励 ×{b.VisitorMultiplier:0.#}。";
             if (Row(326, BlessingKind.Luck, $"获得宝箱时有 {b.DoubleChestChance}% 概率获得双倍宝箱",
-                $"持续 {b.LuckDuration} 秒   ·   每获得一个新宝箱 +{CraftBlessing.ChargePerChest * b.ChargeRate(BlessingKind.Luck):0.##} 点",
-                b.LuckSeconds > 0 ? BlessingTime(b.LuckSeconds) : null)
+                $"持续 {b.LuckDuration} 回合   ·   每获得一个新宝箱 +{CraftBlessing.ChargePerChest * b.ChargeRate(BlessingKind.Luck):0.##} 点",
+                b.LuckTurns > 0 ? BlessingTime(b.LuckTurns) : null)
                 && b.TryActivateLuck())
-                notice = $"幸运之神已赐福，{b.LuckDuration} 秒内获得宝箱有 {b.DoubleChestChance}% 概率获得双倍。";
+                notice = $"幸运之神已赐福，{b.LuckDuration} 回合内获得宝箱有 {b.DoubleChestChance}% 概率获得双倍。";
         }
         finally
         {

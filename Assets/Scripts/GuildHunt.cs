@@ -70,6 +70,19 @@ public sealed partial class GamePlaceholder
 {
     private bool SpawnGuildTarget(GuildOffice g,GuildOrder order)
     {
+        if (DistrictMode)
+        {
+            var board=districtEvents.At(playerTeams.BaseCity);
+            if(board==null || board.entries.Count>=50) return false;
+            var e=NewDistrictIncident(order.spec.targetKind==GuildTarget.Beast ? DistrictKind.Beast:DistrictKind.Patrol,
+                guilds.rng.Next(),order.tier,GuildOffice.Deadlines[order.grade]);
+            e.elite=true;
+            board.Add(e,guilds.rng);
+            e.guards=order.spec.enemy=GuildHunt.Create(g,order,board.city.tile,guilds.rng,world.regionCities);
+            e.guards.tile=new Vector2Int(e.column,e.row);
+            e.name="悬赏 · "+e.guards.displayName;
+            return true;
+        }
         var from=activeTeam?.currentTile ?? playerTeams.BaseCity?.tile;
         if (!from.HasValue || !IsPassable(from.Value)) return false;
         var occupied=new HashSet<Vector2Int>(world.locations.Select(c=>c.tile));

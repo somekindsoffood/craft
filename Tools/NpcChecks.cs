@@ -34,7 +34,7 @@ public static class NpcChecks
         object Call(string key, params object[] args) => typeof(GamePlaceholder).GetMethod(key, flags).Invoke(game, args);
         void Day(float day) => Set("worldTimeSeconds", day * CityEconomy.GameDayDurationSeconds);
         int Cash() => (int)typeof(GamePlaceholder).GetField("gold", flags).GetValue(game);
-        var settings = new WorldGenerationSettings { mapSize = 0, settlementCount = 12 };
+        var settings = new WorldGenerationSettings { terrainVersion = 2, mapSize = 0, settlementCount = 12 };
         Set("settings", settings);
         var teams = new PlayerTeamSystem(default, Vector2.zero, new CharacterPartySystem(), new PartySystem());
         Set("playerTeams", teams);
@@ -215,7 +215,7 @@ public static class NpcChecks
         void Set(string name, object value) => typeof(GamePlaceholder).GetField(name, flags).SetValue(game, value);
         T Get<T>(string name) => (T)typeof(GamePlaceholder).GetField(name, flags).GetValue(game);
         object Call(string name, params object[] args) => typeof(GamePlaceholder).GetMethod(name, flags).Invoke(game, args);
-        var settings = new WorldGenerationSettings { mapSize = 0, settlementCount = 12 };
+        var settings = new WorldGenerationSettings { terrainVersion = 2, mapSize = 0, settlementCount = 12 };
         var world = ProceduralWorldGenerator.GenerateLayout(settings);
         var start = world.regionCities[0].tile;
         Set("settings", settings);

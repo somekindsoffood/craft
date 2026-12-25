@@ -118,20 +118,7 @@ public static class WorldChecks
         var list=new InventorySystem(2,false);
         list.SetWarehouse();
         list.EnableBlacksmithCounter();
-        var sales=new SalesPolicy{ceiling=8,reserve=1};
-        list.Counter.ManualListing=sales.Manual;
-        InventoryItem one=Sword(),two=Sword(EquipmentQuality.Excellent),rare=Sword(EquipmentQuality.Holy);
-        list.Receive(one);list.Receive(two);list.Receive(rare);
-        sales.Apply(list,e=>e==one.equipment);
-        Check(list.Counter.ListedCount==1 && list.Counter.IsListed(two),"auto protect");
-        sales.Apply(list,e=>true);
-        Check(list.Counter.ListedCount==0,"new task withdraw");
-        sales.rare=false;
-        sales.Apply(list,e=>false);
-        Check(list.Counter.ListedCount==2 && !list.Counter.IsListed(rare),"reserve");
-        list.Counter.SetListed(one,false);
-        sales.Apply(list,e=>false);
-        Check(!list.Counter.IsListed(one),"manual override");
+        Check(list.Counter.OpenSlots==1,"first visitor slot");
 
         var a=new WorldActivities();
         int last=0;
@@ -148,7 +135,7 @@ public static class WorldChecks
             Check(!a.Advance(day,55),"same day");
         }
         Check(types.Count==10,"all events");
-        const string key="Craft.TestScenario";
+        const string key="Craft.World.TerrainVersion";
         const string tutorial="Craft.Tutorial";
         const string size="Craft.World.Size";
         bool hadSize=PlayerPrefs.HasKey(size);
@@ -161,13 +148,12 @@ public static class WorldChecks
         {
             PlayerPrefs.SetInt(tutorial,1);
             PlayerPrefs.SetInt(size,0); // 无图形模式限制贴图边长为 8192。
-            foreach (int scenario in new[]{WorldGenerationSettings.NoTestScenario,WorldGenerationSettings.SaleTest,WorldGenerationSettings.AllItemsTest,WorldGenerationSettings.SiteTest})
+            PlayerPrefs.SetInt(key,2);
             {
-                PlayerPrefs.SetInt(key,scenario);
                 var go=new GameObject("World checks");
                 go.SetActive(false);
                 var game=go.AddComponent<GamePlaceholder>();
-                game.WorldTest(scenario);
+                game.WorldTest();
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }
@@ -234,16 +220,10 @@ public sealed partial class GamePlaceholder
         UnityEngine.Object.DestroyImmediate(root);
     }
 
-    internal void WorldTest(int scenario)
+    internal void WorldTest()
     {
         Awake();
         if (settings.tutorial) TutorialReturnTests();
-        if (scenario==WorldGenerationSettings.SaleTest)
-            WorldChecks.Check(inventory.Used==252,"sale samples");
-        if (scenario==WorldGenerationSettings.AllItemsTest)
-            WorldChecks.Check(inventory.Used>900 && inventory.Pending.Count==0 &&
-                inventory.Capacity==InventorySystem.SampleSlots,"catalog samples");
-        if (scenario!=WorldGenerationSettings.SiteTest) return;
         UpdateGuilds();
         TickCalendar();
         WorldChecks.Check(activities.rng!=null && guilds.offices.Count>=7,"active calendar");
@@ -520,12 +500,12 @@ public sealed partial class InventorySystem
         warehouse.EnableBlacksmithCounter();
         var sword=WorldChecks.Sword();
         warehouse.Receive(sword);
-        warehouse.Counter.SetListed(sword,true);
+
         warehouse.Receive(WorldChecks.Ore(209));
         var stack=warehouse.FindItem("iron_ore_001");
         WorldChecks.Check(!warehouse.TryDiscard(new[]{(stack,1),(stack,1)}) &&
             !warehouse.TryDiscard(new[]{(stack,1),(chest,1)}) && stack.quantity==200,"atomic selection");
         WorldChecks.Check(warehouse.TryDiscard(new[]{(stack,15),(sword,1)}) && warehouse.Used==1 &&
-            warehouse.Pending.Count==0 && stack.quantity==194 && warehouse.Counter.ListedCount==0,"discard and refill");
+            warehouse.Pending.Count==0 && stack.quantity==194,"discard and refill");
     }
 }

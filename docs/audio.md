@@ -12,7 +12,7 @@
 | --- | --- |
 | Click | 菜单、游戏界面与战斗界面释放交互按钮 |
 | City | 从地图进入城市 |
-| Tavern、Forge、Lord | 进入酒馆、铁匠铺或领主大厅 |
+| Forge、Lord | 进入铁匠铺或领主大厅 |
 | Drill、Market、Build | 进入训练场、交易区或建筑区 |
 | Guild | 进入行会大厅 |
 | Move | 玩家队伍抵达下一格 |

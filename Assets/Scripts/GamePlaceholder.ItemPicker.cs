@@ -245,7 +245,7 @@ public sealed partial class GamePlaceholder
                 deliveryItems.Clear();
                 deliveryError = null;
             }
-            GUI.Label(new Rect(left + 264, y, panel.width - 510, 34), "包含待售装备 · 低品质优先 · 最多交到需求数", partySkin.hint);
+            GUI.Label(new Rect(left + 264, y, panel.width - 510, 34), "低品质优先 · 最多交到需求数", partySkin.hint);
             if (partySkin.Button(new Rect(panel.xMax - 196, y, 174, 34), "一键交付", true))
             {
                 FillDelivery(bag, DeliveryCandidate, remaining, deliveryItems);

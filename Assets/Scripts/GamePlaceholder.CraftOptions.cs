@@ -9,7 +9,7 @@ public sealed partial class GamePlaceholder
     {
         var options = blacksmithWorkshop.OptionsFor(blueprintId);
         bool precise = GUI.Toggle(new Rect(area.x, area.y, area.width, 22),
-            options.precise, "精密制造 +1  ·  用料 ×1.5  工时 ×2", settingsToggleStyle);
+            options.precise, "精密制造 +1  ·  用料 ×1.5  产能消耗 ×2", settingsToggleStyle);
         if (precise != options.precise)
             blacksmithWorkshop.SetOptions(blueprintId, new CraftOptions(precise, options.relic));
 
@@ -64,9 +64,8 @@ public sealed partial class GamePlaceholder
 
     private GameCharacter BlueprintSkills(EquipmentDefinition recipe)
     {
-        if (!BlacksmithFunctionRules.TryGetBlueprintFunction(recipe, out var function) ||
-            blacksmithWorkshop.GetUnlockedWorkerSlots(function) == 0) return null;
-        return settings.IsTestScenario ? selectedCraftsman : blacksmithWorkshop.StationSkills(function);
+        return BlacksmithFunctionRules.TryGetBlueprintFunction(recipe, out var function)
+            ? blacksmithWorkshop.StationSkills(function) : null;
     }
 
     private int DrawBatchButtons(Rect single, string label, bool canMake, int available)
@@ -93,29 +92,14 @@ public sealed partial class GamePlaceholder
         var button = new Rect(row.x + 124, row.y, Mathf.Min(row.width - 124, 130), row.height);
         int quantity = DrawBatchButtons(button, learned ? "打造装备" : "未获得图纸",
             learned && skills?.CanWork == true, available);
-        if (quantity > 0) CraftFromBlueprint(definition, selectedCraftsman, quantity);
+        if (quantity > 0) CraftFromBlueprint(definition, quantity);
     }
 
-    private void CraftFromBlueprint(EquipmentDefinition definition, GameCharacter crafter, int quantity)
+    private void CraftFromBlueprint(EquipmentDefinition definition, int quantity)
     {
-        if (!settings.IsTestScenario)
-        {
-            if (playerTeams.BaseCity == null) craftNotice = "请先设立基地并为铁匠铺分配工匠。";
-            else if (BlacksmithFunctionRules.TryGetBlueprintFunction(definition, out var function))
-                blacksmithWorkshop.TryEnqueueBlueprint(function, definition, inventory,
-                    ItemQualityRules.AllMask, false, out craftNotice, quantity);
-            return;
-        }
-
-        // 测试图纸页保留直接结算入口，实际计时可在铁匠铺验证。
-        var options = blacksmithWorkshop.OptionsFor(definition.id);
-        for (int i = 0; i < quantity; i++)
-        {
-            if (!EquipmentCraftingSystem.TryCraft(definition.id, inventory, crafter,
-                blacksmithWorkshop.BlueprintProficiency, out _, out craftNotice, options, craftBlessing)) return;
-            GrantProductionExperience(crafter, ArtisanGrowth.CraftExperience(definition.rank));
-        }
-        blacksmithWorkshop.SetOptions(definition.id, new CraftOptions(options.precise, 0));
-        if (quantity > 1) craftNotice = $"已制造 {definition.displayName} ×{quantity}。";
+        if (playerTeams.BaseCity == null) craftNotice = "请先设立基地。";
+        else if (BlacksmithFunctionRules.TryGetBlueprintFunction(definition, out var function))
+            blacksmithWorkshop.TryEnqueueBlueprint(function, definition, inventory,
+                ItemQualityRules.AllMask, false, out craftNotice, quantity);
     }
 }

@@ -130,7 +130,7 @@ public sealed class LocationEventState
         cacheAt = Point(2, 70, 95);
     }
 
-    public void Check(GatheringLocationState state)
+    public void Check(GatheringLocationState state, float speed=1f)
     {
         if (state.inExtraSeam || Pending != LocationEventKind.None || Fighting) return;
         float progress = state.miningProgress + 0.00001f;
@@ -146,7 +146,7 @@ public sealed class LocationEventState
             ExtraPercent = scale < 60 ? 15 : scale < 90 ? 30 : scale < 99 ? 50 : 100;
             Pending = LocationEventKind.Seam;
         }
-        else if (progress >= cacheAt || cacheAt <= 1f && progress + state.ProgressPerCycle >= 1f)
+        else if (progress >= cacheAt || cacheAt <= 1f && progress + state.ProgressPerCycle*speed >= 1f)
         {
             // 最后一轮前触发，避免枯竭移除尚未处理的箱子。
             cacheAt = 2f;
@@ -174,6 +174,8 @@ public sealed class LocationEventState
         Finish(state);
         return received;
     }
+
+    internal void ClearDistrictAttack() { Fighting=false; Pending=LocationEventKind.None; }
 
     private void Finish(GatheringLocationState state)
     {

@@ -996,8 +996,20 @@ public static class ItemRegistry
     public static int MaterialTier(int equipmentRank) => (Mathf.Clamp(equipmentRank, 1, 7) + 1) / 2;
     public static int EquipmentTier(int materialRank) => Mathf.Clamp(materialRank, 1, MaterialTiers) * 2 - 1;
 
+    public const string EventPriorityScroll = "event_priority_scroll";
+    public const string ArtisanScroll = "artisan_skill_scroll";
     static ItemRegistry()
     {
+        Register(new ItemDefinition
+        {
+            id=ArtisanScroll,displayName="工匠技能卷轴",type=ItemType.Special,rank=1,
+            quality=ItemQuality.None,value=10000
+        });
+        Register(new ItemDefinition
+        {
+            id=EventPriorityScroll,displayName="事件加速卷",type=ItemType.Special,rank=1,
+            quality=ItemQuality.None,value=500
+        });
         Register(new ItemDefinition
         {
             id = EquipmentBlueprintItemRules.ScrollId,

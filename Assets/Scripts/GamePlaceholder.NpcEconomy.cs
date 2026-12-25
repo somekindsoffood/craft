@@ -13,18 +13,25 @@ public sealed partial class GamePlaceholder
         long total = 0;
         foreach (var team in playerTeams.Teams)
             total += NpcPolicy.Payroll(team.Units.Members, team.Characters.Members);
-        return total * playerTeams.TechnologyTree.PayrollFactor +
+        long current=total * playerTeams.TechnologyTree.PayrollFactor;
+        current=(current*(20-BaseLevel(CityBuildingKind.Manor))+10)/20;
+        return current +
             playerUpkeepRemainder * GlobalTechnology.PayrollScale + playerUpkeepHundredths;
     }
 
-    private long PlayerUpkeep() => settings.IsTestScenario ? 0 : PlayerPayroll() / PlayerDivisor;
+    private long PlayerUpkeep() => PlayerPayroll() / PlayerDivisor;
 
     private long FactionPayroll(Faction owner)
     {
-        long total = owner.upkeepRemainder;
+        long total = 0;
         foreach (var army in mapWarbands)
-            if (army.faction == owner) total += NpcPolicy.Payroll(army.Members, army.Characters);
-        return total;
+            if (army.faction == owner)
+            {
+                int level=DistrictMode ? CityBuilding.Level(army.homeLocation,CityBuildingKind.Manor) : 0;
+                long pay=NpcPolicy.Payroll(army.Members, army.Characters);
+                total+=(pay*(20-level)+10)/20;
+            }
+        return total+owner.upkeepRemainder;
     }
 
     private void ChargeMaintenance()
@@ -34,6 +41,7 @@ public sealed partial class GamePlaceholder
         playerUpkeepRemainder = (int)(bill % PlayerDivisor) / GlobalTechnology.PayrollScale;
         playerUpkeepHundredths = (int)(bill % GlobalTechnology.PayrollScale);
         if (gold < due) notice = $"今日维护费 {due:N0} 金币，余额不足，已扣除现有金币。";
+        ledger.maintenance=Math.Min(due,gold);
         gold = Math.Max(0, gold - due);
         foreach (var owner in FactionRegistry.Factions)
         {
@@ -159,7 +167,7 @@ public sealed partial class GamePlaceholder
             TransferTroops(home, army, Math.Min(home.FormationCount - guard, 17 - army.FormationCount));
         }
 
-        if (forces.Count >= NpcPolicy.CoreArmies && forces.Count < NpcPolicy.MaxArmies && home.FormationCount >= guard + 5 &&
+        if (!DistrictMode && forces.Count >= NpcPolicy.CoreArmies && forces.Count < NpcPolicy.MaxArmies && home.FormationCount >= guard + 5 &&
             (forces.Count == 0 || BuildingDay >= forces.Count * (13 - NpcPolicy.Aggression(owner.style) / 10)))
         {
             var army = NewDetachment(home, false, home.FormationCount - guard);
@@ -245,7 +253,7 @@ public sealed partial class GamePlaceholder
             {
                 var old = force.Members[i];
                 if (!old.IsAlive || old.IsInjured || old.injuredCount > 0 || old.formationCount <= 0 ||
-                    missionManager?.HasOrder(old) == true) continue;
+                    missionManager?.HasOrder(old) == true || ReservedForCity(old)) continue;
                 int price = AdventureSite.RefinementPrice(old);
                 if (price > 0 && price <= available &&
                     (refine == null || old.TotalArmamentPercent < refine.TotalArmamentPercent))

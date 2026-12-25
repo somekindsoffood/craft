@@ -67,7 +67,7 @@ public sealed partial class GamePlaceholder
 
     private static readonly (string name, string effect, string detail, PartySkin.Emblem icon)[] upgradeNodes =
     {
-        ("快工", "制造时间 −20%", "装备基础制造耗时缩短 20%，与工匠提速相乘。", PartySkin.Emblem.Speed),
+        ("快工", "制造产能 −20%", "装备基础制造产能消耗降低 20%，与工匠提速相乘。", PartySkin.Emblem.Speed),
         ("巧裁", "材料需求 −20%", "每种材料用量减少 20%，四舍五入，至少保留 1 份。", PartySkin.Emblem.Harvest),
         ("固本", "破损率 −20%", "破损率按原值降低 20%，合格级从 6% 降至 4.8%，圣灵级从 0.5% 降至 0.4%。", PartySkin.Emblem.Shield),
         ("余力", "25% 概率强化点 +1", "制造时有 25% 概率额外获得 1 点强化点，可用于后续加工。", PartySkin.Emblem.Forge),
@@ -77,19 +77,6 @@ public sealed partial class GamePlaceholder
         ("择优", "低档品质提升一级", "可出品质从低到高，前三档分别有 100%、50%、25% 概率升一级，不超过当前最高档。", PartySkin.Emblem.Book),
         ("双生", "10% 概率产出两件", "有 10% 概率获得两件完全相同的装备。只扣一次材料，累计一次熟练度。", PartySkin.Emblem.Swords)
     };
-
-    private void GrantBlueprintTestItems()
-    {
-        int scrolls = 0;
-        foreach (EquipmentDefinition definition in EquipmentRegistry.Definitions)
-        {
-            scrolls += 9 * EquipmentBlueprintItemRules.ScrollCost(definition.rank);
-        }
-        InventoryItem supply = ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId)
-            .ToInventoryItem(scrolls);
-        inventory.EnsureCapacityFor(supply);
-        inventory.Receive(supply);
-    }
 
     private void ToggleBlueprintCraft()
     {
@@ -154,7 +141,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(12, 0, 93, 44), "价值（普通）", labelStyle);
         GUI.Label(new Rect(105, 0, width * .5f - 108, 44), $"{value:N0} 金币", partySkin.section);
         PartySkin.Fill(new Rect(width * .5f, 8, 1, 28), PartySkin.Rule);
-        GUI.Label(new Rect(width * .5f + 14, 0, 76, 44), "制造耗时", labelStyle);
+        GUI.Label(new Rect(width * .5f + 14, 0, 76, 44), "制造产能消耗", labelStyle);
         GUI.Label(new Rect(width * .5f + 90, 0, width * .5f - 92, 44), FormatCraftDuration(duration), partySkin.section);
 
         void Section(float y, string name)
@@ -231,11 +218,8 @@ public sealed partial class GamePlaceholder
         }
         var skills = BlueprintSkills(gear);
         bool learned = blacksmithWorkshop.BlueprintProficiency.IsUnlocked(gear.id);
-        bool locked = BlacksmithFunctionRules.TryGetBlueprintFunction(gear, out var station) &&
-            blacksmithWorkshop.GetUnlockedWorkerSlots(station) == 0;
-        string worker = locked ? $"请先解锁{BlacksmithFunctionRules.Label(station)}工位" :
-            skills?.displayName ?? "请先在铁匠铺指派工匠";
-        GUI.Label(new Rect(0, top, width, 27), $"{worker}    ·    制造耗时 {FormatCraftDuration(duration)}", labelStyle);
+        string worker = skills?.displayName ?? "缺少初始工匠";
+        GUI.Label(new Rect(0, top, width, 27), $"{worker}    ·    制造消耗 {FormatCraftDuration(duration)}", labelStyle);
         DrawCraftOrders(new Rect(0, top + 32, width, 36), gear, learned, skills);
         if (!string.IsNullOrEmpty(craftNotice))
             GUI.Label(new Rect(0, top + 74, width, 52), craftNotice, partySkin.body);

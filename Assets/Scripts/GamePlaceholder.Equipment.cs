@@ -61,7 +61,7 @@ public sealed partial class GamePlaceholder
         return clicked;
     }
 
-    // 装备特效1 用真实实例按对照顺序入库，避免默认类型排序打散样本。
+#if UNITY_EDITOR
     internal static void AddEquipmentEffectSamples(InventorySystem warehouse)
     {
         string[] runes =
@@ -140,24 +140,7 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private static CharacterPartySystem CreateHeroEquipmentTest(InventorySystem bag, System.Random random)
-    {
-        var choices = new List<ProfessionDefinition>();
-        foreach (var profession in ProfessionRegistry.Professions)
-            if (profession.tier == 1) choices.Add(profession);
-        var chosen = choices[random.Next(choices.Count)];
-        var hero = CharacterRegistry.CreateProfessionInstance(chosen.id, chosen.race);
-        var characters = new CharacterPartySystem(null);
-        characters.Add(hero);
-        characters.SelectRole(CharacterRole.Hero);
-        foreach (UnitEquipmentSlot slot in hero.equipmentSlots)
-        {
-            EquipmentDefinition definition = SlotDefinition(slot, 1);
-            if (definition == null || !bag.AddItem(definition.CreateInstance().ToInventoryItem()))
-                throw new System.InvalidOperationException($"无法生成测试装备 {chosen.name} / {slot.CategoryLabel}");
-        }
-        return characters;
-    }
+#endif
 
     private static EquipmentDefinition SlotDefinition(UnitEquipmentSlot slot, int rank)
     {
@@ -346,7 +329,7 @@ public sealed partial class GamePlaceholder
                 Rect picture = new Rect(row.x + 4f, row.y + 2f, 58f, 58f);
                 inventory.DrawEquipmentSlot(partySkin, picture, equipment);
                 bool stored = warehouse?.ContainsItem(entry) == true;
-                string listed = equipment.isLocked ? "   已上锁" : (stored ? warehouse : inventory).Counter?.IsListed(entry) == true ? "   待售" : "";
+                string listed = equipment.isLocked ? "   已上锁" : "";
                 string contribution = issuing ? $"    武装贡献 {slot.Contribution(equipment):0}%" : "";
                 GUI.Label(new Rect(row.x + 68f, row.y + 4f, row.width - 150f, 24f),
                     $"{equipment.DecoratedName}    {equipment.rank}阶   {equipment.QualityLabel}{contribution}{listed}{(issuing ? "" : GearGems(equipment))}", partySkin.body);

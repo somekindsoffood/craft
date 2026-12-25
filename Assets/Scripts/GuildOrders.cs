@@ -49,7 +49,8 @@ internal sealed class GuildOrder
         $"击败{spec.enemy.displayName}  ·  坐标 {spec.enemy.tile.x},{spec.enemy.tile.y}  ·  战力 {NpcPolicy.Power(spec.enemy):N0}";
     internal Dictionary<string,int> groups = new();
 
-    internal bool Delivery => goal is Minerals or PureOre or PerfectOre or Hides or Samples
+    internal bool Delivery => IsDelivery(goal);
+    internal static bool IsDelivery(GuildGoal goal) => goal is Minerals or PureOre or PerfectOre or Hides or Samples
         or PerfectHide or Essence or Arms or FineArms or Masonry or Timber;
     internal void Step(int n=1,string key=null)
     {
@@ -163,6 +164,8 @@ internal sealed partial class GuildLeague
     // 每个新栏位先独立判定交货订单，其余从行业模板抽取。
     internal static readonly int[] GearChance={12,15,30,10,12,35,10,25};
     private static readonly string[] GearTitle={"矿队配装","猎装订制","工坊供货","鉴定师订单","秘法器具","骑士军需","远行装备","领主军备"};
+    internal Func<bool> districtRules;
+
     internal void Fill(GuildOffice g)
     {
         int limit=BoardSize;
@@ -173,9 +176,30 @@ internal sealed partial class GuildLeague
         {
             int grade=rng.Next(5)==0 ? Math.Min(max,normal+1) : Math.Min(g.issued,normal);
             var all=Catalog[(int)g.kind];
+            if (districtRules?.Invoke()==true)
+            {
+                // 采购已迁往柜台。只使用进度许可的非交货模板，避免低阶抽到高阶目标。
+                var pool=Enumerable.Range(0,2*(max+1))
+                    .Where(i=>!GuildOrder.IsDelivery(all[i].goal) && !g.board.Any(t=>t.goal==all[i].goal))
+                    .OrderBy(i=>Math.Abs(i/2-grade)).ThenBy(_=>rng.Next()).ToList();
+                if(pool.Count>0) g.board.Add(Create(g.kind,pool[0],stage));
+                else
+                {
+                    // 低阶领主府原有三张采购模板。空栏用同难度的驻军、探索任务补齐，
+                    // 避免同一目标一次行动重复结算多份贡献。
+                    var fallback=new[]{(Guild.Explorer,0),(Guild.Knight,1),(Guild.Explorer,1),
+                        (Guild.Explorer,2),(Guild.Forest,0),(Guild.Mine,0),(Guild.Forge,0)};
+                    var free=fallback.Where(x=>!g.board.Any(t=>t.goal==Catalog[(int)x.Item1][x.Item2].goal))
+                        .OrderBy(_=>rng.Next()).ToArray();
+                    if(free.Length==0) break;
+                    g.board.Add(Create(free[0].Item1,free[0].Item2,stage));
+                }
+                g.issued++;
+                continue;
+            }
             bool supply=rng.Next(100)<GearChance[(int)g.kind];
             var choices=Enumerable.Range(0,2*(max+1))
-                .Where(i=>all[i].goal is not (Arms or FineArms) && !g.board.Any(t=>t.title==all[i].title))
+                .Where(i=>all[i].goal is not (Arms or FineArms) && !g.board.Any(t=>t.title==all[i].title || t.goal==Journey && all[i].goal==Journey))
                 .OrderBy(i=>Math.Abs(i/2-grade)).ThenBy(_=>rng.Next()).ToList();
             if (supply || choices.Count==0)
             {
@@ -202,6 +226,16 @@ internal sealed partial class GuildLeague
         var t=NewOrder(def.goal,def.title,k/2,tier);
         if (t.Gear) SpecifyGear(t,offices.Find(g=>g.kind==kind) ?? new GuildOffice{kind=kind});
         else Configure(t,kind);
+        if(districtRules?.Invoke()==true)
+        {
+            if(t.goal==Journey) { t.title="并肩远征"; t.target=2; t.text="协助驻军成功执行两次城市计划，出兵、英雄、军备或资助均可"; }
+            if(t.goal==Survey) { t.target=3; t.text="响应三类不同的领地事件"; }
+            if(t.goal==Sites) t.text="处理不同的领地事件";
+            if(t.goal==Hunt && t.spec.targetKind==GuildTarget.None) t.text="击败领地兽群";
+            if(t.goal==Elite && t.spec.targetKind==GuildTarget.None) t.target=1;
+            if(t.goal==Rescue) { t.target=1; t.text="清剿资源点守卫或击退开采袭击"; }
+            if(t.spec.targetKind!=GuildTarget.None) t.text=t.text.Replace("地图生成","领地事件中生成");
+        }
         return t;
     }
 
@@ -217,7 +251,7 @@ internal sealed partial class GuildLeague
                 if(t.accepted && t.goal==goal && t.spec.targetKind==GuildTarget.None && day<t.end && !t.Completed)
                     yield return t;
     }
-    internal void Gather(WorldLocation location,GatheringResult result)
+    internal void Gather(WorldLocation location,GatheringResult result,string key=null)
     {
         var state=location.gathering;
         int rank=state.Definition.rank;
@@ -225,7 +259,7 @@ internal sealed partial class GuildLeague
         if (type is ItemType.Mineral or ItemType.MagicStone)
         {
             mining=Math.Max(mining,state.Definition.EncounterRank);
-            Record(MineSites,key:location.tile.ToString(),rank:rank);
+            Record(MineSites,key:key??location.tile.ToString(),rank:rank);
             Record(MineralsFound,result.totalQuantity,rank:rank);
             Record(HiddenSeam,result.totalQuantity,rank:rank);
             if (state.IsDepleted) Record(Exhausted,rank:rank);
@@ -267,7 +301,7 @@ internal sealed partial class GuildLeague
                     t.spec.enemy=null;
                 }
     }
-    internal void Win(BattleEncounter e,int rank)
+    internal void Win(BattleEncounter e,int rank,bool district=false)
     {
         var enemies=e.Battle.Actors.Where(a=>a.team==BattleTeam.Right).ToList();
         int enemy=enemies.Sum(a=>a.StartingPower);
@@ -292,13 +326,33 @@ internal sealed partial class GuildLeague
         if (e.Dungeon==null) return;
         var site=e.Dungeon;
         Record(Floors);
-        Record(Sites,key:e.tile.ToString()); VisitRegion(e.tile); Record(Survey,key:site.kind.ToString());
+        if(!district) {Record(Sites,key:e.tile.ToString()); VisitRegion(e.tile); Record(Survey,key:site.kind.ToString());}
         if (site.ClearedStages+1!=site.stages.Count) return;
         dungeon=Math.Max(dungeon,site.stages.Count);
         Record(Clear); Record(Themes,key:site.Theme.ToString());
         if (site.stages.Count>=6) Record(Deep);
         if (site.stages.Count==7) Record(Abyss);
     }
+    internal void CampaignVictory(BattleSystem fight,DistrictIncident e,BattleTeam foes)
+    {
+        var enemy=fight.Actors.Where(a=>a.team==foes).ToList();
+        var allies=fight.Actors.Where(a=>a.team!=foes).ToList();
+        int power=enemy.Sum(x=>x.StartingPower);
+        battle=Math.Max(battle,e.rank);
+        void WinGoal(GuildGoal goal)=>Record(goal,rank:e.rank,power:power);
+        WinGoal(Wins);
+        WinGoal(Victories);
+        if(power>=allies.Sum(x=>x.StartingPower)) WinGoal(Matched);
+        if(allies.Count<enemy.Count) WinGoal(Inferior);
+        Record(Kills,enemy.Where(a=>!a.isCharacter).Sum(a=>a.stackCount-a.RemainingStackCount),rank:e.rank,power:power);
+        if(e.guards?.faction==FactionRegistry.Wild) WinGoal(NatureHunt);
+        if(e.kind==DistrictKind.Camp)
+        {
+            WinGoal(Camps);
+            if(e.elite) WinGoal(Elite);
+        }
+    }
+
     internal void Workshop(BlacksmithJob job)
     {
         if (job.IsGemBlueprintJob)

@@ -33,6 +33,10 @@ internal sealed class WorldArchive
     {
         // 背包确认框仅供当次操作，读档不能恢复未确认的丢弃。
         if (field.DeclaringType == typeof(InventorySystem) && field.IsNotSerialized) return false;
+        // 世界模式从已有的地形版本恢复，保持旧档字段顺序。
+        if (field.DeclaringType == typeof(GeneratedWorld) && field.Name == nameof(GeneratedWorld.districts) ||
+            field.DeclaringType == typeof(PlayerTeamSystem) && field.Name == nameof(PlayerTeamSystem.garrisonOnly))
+            return false;
         Type t = field.FieldType;
         if (typeof(Delegate).IsAssignableFrom(t) || typeof(UnityEngine.Object).IsAssignableFrom(t)
             || t == typeof(GUIStyle) || t == typeof(PartySkin)) return false;
@@ -60,7 +64,16 @@ internal sealed class WorldArchive
             if (saved != signature)
             {
                 // 仅接受明确支持的上一版字段布局。
-                if (t == typeof(TutorialProgress))
+                if (t == typeof(DistrictIncident))
+                    fields=fields.Where(f=>f.Name!=nameof(DistrictIncident.dispatch)).ToArray();
+                else if (t == typeof(DistrictOrder))
+                    fields=fields.Where(f=>f.Name!=nameof(DistrictOrder.started) &&
+                        f.Name!=nameof(DistrictOrder.executeDay)).ToArray();
+                else if (t == typeof(CityAid))
+                    fields=fields.Where(f=>f.Name!=nameof(CityAid.pledgedDay)).ToArray();
+                else if (t == typeof(ShortContract))
+                    fields=fields.Where(f=>f.Name!=nameof(ShortContract.term)).ToArray();
+                else if (t == typeof(TutorialProgress))
                     fields = fields.Where(f => f.Name != nameof(TutorialProgress.practice)).ToArray();
                 else if (t == typeof(Fealty))
                     fields = fields.Where(f => f.Name != nameof(Fealty.temporary) &&
@@ -78,7 +91,8 @@ internal sealed class WorldArchive
                 else if (t == typeof(Faction))
                     fields = fields.Where(f => f.Name != nameof(Faction.mobilizeDay)).ToArray();
                 else if (t == typeof(GameCharacter))
-                    fields = fields.Where(f => f.Name != nameof(GameCharacter.trait)).ToArray();
+                    fields = fields.Where(f => f.Name != nameof(GameCharacter.scrollSkillPoints) &&
+                        (f.Name != nameof(GameCharacter.trait) || saved.Contains("|trait:"))).ToArray();
                 else if (t == typeof(BattleActor))
                 {
                     fields = fields.Where(f => f.Name != nameof(BattleActor.formationReadyRound)).ToArray();

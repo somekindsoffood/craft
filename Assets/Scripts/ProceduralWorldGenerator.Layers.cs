@@ -5,7 +5,7 @@ using UnityEngine;
 public static partial class ProceduralWorldGenerator
 {
     // 只描述地面材质。林下、山脚仍是草地，绿洲周围仍是沙地。
-    private static Color32 GroundColor(TerrainType terrain) => terrain switch
+    internal static Color32 GroundColor(TerrainType terrain) => terrain switch
     {
         TerrainType.DeepWater => new Color32(10, 75, 110, 255),
         TerrainType.ShallowWater => new Color32(37, 138, 161, 255),

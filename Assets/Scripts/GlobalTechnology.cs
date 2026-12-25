@@ -41,13 +41,20 @@ public sealed class GlobalTechnology
         for (int i=old;i<Count;i++) capacity[i]=Initial((Technology)i);
     }
 
+    internal void MigrateStationLevels()
+    {
+        // 旧档锻造和制作自带一个免费栏位，其余四项从首栏开始付费。
+        foreach (var key in new[]{Technology.Forging,Technology.Crafting})
+            capacity[(int)key]=Mathf.Max(0,capacity[(int)key]-1);
+    }
+
     public static Technology Station(BlacksmithFunction function) => Technology.Forging + (int)function;
     internal static int Initial(Technology tech) => tech switch
     {
         Technology.GuildContracts => 2,
         Technology.GuildBoard => 3,
         Technology.Combat => 5,
-        Technology.Processing or Technology.Socketing or Technology.Enchanting or Technology.Decoration => 0,
+        Technology.Forging or Technology.Crafting or Technology.Processing or Technology.Socketing or Technology.Enchanting or Technology.Decoration => 0,
         _ when tech >= Technology.ForgeQuality => 0,
         _ => 1
     };
@@ -87,7 +94,7 @@ public sealed class GlobalTechnology
         9_000, 10_000, 11_000
     };
 
-    // 按已开放的栏位数索引。柜台开局已有一个，首个工位仅锻造和制作免费。
+    // 按已研究的产能等级索引，六项工艺均免费开放。
     private static readonly int[] logisticsCosts = { 2000, 5000, 10000, 20000, 40000 };
 
     // 日结用整数百分比，未满一金币的部分结转至次日。
@@ -178,7 +185,6 @@ public sealed class GlobalTechnology
                 Technology.Teams => save.teamCapacity,
                 // 没有科技记录的旧版本已开放所有工艺的首个工位及全部柜台。
                 Technology.Counter => BlacksmithCounter.Capacity,
-                Technology.Processing or Technology.Socketing or Technology.Enchanting or Technology.Decoration => 1,
                 _ => Initial(tech)
             };
             int floor = tech == Technology.Teams ? save.rosters.Count - 1 : Initial(tech);

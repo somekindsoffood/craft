@@ -35,7 +35,7 @@ public sealed partial class GamePlaceholder
             return;
         }
         var series = CurrentArena();
-        var heroes = activeTeam.Characters.Members.Where(h => h.CanFight).ToList();
+        var heroes = activeTeam.Characters.Members.Where(h => h.CanFight && !AssignedHero(h)).ToList();
         arenaLineup.RemoveAll(h => !heroes.Contains(h));
         if (arenaLineup.Count > series.size) arenaLineup.RemoveRange(series.size, arenaLineup.Count-series.size);
         if (arenaLineup.Count == 0) arenaLineup.AddRange(heroes.Take(series.size));
@@ -117,11 +117,11 @@ public sealed partial class GamePlaceholder
     private BattleEncounter BeginArenaMatch(IReadOnlyList<GameCharacter> fighters)
     {
         if (activities.ReadyIn("Arena", BuildingDay) != 0 || activities.challenges.Count > 0 ||
-            activeTeam.encounter != null || activeTeam.IsBase || activeTeam.isMoving) return null;
+            activeTeam.encounter != null || (activeTeam.IsBase && !DistrictMode) || activeTeam.isMoving) return null;
         var series = CurrentArena();
         if (series.entrant != null && series.entrant != activeTeam || fighters.Count != series.size ||
             fighters.Distinct().Count() != fighters.Count ||
-            fighters.Any(h => !h.CanFight || !activeTeam.Characters.Members.Contains(h))) return null;
+            fighters.Any(h => AssignedHero(h) || !h.CanFight || !activeTeam.Characters.Members.Contains(h))) return null;
         if (series.entrant == null)
         {
             series.entrant = activeTeam;
@@ -198,9 +198,11 @@ public sealed partial class GamePlaceholder
     private void ReturnToArena(BattleEncounter encounter)
     {
         if (!this || !isActiveAndEnabled || activeTeam == null || activeTeam.currentTile != encounter.tile || activeTeam.isMoving) return;
-        var marker = world.locations.Find(l => l.tile == encounter.tile && l.building?.kind == CityBuildingKind.Arena);
+        var marker = DistrictMode
+            ? playerTeams.BaseCity?.buildings.Find(b => b.kind == CityBuildingKind.Arena)?.marker
+            : world.locations.Find(l => l.tile == encounter.tile && l.building?.kind == CityBuildingKind.Arena);
         if (marker == null) return;
-        OpenCityInterface(marker);
+        OpenCityInterface(DistrictMode ? playerTeams.BaseCity : marker);
         visitingBuilding = marker.building;
         serviceNotice = notice;
     }

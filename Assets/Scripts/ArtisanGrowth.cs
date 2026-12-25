@@ -132,11 +132,11 @@ public static class ArtisanGrowth
             return $"协建工期减少 {node.tier * CityProject.SkillReduction}%";
         return (node.IsSpeed ? node.branchId : id) switch
         {
-            Forging => $"锻造类装备耗时 −{3 * level}%",
-            Crafting => $"制作类装备耗时 −{3 * level}%",
-            Science => $"科学类装备耗时 −{3 * level}%",
-            Magic => $"魔法类装备耗时 −{3 * level}%",
-            Precision => $"精密制造及所有加工耗时 −{5 * level}%",
+            Forging => $"锻造类装备产能消耗 −{3 * level}%",
+            Crafting => $"制作类装备产能消耗 −{3 * level}%",
+            Science => $"科学类装备产能消耗 −{3 * level}%",
+            Magic => $"魔法类装备产能消耗 −{3 * level}%",
+            Precision => $"精密制造及所有加工产能消耗 −{5 * level}%",
             OreWood => GatheringEffect("矿物、木材", level),
             Hides => GatheringEffect("皮革、毛皮", level),
             BoneBlood => GatheringEffect("骨骼、血液", level),
@@ -175,7 +175,7 @@ public static class ArtisanGrowth
     public static int Points(GameCharacter worker)
     {
         if (worker?.HasProductionProfession != true) return 0;
-        int left = Level(worker.productionExperience) + worker.trait.Bonus(TraitId.老练);
+        int left = Level(worker.productionExperience) + worker.scrollSkillPoints + worker.trait.Bonus(TraitId.老练);
         foreach (var skill in worker.skills)
         {
             if (skill == null || skill.type != SkillType.Production) continue;

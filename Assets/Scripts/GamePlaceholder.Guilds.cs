@@ -26,7 +26,13 @@ public sealed partial class GamePlaceholder
             GUI.DrawTexture(new Rect(12,y+98,viewport.width-60,1),navigationDividerTexture);
             y+=108;
         }
-        GUI.Label(new Rect(12,y,viewport.width-50,30),"到基地行会大厅交付或领取奖励。",smallStyle);
+        foreach (var v in visitors.accepted.Where(v=>v.office!=null))
+        {
+            GUI.Label(new Rect(16,y,viewport.width-50,32),$"{v.Title}   ·   铁匠铺委托簿   ·   截止第 {v.due} 回合",labelStyle);
+            GUI.Label(new Rect(16,y+35,viewport.width-50,63),string.Join("、",v.lines.Select(l=>$"{l.Label} {l.delivered}/{l.amount}")),new GUIStyle(smallStyle){wordWrap=true});
+            y+=108;
+        }
+        GUI.Label(new Rect(12,y,viewport.width-50,30),"访客订单在铁匠铺委托簿交付，其他委托在基地行会大厅办理。",smallStyle);
         GUI.EndScrollView();
     }
     private GuildOffice office;
@@ -289,9 +295,9 @@ public sealed partial class GamePlaceholder
         GUI.enabled=enabled && local;
         if(GUI.Button(new Rect(930,146,165,35),city==home ? "出售仓库物品" : "出售随队物品",mapInfoButtonStyle)) { guildSelling=true; guildScroll=Vector2.zero; }
         GUI.enabled=enabled;
-        bool can=local || TradeConvoy.Eligible(city,home) && city.nextRemoteOrder<=TradeDay;
+        bool can=local || !DistrictMode && TradeConvoy.Eligible(city,home) && city.nextRemoteOrder<=TradeDay;
         GUI.Label(new Rect(320,192,796,31),$"{3-guilds.day%3} 天后换货    ·    "+(local ? $"{(city==home ? "基地仓库" : "随队背包")}   ·   剩余收购 {branch.remaining} 组" :
-            !TradeConvoy.Eligible(city,home) ? "友善城市可远程采购，出售需到当地" :
+            DistrictMode ? "远程采购暂停，仅限本地交易" : !TradeConvoy.Eligible(city,home) ? "友善城市可远程采购，出售需到当地" :
             !can ? $"车队冷却 {city.nextRemoteOrder-TradeDay:0.0} 天" : $"远程采购由车队配送，与贸易大厅共用 {TradeConvoy.OrderDelay(city,fealty.realm,fealty.Tier)} 天冷却"),smallStyle);
         var items=guildSelling ? bag.GetItems().Where(x=>GuildBranch.Buys(office,bag,x)).ToList() : null;
         int count=items?.Count ?? branch.stock.Count;
@@ -341,7 +347,7 @@ public sealed partial class GamePlaceholder
         }
         else
         {
-            if(!TradeConvoy.Eligible(city,home) || TradeDay<city.nextRemoteOrder) return "当前无法从该城市发车。";
+            if(DistrictMode || !TradeConvoy.Eligible(city,home) || TradeDay<city.nextRemoteOrder) return "当前无法从该城市发车。";
             var path=FindPath(city.tile,home.tile);
             if (path==null || path.Count==0) return "没有通往基地的陆路。";
             var cart=new TradeConvoy{originName=city.name,factionId=city.ownerFactionId,origin=city.tile,

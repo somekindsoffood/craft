@@ -1,10 +1,11 @@
 using System;
 
-// 位与 TerrainType 一一对应。水域不提供地点标志。
+// 位与 TerrainType 一一对应。湖泊允许水上建筑，深水不可用。
 [Flags]
 public enum LocationTerrain
 {
     None = 0,
+    Lake = 1 << (int)TerrainType.ShallowWater,
     Plains = 1 << (int)TerrainType.Plains,
     Forest = 1 << (int)TerrainType.Forest,
     Hills = 1 << (int)TerrainType.Hills,

@@ -130,7 +130,6 @@ public sealed partial class GamePlaceholder
 
     private void StartCityDevelopment()
     {
-        if (settings.IsTestScenario) return;
         foreach (var city in world.regionCities)
         {
             if (city.project != null)
@@ -145,6 +144,12 @@ public sealed partial class GamePlaceholder
 
     private IEnumerable<Vector2Int> CityPlots(WorldLocation city)
     {
+        if (DistrictMode)
+        {
+            foreach (var tile in ProceduralWorldGenerator.Plots(world,city))
+                if (!world.locations.Exists(l=>l.tile==tile)) yield return tile;
+            yield break;
+        }
         foreach (var entry in SiteTiles(city.tile, 12, minimumDistance: 1)) yield return entry.tile;
     }
 
@@ -153,7 +158,7 @@ public sealed partial class GamePlaceholder
         var owner = FactionRegistry.Find(city.ownerFactionId);
         if (owner == null || owner.isPlayer || city.project != null) return;
         var rng = new System.Random(settings.seed ^ city.tile.x * 12377 ^ city.tile.y * 937 ^ BuildingDay * 7919);
-        // 仅影响 NPC 选址优先级。军营始终不参与城外名额校验。
+        // 军营数量影响规划优先级，地区地图上的每个项目均占用一格。
         int posts = 1 + GetCityGarrisonTeamCount(city) / 10;
         var p = CityProject.Choose(world, city, BuildingDay, rng, CityPlots(city), owner.treasury, posts);
         if (p == null) return;
@@ -230,7 +235,7 @@ public sealed partial class GamePlaceholder
     private void BuildingCompleted(CityBuilding building, int day)
     {
         if (building.kind == CityBuildingKind.Barracks) FillBarracks(building);
-        if (building.kind == CityBuildingKind.Guild) missionManager.AddGuildOrders(building.city, day);
+        if (!DistrictMode && building.kind == CityBuildingKind.Guild) missionManager.AddGuildOrders(building.city, day);
         if (building.city.marketRefreshDay == day)
             SupplyBuilding(building, new System.Random(settings.seed ^ BuildingDay ^ building.x * 751 ^ building.y),
                 building.level - 1);
@@ -247,6 +252,7 @@ public sealed partial class GamePlaceholder
 
     private void FillBarracks(CityBuilding b)
     {
+        if (DistrictMode) return;
         var owner = FactionRegistry.Find(b.city.ownerFactionId);
         if (FindCityGarrison(owner, b.marker) != null ||
             battleEncounters.Exists(e => e.SourceWarband?.homeLocation == b.marker)) return;

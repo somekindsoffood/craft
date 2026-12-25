@@ -122,12 +122,12 @@ internal static class GuildSupply
         return Pick(selected,rng);
     }
 
-    internal static GuildLot Roll(GuildOffice g,int index,InventorySystem bag,Random rng,bool gold=false,int race=-1)
+    internal static GuildLot Roll(GuildOffice g,int index,InventorySystem bag,Random rng,bool gold=false,int race=-1, GuildProduct? requested=null, int? fixedTier=null)
     {
-        GuildProduct p=Choose(g,index,rng,gold);
+        GuildProduct p=requested ?? Choose(g,index,rng,gold);
         int grade=gold ? 0 : GuildOffice.Quality(index);
         bool secondary=Map[(int)p,0]!=g.kind;
-        int tier=Mathf.Clamp(g.supplyTier+Shift(grade,rng.Next(100)),1,7);
+        int tier=fixedTier ?? Mathf.Clamp(g.supplyTier+Shift(grade,rng.Next(100)),1,7);
         var lot=new GuildLot{product=p,tier=tier,secondary=secondary};
         int focus=!gold && g.Level>=FocusRank(g.kind) ? g.focus-1 : -1;
         int Count(int n) => secondary ? Mathf.Max(1,n/2) : n;
@@ -280,7 +280,7 @@ internal static class GuildSupply
                 break;
         }
         lot.price=gold ? lot.goods.Sum(x=>GuildBranch.Value(x)*x.quantity)*5/4 :
-            GuildOffice.Scale(price,lot.tier);
+            GuildOffice.Scale(price,lot.tier)*(g.kind==Lord ? 2 : 1);
         return lot;
     }
 
@@ -313,7 +313,7 @@ internal sealed class GuildBranch
     }
     internal static bool Buys(GuildOffice g,InventorySystem bag,InventoryItem x)
     {
-        if (x.equipment is {isLocked:true} or {isBroken:true} || bag.Counter?.IsListed(x)==true) return false;
+        if (x.equipment is {isLocked:true} or {isBroken:true}) return false;
         if (x.equipment is EquipmentItem gear && (gear.socketedGems.Count>0 || gear.socketedRunes.Count>0 || gear.decorationStyleRank>0))
             return false;
         return GuildSupply.Product(x) is GuildProduct p && GuildSupply.Offers(g.kind,p);

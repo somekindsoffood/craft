@@ -480,7 +480,6 @@ public sealed partial class CampManager
         return CreateCamp(tile, regionIndex, currentDay, rank);
     }
 
-    internal bool CreateTestCamp(Vector2Int tile) => CreateCamp(tile, 0, 0, 1);
 
     private bool CreateCamp(Vector2Int tile, int regionIndex, int currentDay, int rank, WildSave.Outpost saved = null, bool contractCamp=false)
     {

@@ -27,7 +27,7 @@ public sealed partial class GamePlaceholder
         {
             case 1:
                 foreach (var item in EquipmentRegistry.Definitions)
-                    Add(item.displayName, $"{item.TypeLabel}   ·   {item.rank} 阶   ·   价值 {item.value:N0}\n基础工时  {FormatCraftDuration(item.craftTimeSeconds)}", item);
+                    Add(item.displayName, $"{item.TypeLabel}   ·   {item.rank} 阶   ·   价值 {item.value:N0}\n基础产能消耗  {FormatCraftDuration(item.craftTimeSeconds)}", item);
                 break;
             case 2:
                 foreach (var skill in SkillRegistry.Definitions)
@@ -40,7 +40,7 @@ public sealed partial class GamePlaceholder
                 break;
             case 3:
                 foreach (var plan in CityBuildingPlan.All)
-                    Add(string.Join(" → ", plan.names), plan.service, new CityBuilding { kind = plan.kind });
+                    if (plan.Available(DistrictMode)) Add(string.Join(" → ", plan.names), BuildingService(plan), new CityBuilding { kind = plan.kind });
                 break;
             case 4:
                 foreach (UnitRace race in System.Enum.GetValues(typeof(UnitRace)))

@@ -121,6 +121,8 @@ public sealed partial class GamePlaceholder
     {
         if (exploration == null) return;
         exploration.BeginSight();
+        if (DistrictMode && playerTeams.BaseCity != null)
+            foreach (var tile in ProceduralWorldGenerator.Plots(world,playerTeams.BaseCity)) exploration.See(tile,0);
         foreach (var team in playerTeams.Teams)
             if (team.IsDeployed || (team.IsBase && playerTeams.BaseCity != null))
                 exploration.See(team.currentTile, 3);

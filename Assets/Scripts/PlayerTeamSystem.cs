@@ -149,7 +149,7 @@ public sealed partial class PlayerTeamSystem
     private readonly Vector2Int spawnTile;
     public IReadOnlyList<PlayerTeam> Teams => teams;
     public PlayerTeam Base => teams.Count > 0 && teams[0].IsBase ? teams[0] : null;
-    public PlayerTeam FirstTeam => teams[Base == null ? 0 : 1];
+    public PlayerTeam FirstTeam => TeamCount == 0 ? Base : teams[Base == null ? 0 : 1];
     public WorldLocation BaseCity { get; private set; }
 
     public bool SetBaseCity(WorldLocation city, Vector2 center)
@@ -168,7 +168,8 @@ public sealed partial class PlayerTeamSystem
     }
     public int TeamCount => teams.Count - (Base == null ? 0 : 1);
     public GlobalTechnology TechnologyTree { get; } = new();
-    public int TeamCapacity => TechnologyTree[Technology.Teams];
+    [System.NonSerialized] internal bool garrisonOnly;
+    public int TeamCapacity => garrisonOnly ? 0 : TechnologyTree[Technology.Teams];
     private bool fullTeamTest;
 
     private PlayerTeam CreateFieldTeam(int number, Vector2Int tile, Vector2 position)
@@ -192,7 +193,13 @@ public sealed partial class PlayerTeamSystem
         PartySystem units, bool baseOnly = false) : this(tile)
     {
         teams.Add(new PlayerTeam(0, tile, position));
-        if (baseOnly) return;
+        if (baseOnly)
+        {
+            foreach (var character in characters.Members) Base.Characters.Add(character);
+            foreach (var unit in units.Members) Base.Units.AddUnit(unit);
+            Base.Characters.SelectRole(Base.Characters.HeroCount > 0 ? CharacterRole.Hero : CharacterRole.Craftsman);
+            return;
+        }
         var first = CreateFieldTeam(1, tile, position);
         teams.Add(first);
         foreach (var character in characters.Members) RosterWithRoom(first, character.Role).Characters.Add(character);
@@ -202,6 +209,7 @@ public sealed partial class PlayerTeamSystem
                 ? CharacterRole.Hero : CharacterRole.Craftsman);
     }
 
+#if UNITY_EDITOR
     public static PlayerTeamSystem CreateTeamTest(Vector2Int tile, Vector2 position)
     {
         // 先开放全部名额，再编入成员。出生时没有基地，第二至第四支队伍按需组建。
@@ -226,6 +234,7 @@ public sealed partial class PlayerTeamSystem
         return system;
     }
 
+#endif
     public const string SaveKey = "Craft.PlayerTeams";
 
     [Serializable]
@@ -527,10 +536,10 @@ public sealed partial class PlayerTeamSystem
         foreach (var current in teams)
             if (current.Units.Members.Contains(unit)) return null;
         PlayerTeam target = AtBase(preferred) ? preferred : Base;
-        int added = Reinforce(target, unit);
+        int added = Reinforce(target, unit,OnAssignment);
         if (unit.TotalUnitCount > 0 && !target.Units.Members.Contains(unit))
         {
-            Reinforce(Base, unit);
+            Reinforce(Base, unit,OnAssignment);
             if (added == 0) return Base;
         }
         return target;

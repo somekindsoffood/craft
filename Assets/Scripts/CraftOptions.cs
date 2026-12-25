@@ -100,6 +100,8 @@ public sealed class CraftBlessing
     public void BindTechnology(GlobalTechnology technology)
     {
         tree = technology;
+        // 保留旧存档的原始点数和剩余回合（按剩余订单计），按当前储量截断。
+        abundanceCharge = Math.Min(abundanceCharge, CapacityFor(BlessingKind.Abundance));
         if (forgeUpgraded)
         {
             tree.Maximize(Technology.ForgeQuality);
@@ -114,9 +116,11 @@ public sealed class CraftBlessing
     public int BattleUses => 1 + Level(Technology.BattleUses);
     public int CritChance => 15 + 5 * Level(Technology.BattlePower);
     public int CritDamage => 20 + 10 * Level(Technology.BattlePower);
-    public int AbundanceDuration => 120 + 60 * Level(Technology.AbundanceDuration);
-    public int SaleBonus => 20 + 15 * Level(Technology.AbundancePrice);
-    public int LuckDuration => 120 + 60 * Level(Technology.LuckDuration);
+    public int AbundanceUses => 1 + Level(Technology.AbundanceDuration);
+    public double AbundanceMultiplier => 2 + 0.5 * Level(Technology.AbundancePrice);
+    public double VisitorMultiplier => OrdersLeft > 0 ? AbundanceMultiplier : 1;
+    public int VisitorReward(int amount) => (int)Math.Round(amount * VisitorMultiplier, MidpointRounding.AwayFromZero);
+    public int LuckDuration => 1 + Level(Technology.LuckDuration);
     public int DoubleChestChance => 5 + 5 * Level(Technology.LuckChance);
     // 旧存档按队伍编号标记待生效状态。读入后把剩余场次转为全队共享。
     [System.Runtime.Serialization.OnDeserialized]
@@ -127,10 +131,10 @@ public sealed class CraftBlessing
     }
 
     public int BattlesLeft => battleUses;
-    public float AbundanceSeconds => abundance;
-    public float LuckSeconds => luck;
+    public int OrdersLeft => Mathf.CeilToInt(abundance);
+    public float LuckTurns => luck;
 
-    public static int Cost(BlessingKind kind) => kind == BlessingKind.Abundance ? 300 : 100;
+    public static int Cost(BlessingKind kind) => 100;
     public int CapacityFor(BlessingKind kind) => Cost(kind) * (1 + Level(GlobalTechnology.ChargeTech(kind)));
     public double ChargeRate(BlessingKind kind) => 1 + 0.25 * Level(GlobalTechnology.ChargeTech(kind));
     public bool InEffect(BlessingKind kind) => kind switch
@@ -180,29 +184,33 @@ public sealed class CraftBlessing
         if (quality >= EquipmentQuality.Excellent) AddCharge(BlessingKind.Forge, count);
     }
 
-    public static int SaleCharge(EquipmentQuality quality) =>
-        quality >= EquipmentQuality.Legendary ? 3 : quality >= EquipmentQuality.Excellent ? 2 : 1;
+    // 按未赐福、未折算招募的整单金额计价，避免高阶订单一次充满。
+    public static int VisitorCharge(int value) =>
+        value <= 0 ? 0 : Math.Clamp((int)Math.Sqrt(value / 10d), 1, 30);
 
-    public void RecordSale(EquipmentItem equipment, int count)
+    public void CompleteVisitor(int value)
     {
-        if (equipment == null || count <= 0) return;
-        // 售卖逐件封顶，批量成交不能把整批压到 3 点。
-        double perItem = Math.Min(3d, SaleCharge(equipment.quality) * ChargeRate(BlessingKind.Abundance));
-        Accumulate(BlessingKind.Abundance, perItem * count);
+        if (value <= 0) return;
+        if (OrdersLeft > 0) abundance = OrdersLeft - 1;
+        else AddCharge(BlessingKind.Abundance, VisitorCharge(value));
     }
 
-    public void Tick(float seconds)
+    public void FinishDay()
     {
-        if (seconds <= 0f) return;
-        abundance = Mathf.Max(0f, abundance - seconds);
-        luck = Mathf.Max(0f, luck - seconds);
+        luck = Mathf.Max(0, luck-1);
+    }
+
+    internal void ConvertLegacyDurations()
+    {
+        abundance = Mathf.Clamp(Mathf.Ceil(abundance/240f),0,AbundanceUses);
+        luck = Mathf.Clamp(Mathf.Ceil(luck/240f),0,LuckDuration);
     }
 
     public bool TryActivateAbundance()
     {
         if (!Ready(BlessingKind.Abundance)) return false;
         abundanceCharge -= Cost(BlessingKind.Abundance);
-        abundance = AbundanceDuration;
+        abundance = AbundanceUses;
         return true;
     }
 

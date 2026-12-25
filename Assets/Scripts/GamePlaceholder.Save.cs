@@ -24,7 +24,7 @@ public sealed partial class GamePlaceholder
         nameof(gatheringRandom), nameof(siteRandom), nameof(npcLootRandom), nameof(playerLootRandom),
         nameof(pan), nameof(zoom), nameof(centeredOnPlayer), nameof(quickMaxRank),
         nameof(quickHighFirst), nameof(blacksmithMaterialQualityMasks), nameof(blacksmithPreferHighQualityMaterials), nameof(guilds), nameof(activities), nameof(arena), nameof(playerUpkeepHundredths),
-        nameof(favoritePlans), nameof(watchedPlans), nameof(autoSell), nameof(fealty),
+        nameof(favoritePlans), nameof(watchedPlans), nameof(autoSell), nameof(fealty), nameof(pendingPactDay), nameof(industries), nameof(districtEvents), nameof(ledger), nameof(visitors),
     };
 
     private sealed class SharedState
@@ -69,6 +69,26 @@ public sealed partial class GamePlaceholder
             shared = (SharedState)archive.Transfer(typeof(SharedState));
             foreach (var field in fields)
             {
+                if (field.Name == nameof(ledger) && reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name,new TurnLedger());
+                    continue;
+                }
+                if (field.Name == nameof(districtEvents) && reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name, new DistrictCalendar());
+                    continue;
+                }
+                if (field.Name == nameof(industries) && reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name,new List<IndustryLedger>());
+                    continue;
+                }
+                if (field.Name == nameof(pendingPactDay) && reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name,-1);
+                    continue;
+                }
                 if (field.Name == nameof(fealty) && reader.BaseStream.Position == reader.BaseStream.Length)
                 {
                     values.Add(field.Name, new Fealty());
@@ -92,6 +112,11 @@ public sealed partial class GamePlaceholder
                     reader.BaseStream.Position == reader.BaseStream.Length)
                 {
                     values.Add(field.Name, field.Name == nameof(activities) ? new WorldActivities() : null);
+                    continue;
+                }
+                if (field.Name == nameof(visitors) && reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name,new VisitorBook());
                     continue;
                 }
                 string savedName = reader.ReadString();
@@ -155,6 +180,8 @@ public sealed partial class GamePlaceholder
         activities.cooldown.Remove("Gate");
         playerTeams.TechnologyTree.UpgradeGuildCapacity();
         inventory.Blueprints.LearnLegacyCopies();
+        world.districts=DistrictMode;
+        AllocateEstate();
         ProceduralWorldGenerator.RenderSavedWorld(world);
         InitializeExploration();
         if (exploration != null)
@@ -187,16 +214,23 @@ public sealed partial class GamePlaceholder
         }
         foreach (var encounter in battleEncounters) encounter.Resume(clockShift);
         BindCampEvents();
-        if (!settings.IsTestScenario) missionManager.localTier = LocalCityStrength;
+        missionManager.localTier = LocalCityStrength;
         BindWorkshopEvents();
-        if (Teaching) BindTeachingEvents();
+        PrepareTurnWorld(pendingPactDay<0, resuming:true);
+        presentTurn=pendingPactDay>0;
+        PrepareDistrictEvents();
+        inventory.Counter?.RetireListings();
+        autoSell=false;
+        activities.sales=new SalesPolicy();
+        RefreshVisitors();
+        OpenBooks();
     }
 
     internal void WriteSlot(int slot)
     {
         if (!readyToSave) throw new InvalidOperationException("世界尚未准备就绪");
-        string mode = settings.IsTestScenario ? "测试 " + settings.testScenario : settings.tutorial ? "新手教学" : "自由世界";
-        string details = $"{mode}   ·   第 {Mathf.FloorToInt(worldTimeSeconds / CityEconomy.GameDayDurationSeconds)} 天   ·   {gold:N0} 金币";
+        string mode = "自由世界";
+        string details = $"{mode}   ·   第 {(pendingPactDay>0 ? pendingPactDay+1 : Today)} 天{(pendingPactDay>0 ? "（待交付）" : "")}   ·   {gold:N0} 金币";
         SaveSlots.Write(slot, playerName, details, writer => Session.Write(writer, this));
     }
 
@@ -215,7 +249,7 @@ public sealed partial class GamePlaceholder
 
     private bool SavePlayerTeams()
     {
-        if (!readyToSave || skipExitSave || settings.IsTestScenario) return true;
+        if (!readyToSave || skipExitSave) return true;
         try { WriteSlot(0); return true; }
         catch (Exception error)
         {

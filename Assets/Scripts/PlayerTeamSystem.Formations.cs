@@ -79,12 +79,13 @@ public sealed partial class PlayerTeamSystem
     }
 
     // 仅招募使用此入口。读取存档、移动已编好的兵牌不自动合并。
-    internal static int Reinforce(PlayerTeam team, GameUnit recruit)
+    internal Func<GameUnit,bool> OnAssignment;
+    internal static int Reinforce(PlayerTeam team, GameUnit recruit, Func<GameUnit,bool> assigned=null)
     {
         int initial = recruit.TotalUnitCount;
         foreach (var existing in team.Units.Members)
         {
-            if (!SameTroops(existing,recruit)) continue;
+            if (assigned?.Invoke(existing)==true || !SameTroops(existing,recruit)) continue;
             int n = Math.Min(recruit.TotalUnitCount,Vacancies(existing));
             if (n > 0) MoveSoldiers(recruit,existing,n);
             if (recruit.TotalUnitCount == 0) return initial;
@@ -99,6 +100,7 @@ public sealed partial class PlayerTeamSystem
         split = null;
         if (!AtBase(owner) || unit == null || !owner.Units.Members.Contains(unit))
         { message = "请回到基地后再拆分编队。"; return false; }
+        if (OnAssignment?.Invoke(unit)==true) { message="派遣中，不能拆分。";return false; }
         if (unit.OnLoan) { message = "租借兵牌需整队归还，不能拆分。"; return false; }
         if (count < 1 || count >= unit.formationCount)
         { message = "两张兵牌至少各保留一名可战斗士兵。"; return false; }
@@ -118,17 +120,18 @@ public sealed partial class PlayerTeamSystem
     {
         if (!AtBase(owner) || first == null || !owner.Units.Members.Contains(first))
         { message = "请回到基地后再合并编队。"; return false; }
+        if (OnAssignment?.Invoke(first)==true) { message="派遣中，不能合并。";return false; }
         if (first.OnLoan) { message = "租借兵牌不能合并。"; return false; }
         var cards = new List<GameUnit> { first };
         if (selected.Count <= 1)
         {
             foreach (var unit in owner.Units.Members)
-                if (SameTroops(first,unit) && Vacancies(unit)>0) cards.Add(unit);
+                if (SameTroops(first,unit) && Vacancies(unit)>0 && OnAssignment?.Invoke(unit)!=true) cards.Add(unit);
         }
         else foreach (var pick in selected)
         {
             if (pick.Unit == first) continue;
-            if (!SameTroops(first,pick.Unit) || !owner.Units.Members.Contains(pick.Unit) || cards.Contains(pick.Unit))
+            if (!SameTroops(first,pick.Unit) || !owner.Units.Members.Contains(pick.Unit) || OnAssignment?.Invoke(pick.Unit)==true || cards.Contains(pick.Unit))
             { message = "请只选择同兵种的普通编队。"; return false; }
             cards.Add(pick.Unit);
         }

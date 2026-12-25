@@ -105,7 +105,7 @@ public sealed partial class InventorySystem
             string quality = entry.equipment?.QualityLabel ?? entry.item?.QualityLabel;
             if (GetRank(entry) > 0) name += $"　{GetRank(entry)} 阶";
             if (!string.IsNullOrEmpty(quality)) name += " · " + quality;
-            if (entry.equipment != null && Counter?.IsListed(entry)==true) name += "（待售）";
+
             GUI.Label(new Rect(10, i*38, 332,38), name, skin.body);
             GUI.Label(new Rect(344, i*38, 96,38), "× " + (single ? request.amount : count), skin.strong);
         }

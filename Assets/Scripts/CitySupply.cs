@@ -37,7 +37,7 @@ public static class CitySupply
         var def = ItemRegistry.Find(id);
         // Find 也解析已退役材料的旧编号，不能将它们作为新商品出售。
         return def != null && def.id == id && (TradableItem(def) ||
-            id == EquipmentBlueprintItemRules.ScrollId || CraftRelic.Tier(id) > 0);
+            id == EquipmentBlueprintItemRules.ScrollId || id == ItemRegistry.EventPriorityScroll || CraftRelic.Tier(id) > 0);
     }
 
     public static void CleanStock(WorldLocation city)
@@ -53,7 +53,7 @@ public static class CitySupply
     }
 
     // 概率以整组为单位。首批在开局上架，之后按城市序号错开补货日。
-    public static void RefreshMaterials(WorldLocation city, int day, int cityIndex, int highestCraft, int seed)
+    public static void RefreshMaterials(WorldLocation city, int day, int cityIndex, int highestCraft, int seed, GeneratedWorld world = null, int playerFair = 0)
     {
         if (day < city.nextMaterialDay) return;
         city.nextMaterialDay = day + MaterialPeriod - (day + cityIndex) % MaterialPeriod;
@@ -94,8 +94,23 @@ public static class CitySupply
         if (CityBuilding.Has(city, CityBuildingKind.Exchange))
             for (int i = 0; i < 2; i++) Add(materials[rng.Next(materials.Length)], "万国商会");
         foreach (var building in city.buildings)
-            foreach (var type in building.Plan.materials)
-                Add(type, building.Name, building.level);
+        {
+            if (!building.Plan.Industry)
+            {
+                foreach (var type in building.Plan.materials) Add(type, building.Name, building.level);
+                continue;
+            }
+            int rank = Math.Min(materialTier,building.level);
+            bool bonus = LandIndustry.Feature(world,building.Tile)==building.kind;
+            LandIndustry.Produce(building,rank,bonus,rng,(item,count)=>
+            {
+                // 交易区按三回合轮换。高等级设施在生产同阶材料时也有更大的批量。
+                if (Basic(item.type)) count += (count*(building.level-1)+2)/4;
+                var good = CreateOffer(item,count,1.2f);
+                good.materialSource=building.Name;
+                batch.Add(good);
+            },Math.Max(playerFair,CityBuilding.Level(city,CityBuildingKind.MerchantFair)));
+        }
 
         city.marketGoods.RemoveAll(g => g.BatchMaterial);
         city.marketGoods.InsertRange(0, batch);
@@ -104,14 +119,17 @@ public static class CitySupply
     private static void Offer(WorldLocation city, GameItem item, int quantity, float markup)
     {
         if (item == null) return;
-        city.marketGoods.Add(new MarketGood
+        city.marketGoods.Add(CreateOffer(item,quantity,markup));
+    }
+
+    private static MarketGood CreateOffer(GameItem item,int quantity,float markup) =>
+        new MarketGood
         {
             definitionId = item.definitionId, displayName = item.displayName, rank = item.rank,
             quantity = quantity, quality = (int)item.quality,
             price = Mathf.Max(1, Mathf.RoundToInt(item.value * quantity * markup)),
             soldGem = item.type is ItemType.RawGem or ItemType.Gem or ItemType.Rune ? item : null
-        });
-    }
+        };
 
     internal static GameItem Pick(ItemType type, int rank, Random random)
     {
@@ -132,13 +150,14 @@ public static class CitySupply
     // 建成和升级当日只上架新增等级的副产品，基础材料等下一批。
     public static void RestockExtras(CityBuilding building, int tier, float markup, Random random, int previous = 0)
     {
-        if (!building.Plan.Production) return;
+        if (!building.Plan.Production || building.Plan.Industry) return;
         var city = building.city;
         for (int level = previous + 1; level <= building.level; level++)
         {
             GameItem extra;
             switch (building.kind)
             {
+                case CityBuildingKind.SiteJeweler:
                 case CityBuildingKind.Mine:
                     if (random.Next(100) < 5 * level)
                     {
@@ -151,12 +170,17 @@ public static class CitySupply
                     }
                     else extra = Pick(ItemType.RawGem, (tier + 2) / 3, random);
                     break;
+                case CityBuildingKind.SiteDwarfExpedition:
+                case CityBuildingKind.SiteGoblin:
+                case CityBuildingKind.SiteRefinery:
                 case CityBuildingKind.Workshop:
                     extra = Pick(ItemType.ProcessingSupply, (tier + 1) / 2, random);
                     break;
+                case CityBuildingKind.SiteElfRetreat:
                 case CityBuildingKind.Leather:
                     extra = Pick(ItemType.Decoration, tier, random);
                     break;
+                case CityBuildingKind.SiteMonastery:
                 case CityBuildingKind.Altar:
                     var runes = RuneRegistry.Definitions;
                     extra = runes[random.Next(runes.Count)].CreateInstance();

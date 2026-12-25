@@ -24,6 +24,7 @@ public sealed class GameCharacter
     public string productionProfession = "";
     public string productionProfessionId = "";
     public int productionExperience;
+    [System.Runtime.Serialization.OptionalField] public int scrollSkillPoints;
     [System.Runtime.Serialization.OptionalField] public CharacterTrait trait;
 
     public int health;
@@ -83,6 +84,19 @@ public sealed class GameCharacter
     private const int BaseRecoveryDuration = 60;
     [System.Runtime.Serialization.OptionalField] private double baseRecoverySeconds;
     public int BaseRecoveryRemaining => BaseRecoveryDuration - (int)baseRecoverySeconds;
+
+    // 倒下后的首次日结只进入休养期，下一次日结后才能出战。
+    internal int RestTurns => !isInjured ? 0 : health<=0 ? 2 : 1;
+    internal int RecoverTurn(int hospice=0)
+    {
+        if(Role!=CharacterRole.Hero || maxHealth<=0) return 0;
+        bool down=health<=0;
+        int before=health;
+        health=Math.Min(maxHealth,Math.Max(0,health)+(maxHealth*(3+hospice)+9)/10);
+        isInjured=down;
+        baseRecoverySeconds=0;
+        return health-before;
+    }
 
     public void MarkDefeated()
     {
@@ -491,7 +505,8 @@ public sealed class GameCharacter
         return true;
     }
 
-    // 仅供指定初始技能的测试场景使用。正式游戏通过技能树逐项学习。
+#if UNITY_EDITOR
+    // 离线回归检查使用，游戏内通过技能树逐项学习。
     internal void LearnProcessingSkills(int tier, params string[] branches)
     {
         if (!HasProductionProfession) return;
@@ -508,6 +523,7 @@ public sealed class GameCharacter
         }
     }
 
+#endif
     public bool AddProductionExperience(int amount)
     {
         if (!HasProductionProfession || amount <= 0) return false;

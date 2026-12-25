@@ -62,8 +62,7 @@ public sealed partial class GamePlaceholder
             Check(workshop.TryEnqueueBlueprint(forge,def,inventory,out message),message);
             workshop.Tick(3.125f,inventory);
             inventory.Receive(def.CreateInstance().ToInventoryItem());
-            inventory.Counter.SetListed(inventory.GetItems().First(i=>i.equipment!=null),true);
-            inventory.Counter.Tick(5);
+            RefreshVisitors();
             gold=87654;
             worldTimeSeconds=332.5f;
             WriteSlot(1);
@@ -91,7 +90,7 @@ public sealed partial class GamePlaceholder
             var job=workshop.GetQueue(forge).Single();
             Check(job.worker==Apprentice(SmithId) && job.elapsedSeconds==3.125f,"worker or time");
             var item=inventory.GetItems().Single(i=>i.equipment!=null);
-            Check(inventory.Counter.IsListed(item),"listing");
+            Check(visitors!=null && !item.equipment.isLocked,"counter");
             workshop.Tick(100,inventory);
             Check(inventory.GetItems().Count(i=>i.equipment!=null)>=2,"completion");
             Check(playerTeams.BaseCity==world.regionCities.First(c=>c.tile==playerTeams.BaseCity.tile),"home");

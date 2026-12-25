@@ -9,7 +9,7 @@ public sealed partial class GamePlaceholder
     private void DrawShortBoard(WorldLocation city,float w,float h)
     {
         var board=fealty.temporary;
-        board.Refresh(BuildingDay,settings.seed,SupplyPriority);
+        board.Refresh(BuildingDay,settings.seed,SupplyPriority,DistrictMode);
         var list=board.active.Concat(board.offers).ToList();
         if (!list.Contains(shortSelection)) shortSelection=list.FirstOrDefault();
         float left=340;
@@ -27,7 +27,7 @@ public sealed partial class GamePlaceholder
                 oathMessage=null;
             }
             var status=i>=board.active.Count ? $"可签署   ·   {c.Periods} 期" :
-                $"{(c.Completed?"已达标":"履行中")}   ·   第 {c.Deadline} 天结算";
+                $"{(c.Completed?"已达标":"履行中")}   ·   第 {c.Deadline+1} 天结算";
             GUI.Label(new Rect(0,row.y+4,row.width,26),$"{c.Title}     每日 +{c.Income}",selected?partySkin.onJade:partySkin.strong);
             GUI.Label(new Rect(0,row.y+32,row.width,24),status,selected?partySkin.bright:partySkin.caption);
         }
@@ -47,8 +47,8 @@ public sealed partial class GamePlaceholder
         var term=ShortContract.Terms[(int)job.kind];
         GUI.Label(new Rect(22,10,w-44,32),job.Title+"契约",partySkin.heading);
         GUI.Label(new Rect(w-390,10,370,32),active ?
-            $"第 {job.period}/{job.Periods} 期    ·    本期已发 {job.Collected} 影响力" :
-            $"{job.Periods} 期 × 10 天    ·    每日 +{job.Income} 影响力",partySkin.strong);
+            $"第 {job.period}/{job.Periods} 期    ·    本期已发 {job.Collected} 贡献点" :
+            $"{job.Periods} 期 × {job.Length} 回合    ·    每日 +{job.Income} 贡献点",partySkin.strong);
         GUI.Label(new Rect(22,49,w-44,46),term.task,pactText);
         GUI.Label(new Rect(22,90,w-44,40),term.benefit,pactText);
         if(job.delivery.orders.Count>0 || job.kind==ShortKind.Levy)
@@ -96,6 +96,12 @@ public sealed partial class GamePlaceholder
                 GUI.Label(new Rect(22,220,w-260,36),$"{job.camp.warband.displayName}    ({tile.x}, {tile.y})",partySkin.strong);
                 if(partySkin.Button(new Rect(w-216,216,194,42),"定位营地",true))
                 {
+                    if (DistrictMode)
+                    {
+                        ClearResponseSelection(districtEvents.At(cityInterfaceLocation)?.entries.Find(e=>e.guards?.camp==job.camp));
+                        activeBuildingIndex=AdventurePage;
+                        return;
+                    }
                     CloseCityInterface();
                     var view=GetMapViewport();
                     pan=Vector2.zero;
@@ -107,10 +113,10 @@ public sealed partial class GamePlaceholder
         string prize=job.Completed?"已获得  "+job.receipt : $"每期奖励  声望 +{term.standing}"+
             (job.kind==ShortKind.Muster?"":"，"+term.prize);
         GUI.Label(new Rect(22,h-166,w-44,52),prize,pactText);
-        GUI.Label(new Rect(22,h-110,w-44,46),job.Completed?"本期已达标，剩余天数继续发放影响力。":
-            $"提前完成仍按日发放。到期未完成扣当期已发的 150%（整期 {job.Income*15} 点），另扣 0–15 声望。",pactText);
+        GUI.Label(new Rect(22,h-110,w-44,46),job.Completed?"本期已达标，剩余天数继续发放贡献点。":
+            $"提前完成仍按日发放。到期未完成扣当期已发的 150%（整期 {(job.Income*job.Length*3+1)/2} 点），另扣 0–15 声望。",pactText);
         if(active)
-            GUI.Label(new Rect(22,h-58,w-44,36),$"第 {job.Deadline} 天结算   ·   每日 +{job.Income}   ·   "+
+            GUI.Label(new Rect(22,h-58,w-44,36),$"第 {job.Deadline+1} 天结算   ·   每日 +{job.Income}   ·   "+
                 (job.period==job.Periods?"结算后自动结束":"结算后开始下一期"),partySkin.section);
         else if(confirmShort==job)
         {

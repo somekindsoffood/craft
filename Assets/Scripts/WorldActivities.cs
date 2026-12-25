@@ -34,24 +34,28 @@ internal sealed class WorldActivities
     internal EquipmentItem lot;
     internal int price, rivalLimit, raises;
     internal int ReadyIn(string id, int today) => cooldown.TryGetValue(id,out int d) ? Math.Max(0,d-today) : 0;
-    internal string Forecast => $"第 {nextDay} 天 · {Events[(int)next].name} · 持续 {Events[(int)next].days} 天";
-    internal void Schedule(int today)
+    internal string Forecast => $"第 {nextDay+1} 天 · {Events[(int)next].name} · 持续 {Events[(int)next].days} 天";
+    internal void Schedule(int today,bool districts=false)
     {
         if (bag.Count == 0)
-            for (int i=1; i<Events.Length; i++) bag.Add((SeasonEvent)i);
+            for (int i=1; i<Events.Length; i++)
+            {
+                var kind=(SeasonEvent)i;
+                bag.Add(kind);
+            }
         int index = rng.Next(bag.Count);
         if (bag[index] == current && bag.Count > 1) index = (index+1)%bag.Count;
         next = bag[index];
         bag.RemoveAt(index);
-        nextDay = Math.Max(ends+1, today + rng.Next(20,36));
+        nextDay = Math.Max(ends+1, districts ? Math.Max(today,ends)+rng.Next(3,7) : today + rng.Next(20,36));
     }
 
-    internal bool Advance(int today,int seed)
+    internal bool Advance(int today,int seed,bool districts=false)
     {
         if (rng == null)
         {
             rng = new Random(seed ^ 0x415D2);
-            Schedule(today);
+            Schedule(today,districts);
         }
         if (day == today) return false;
         day = today;
@@ -59,7 +63,7 @@ internal sealed class WorldActivities
         if (today < nextDay) return false;
         current = next;
         ends = today + Events[(int)current].days;
-        Schedule(today);
+        Schedule(today,districts);
         return true;
     }
 }
@@ -72,6 +76,7 @@ public sealed partial class GamePlaceholder
 
     private bool NeededGear(EquipmentItem e)
     {
+        if (visitors.accepted.Any(v=>v.lines.Any(x=>x.Left>0 && x.Matches(e,EquipmentQuality.Holy,true)))) return true;
         foreach (var contract in fealty.Contracts)
             foreach (var supply in contract.orders)
                 if (supply.Left > 0 && supply.Matches(e)) return true;
@@ -92,10 +97,6 @@ public sealed partial class GamePlaceholder
     {
         var tools = new GearBrowser { rosters=playerTeams, needed=NeededGear };
         bag.GearTools=()=>tools;
-        if (bag != inventory) return;
-        tools.rules=activities.sales;
-        tools.apply=()=>activities.sales.Apply(inventory, NeededGear);
-        if (bag.Counter != null) bag.Counter.ManualListing=activities.sales.Manual;
     }
 
     private void TickPlayerServices(float dt)
@@ -105,9 +106,9 @@ public sealed partial class GamePlaceholder
         {
             stockSeconds = 0;
             if (inventory.Pending.Count > 0) inventory.CollectPending();
-            activities.sales.Apply(inventory, NeededGear);
+
         }
-        if (!readyToSave || settings.IsTestScenario) return;
+        if (!readyToSave) return;
         if (SaveInterval(ref autoSaveSeconds, dt)) SavePlayerTeams();
     }
 
@@ -126,13 +127,22 @@ public sealed partial class GamePlaceholder
         if (adventureSites.Count>n) activities.extraSites.Add(adventureSites[n]);
     }
 
+    private string CalendarEffect(SeasonEvent kind) => (DistrictMode,kind) switch
+    {
+        (true,SeasonEvent.Trade)=>"行会分会补充供应",
+        (true,SeasonEvent.Stars)=>"开采有机会发现原石或宝石",
+        (true,SeasonEvent.Invasion)=>"每 5 回合领地出现裂隙卫队",
+        (true,SeasonEvent.Beasts)=>"领地兽群增多，营地刷新加快",
+        _=>WorldActivities.Events[(int)kind].effect
+    };
+
     private void TickCalendar()
     {
         var a=activities;
         int day=BuildingDay;
         if (day == a.day) return;
         var prior=a.current;
-        bool begins=a.Advance(day,settings.seed);
+        bool begins=a.Advance(day,settings.seed,DistrictMode);
         if (prior != a.current && prior != SeasonEvent.None)
         {
             notice=WorldActivities.Events[(int)prior].name+"结束。";
@@ -153,15 +163,15 @@ public sealed partial class GamePlaceholder
         if (begins)
         {
             var e=WorldActivities.Events[(int)a.current];
-            notice=$"{e.name}开始，持续 {e.days} 天。{e.effect}。";
+            notice=$"{e.name}开始，持续 {e.days} 天。{CalendarEffect(a.current)}。";
         }
         int elapsed=day-a.ends+WorldActivities.Events[(int)a.current].days;
-        if (During(SeasonEvent.Trade) && elapsed%4==0)
+        if (!DistrictMode && During(SeasonEvent.Trade) && elapsed%4==0)
         {
             EventMerchant(SiteKind.Wanderer);
             EventMerchant(elapsed==0 ? SiteKind.BlackMarket : SiteKind.Blueprint);
         }
-        if (During(SeasonEvent.Stars) && elapsed%3==0) EventMerchant(SiteKind.Jeweler);
+        if (!DistrictMode && During(SeasonEvent.Stars) && elapsed%3==0) EventMerchant(SiteKind.Jeweler);
         if (During(SeasonEvent.Festival) && (begins || day%GuildLeague.Period==0))
         {
             var g=guilds.offices.Find(x=>x.kind==Guild.Forge);
@@ -179,7 +189,7 @@ public sealed partial class GamePlaceholder
                 foreach (var branch in g.branches)
                     while (branch.stock.Count < 6)
                         branch.stock.Add(GuildSupply.Roll(g,branch.stock.Count%4,inventory,a.rng,true,(int)branch.city.race));
-        if (During(SeasonEvent.Beasts) || During(SeasonEvent.Invasion))
+        if (!DistrictMode && (During(SeasonEvent.Beasts) || During(SeasonEvent.Invasion)))
         {
             bool elite=During(SeasonEvent.Invasion);
             if (elapsed%(elite ? 5 : 3)!=0) return;
@@ -202,9 +212,9 @@ public sealed partial class GamePlaceholder
         if (a.current == SeasonEvent.None || activeBottomTab>=0 || MapOverlayOpen) return;
         var e=WorldActivities.Events[(int)a.current];
         float w=Mathf.Min(viewport.width-26,482);
-        var line=new Rect(viewport.width*.5f-w*.5f,siteSamples == null ? 46 : SiteToolbar(viewport).yMax+4,w,28);
+        var line=new Rect(viewport.width*.5f-w*.5f,46,w,28);
         partySkin.Banner(line);
-        GUI.Label(line,$"{e.name}  ·  剩余 {a.ends-a.day} 天    {e.effect}",mapLabelStyle);
+        GUI.Label(line,$"{e.name}  ·  剩余 {a.ends-a.day} 天    {CalendarEffect(a.current)}",mapLabelStyle);
     }
 
     private float GatherInterval(GatheringLocationDefinition site, GameCharacter worker)

@@ -10,24 +10,13 @@ public sealed class TavernRecruit
     public GameCharacter character;
     public int cost;
 
-    public string TypeLabel => kind == CharacterRole.Hero ? "英雄" : "工匠";
-
-    /// <summary>主要技能摘要：英雄显示战斗技能，工匠显示制造技能（含等级）。</summary>
-    public string SkillSummary
-    {
-        get
-        {
-            if (character == null) return "无";
-            return kind == CharacterRole.Craftsman
-                ? character.ProductionSkillText
-                : character.CombatSkillText;
-        }
-    }
+    public string TypeLabel => "英雄";
+    public string SkillSummary => character?.CombatSkillText ?? "无";
 }
 
 /// <summary>
-/// 酒馆招募系统：为某座城市生成并管理可招募的英雄与工匠。
-/// 英雄的职业和等级随玩家与当地发展而变化，工匠从 1 级起步。
+/// 酒馆招募系统：为某座城市生成并管理可招募的英雄。
+/// 英雄的职业和等级随玩家与当地发展而变化。
 /// </summary>
 public sealed class TavernRecruitmentSystem
 {
@@ -38,7 +27,10 @@ public sealed class TavernRecruitmentSystem
 
     public IReadOnlyList<TavernRecruit> Recruits => recruits;
 
-    internal void Offer(TavernRecruit recruit) => recruits.Insert(0,recruit);
+    internal void Offer(TavernRecruit recruit)
+    {
+        if (recruit?.character?.Role == CharacterRole.Hero) recruits.Insert(0, recruit);
+    }
     public TavernRecruitmentSystem(SettlementRace race, int heroLimit = 0) : this(race, new System.Random())
     {
         Refresh(heroLimit);
@@ -62,6 +54,7 @@ public sealed class TavernRecruitmentSystem
         return Mathf.Clamp(target, 0, Mathf.Clamp(leader - 1, 0, maximum));
     }
 
+    internal void RetireCraftsmen() => recruits.RemoveAll(r => r?.character?.Role != CharacterRole.Hero);
     public void Refresh() => Refresh(HeroLimit);
 
     internal void Refresh(int heroLimit)
@@ -69,15 +62,13 @@ public sealed class TavernRecruitmentSystem
         HeroLimit = heroLimit;
         recruits.Clear();
         int heroCount = 2 + rng.Next(2);
-        int craftsmanCount = 2 + rng.Next(2);
         for (int index = 0; index < heroCount; index++) AddHero();
-        for (int index = 0; index < craftsmanCount; index++) AddCraftsman();
     }
 
     /// <summary>招募成功后从酒馆移除候选人（金币扣除由调用方处理）。</summary>
     public bool Recruit(TavernRecruit recruit)
     {
-        if (recruit == null || !recruits.Contains(recruit)) return false;
+        if (recruit?.character?.Role != CharacterRole.Hero || !recruits.Contains(recruit)) return false;
         recruits.Remove(recruit);
         return true;
     }
@@ -107,15 +98,6 @@ public sealed class TavernRecruitmentSystem
     {
         var hero = RollHero(HeroLimit);
         if (hero != null) recruits.Add(new TavernRecruit { character = hero, cost = HeroCost(hero) });
-    }
-
-    private void AddCraftsman()
-    {
-        GameCharacter character = CharacterRegistry.CreateCraftsman(NextId(), ToUnitRace(CityRace), rng);
-        if (character == null) return;
-
-        // 新工匠由玩家分配起始点数，招募时不代选技能。
-        recruits.Add(new TavernRecruit { character = character, cost = 300 });
     }
 
     private ProfessionDefinition PickHeroProfession(int tier)

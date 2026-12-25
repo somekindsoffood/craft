@@ -172,7 +172,7 @@ public sealed partial class GamePlaceholder
         Check(SupplyLord(city,first,EquipmentQuality.Fine)==1 && first.delivered==1 &&
               SupplyCount(first,EquipmentQuality.Holy)==1,"crafted unlocked items and cap");
         Check(Issued(this)==baseline,"no immediate issue");
-        int initial=fealty.influence;
+        long initial=fealty.Credit;
         Check(initial==3000 && fealty.daily==120,"fixed starting balance and income");
         long payroll=PlayerPayroll();
         var source=armies[0];
@@ -180,7 +180,7 @@ public sealed partial class GamePlaceholder
         int power=Fealty.Power(unit);
         campaign.tutorial=new TutorialProgress{step=Lesson.Complete,practice=new PracticeProgress{stage=Practice.Allegiance}};
         Check(BorrowStack(city,source,unit,activeTeam) && unit.OnLoan && !source.Members.Contains(unit) &&
-            PlayerPayroll()==payroll && fealty.influence==initial-power,"borrow existing without gold maintenance");
+            PlayerPayroll()==payroll && fealty.Credit==initial-power,"borrow existing without gold maintenance");
         Check(PracticeState.stage==Practice.Camp && practiceDialogs.Count==1 &&
             PracticeState.Reward((int)Practice.Allegiance).Contains("升星卷轴"),"tutorial follows a real loan");
         campaign.tutorial=null;
@@ -211,12 +211,12 @@ public sealed partial class GamePlaceholder
         var loan=pact.loans.Single();
         Check(pact.daily==120 && loan.originalCount==original && pact.CostBasis==reduced,"saved rent basis");
         Check(game.Holder(loan)==game.activeTeam && loan.unit.OnLoan && pact.Find(0).Delivered==1 &&
-            pact.influence==initial-power && game.PlayerPayroll()==payroll,"save restores single real card");
+            pact.Credit==initial-power && game.PlayerPayroll()==payroll,"save restores single real card");
         var home=game.mapWarbands.First(a=>a.id==loan.origin);
-        int before=pact.influence;
+        long before=pact.Credit;
         loan.recalled=true;
         game.SettleReturns();
-        Check(pact.influence==before && pact.loans.Count==0 && home.Members.Contains(loan.unit) &&
+        Check(pact.Credit==before && pact.loans.Count==0 && home.Members.Contains(loan.unit) &&
             !loan.unit.OnLoan && !game.activeTeam.Units.Members.Contains(loan.unit),"return no refund");
         Check(pact.Find(0).pendingQuality[(int)EquipmentQuality.Fine]==1,"pending supply survives reload");
         var town=game.playerTeams.BaseCity;
@@ -236,23 +236,23 @@ public sealed partial class GamePlaceholder
         Deliver(pact.Find(0).orders[1],15);
         Check(pact.Find(0).pendingQuality[(int)EquipmentQuality.Qualified]==44 && pact.Find(0).Delivered==45,"partial delivery");
         Check(pact.Find(0).Penalty==150,"45/60");
-        pact.influence=1000;
+        pact.Credit=1000;
         baseline=Issued(game);
         game.TickFealty(10);
         Check(Issued(game)==baseline+45 && pact.Find(0).pendingQuality==null,"partial issue "+(Issued(game)-baseline));
-        Check(pact.influence==970 && pact.Find(0).Penalty==600 && pact.Find(0).deadline==20 && pact.Find(0).Delivered==0,"period settlement");
+        Check(pact.Credit==970 && pact.Find(0).Penalty==600 && pact.Find(0).deadline==20 && pact.Find(0).Delivered==0,"period settlement");
         var owner=game.LocationFaction(town);
         int rep=owner.PlayerReputation;
         foreach (var part in pact.Find(0).orders) Deliver(part,30);
         Check(pact.Find(0).Fulfilled && pact.Find(0).Penalty==0 && owner.PlayerReputation==rep+20,"once only success");
-        pact.influence=10000;
+        pact.Credit=10000;
         Check(game.BorrowStack(town,home,loan.unit,game.activeTeam),"second loan");
-        pact.influence=pact.Maintenance-pact.daily-49;
+        pact.Credit=pact.Maintenance-pact.daily-49;
         game.TickFealty(11);
-        Check(pact.influence==-49 && pact.loans.Count==1,"negative warning only");
-        pact.influence=pact.Maintenance-pact.daily-50;
+        Check(pact.Credit==-49 && pact.loans.Count==1,"negative warning only");
+        pact.Credit=pact.Maintenance-pact.daily-50;
         game.TickFealty(12);
-        Check(pact.influence==-50 && pact.loans.Count==0 && pact.Lord==owner && home.Members.Contains(loan.unit),"recall at -50");
+        Check(pact.Credit==-50 && pact.loans.Count==0 && pact.Lord==owner && home.Members.Contains(loan.unit),"recall at -50");
         owner.GainReputation(300);
         rep=owner.PlayerReputation;
         baseline=Issued(game);
@@ -267,14 +267,14 @@ public sealed partial class GamePlaceholder
             (a,b)=>new System.Collections.Generic.List<Vector2Int>{b},game.convoys,out _,realm);
         Check(!Dispatch(null) && funds==90 && Dispatch(pact.realm) && funds==0,"remote discount and stale quote");
         Check(pact.Find(0).Delivered==0 && pact.Find(0).deadline==30,"fresh contract after delivery");
-        pact.influence=10000;
+        pact.Credit=10000;
         Check(game.BorrowStack(town,home,loan.unit,game.activeTeam),"loan before nonpayment");
-        pact.influence=pact.Find(0).Penalty-100-pact.daily+pact.Maintenance;
+        pact.Credit=pact.Find(0).Penalty-100-pact.daily+pact.Maintenance;
         game.TickFealty(30);
         Check(pact.loans.Count==0 && home.Members.Contains(loan.unit),"return even when penalty skips -50");
         Check(game.MarketPrice(shipment)==100,"price restored");
         Check(pact.realm==null && owner.PlayerReputation==rep-150,"forfeit at -100");
-        Check(game.SwearOath(town) && pact.influence==0,"no repeated signing bonus");
+        Check(game.SwearOath(town) && pact.Credit==-100,"no repeated signing bonus");
         game.EndOath(true);
         Check(pact.realm==null && owner.GetRelation(FactionRegistry.PlayerFactionId)==FactionRelation.Neutral,"voluntary release");
         Debug.Log("PASS fealty, AI mustering, relations, supply, maintenance, default and save");
@@ -343,16 +343,16 @@ public sealed partial class GamePlaceholder
         owner.GainReputation(200);
         inventory.Blueprints.Grant(Fealty.Pool(city.race,2).First().id);
         Check(!SignContract(other,1) && SignContract(city,1) && !SignContract(city,1),"parallel sign");
-        Check(fealty.Tier==1 && fealty.DailyTotal==320 && fealty.influence==5000 &&
+        Check(fealty.Tier==1 && fealty.DailyTotal==320 && fealty.Credit==5000 &&
             fealty.Find(0).Fulfilled && fealty.Find(1).Delivered==0,"border sign preserves basic");
         var sample=new MarketGood{definitionId="iron_ore_001",price=100,quantity=1};
         Check(MarketPrice(sample)==85 && TradeConvoy.OrderDelay(city,fealty.realm,1)==4,"border rights");
         Deliver(1,47);
         TickFealty(10);
-        Check(fealty.career.benefits.Count==0 && fealty.influence==5000+320-217 && fealty.Completed(0)==1,"below 80 percent");
+        Check(fealty.career.benefits.Count==0 && fealty.Credit==5000+320-217 && fealty.Completed(0)==1,"below 80 percent");
         Deliver(1,48);
         TickFealty(20);
-        Check(fealty.career.benefits.Count==1 && fealty.Completed(1)==0 && fealty.influence==5103+320-600-200,"80 percent");
+        Check(fealty.career.benefits.Count==1 && fealty.Completed(1)==0 && fealty.Credit==5103+320-600-200,"80 percent");
         for(int day=30;day<=50;day+=10)
         {
             Deliver(1,60);
@@ -370,9 +370,9 @@ public sealed partial class GamePlaceholder
                 worker.skills.Add(SkillRegistry.CreateInstance(req.id,req.level));
         }
         Check(blacksmithWorkshop.AssignWorker(BlacksmithFunction.Forging,worker,out var msg),msg);
-        int old=fealty.influence;
+        long old=fealty.Credit;
         Check(SignContract(city,2),"eligible "+SigningRequirement(2));
-        Check(fealty.Tier==2 && fealty.influence==old+3000 && fealty.DailyTotal==640 && fealty.Completed(1)==3 &&
+        Check(fealty.Tier==2 && fealty.Credit==old+3000 && fealty.DailyTotal==640 && fealty.Completed(1)==3 &&
             MarketPrice(sample)==80 && RegularArmyBonus && TradeConvoy.OrderDelay(city,fealty.realm,2)==3 &&
             TradeConvoy.OrderDelay(other,fealty.realm,2)==5,"regular rights");
         var u=UnitRegistry.CreateInstance("human_militia");
@@ -426,7 +426,7 @@ public sealed partial class GamePlaceholder
         Check(SwearOath(city),"swear");
         fealty.Lord.GainReputation(600);
         fealty.Find(0).deadline=1000;
-        fealty.influence=20000;
+        fealty.Credit=20000;
         var board=fealty.temporary;
         board.Refresh(BuildingDay,settings.seed,SupplyPriority);
         var original=board.offers.ToList();
@@ -480,7 +480,7 @@ public sealed partial class GamePlaceholder
         Check(levy.Completed && militia.Collected==0,"no prepayment");
         var daily=fealty.DailyTotal;
         for(int i=1;i<=10;i++) TickFealty(i);
-        Check(fealty.influence==20000+10*daily && board.active.Single()==uniform && uniform.period==2 &&
+        Check(fealty.Credit==20000+10*daily && board.active.Single()==uniform && uniform.period==2 &&
             uniform.Done==0 && !uniform.Completed,"concurrent, early completion and rollover");
         var half=uniform.delivery.orders.First();
         for(int i=0;i<half.required;i++)
@@ -492,7 +492,7 @@ public sealed partial class GamePlaceholder
         }
         Check(SupplyLord(city,half,EquipmentQuality.Holy)==12 && !uniform.Completed,"half a term");
         for(int i=11;i<=20;i++) TickFealty(i);
-        Check(fealty.influence==20000+10*daily+1200-350 && board.active.Count==0 &&
+        Check(fealty.Credit==20000+10*daily+1200-350 && board.active.Count==0 &&
             fealty.statement.Contains("1050"),"failed second period only");
         previousBuildingDays=20;
         board.Refresh(20,settings.seed,SupplyPriority);
@@ -538,14 +538,14 @@ public sealed partial class GamePlaceholder
             g.ReservedCamp(camp.camp.warband) && camp.paidDays==1,"save links and receipts");
         Check(g.ShortVictory(camp.camp.warband,camp.camp)==BattleLoot.ContractBonus.Camp && camp.Completed,"camp victory");
         g.campManager.ClearByNpc(camp.camp,1);
-        int before=g.fealty.influence;
+        long before=g.fealty.Credit;
         int total=g.fealty.DailyTotal;
         for(int i=22;i<=30;i++) g.TickFealty(i);
-        Check(g.fealty.influence==before+9*total && restored.active.Count==4 &&
+        Check(g.fealty.Credit==before+9*total && restored.active.Count==4 &&
             restored.active.All(j=>j.period==2 && !j.Completed && j.paidDays==0),"continued dividends");
         Check(g.ReservedCamp(camp.camp.warband),"new target");
         for(int i=31;i<=40;i++) g.TickFealty(i);
-        Check(restored.active.Count==0 && g.fealty.influence==before+9*total+1200-(total-120)*5,
+        Check(restored.active.Count==0 && g.fealty.Credit==before+9*total+1200-(total-120)*5,
             "four concurrent defaults");
         Debug.Log("PASS 8 temporary contracts, 40 days, concurrent fulfillment, receipts, fines, save and new camp");
     }
@@ -600,16 +600,10 @@ public sealed partial class GamePlaceholder
         var item=sword.CreateInstance().ToInventoryItem();
         inventory.Receive(item);
         Check(CalculateSellPrice(item)==Mathf.Max(1,Mathf.RoundToInt(.6f*item.equipment.SalePrice)),"gear sale");
-        inventory.Counter.SetListed(item,true);
-        inventory.Counter.Tick(100);
-        var request=inventory.Counter[0];
-        Check(request!=null,"shop arrival");
-        request.Age=4.99f;
-        AutoSellCustomers();
-        Check(gold==4998 && inventory.Counter[0]==request,"sold too soon");
-        request.Age=5f;
-        AutoSellCustomers();
-        Check(gold>4998 && inventory.Counter[0]==null,"sale after 5s");
+        var visitor=visitors.slots[0]=new Visitor{rate=100,lines=new(){new VisitorLine{id=sword.id,amount=1}}};
+        Check(gold==4998,"no instant sale");
+        DeliverVisit(visitor,EquipmentQuality.Holy,false,false);
+        Check(gold>4998 && visitors.slots[0]==null,"visitor sale");
         var hero=new CharacterPartySystem().Members.First(h=>h.Role==CharacterRole.Hero);
         playerTeams.Base.Characters.Add(hero);
         var slot=hero.equipmentSlots.First(s=>SlotDefinition(s,1)!=null);

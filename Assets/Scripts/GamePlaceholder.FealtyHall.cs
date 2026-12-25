@@ -53,7 +53,7 @@ public sealed partial class GamePlaceholder
             member ? $"效忠 {patron.displayName}  ·  长期 {fealty.Contracts.Count} 份 · 临时 {fealty.temporary.active.Count}/{ShortLimit}    ·    {patron.StandingText}    ·    {DiplomaticStatus(patron)}" :
             $"尚未效忠    ·    本城领主  {lord.displayName}    ·    {lord.StandingText}",partySkin.subtitle);
         GUI.Label(new Rect(84,99,w-110,25),member ?
-            $"影响力  {fealty.influence:N0}     每日 +{fealty.DailyTotal}    租兵维护 −{fealty.Maintenance} / 日     已租 {fealty.loans.Count} 队    "+
+            $"贡献点  {fealty.Credit:N0}     每日 +{fealty.DailyTotal}    租兵维护 −{fealty.Maintenance} / 日     已租 {fealty.loans.Count} 队    "+
                 string.Join("    ",fealty.Contracts.Select(c=>$"{c.Title.Substring(0,2)} {c.Delivered}/{c.Target}")) :
             "仅能向基地所在城市的领主宣誓。同一时间只能效忠一个势力。",partySkin.subtitle);
         Rect body = new(18,144,w-36,h-210);
@@ -91,7 +91,7 @@ public sealed partial class GamePlaceholder
             }
             GUI.Label(new Rect(0,row.y+10,sidebar,28),Fealty.Titles[i],selected?partySkin.onJade:partySkin.strong);
             var current=fealty.Find(i);
-            string state=current!=null ? $"第 {current.deadline} 天结算 · {(current.stopAfterPeriod?"到期结束":"履行中")}" :
+            string state=current!=null ? $"第 {current.deadline+1} 天结算 · {(current.stopAfterPeriod?"到期结束":"履行中")}" :
                 i==3 ? "尊敬 · 预留" : Fealty.Ranks[i];
             GUI.Label(new Rect(0,row.y+41,sidebar,24),state,selected?partySkin.bright:partySkin.caption);
         }
@@ -118,14 +118,14 @@ public sealed partial class GamePlaceholder
             $"宣誓获得 {Fealty.JoinReputation} 声望。加入后不得攻击己方，将继承该势力的战争与停战关系。",pactText);
         GUI.Label(new Rect(24,97,width,24),"义务  ·  每十天交付两类军需",partySkin.section);
         GUI.Label(new Rect(24,126,width,68),
-            "从本族一阶军备中抽两类，各 30 件，须亲手制造。可分批交付，交齐获 20 声望。到期按实交数量和品质为本势力部队配装，按缺额比例扣除最多 5 天的影响力收入。",pactText);
-        GUI.Label(new Rect(24,196,width,24),"权利  ·  租借驻军和野战队兵牌  ·  本势力交易区材料九折",partySkin.section);
-        string grant = member ? $"当前影响力 {fealty.influence:N0}" : initial==0 ? "曾在此势力领过初始额度，重新宣誓不再发放" : $"初始影响力 {initial:N0}";
+            "从本族一阶军备中抽两类，各 30 件，须亲手制造。可分批交付，交齐获 20 声望。到期按实交数量和品质为本势力部队配装，按缺额比例扣除最多 5 天的贡献点收入。",pactText);
+        GUI.Label(new Rect(24,196,width,24),DistrictMode ? "权利  ·  租借城市驻军  ·  本势力交易区材料九折" : "权利  ·  租借驻军和野战队兵牌  ·  本势力交易区材料九折",partySkin.section);
+        string grant = member ? $"当前贡献点 {fealty.Credit:N0}" : initial==0 ? "曾在此势力领过初始额度，重新宣誓不再发放" : $"初始贡献点 {initial:N0}";
         GUI.Label(new Rect(24,225,width,90),
-            $"{grant}，每日 +{Fealty.DailyIncome}，可累积。借出扣实际战力，归还不退款。每日维护消耗租借影响力的 1/{Fealty.RentDivisor}，伤员仍计费，阵亡按比例减费。影响力为负会收到警告，降至 −50 归还全部租兵，降至 −100 强制解约并扣 150 声望。",pactText);
+            $"{grant}，每日 +{Fealty.DailyIncome}，可累积。借出扣实际战力，归还不退款。每日维护消耗租借贡献点的 1/{Fealty.RentDivisor}，伤员仍计费，阵亡按比例减费。贡献点为负会收到警告，降至 −50 归还全部租兵，降至 −100 强制解约并扣 150 声望。",pactText);
         GUI.Label(new Rect(24,h-98,width,30),member ?
-            $"解除全部契约将损失 {Fealty.LeaveReputation} 声望，清空影响力、交付进度和待领补给，并归还全部租兵。" :
-            AtLord(city) ? "签约即开始首个十天周期。初始影响力每势力仅发一次。解约时损失 150 声望并清空影响力。" : "请在基地城市的领主大厅宣誓。",partySkin.body);
+            $"解除全部契约将损失 {Fealty.LeaveReputation} 声望，保留本势力贡献点和欠款，清空交付进度和待领补给，并归还全部租兵。" :
+            AtLord(city) ? "签约即开始首个十天周期。初始贡献点每势力仅发一次。解约时损失 150 声望，保留本势力贡献点和欠款。" : "请在基地城市的领主大厅宣誓。",partySkin.body);
         if (confirmOath)
         {
             if (partySkin.Button(new Rect(24,h-60,204,42),member?"确认解约":"确认签约",true))
@@ -156,16 +156,16 @@ public sealed partial class GamePlaceholder
             "一阶 1 类 ×30，二阶 2 类各 15 件，全部至少合格。共 60 件。" :
             "二阶 1 类 ×20、三阶 2 类各 12 件，至少合格。另交四阶 1 类 ×6，至少优质。共 50 件。",pactText);
         int grant=fealty.Bonus(next);
-        GUI.Label(new Rect(24,188,width,28),$"每日影响力 +{Fealty.Income[next]}  ·  "+(grant>0 ? $"首次签署 +{grant:N0}" : "已领签约奖励"),partySkin.section);
+        GUI.Label(new Rect(24,188,width,28),$"每日贡献点 +{Fealty.Income[next]}  ·  "+(grant>0 ? $"首次签署 +{grant:N0}" : "已领签约奖励"),partySkin.section);
         GUI.Label(new Rect(24,223,width,104),
-            $"独立结算，收入相加，优惠取最优。本势力材料{Fealty.Discounts[next]}，远程采购冷却 {5-next} 天。"+
+            $"独立结算，收入相加，优惠取最优。本势力材料{Fealty.Discounts[next]}。"+ (DistrictMode ? "" : $"远程采购冷却 {5-next} 天。")+
             (border ? "达成八成军需可领取边防补给，基础材料、加工材料、二阶小宝箱三选一。" :
             "训练场每日兵源 +25%。达成八成军需可从军械库抽出的三份补给中任选一份，含材料、装备、宝箱或升星卷轴。")+
-            "按缺额比例扣最多 5 天的影响力。",pactText);
+            "按缺额比例扣最多 5 天的贡献点。",pactText);
         if (contract!=null)
         {
             GUI.Label(new Rect(24,h-102,width,40),
-                $"已交 {contract.Delivered}/{contract.Target}，第 {contract.deadline} 天单独结算。"+(contract.stopAfterPeriod?"本期结束后不续签。":"到期自动续签。"),pactText);
+                $"已交 {contract.Delivered}/{contract.Target}，第 {contract.deadline+1} 天单独结算。"+(contract.stopAfterPeriod?"本期结束后不续签。":"到期自动续签。"),pactText);
             if (partySkin.Button(new Rect(24,h-60,204,42),"查看本期军需",true)) lordPage=2;
             if (OwnLord(city) && partySkin.Button(new Rect(246,h-60,210,42),contract.stopAfterPeriod?"恢复续签":"本期后停止续签"))
                 contract.stopAfterPeriod=!contract.stopAfterPeriod;
@@ -184,7 +184,7 @@ public sealed partial class GamePlaceholder
                 if (SignContract(city,next))
                 {
                     lordPage=2;
-                    oathMessage=$"已签署{Fealty.Titles[next]}，获得 {grant} 影响力。";
+                    oathMessage=$"已签署{Fealty.Titles[next]}，获得 {grant} 贡献点。";
                 }
                 confirmOath=false;
             }
@@ -204,7 +204,7 @@ public sealed partial class GamePlaceholder
         if (PactButton(new Rect(w-212,0,98,38),"上一份",benefitPage>0)) benefitPage--;
         if (PactButton(new Rect(w-104,0,98,38),"下一份",benefitPage+1<earned.Count)) benefitPage++;
         var benefit=earned[benefitPage];
-        GUI.Label(new Rect(10,0,w-240,38),$"第 {benefit.day} 天  ·  {(benefit.tier==1?"边防补给":"军械库")}   {benefitPage+1}/{earned.Count}   ·   三选一",partySkin.heading);
+        GUI.Label(new Rect(10,0,w-240,38),$"第 {benefit.day+1} 天  ·  {(benefit.tier==1?"边防补给":"军械库")}   {benefitPage+1}/{earned.Count}   ·   三选一",partySkin.heading);
         float gap=14, width=(w-gap*2)/3;
         for (int i=0;i<benefit.choices.Count;i++)
         {
@@ -242,7 +242,7 @@ public sealed partial class GamePlaceholder
                 oathMessage=null;
             }
         }
-        GUI.Label(new Rect(452,0,w-910,38),$"第 {contract.deadline} 天结算 · 预计扣 {contract.Penalty} 影响力",partySkin.strong);
+        GUI.Label(new Rect(452,0,w-910,38),$"第 {contract.deadline+1} 天结算 · 预计扣 {contract.Penalty} 贡献点",partySkin.strong);
         GUI.Label(new Rect(w-452,0,170,38),"交付品质上限（含）",partySkin.strong);
         if (partySkin.Button(new Rect(w-270,0,48,38),"−") && supplyCap>EquipmentQuality.Damaged) supplyCap--;
         GUI.Label(new Rect(w-220,0,158,38),EquipmentQualityRules.Label(supplyCap),partySkin.strong);
@@ -269,7 +269,7 @@ public sealed partial class GamePlaceholder
             }
         }
         GUI.Label(new Rect(10,h-64,w-20,64),
-            $"从{(city==playerTeams.BaseCity?"基地仓库":"当前队伍背包")}交付，按品质从低到高扣除。仅限自制且完好的装备，跳过上锁物品，待售品交付后将撤下柜台。\n到期按实交件数和品质换发适合兵种的同阶装备。缺额比例 × 每日收入 × 5 为扣款。交付后无法取回。",pactText);
+            $"从{(city==playerTeams.BaseCity?"基地仓库":"当前队伍背包")}交付，按品质从低到高扣除。仅限自制且完好的装备，跳过上锁物品。\n到期按实交件数和品质换发适合兵种的同阶装备。缺额比例 × 每日收入 × 5 为扣款。交付后无法取回。",pactText);
     }
 
     private void DrawArmyLoans(WorldLocation city,float w,float h)
@@ -277,7 +277,7 @@ public sealed partial class GamePlaceholder
         if (!CanReceiveLoan(city,loanRecipient))
             loanRecipient=CanReceiveLoan(city,activeTeam) ? activeTeam : playerTeams.Teams.FirstOrDefault(t=>CanReceiveLoan(city,t));
         for(int i=0;i<loanViews.Length;i++)
-            if (partySkin.Button(new Rect(i*135,0,126,36),loanViews[i],loanFilter==i))
+            if ((!DistrictMode || i!=1) && partySkin.Button(new Rect((DistrictMode && i==2 ? 1 : i)*135,0,126,36),loanViews[i],loanFilter==i))
             { loanFilter=i; loanScroll=Vector2.zero; oathMessage=null; }
         if (loanFilter!=2)
         {
@@ -291,8 +291,8 @@ public sealed partial class GamePlaceholder
             }
         }
         GUI.Label(new Rect(4,44,w-8,32),loanFilter==2 ?
-            "归还整张兵牌及已配发装备，保留战损，影响力不退。交战中的部队需等战斗结束。" :
-            $"按当前战力扣影响力，每日维护为租借费用的 1/{Fealty.RentDivisor}。原队至少保留一个可战斗单位。巡逻队、英雄和有订单的编队不可租借。{(loanRecipient==null?"没有可接收的队伍。":"")}",partySkin.body);
+            "归还整张兵牌及已配发装备，保留战损，贡献点不退。交战中的部队需等战斗结束。" :
+            $"按当前战力扣贡献点，每日维护为租借费用的 1/{Fealty.RentDivisor}。原队至少保留一个可战斗单位。巡逻队、英雄和有订单的编队不可租借。{(loanRecipient==null?"没有可接收的队伍。":"")}",partySkin.body);
         var rows=mapWarbands.Where(a=>loanFilter!=2 && SuppliesFrom(a) && (loanFilter==0?a.isGarrison:a.isFieldArmy))
             .SelectMany(a=>a.Members.Where(u=>CanLend(a,u)).Select(u=>(army:a,unit:u))).ToList();
         int count=loanFilter==2 ? fealty.loans.Count : rows.Count;
@@ -315,17 +315,17 @@ public sealed partial class GamePlaceholder
             GUI.Label(new Rect(90,y+7,358,28),$"{unit.rank} 阶   {unit.displayName}   ×{unit.formationCount}    伤 {unit.injuredCount}",partySkin.heading);
             GUI.Label(new Rect(90,y+38,358,26),army?.displayName ?? $"编入 {holder?.Name}   ·   借出消耗 {loan.power}",partySkin.body);
             GUI.Label(new Rect(458,y+9,width-680,26),$"战力  {power:N0}     武装度  {unit.TotalArmamentPercent:0}%",partySkin.section);
-            GUI.Label(new Rect(458,y+39,width-680,24),$"维护  {(double)(loan?.CostBasis ?? price)/Fealty.RentDivisor:0.###} 影响力 / 日",partySkin.body);
+            GUI.Label(new Rect(458,y+39,width-680,24),$"维护  {(double)(loan?.CostBasis ?? price)/Fealty.RentDivisor:0.###} 贡献点 / 日",partySkin.body);
             var action=new Rect(width-215,y+15,200,42);
             if (loan==null)
             {
-                if (PactButton(action,$"{(price<power?"七折":"")}租借  −{price:N0}",price<=fealty.influence && loanRecipient!=null))
+                if (PactButton(action,$"{(price<power?"七折":"")}租借  −{price:N0}",price<=fealty.Credit && loanRecipient!=null))
                 {
-                    oathMessage=BorrowStack(city,army,unit,loanRecipient)?$"已将 {unit.displayName} 编入{loanRecipient.Name}，消耗 {price} 影响力。":"暂时无法租借。";
+                    oathMessage=BorrowStack(city,army,unit,loanRecipient)?$"已将 {unit.displayName} 编入{loanRecipient.Name}，消耗 {price} 贡献点。":"暂时无法租借。";
                     break;
                 }
             }
-            else if (PactButton(action,loan.recalled?"等待战后归还":"归还兵牌",holder?.encounter==null && !loan.recalled))
+            else if (PactButton(action,loan.recalled?"等待战后归还":AssignedUnit(unit)?"派遣中":"归还兵牌",holder?.encounter==null && !loan.recalled && !AssignedUnit(unit)))
             {
                 loan.recalled=true;
                 SettleReturns();

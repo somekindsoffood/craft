@@ -11,7 +11,7 @@ public sealed class CityProject
     {
         <= 1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 7, 6 => 9, _ => 10
     };
-    public int Duration => Plan.Wonder ? 10 : level == 3 ? 7 : level == 2 ? 5 : 3;
+    public int Duration => Plan.Estate ? DaysForRank(level) : Plan.Wonder ? 10 : level == 3 ? 7 : level == 2 ? 5 : 3;
     public const int TenderDays = 5;
     public const int SkillReduction = 5, TechReduction = 10;
     [System.Runtime.Serialization.OptionalField] public float started, durationDays;
@@ -187,10 +187,13 @@ public sealed class CityProject
     {
         if (city.project != null) return null;
         var sites = new Dictionary<CityBuildingKind, Vector2Int>();
+        bool districts=ProceduralWorldGenerator.HasDistricts(world);
         var candidates = new List<CityBuildingPlan>();
         foreach (var plan in CityBuildingPlan.All)
         {
-            if (CityBuilding.Restriction(world, city, plan) != null) continue;
+            if (districts && plan.kind==CityBuildingKind.Guild) continue;
+            if (districts && plan.Facility && CityBuilding.Has(city,plan.kind)) continue;
+            if (!plan.Available(districts) || CityBuilding.Restriction(world, city, plan) != null) continue;
             if (plan.Wonder && world.regionCities.Exists(c => c.project?.kind == plan.kind)) continue;
             if (plan.kind == CityBuildingKind.Barracks && city.buildings.FindAll(b => b.kind == plan.kind).Count >= desiredPosts) continue;
             candidates.Add(plan);
@@ -200,11 +203,15 @@ public sealed class CityProject
             foreach (var tile in reachable)
             {
                 if (!CityBuilding.InRegion(world, city, tile)) continue;
-                var terrain = world.terrain[tile.y * world.width + tile.x];
+                var feature=LandIndustry.Feature(world,tile);
                 foreach (var plan in candidates)
-                    if (plan.terrain.Allows(terrain) && (plan.kind == CityBuildingKind.Barracks ||
-                        NpcPolicy.Distance(city.tile, tile) <= 5)) sites.TryAdd(plan.kind, tile);
-                if (sites.Count == candidates.Count) break;
+                {
+                    if (!LandIndustry.Allows(world,plan,tile)) continue;
+                    if (!districts && plan.kind!=CityBuildingKind.Barracks && NpcPolicy.Distance(city.tile,tile)>5) continue;
+                    if (feature!=null && LandIndustry.RequiresFeature(feature.Value) && plan.kind!=feature) continue;
+                    if (feature==plan.kind || !sites.ContainsKey(plan.kind)) sites[plan.kind]=tile;
+                }
+                if (!districts && sites.Count==candidates.Count) break;
             }
         }
 
@@ -232,11 +239,17 @@ public sealed class CityProject
                 p.kind == CityBuildingKind.Guild ? 60 :
                 p.kind == CityBuildingKind.Barracks ? 47 :
                 CityBuilding.Has(city, p.kind) ? 25 : 40;
+            if (districts && p.Facility && LandIndustry.Feature(world,tile)==p.kind) priority+=44;
+            if (districts && p.Industry)
+            {
+                if (LandIndustry.Feature(world,tile)==p.kind) priority += 32;
+                if (city.buildings.FindAll(b=>b.Plan.Industry).Count < 2) priority += 35;
+            }
             Consider(p, tile, 1, priority);
         }
         foreach (var b in city.buildings)
-            if (CityBuilding.Restriction(world, city, b.Plan, b) == null)
-                Consider(b.Plan, b.Tile, b.level + 1, b.Plan.Economy ? 58 : 42);
+            if (!(districts && b.kind==CityBuildingKind.Guild) && b.Plan.Available(districts) && CityBuilding.Restriction(world, city, b.Plan, b) == null)
+                Consider(b.Plan, b.Tile, b.level + 1, b.Plan.Economy ? 58 : b.Plan.Industry ? 54 : 42);
         return best;
     }
 }

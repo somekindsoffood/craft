@@ -422,7 +422,7 @@ public sealed class GameSkill
     public string displayName;
     public SkillType type;
     public int level = 1;
-    // 基础技能、专精和建造可能是旧档或测试场景赠送的，只记录实际投入的点数。
+    // 基础技能、专精和建造可能是旧档中赠送的，只记录实际投入的点数。
     [System.Runtime.Serialization.OptionalField] public int trainingPoints;
     public BattleSkillTriggerTiming battleTriggerTiming = BattleSkillTriggerTiming.None;
     public bool preventsMoraleLoss;
