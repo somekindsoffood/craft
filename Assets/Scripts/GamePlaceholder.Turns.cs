@@ -4,7 +4,7 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    // 世界内部存已结束的天数，第一天开始时为 0。暂存交付阶段，读档不重复生产。
+    // 世界内部存已结束的天数，第一天开始时为 0。pendingPactDay 仅兼容已完成生产、正等待交付的旧存档。
     private int pendingPactDay;
     private bool nextTurnRequested, confirmSettlement;
     private Vector2 pactDeliveryScroll;
@@ -48,13 +48,15 @@ public sealed partial class GamePlaceholder
         }
         var artisans=playerTeams.Teams.SelectMany(t=>t.Characters.Members)
             .Where(c=>c.HasProductionProfession).ToList();
+        // 新档由铁匠铺单独保存工匠。旧版工位和队伍可能指向同一个人。
+        var saved=blacksmithWorkshop.Artisan;
+        if (saved!=null && saved.HasProductionProfession && !artisans.Contains(saved)) artisans.Add(saved);
         var smith=artisans.FirstOrDefault(c=>c.id=="character_004") ??
             artisans.FirstOrDefault(c=>c.id==SmithId) ?? artisans.FirstOrDefault();
         if (smith==null)
         {
             smith=CharacterRegistry.CreateInstance("character_004");
             ArtisanGrowth.Train(smith,"production_forging_forging_1");
-            (playerTeams.Base??activeTeam).Characters.Add(smith);
         }
         // 合并旧档的多名工匠，不丢已学的高阶技能，不重复消耗原角色的技能点。
         foreach (var other in artisans)
@@ -72,10 +74,18 @@ public sealed partial class GamePlaceholder
                     smith.skills.Add(copy);
                 }
             }
-            foreach(var team in playerTeams.Teams) team.Characters.Remove(other);
+
+        }
+        foreach(var team in playerTeams.Teams)
+        {
+            foreach(var worker in artisans) team.Characters.Remove(worker);
+            team.Characters.SelectRole(CharacterRole.Hero);
         }
         if (artisans.Count>1) smith.Normalize();
+        playerTeams.TechnologyTree.MergeStationLevels();
+        smith.skills.RemoveAll(s=>s!=null && s.type==SkillType.Production && ArtisanGrowth.RetiredSpeed(s.id));
         blacksmithWorkshop.BindArtisan(smith);
+        if(playerTeams.Base!=null) playerTeams.Base.WorkshopArtisan=()=>blacksmithWorkshop.Artisan;
         inventory.UseArtisanScroll=()=>
         {
             if (!inventory.TryConsumeItem(ItemRegistry.ArtisanScroll,1)) return;
@@ -106,15 +116,7 @@ public sealed partial class GamePlaceholder
         blacksmithWorkshop.FinishDay(inventory);
         selectedRequest=null;
         blacksmithWorkshop.CollectFinished(inventory);
-        if (fealty.Lord?.ActiveCity==true &&
-            (fealty.Contracts.Any(c=>c.deadline<=Today) || fealty.temporary.active.Any(c=>c.Deadline<=Today)))
-        {
-            pendingPactDay=Today;
-            pactDeliveryScroll=Vector2.zero;
-            confirmSettlement=false;
-            SavePlayerTeams();
-        }
-        else CompleteTurn();
+        CompleteTurn();
         return true;
     }
 
@@ -166,16 +168,9 @@ public sealed partial class GamePlaceholder
         RefreshVisitors();
         UpdateExploration();
         FinishTurnSummary();
+        // 今日订单只能用今日实际入库的装备。结算报告封账后才重置三组工艺的次日产能。
+        blacksmithWorkshop.BeginDay();
         SavePlayerTeams();
     }
 
-    private static PartySkin.Emblem CapacityIcon(BlacksmithFunction station) => station switch
-    {
-        BlacksmithFunction.Forging => PartySkin.Emblem.Forge,
-        BlacksmithFunction.Crafting => PartySkin.Emblem.Armor,
-        BlacksmithFunction.Processing => PartySkin.Emblem.Shield,
-        BlacksmithFunction.Socketing => PartySkin.Emblem.Gem,
-        BlacksmithFunction.Enchanting => PartySkin.Emblem.Orb,
-        _ => PartySkin.Emblem.Banner
-    };
 }

@@ -68,13 +68,13 @@ public static class CitySupply
             int rank = Mathf.Clamp(tier + (roll < 10 ? -2 : roll < 35 ? -1 : roll < 90 ? 0 : 1), 1, 7);
             var item = staple?.CreateInstance() ?? Pick(type, ItemRegistry.MaterialTier(rank), rng);
             if (item == null) return;
-            var (normal, pure) = productionLevel switch
+            var (normal, perfect) = productionLevel switch
             {
                 1 => (60, 7), 2 => (50, 10), 3 => (40, 15), _ => (65, 5)
             };
             int quality = rng.Next(100);
             item.SetQuality(quality < normal ? ItemQuality.Normal :
-                quality >= 100 - pure ? ItemQuality.Pure : ItemQuality.Fine);
+                quality >= 100 - perfect ? ItemQuality.Perfect : ItemQuality.Fine);
             int amount = staple != null ? rng.Next(10, 17) :
                 productionLevel == 0 ? rng.Next(6, 11) : 4 + 4 * productionLevel;
             float markup = productionLevel == 0 ? 1.35f : 1.20f;
@@ -109,7 +109,7 @@ public static class CitySupply
                 var good = CreateOffer(item,count,1.2f);
                 good.materialSource=building.Name;
                 batch.Add(good);
-            },Math.Max(playerFair,CityBuilding.Level(city,CityBuildingKind.MerchantFair)));
+            },Math.Max(playerFair,CityBuilding.Level(city,CityBuildingKind.MerchantFair)),market:true);
         }
 
         city.marketGoods.RemoveAll(g => g.BatchMaterial);

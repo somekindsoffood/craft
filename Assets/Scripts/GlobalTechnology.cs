@@ -10,12 +10,16 @@ public enum Technology
     BattleUses, BattlePower, BattleCharge,
     AbundanceDuration, AbundancePrice, AbundanceCharge,
     LuckDuration, LuckChance, LuckCharge,
-    Construction, GuildContracts, GuildBoard, MaterialStacks, WarehouseSlots, Logistics
+    Construction, GuildContracts, GuildBoard, MaterialStacks, WarehouseSlots, Logistics,
+    MilitaryPoints, ArtisanPoints
 }
 
 public sealed class GlobalTechnology
 {
-    public const int Count = (int)Technology.Logistics + 1;
+    public const int Count = (int)Technology.ArtisanPoints + 1;
+    internal System.Action<Technology> PointResearched;
+    internal int MilitaryLimit => DistrictCalendar.BaseMilitary + this[Technology.MilitaryPoints];
+    internal int ArtisanLimit => DistrictCalendar.BaseArtisan + this[Technology.ArtisanPoints];
     public const int DivineCount = (int)Technology.LuckCharge - (int)Technology.ForgeQuality + 1;
     public static Technology ChargeTech(BlessingKind kind) => kind switch
     {
@@ -48,10 +52,22 @@ public sealed class GlobalTechnology
             capacity[(int)key]=Mathf.Max(0,capacity[(int)key]-1);
     }
 
-    public static Technology Station(BlacksmithFunction function) => Technology.Forging + (int)function;
+    // 旧档各分支可能已经独立升级。新工位沿用其中最高等级，不叠加突破上限。
+    internal void MergeStationLevels()
+    {
+        void Inherit(Technology station,Technology source) =>
+            capacity[(int)station]=Mathf.Max(capacity[(int)station],capacity[(int)source]);
+        Inherit(Technology.Forging,Technology.Crafting);
+        Inherit(Technology.Forging,Technology.Socketing);
+        Inherit(Technology.Processing,Technology.Socketing);
+        Inherit(Technology.Enchanting,Technology.Decoration);
+    }
+
+    public static Technology Station(BlacksmithFunction function) =>
+        Technology.Forging + (int)BlacksmithFunctionRules.Station(function);
     internal static int Initial(Technology tech) => tech switch
     {
-        Technology.GuildContracts => 2,
+        Technology.GuildContracts => 1,
         Technology.GuildBoard => 3,
         Technology.Combat => 5,
         Technology.Forging or Technology.Crafting or Technology.Processing or Technology.Socketing or Technology.Enchanting or Technology.Decoration => 0,
@@ -94,7 +110,7 @@ public sealed class GlobalTechnology
         9_000, 10_000, 11_000
     };
 
-    // 按已研究的产能等级索引，六项工艺均免费开放。
+    // 按已研究的产能等级索引，三个工位均免费开放。
     private static readonly int[] logisticsCosts = { 2000, 5000, 10000, 20000, 40000 };
 
     // 日结用整数百分比，未满一金币的部分结转至次日。
@@ -131,9 +147,10 @@ public sealed class GlobalTechnology
             Technology.Teams => current switch { 1 => 1_000, 2 => 5_000, _ => 10_000 },
             Technology.Heroes => current == 1 ? 10_000 : 30_000,
             Technology.Craftsmen => current == 1 ? 5_000 : 15_000,
-            Technology.GuildContracts => current switch { 2 => 5_000, 3 => 20_000, _ => 50_000 },
+            Technology.GuildContracts => current switch { 1 => 2_000, 2 => 5_000, 3 => 20_000, _ => 50_000 },
             Technology.GuildBoard => current == 3 ? 20_000 : 50_000,
             Technology.Logistics => logisticsCosts[current],
+            Technology.MilitaryPoints or Technology.ArtisanPoints => current == 0 ? 5_000 : 20_000,
             Technology.Counter => counterCosts[current],
             Technology.MaterialStacks or Technology.WarehouseSlots => storageCosts[current],
             _ when tech >= Technology.ForgeQuality => current == 0 ? 20_000 : 50_000,
@@ -155,6 +172,7 @@ public sealed class GlobalTechnology
             case Technology.Craftsmen: team.CraftsmanCapacity += gain; break;
             default: capacity[(int)tech] += gain; break;
         }
+        if (tech is Technology.MilitaryPoints or Technology.ArtisanPoints) PointResearched?.Invoke(tech);
         return true;
     }
 

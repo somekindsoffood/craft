@@ -4,7 +4,7 @@ using UnityEngine;
 
 public sealed class CraftRelic
 {
-    public const int MaxTier = 6;
+    public const int MaxTier = 5;
     public const int VariantsPerTier = 3;
     public readonly string id;
     public readonly int tier;
@@ -21,7 +21,8 @@ public sealed class CraftRelic
     };
     public int Value => EconomyRules.RewardValue(tier);
     public string Label => $"{tier}阶{RaceLabel}圣遗物";
-    public string Effect => $"制造装备时消耗一件，品质评分 +{Score(tier):0.##}";
+    public string Effect => tier == 1 ? "1 阶装备评分 +1，每升一阶少 0.25，最低为 0" :
+        $"{2*tier-3} 阶及以下装备评分 +1.5，之后每阶少 0.25";
 
     private CraftRelic(string id, int tier, UnitRace race, string displayName, string lore)
     {
@@ -54,19 +55,25 @@ public sealed class CraftRelic
         new("craft_relic_5", 5, UnitRace.Human, "摄政印戒", "裂开的戒面曾在两封信上合成一对赤狮。一封召集旧部，一封劝降守军。"),
         new("craft_relic_seal", 5, UnitRace.Elf, "星辉断弦", "精灵射手在漫长的极夜里射出了最后一箭，断弦上缠着几缕星光。"),
         new("craft_relic_seraph", 5, UnitRace.Dwarf, "裂山锤首", "锤柄断在最后一击。山壁轰然洞开，露出一座仍在运转的铸城。"),
-
-        new("craft_relic_6", 6, UnitRace.Human, "末代王冠", "末代女王收复故土后，命金匠用老骑士的铜盾徽补上了王冠的缺口。"),
-        new("craft_relic_trumpet", 6, UnitRace.Elf, "永夜蝶翼冠", "冠上只剩一片蝶翼。展开时，翅脉之间浮现出故乡失落的星空。"),
-        new("craft_relic_tree", 6, UnitRace.Dwarf, "山王的独眼镜", "透过缺了一角的镜片，能看见铸城门前的小矿工正举镐轻叩。"),
     };
 
     public static CraftRelic Get(int tier, int variant = 0) =>
         tier >= 1 && tier <= MaxTier && variant >= 0 && variant < VariantsPerTier
             ? entries[(tier - 1) * VariantsPerTier + variant] : null;
 
+    // 旧六阶遗物按原种族归入五阶，旧编号仅在读档和查询时使用。
+    internal static string CanonicalId(string id) => id switch
+    {
+        "craft_relic_6" => Id(MaxTier,0),
+        "craft_relic_trumpet" => Id(MaxTier,1),
+        "craft_relic_tree" => Id(MaxTier,2),
+        _ => id
+    };
+
     public static CraftRelic Find(string id)
     {
         if (id == null || !id.StartsWith("craft_relic_", StringComparison.Ordinal)) return null;
+        id = CanonicalId(id);
         foreach (var relic in entries)
             if (relic.id == id) return relic;
         return null;
@@ -74,7 +81,8 @@ public sealed class CraftRelic
 
     public static string Id(int tier, int variant = 0) => Get(tier, variant)?.id;
     public static int Tier(string id) => Find(id)?.tier ?? 0;
-    public static float Score(int tier) => tier >= 1 && tier <= MaxTier ? tier * 0.25f : 0f;
+    public static float Score(int tier, int equipmentRank) => tier >= 1 && tier <= MaxTier
+        ? Mathf.Clamp(1f + .5f * (tier - 1) - .25f * (Math.Max(1, equipmentRank) - 1), 0f, 1.5f) : 0f;
 }
 
 public enum BlessingKind { Forge, Battle, Abundance, Luck }
@@ -110,7 +118,7 @@ public sealed class CraftBlessing
     }
 
     private int Level(Technology tech) => tree?[tech] ?? 0;
-    public float ForgeBonus => forgeUpgraded ? 1f : 0.5f + 0.25f * Level(Technology.ForgeQuality);
+    public float ForgeBonus => forgeUpgraded ? 2f : 1f + 0.5f * Level(Technology.ForgeQuality);
     public float ActiveForgeBonus => Active ? ForgeBonus : 0f;
     public int ForgeUses => 5 + 3 * Level(Technology.ForgeUses);
     public int BattleUses => 1 + Level(Technology.BattleUses);
@@ -165,6 +173,17 @@ public sealed class CraftBlessing
     // 保留小数，避免单次 +1 在 1.25 倍时每次都被取整。满储量不留溢出。
     public void AddCharge(BlessingKind kind, double amount) => Accumulate(kind, amount * ChargeRate(kind));
 
+    // 与实际入账共用满额截断和小数结转规则，只预览本次增加的整数点数。
+    private int ChargeGain(BlessingKind kind, double total) =>
+        InEffect(kind) ? 0 : (int)Math.Min(CapacityFor(kind) - ChargeFor(kind), Math.Floor(total + 1e-9));
+
+    public int PreviewVisitorCharge(int value)
+    {
+        const BlessingKind kind = BlessingKind.Abundance;
+        double carry = fractions?[(int)kind] ?? 0;
+        return ChargeGain(kind, carry + VisitorCharge(value) * ChargeRate(kind));
+    }
+
     private void Accumulate(BlessingKind kind, double amount)
     {
         if (amount <= 0 || InEffect(kind) || IsFull(kind)) return;
@@ -172,12 +191,19 @@ public sealed class CraftBlessing
         int index = (int)kind;
         fractions ??= new double[4];
         double total = fractions[index] + amount;
-        int whole = (int)Math.Min(CapacityFor(kind) - value, Math.Floor(total + 1e-9));
+        int whole = ChargeGain(kind, total);
         value += whole;
         fractions[index] = IsFull(kind) ? 0 : Math.Max(0, total - whole);
     }
 
-    public const int ChargePerChest = 5;
+    public static int ChargePerChest(ChestSize size) => size switch
+    {
+        ChestSize.Small => 10,
+        ChestSize.Medium => 15,
+        ChestSize.Large => 20,
+        ChestSize.Huge => 25,
+        _ => throw new ArgumentOutOfRangeException(nameof(size))
+    };
 
     public void RecordCraft(EquipmentQuality quality, int count)
     {
@@ -316,7 +342,7 @@ public readonly struct CraftOptions
         this.relic = relic;
     }
 
-    public float RelicScore => CraftRelic.Score(relicTier);
+    public float RelicScore(int equipmentRank) => CraftRelic.Score(relicTier, equipmentRank);
     public float DurationFactor => precise ? 2f : 1f;
 
     public int RequiredAmount(BlueprintUpgrades upgrades, int amount)

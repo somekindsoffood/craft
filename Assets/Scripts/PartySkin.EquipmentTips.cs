@@ -53,8 +53,7 @@ internal sealed partial class PartySkin
                 y = box.y + 33;
                 if (paint)
                 {
-                    skin.Panel(box);
-                    skin.Banner(new Rect(box.x + 3, box.y + 3, box.width - 6, 30));
+                    skin.HoverPaper(box, true);
                     float right = note.Length > 0 ? 125 : 12;
                     GUI.Label(new Rect(box.x + 14, box.y + 5, box.width - 14 - right, 26), title, skin.onJade);
                     if (note.Length > 0)

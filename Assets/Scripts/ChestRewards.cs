@@ -220,7 +220,7 @@ internal static class ChestRewards
                     foreach (var pair in bundle)
                     {
                         GameItem mat = ItemRegistry.CreateInstance(pair.Key);
-                        mat.SetQuality(rng.Next(100) < 5 + rank * 5 ? ItemQuality.Perfect : ItemQuality.Pure);
+                        mat.SetQuality(rng.Next(100) < 5 + rank * 5 ? ItemQuality.Perfect : ItemQuality.Fine);
                         items.Add(mat.ToInventoryItem(pair.Value));
                         string text = $"{mat.QualityLabel}{mat.displayName} ×{pair.Value}";
                         if (details.Count > 0 && details[details.Count-1].Length < 18)
@@ -285,10 +285,10 @@ internal static class ChestRewards
                         .ToInventoryItem(rng.Next(3*rank,5*rank+1)));
                     break;
                 case Relic:
-                    // 圣遗物与装饰种族均按人类、精灵、矮人排列。七阶奖励使用六阶圣遗物。
+                    // 圣遗物与装饰种族均按人类、精灵、矮人排列。最高获得五阶圣遗物。
                     var relic = CraftRelic.Get(Math.Min(rank, CraftRelic.MaxTier), (int)RollRace(rng));
                     items.Add(ItemRegistry.CreateInstance(relic.id).ToInventoryItem());
-                    return prefix + $"{relic.Label} · {relic.displayName} ×1  制造评分 +{CraftRelic.Score(relic.tier):0.##}";
+                    return prefix + $"{relic.Label} · {relic.displayName} ×1  {relic.Effect}";
                 case Decoration:
                     int level = rng.Next((rank+1)/2,rank/2+2);
                     var style = RollRace(rng);

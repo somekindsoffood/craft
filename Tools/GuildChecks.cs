@@ -1,4 +1,4 @@
-// 放入独立 Unity 验证工程 Assets（与脚本同程序集，含 Resources/UI/GuildArt.png），-executeMethod GuildChecks.Run
+// 放入独立 Unity 验证工程 Assets（与脚本同程序集，含 Resources/UI 下的行会图集），-executeMethod GuildChecks.Run
 using System;
 using System.Linq;
 using System.IO;
@@ -35,7 +35,8 @@ public static class GuildChecks
         var mine=league.offices[0];
         var forest=league.offices[1];
         var forge=league.offices[2];
-        Check(league.offices.All(g=>g.board.Count==3 && g.Slots==4),"initial");
+        Check(league.Capacity==1 && league.offices.Sum(g=>g.board.Count)==3 &&
+            league.offices.All(g=>g.board.Count<=1 && g.Slots==4),"three offers for all guilds combined");
         for(int p=0;p<20;p++) Check(Enumerable.Range(0,8).Count(k=>GuildSupply.Offers((Guild)k,(GuildProduct)p))==4,"supply");
         var plots=new HashSet<string>();
         void CheckStory(GuildOffice office,GuildOrder t)
@@ -61,7 +62,7 @@ public static class GuildChecks
             {
                 issuer.board.Clear();
                 issuer.issued=0;
-                sampling.Fill(issuer);
+                sampling.Fill(issuer,sampling.BoardSize);
                 foreach(var t in issuer.board) CheckStory(issuer,t);
             }
         }
@@ -80,7 +81,7 @@ public static class GuildChecks
             var t=league.Create(Guild.Forge,i*2,7);
             forge.board.Add(t);
             league.Accept(forge,t);
-            Check(t.end==new[]{18,27,36,45,60}[i],"期限");
+            Check(t.end==GuildOffice.Deadlines[i],"期限");
             forge.board.Remove(t);
         }
         var order=league.Create(Guild.Forge,1,1);
@@ -167,7 +168,8 @@ public static class GuildChecks
         Set("playerTeams",teams);
         Set("activeTeam",teams.FirstTeam);
         Set("inventory",bag);
-        Set("settings",new WorldGenerationSettings());
+        // 跨城车队与野外追猎仅在旧版大地图启用。
+        Set("settings",new WorldGenerationSettings{terrainVersion=2});
         Set("blacksmithWorkshop",new BlacksmithWorkshopSystem(false,teams.TechnologyTree));
         Call("BindWorkshopEvents");
         Call("OpenGuildHall");
@@ -181,24 +183,17 @@ public static class GuildChecks
         var g=league.offices[0];
         Set("office",g);
         Set("gold",100000);
-        var local=new GuildBranch(home,g,bag,league.rng);
-        g.branches.Add(local);
-        var lot=local.stock[0];
-        Call("BuyGuildGoods",local,lot);
-        Call("BuyGuildGoods",local,lot);
-        Check(lot.sold && (int)typeof(GamePlaceholder).GetField("gold",flags).GetValue(game)==100000-lot.price,"local stock");
-        var foreign=world.regionCities[1];
-        FactionRegistry.Find(foreign.ownerFactionId).GainReputation(60);
-        var remote=new GuildBranch(foreign,g,bag,league.rng);
-        g.branches.Add(remote);
-        Call("BuyGuildGoods",remote,remote.stock[0]);
-        Check(!remote.stock[0].sold && foreign.nextRemoteOrder<=0,"no route");
+        Check(league.offices.All(o=>o.branches.Count==0),"no branch stock");
+        g.credit=100000;
+        var lot=g.lots[0];
+        g.Exchange(lot,league.day,bag,null,league.rng);
+        g.Exchange(lot,league.day,bag,null,league.rng);
+        Check(lot.sold && g.credit==100000-lot.price &&
+            (int)typeof(GamePlaceholder).GetField("gold",flags).GetValue(game)==100000,"contribution only, once");
         world.terrain=Enumerable.Repeat(TerrainType.Plains,3).ToArray();
-        Call("BuyGuildGoods",remote,remote.stock[0]);
-        Call("BuyGuildGoods",remote,remote.stock[1]);
-        Check(remote.stock[0].sold && !remote.stock[1].sold && foreign.nextRemoteOrder==5,"remote order cooldown");
-        Call("TickConvoys",20f);
-        league.Accept(g,g.board[0]);
+        var archiveTask=league.Create(Guild.Mine,0,1);
+        g.board.Add(archiveTask);
+        league.Accept(g,archiveTask);
         using var stream=new MemoryStream();
         GamePlaceholder.Session.Write(new BinaryWriter(stream),game);
         stream.Position=0;
@@ -206,7 +201,7 @@ public static class GuildChecks
         var values=(Dictionary<string,object>)typeof(GamePlaceholder.Session).GetField("values",flags).GetValue(session);
         var loaded=(GuildLeague)values["guilds"];
         Check(stream.Position==stream.Length && loaded.Active==1 && loaded.offices[7].credit==30 &&
-            loaded.offices[0].branches.Last().city==((GeneratedWorld)values["world"]).regionCities[1],"session archive");
+            loaded.offices[0].lots[0].sold && loaded.offices[0].credit==g.credit,"session archive");
         // 旧档在行会区段之前结束，使用相同的世界和物品数据。
         byte[] bytes=stream.ToArray();
         var tag=System.Text.Encoding.UTF8.GetBytes("\u0006guilds");
@@ -225,12 +220,13 @@ public static class GuildChecks
             var tree=((PlayerTeamSystem)prior["playerTeams"]).TechnologyTree;
             tree.UpgradeGuildCapacity();
             Check(previous.Active==1 && previous.offices.All(o=>o.board.All(t=>t.spec!=null)) &&
-                tree[Technology.GuildContracts]==2 && tree[Technology.GuildBoard]==3,"previous guild archive");
+                tree[Technology.GuildContracts]==1 && tree[Technology.GuildBoard]==3,"previous guild archive");
         }
+        league.Remove(g,archiveTask);
         var hunt=league.Create(Guild.Lord,8,7);
         lord.board.Add(hunt);
         league.Accept(lord,hunt);
-        Check(!hunt.accepted && league.Active==1,"no reachable land");
+        Check(!hunt.accepted && league.Active==0,"no reachable land");
         world.width=10;
         world.terrain=Enumerable.Repeat(TerrainType.Plains,10).ToArray();
         world.regionOwner=new int[10];
@@ -311,16 +307,10 @@ public static class GuildChecks
         league.Workshop(new BlacksmithJob{function=BlacksmithFunction.Enchanting,processingOption=EquipmentProcessingOption.Enchant,
             runes=new(){rune},equipment=e});
         Check(t.done==1,"copied rune");
-        var b=g.branches.First();
-        var x=CitySupply.Pick(ItemType.Mineral,1,league.rng).ToInventoryItem(3);
-        var fresh=new InventorySystem(1,false);
-        fresh.Receive(x);
-        int money=0,price=GuildBranch.Value(x)*3*3/4;
-        Check(b.Sell(g,fresh,x,3,price,ref money) && !b.Sell(g,fresh,x,3,price,ref money) && money==price,"sale");
-        var armor=e.ToInventoryItem();
-        e.isLocked=true;
-        Check(!GuildBranch.Buys(g,fresh,armor),"locked");
-        Check(league.offices.Take(7).All(o=>o.branches.Count>0),"minimum coverage");
+        Check(league.offices.All(o=>o.branches.Count==0),"retired trade branches");
+        g.branches.Add(new GuildBranch());
+        league.Restore();
+        Check(g.branches.Count==0 && g.lots.Count==12,"old branch stock discarded, cabinet preserved");
     }
     static void ExchangeScenario()
     {
@@ -341,13 +331,18 @@ public static class GuildChecks
             league.SeedExchangeTest(bag);
             Call("SelectOffice",league.offices[0],1);
             Check((bool)Read("guildHall") && (bool)Read("tradeHallOpen") && (int)Read("guildTab")==1,"exchange test entry");
-            Check(league.offices.Count>=8 && league.offices.All(o=>o.Level==3 && o.credit==1000000 &&
-                bag.GetQuantity(o.Seal)==100 && o.board.Count==3 && o.lots.Count==12),"exchange test offices");
-            var art=Resources.Load<Texture2D>("UI/GuildArt");
-            Check(art!=null && art.width==1600 && art.height==672,"cabinet atlas");
+            Check(league.offices.Count>=8 && league.offices.Sum(o=>o.board.Count)==3 && league.offices.All(o=>o.Level==3 && o.credit==1000000 &&
+                bag.GetQuantity(o.Seal)==100 && o.lots.Count==12),"exchange test offices");
+            foreach (string name in new[] { "GuildRewards", "GuildOfficers0", "GuildOfficers1",
+                "GuildEnvoysHuman", "GuildEnvoysElf", "GuildEnvoysDwarf",
+                "GuildShelves0", "GuildShelves1", "GuildShelves2", "GuildShelves3" })
+            {
+                var art=Resources.Load<Texture2D>("UI/"+name);
+                Check(art!=null && art.width==1254 && art.height==1254,name);
+            }
             foreach (var office in league.offices)
             {
-                var task=office.board.First();
+                var task=office.board.FirstOrDefault() ?? league.Create(office.kind,0,1);
                 Call("ReadOrder",office,task);
                 Check((int)Read("guildTab")==0 && Read("selectedOrder")==task && Read("office")==office,"read order");
                 Call("VisitGuildCounter",office);
@@ -357,32 +352,27 @@ public static class GuildChecks
             }
             Call("BackOneLayer");
             var home=Read("cityInterfaceLocation");
-            Call("OpenWorkshopResearch");
-            int tech=(int)Read("activeBottomTab");
-            Check(tech>=0 && !(bool)Read("cityInterfaceOpen") && (int)Read("technologyGroup")==1,"shop research");
-            Call("BackOneLayer");
-            Check((bool)Read("blacksmithInterfaceOpen") && (bool)Read("shopFromShortcut") &&
-                Read("cityInterfaceLocation")==home,"escape to shortcut shop");
+            // 城内科技已迁入独立工具层。模拟科技打开后的层级，分别检查快捷入口和城内入口。
+            var tool=typeof(GamePlaceholder).GetField("cityTool",flags);
+            void ShowResearch()=>tool.SetValue(game,Enum.Parse(tool.FieldType,"Technology"));
+            Check(!(bool)Read("tradeHallOpen") && (bool)Read("blacksmithInterfaceOpen"),"leave guild for shop");
+            ShowResearch();
+            Call("HandleEscape");
+            Check(Read("cityTool").ToString()=="None" && (bool)Read("blacksmithInterfaceOpen") &&
+                (bool)Read("shopFromShortcut") && Read("cityInterfaceLocation")==home,"escape to shortcut shop");
             Call("BackOneLayer");
             Check(!(bool)Read("cityInterfaceOpen"),"shortcut back to map");
-            Call("SetActiveBottomTab",tech);
-            Call("SetActiveBottomTab",-1);
-            Check(!(bool)Read("cityInterfaceOpen") && (int)Read("activeBottomTab")==-1,"map research close");
             Call("OpenCityInterface",home);
-            Call("EnterBlacksmith",false);
-            Call("OpenWorkshopResearch");
-            Call("SetActiveBottomTab",tech);
-            Check((bool)Read("blacksmithInterfaceOpen") && !(bool)Read("shopFromShortcut"),"toggle to town shop");
-            Call("OpenWorkshopResearch");
-            Call("SetActiveBottomTab",-1);
+            Call("VisitTownBuilding",1);
+            Call("OpenGuildHall");
+            Call("VisitGuildCounter",league.offices[1]);
+            Call("BackOneLayer");
+            ShowResearch();
+            Call("BackOneLayer");
+            Check(Read("cityTool").ToString()=="None" && (bool)Read("blacksmithInterfaceOpen") &&
+                !(bool)Read("shopFromShortcut"),"return to town shop");
             Call("BackOneLayer");
             Check((bool)Read("cityInterfaceOpen") && !(bool)Read("blacksmithInterfaceOpen"),"town return");
-            Call("EnterBlacksmith",false);
-            Call("OpenWorkshopResearch");
-            Call("SetActiveBottomTab",5);
-            Call("SetActiveBottomTab",tech);
-            Call("BackOneLayer");
-            Check(!(bool)Read("cityInterfaceOpen") && (int)Read("activeBottomTab")==-1,"switch page clears origin");
         }
         finally
         {
@@ -397,6 +387,30 @@ public static class GuildChecks
         var tree=new GlobalTechnology();
         l.technology=t=>tree[t];
         l.Tick(0,bag,cities);
+        Check(l.offices.Sum(o=>o.board.Count)==3 && l.Capacity==1,"new global board");
+        l.visitorCount=()=>1;
+        var posted=l.offices.First(o=>o.board.Count>0);
+        l.Accept(posted,posted.board[0]);
+        Check(!posted.board[0].accepted && l.Active==1,"visitor occupies shared slot");
+        l.visitorCount=null;
+        // 模拟旧档中每个组织各有三份委托，包含超过新手上限的两份已接任务。
+        foreach(var org in l.offices)
+        {
+            org.board.Clear();
+            org.issued=3;
+            for(int i=0;i<3;i++) org.board.Add(l.Create(Guild.Mine,0,1));
+        }
+        var keep=l.offices.Take(2).Select(o=>o.board[0]).ToArray();
+        foreach(var task in keep) { task.accepted=true; task.end=10; task.done=1; }
+        l.TrimLegacyBoard();
+        Check(l.Active==2 && l.offices.Sum(o=>o.board.Count)==5,"legacy offers trimmed with accepted intact");
+        l.Tick(1,bag,cities);
+        Check(l.offices.Sum(o=>o.board.Count)==5,"no refill between rotations");
+        l.Tick(3,bag,cities);
+        Check(l.Active==2 && keep.All(t=>l.offices.Any(o=>o.board.Contains(t)) && t.done==1) &&
+            l.offices.Sum(o=>o.board.Count)==5,"rotation preserves legacy active progress");
+        l=new GuildLeague(312){technology=t=>tree[t]};
+        l.Tick(0,bag,cities);
         l.SeedExchangeTest(bag);
         foreach(var org in l.offices)
         {
@@ -409,11 +423,11 @@ public static class GuildChecks
         var tasks=Enumerable.Range(0,5).Select(i=>l.Create(Guild.Mine,0,1)).ToList();
         g.board.AddRange(tasks);
         foreach(var t in tasks) l.Accept(g,t);
-        Check(l.Active==2 && tasks[1].accepted && !tasks[2].accepted && l.BoardSize==3,"shared cap");
+        Check(l.Active==1 && tasks[0].accepted && !tasks[1].accepted && l.BoardSize==3,"shared cap");
         int gold=200000;
         foreach(var tech in new[]{Technology.GuildBoard,Technology.GuildContracts})
             while(tree.Research(tech,ref gold)) {}
-        Check(l.Capacity==5 && l.BoardSize==5 && gold==55000,"guild research");
+        Check(l.Capacity==5 && l.BoardSize==5 && gold==53000,"guild research");
         foreach(var t in tasks) l.Accept(g,t);
         Check(l.Active==5,"same office");
         l.Record(GuildGoal.MineSites,key:"a");
@@ -423,7 +437,7 @@ public static class GuildChecks
         l.Tick(2,bag,cities);
         Check(tasks.All(t=>t.Completed) && g.board.Count==5,"two tiles");
         l.Tick(3,bag,cities);
-        Check(g.board.Count==10 && l.Active==5,"board plus accepted");
+        Check(l.offices.Sum(o=>o.board.Count)==10 && l.Active==5,"board plus accepted");
         l.Tick(55,bag,cities);
         foreach(var t in tasks) l.Submit(g,t,bag);
         Check(l.Active==0 && g.credit==1000300,"late payout");
@@ -487,7 +501,7 @@ public static class GuildChecks
                 org.boardTier=7;
                 org.board.Clear();
                 org.issued=0;
-                l.Fill(org);
+                l.Fill(org,l.BoardSize);
                 Check(org.board.Count==5 && org.board.All(t=>!t.Gear || t.spec.recipes.Length==1),"five slots");
                 orders+=org.board.Count(t=>t.Gear);
             }

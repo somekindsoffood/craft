@@ -4,12 +4,7 @@ using UnityEngine;
 // 游戏内信息页、工具栏与弹窗共用的九宫格底板和文字样式。
 internal sealed partial class PartySkin
 {
-    internal static readonly Color Ink = new Color32(48, 65, 67, 255);
-    internal static readonly Color Muted = new Color32(104, 93, 73, 255);
-    internal static readonly Color Teal = new Color32(19, 90, 94, 255);
     internal static readonly Color Cream = new Color32(255, 249, 223, 255);
-    internal static readonly Color Gold = new Color32(255, 220, 133, 255);
-    internal static readonly Color Rule = new Color32(187, 154, 98, 180);
 
     readonly List<Texture2D> generated = new();
     readonly Texture2D skills = Resources.Load<Texture2D>("UI/Party/Skills");
@@ -20,6 +15,7 @@ internal sealed partial class PartySkin
     // 横幅图集中每个场景的上下边界，保留行间采样余量。
     static readonly int[] sceneY = { 0, 139, 281, 401, 533, 663, 793 };
     readonly Texture2D crest = Resources.Load<Texture2D>("UI/Party/Crest");
+    readonly Texture2D bagCrest = Resources.Load<Texture2D>("UI/MainMenu/Icons/items");
     readonly Texture2D technologyCrest = Resources.Load<Texture2D>("UI/MainMenu/Icons/technology");
     internal readonly GUIStyle level, learnedLabel, inactiveLabel;
     readonly Texture2D light;
@@ -27,7 +23,6 @@ internal sealed partial class PartySkin
     readonly Dictionary<Texture2D, RenderTexture> greyIcons = new();
     readonly Dictionary<Texture2D, RenderTexture> navigationIcons = new();
     readonly Texture2D mastery = Resources.Load<Texture2D>("UI/Party/ArtisanMastery");
-    readonly Texture2D speedIcons = Resources.Load<Texture2D>("UI/Party/ArtisanSpeed");
     readonly Texture2D processingIcons = Resources.Load<Texture2D>("UI/Party/ArtisanProcessing");
     readonly Texture2D bonusIcons = Resources.Load<Texture2D>("UI/Party/ArtisanBonus");
     readonly Texture2D gemCare = Resources.Load<Texture2D>("UI/Party/ArtisanGemCare");
@@ -41,14 +36,15 @@ internal sealed partial class PartySkin
 
     public PartySkin()
     {
+        if(selectedTheme<0) selectedTheme=Mathf.Clamp(PlayerPrefs.GetInt(ThemeKey,0),0,Palettes.Length-1);
         title = Label(29, Cream, true);
         section = Label(16, Teal, true);
-        subtitle = Label(15, Cream);
+        subtitle = Label(15, Cream, true);
         heading = Label(19, Teal, true);
-        body = Label(14, Ink, false, false, true);
-        hint = Label(13, Muted, false, false, true);
+        body = Label(14, Ink, true, false, true);
+        hint = Label(13, Muted, true, false, true);
         center = Label(14, Ink, true, true);
-        small = Label(12, Muted, false, true);
+        small = Label(12, Muted, true, true);
         bright = Label(13, Gold, true, true);
         strong = Label(16, Teal, true, true);
         onJade = Label(15, Cream, true, true);
@@ -64,29 +60,24 @@ internal sealed partial class PartySkin
         });
         dim = Label(13, new Color32(99, 100, 92, 255), false, true);
 
-        // 斜切角、金属镶边和内侧高光使用固定宽度，随窗口伸缩的只有中间色面。
-        jade = Frame(0x28888a, 0x105359, true);
-        pale = Frame(0xfff8db, 0xe7ce9e);
-        muted = Frame(0xebe5d4, 0xd4cdbb);
-        hover = Frame(0xfffbe1, 0xffde91, true);
-        plate = Frame(0xfff9e7, 0xf1dfbb, true);
-        well = Frame(0xe0cb9f, 0xf8edce);
-        focus = Frame(0xfff0af, 0xf7c360, true);
+        jade=Frame(); pale=Frame(); muted=Frame(); hover=Frame();
+        plate=Frame(); well=Frame(); focus=Frame();
         search = Label(14, Ink);
         search.focused.textColor = Ink;
         action = ButtonStyle(true, 14);
         control = ButtonStyle(false, 13);
-        status = Label(14, Cream);
-        notes = Label(13, Ink, false, false, true);
+        status = Label(14, Cream, true);
+        notes = Label(13, Ink, true, false, true);
         listText = Label(14, Ink, true, false, true);
         listText.padding = new RectOffset(12, 8, 0, 0);
-        shade = Texture(128, 1, (u, v) => new Color(0.025f, 0.23f, 0.26f,
+        RefreshTheme();
+        shade = Texture(128, 1, (u, v) => new Color(1, 1, 1,
             0.96f * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.52f, u)))));
         field = Texture(128, 128, (u, v) =>
         {
             float pattern = Mathf.Abs(Mathf.Repeat((u + v) * 3f, 1) - 0.5f);
             float cross = Mathf.Abs(Mathf.Repeat((u - v) * 3f, 1) - 0.5f);
-            return Color.Lerp(Rgb(0x24656a), Rgb(0x65a9a1), 0.68f * v +
+            return Color.Lerp(new Color(.51f,.51f,.51f), Color.white, 0.68f * v +
                 (Mathf.Min(pattern, cross) < 0.025f ? 0.09f : 0f));
         });
         medallion = Texture(256, 256, (u, v) =>
@@ -126,24 +117,6 @@ internal sealed partial class PartySkin
         t.Apply(mipmaps, true);
         generated.Add(t);
         return t;
-    }
-
-    GUIStyle Frame(int top, int bottom, bool gilt = false)
-    {
-        const int size = 64;
-        var texture = Texture(size, size, (u, v) =>
-        {
-            float x = Mathf.Min(u, 1f - u) * size, y = Mathf.Min(v, 1f - v) * size;
-            float d = Mathf.Min(Mathf.Min(x, y), (x + y - (gilt ? 8f : 5f)) * 0.7071f);
-            if (d < 0f) return Color.clear;
-            if (d < 1f) return Rgb(gilt ? 0x795028 : 0xb59969);
-            if (d < 2f) return gilt ? Gold : Cream;
-            if (gilt && d < 3f) return Rgb(0xbc843e);
-            if (gilt && d < 4f) return Rgb(0xffe6a1);
-            if (gilt && Mathf.Abs(x - 7f) + Mathf.Abs(y - 7f) < 2.1f) return Rgb(0xd09842);
-            return Color.Lerp(Rgb(bottom), Rgb(top), v);
-        });
-        return new GUIStyle { normal = { background = texture }, border = new RectOffset(11, 11, 11, 11) };
     }
 
     GUIStyle ButtonStyle(bool primary, int font)
@@ -190,6 +163,35 @@ internal sealed partial class PartySkin
             frame.Draw(rect, GUIContent.none, false, false, false, false);
     }
 
+    internal static Rect HoverBounds(float width, float height)
+    {
+        var p = Event.current.mousePosition;
+        const int margin = 9, gap = 17;
+        float x = p.x + gap, y = p.y + gap;
+        if (x + width > GameUi.Width - margin) x = p.x - width - gap;
+        if (y + height > GameUi.Height - margin) y = p.y - height - gap;
+        return new Rect(Mathf.Round(Mathf.Clamp(x,margin,GameUi.Width-width-margin)),
+            Mathf.Round(Mathf.Clamp(y,margin,GameUi.Height-height-margin)),width,height);
+    }
+
+    internal void HoverPaper(Rect r, bool heading = false)
+    {
+        var shadow = Dark;
+        shadow.a = .26f;
+        Fill(new Rect(r.x+2,r.y+4,r.width+2,r.height+2), shadow, 8);
+        Paint(r, plate);
+        if (heading)
+        {
+            Banner(new Rect(r.x+3,r.y+3,r.width-6,30));
+            Fill(new Rect(r.x+10,r.y+33,r.width-20,1), Rule);
+        }
+        else
+        {
+            Fill(new Rect(r.x+8,r.y+9,3,r.height-18), Teal, 1.5f);
+            Fill(new Rect(r.x+7,r.center.y-3,5,6), Gold, 2);
+        }
+    }
+
     internal void Panel(Rect rect, bool inset = false)
     {
         if (!inset) Fill(new Rect(rect.x + 1, rect.y + 3, rect.width, rect.height),
@@ -209,14 +211,19 @@ internal sealed partial class PartySkin
         bool clicked = GUI.Button(rect, GUIContent.none, GUIStyle.none);
         if (Event.current.type != EventType.Repaint) return clicked;
 
-        // 单线描边，选中标签使用青绿或金色，禁用态单独配色。
         GUI.enabled = true;
-        Color fill = !enabled ? Rgb(0xe4decc) : gold ? Rgb(0xffd57f) : primary ? Rgb(0x16676b) : Rgb(0xfff3cf);
-        Color edge = !enabled ? Rgb(0xb6ae97) : primary || gold ? Rgb(0xe5b361) : Rgb(0xb38b53);
-        if (over) fill = Color.Lerp(fill, primary ? Rgb(0x3fabad) : Gold, 0.48f);
-        Fill(rect, edge, 6f);
-        Fill(Inset(rect, 1f), fill, 5f);
-        GUI.Label(rect, label, !enabled ? dim : gold ? onGold : primary ? onJade : center);
+        bool illustrated=!gold && rect.width>=rect.height*1.85f && rect.width>=58 &&
+            (label.Length<=3 || rect.width>=label.Length*14+25);
+        if(illustrated)
+        {
+            var style=primary?action:control;
+            var old=GUI.color;
+            if(!enabled) GUI.color*=new Color(.86f,.86f,.86f,.55f);
+            GUI.DrawTexture(rect,over ? style.hover.background : style.normal.background);
+            GUI.color=old;
+        }
+        else Paint(rect,!enabled ? muted : over ? hover : gold ? focus : primary ? jade : pale);
+        GUI.Label(rect,label,!enabled ? dim : over && !illustrated ? center : gold ? onGold : primary ? onJade : center);
         GUI.enabled = enabled;
         return clicked;
     }
@@ -242,8 +249,8 @@ internal sealed partial class PartySkin
     RenderTexture Unlearned(Texture2D source)
     {
         int height = source == gemCare ? 256 : source == processingIcons || source == bonusIcons ? 640 :
-            source == artisan || source == mastery || source == speedIcons ? 512 : 112;
-        int width = source == gemCare ? 384 : source == processingIcons ? 896 : source == speedIcons ? 640 : height;
+            source == artisan || source == mastery ? 512 : 112;
+        int width = source == gemCare ? 384 : source == processingIcons ? 896 : height;
         return FilterIcon(source, greyIcons, greyMaterial, width, height);
     }
 
@@ -280,33 +287,6 @@ internal sealed partial class PartySkin
             uv = new Rect(atlasIndex % 4 * .25f, .75f - atlasIndex / 4 * .25f, .25f, .25f);
         }
         DrawSkillTexture(rect, image, uv, learned);
-    }
-
-    // 以原图的透明间隙切分五档图标。各行的中心略有偏差，直接等分会截掉翅膀。
-    static readonly int[,] speedCenters =
-    {
-        { 156, 432, 700, 971, 1248 },
-        { 142, 414, 685, 958, 1231 },
-        { 151, 423, 696, 970, 1245 },
-        { 147, 408, 678, 950, 1224 }
-    };
-    static readonly int[] speedRows = { 165, 440, 694, 971 };
-
-    internal void SpeedIcon(Rect rect, string skillId, int tier, bool learned)
-    {
-        int row = skillId switch
-        {
-            ArtisanGrowth.Forging => 0,
-            ArtisanGrowth.Crafting => 1,
-            ArtisanGrowth.Science => 2,
-            ArtisanGrowth.Magic => 3,
-            _ => throw new System.ArgumentException(skillId)
-        };
-        float side = row == 1 || row == 3 ? 256f : 270f;
-        float x = speedCenters[row, tier - 1] - side / 2f;
-        float y = speedRows[row] + side / 2f;
-        Rect uv = new Rect(x / 1402f, 1f - y / 1122f, side / 1402f, side / 1122f);
-        DrawSkillTexture(rect, speedIcons, uv, learned);
     }
 
     // 1484×1060 图集中，量规和雕刻笔两行相对标准网格略有偏移。
@@ -497,7 +477,10 @@ internal sealed partial class PartySkin
 
     internal void Backdrop(Rect page, Rect header, string pageTitle = "队伍管理", Scene scene = Scene.Citadel)
     {
+        var tint=GUI.color;
+        GUI.color*=Current.accent;
         GUI.DrawTexture(page, field, ScaleMode.StretchToFill);
+        GUI.color=tint;
         if (scene != Scene.Citadel && scenes)
         {
             int row = (int)scene - 1;
@@ -509,11 +492,15 @@ internal sealed partial class PartySkin
         {
             GUI.DrawTextureWithTexCoords(header, scenery, CoverUV(header, scenery, new Rect(0, .28f, 1, .60f)));
         }
+        GUI.color*=Current.shadow;
         GUI.DrawTexture(header, shade);
+        GUI.color=tint;
         Fill(new Rect(header.x, header.yMax - 3f, header.width, 3f), Rule);
         Fill(new Rect(header.x, header.yMax - 2f, header.width, 1f), Gold);
         float side = Mathf.Min(102f, header.height - 4f);
-        Texture2D badge = scene == Scene.Technology ? technologyCrest : crest;
+        Texture2D badge = scene switch {
+            Scene.Technology => technologyCrest, Scene.Inventory => bagCrest, _ => crest
+        };
         var badgeRect = new Rect(header.x + 17f, header.center.y - side / 2, side, side);
         if (scene == Scene.Missions) QuestArt.Contract(Inset(badgeRect, 5));
         else if (badge) GUI.DrawTexture(badgeRect, badge);

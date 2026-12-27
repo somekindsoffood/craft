@@ -3,134 +3,111 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private ShortContract shortSelection,confirmShort;
-    private Vector2 shortScroll;
+    private ShortContract shortSelection;
 
-    private void DrawShortBoard(WorldLocation city,float w,float h)
+    private void SupplyCeiling(float w, float y)
     {
-        var board=fealty.temporary;
-        board.Refresh(BuildingDay,settings.seed,SupplyPriority,DistrictMode);
-        var list=board.active.Concat(board.offers).ToList();
-        if (!list.Contains(shortSelection)) shortSelection=list.FirstOrDefault();
-        float left=340;
-        GUI.Label(new Rect(6,0,left,35),$"履行中 {board.active.Count}/{ShortLimit}    ·    {Fealty.Period-BuildingDay%Fealty.Period} 天后换约",partySkin.section);
-        shortScroll=GUI.BeginScrollView(new Rect(0,40,left,h-40),shortScroll,new Rect(0,0,left-22,list.Count*69));
-        for(int i=0;i<list.Count;i++)
-        {
-            var c=list[i];
-            var row=new Rect(0,69*i,left-22,62);
-            bool selected=c==shortSelection;
-            if(partySkin.Button(row,"",selected))
-            {
-                shortSelection=c;
-                confirmShort=null;
-                oathMessage=null;
-            }
-            var status=i>=board.active.Count ? $"可签署   ·   {c.Periods} 期" :
-                $"{(c.Completed?"已达标":"履行中")}   ·   第 {c.Deadline+1} 天结算";
-            GUI.Label(new Rect(0,row.y+4,row.width,26),$"{c.Title}     每日 +{c.Income}",selected?partySkin.onJade:partySkin.strong);
-            GUI.Label(new Rect(0,row.y+32,row.width,24),status,selected?partySkin.bright:partySkin.caption);
-        }
-        GUI.EndScrollView();
-        float width=w-left-16;
-        var page=new Rect(left+16,0,width,h);
-        partySkin.Panel(page,true);
-        GUI.BeginGroup(page);
-        if(shortSelection!=null) DrawShortTerms(city,shortSelection,width,h);
-        else GUI.Label(new Rect(20,30,width-40,60),"本批契约已全部签署，请等待下次刷新。",pactText);
-        GUI.EndGroup();
+        if (partySkin.Button(new Rect(w - 266, y, 39, 33), "−") && supplyCap > EquipmentQuality.Damaged) supplyCap--;
+        GUI.Label(new Rect(w - 226, y, 163, 33), "交付上限 · " + EquipmentQualityRules.Label(supplyCap), partySkin.strong);
+        if (partySkin.Button(new Rect(w - 62, y, 39, 33), "+") && supplyCap < EquipmentQuality.Holy) supplyCap++;
     }
 
-    private void DrawShortTerms(WorldLocation city,ShortContract job,float w,float h)
+    private void DrawOrder(WorldLocation city, float w, float y, Fealty.Supply line, bool active,
+        ShortContract levy = null, int index = 0)
     {
-        bool active=fealty.temporary.active.Contains(job);
-        var term=ShortContract.Terms[(int)job.kind];
-        GUI.Label(new Rect(22,10,w-44,32),job.Title+"契约",partySkin.heading);
-        GUI.Label(new Rect(w-390,10,370,32),active ?
-            $"第 {job.period}/{job.Periods} 期    ·    本期已发 {job.Collected} 贡献点" :
-            $"{job.Periods} 期 × {job.Length} 回合    ·    每日 +{job.Income} 贡献点",partySkin.strong);
-        GUI.Label(new Rect(22,49,w-44,46),term.task,pactText);
-        GUI.Label(new Rect(22,90,w-44,40),term.benefit,pactText);
-        if(job.delivery.orders.Count>0 || job.kind==ShortKind.Levy)
+        bool gear = line != null;
+        string id = gear ? line.recipe : levy.materials[index];
+        var def = line?.Definition;
+        int done = gear ? line.delivered : levy.submitted[index];
+        int target = gear ? line.required : 50;
+        Rect icon = new(24, y, 51, 51);
+        DrawResource(icon, id);
+        HallValue(icon, "×" + target);
+        int stock = gear ? SupplyCount(line, supplyCap) : SupplyBag.GetItems().Where(x =>
+            x.item?.definitionId == id && x.item.quality >= ItemQuality.Normal).Sum(x => x.quantity);
+        if (done + stock >= target) RequirementCheck(icon);
+        string name = gear ? $"{def.rank} 阶  {(line.exact ? def.displayName : def.category)}" : ItemRegistry.Find(id).displayName;
+        string grade = !gear ? "普通及以上" : line.minimum == EquipmentQuality.Damaged ? "品质不限" :
+            EquipmentQualityRules.Label(line.minimum) + "及以上";
+        GUI.Label(new Rect(92, y, w - 305, 26), $"{name}    ·    {grade}     {done}/{target}", partySkin.section);
+        string hint = gear ? (line.exact ? "指定图纸" : "参考图纸") + "  " + def.displayName +
+            (inventory.Blueprints.HasBlueprint(id) ? "" : "（未学会）") + "   ·   " : "";
+        GUI.Label(new Rect(92, y + 26, w - 305, 24), hint + $"可交 {stock} 件", partySkin.hint);
+        if (!active) return;
+        int n = Mathf.Min(target - done, stock);
+        if (PactButton(new Rect(w - 197, y + 5, 175, 40), done >= target ? "已交齐" : $"交付 {n} 件", n > 0))
         {
-            bool gear=job.kind!=ShortKind.Levy;
-            if(gear)
-            {
-                GUI.Label(new Rect(22,130,330,32),"仅限自制、完好、未上锁的装备",partySkin.body);
-                if (partySkin.Button(new Rect(w-322,126,42,34),"−") && supplyCap>EquipmentQuality.Damaged) supplyCap--;
-                GUI.Label(new Rect(w-274,126,204,34),"交付上限 · "+EquipmentQualityRules.Label(supplyCap),partySkin.strong);
-                if (partySkin.Button(new Rect(w-64,126,42,34),"+") && supplyCap<EquipmentQuality.Holy) supplyCap++;
-            }
-            for(int i=0;i<(gear?job.delivery.orders.Count:2);i++)
-            {
-                float y=167+65*i;
-                var line=gear?job.delivery.orders[i]:null;
-                var id=gear?line.recipe:job.materials[i];
-                DrawResource(new Rect(22,y,54,54),id);
-                int done=gear?line.delivered:job.submitted[i];
-                int target=gear?line.required:50;
-                string label=gear?$"{line.Definition.rank}阶 {line.Definition.category}"+
-                    (line.exact?" · "+line.Definition.displayName+(inventory.Blueprints.HasBlueprint(id)?"":"（未学会）"):" · 任意款式")
-                    :ItemRegistry.Find(id).displayName;
-                GUI.Label(new Rect(88,y,w-338,31),$"{label}     {done}/{target}",partySkin.strong);
-                PartySkin.Meter(new Rect(88,y+39,w-346,8),done,target,PartySkin.Teal);
-                if(!active)continue;
-                int stock=gear?SupplyCount(line,supplyCap):SupplyBag.GetItems().Where(x=>x.item?.definitionId==id &&
-                    x.item.quality>=ItemQuality.Normal).Sum(x=>x.quantity);
-                int n=Mathf.Min(target-done,stock);
-                if(PactButton(new Rect(w-220,y+5,196,42),done==target?"已交齐":$"交付 {n} 件",n>0))
-                {
-                    int sent=gear?SupplyLord(city,line,supplyCap):SubmitLevy(city,job,i);
-                    oathMessage=$"已交付 {sent} 件。"+(job.Completed?"本期已完成。":"");
-                }
-            }
+            int sent = gear ? SupplyLord(city, line, supplyCap) : SubmitLevy(city, levy, index);
+            oathMessage = $"已交付 {name} ×{sent}。";
         }
-        else if(active)
+    }
+
+    private void DrawShortTerms(WorldLocation city, ShortContract job, float w, float h)
+    {
+        bool active = fealty.temporary.active.Contains(job);
+        var term = ShortContract.Terms[(int)job.kind];
+        var symbol = Seal.Militia + (int)job.kind;
+        HallGlyph(new Rect(22, 73, 58, 58), symbol);
+        GUI.Label(new Rect(96, 73, w - 121, 27), job.Title + "契约    ·    " + (active ?
+            $"第 {job.period}/{job.Periods} 期    ·    本期已发 {job.Collected} 贡献点" : $"{job.Periods} 期 × {job.Length} 天"), partySkin.heading);
+        GUI.Label(new Rect(96, 102, w - 121, 32), term.benefit, partySkin.body);
+        GUI.Label(new Rect(22, 142, 65, 32), "权利", partySkin.section);
+        HallStamp(75, 140, Seal.Daily, "+" + job.Income, "每日贡献");
+        HallStamp(170, 140, Seal.Standing, "+" + term.standing, "履约声望");
+        switch (job.kind)
         {
-            GUI.Label(new Rect(22,143,w-44,36),job.kind==ShortKind.Hunt?
-                $"击败野兽 {job.victories}/2    ·    采集 {job.harvested}/30":$"本期进度   {job.Done}/{job.Goal}",partySkin.section);
-            PartySkin.Meter(new Rect(22,190,w-44,12),job.Done,job.Goal,PartySkin.Teal);
-            if(job.camp!=null && !job.Completed)
-            {
-                var tile=job.camp.warband.tile;
-                GUI.Label(new Rect(22,220,w-260,36),$"{job.camp.warband.displayName}    ({tile.x}, {tile.y})",partySkin.strong);
-                if(partySkin.Button(new Rect(w-216,216,194,42),"定位营地",true))
-                {
-                    if (DistrictMode)
-                    {
-                        ClearResponseSelection(districtEvents.At(cityInterfaceLocation)?.entries.Find(e=>e.guards?.camp==job.camp));
-                        activeBuildingIndex=AdventurePage;
-                        return;
-                    }
-                    CloseCityInterface();
-                    var view=GetMapViewport();
-                    pan=Vector2.zero;
-                    pan=ClampPan(view.size*.5f-MapPointToScreen(TileCenter(tile),GetMapRect(view)),view);
-                    ApplySelection(new SelectionOption {type=SelectionTargetType.Warband,warband=job.camp.warband});
-                }
-            }
+            case ShortKind.Militia: HallStamp(265, 140, Seal.Levy, "3×20", "基础材料", term.prize); break;
+            case ShortKind.Uniform: HallStamp(265, 140, Seal.Trial, "×5", "升星卷轴", term.prize, EquipmentBlueprintItemRules.ScrollId); break;
+            case ShortKind.Trial: HallStamp(265, 140, Seal.Trial, "×1", "二阶图纸", term.prize); break;
+            case ShortKind.Mine: HallStamp(265, 140, Seal.Mine, "×1", "一阶原石"); break;
+            case ShortKind.Muster: HallStamp(265, 140, Seal.Troops, "70%", "征用费用", term.benefit); break;
+            case ShortKind.Hunt: HallStamp(265, 140, Seal.Hunt, "×30", "动物材料", term.prize); break;
+            default: HallStamp(265, 140, Seal.Chest, "×1", "小型宝箱", term.prize); break;
         }
-        string prize=job.Completed?"已获得  "+job.receipt : $"每期奖励  声望 +{term.standing}"+
-            (job.kind==ShortKind.Muster?"":"，"+term.prize);
-        GUI.Label(new Rect(22,h-166,w-44,52),prize,pactText);
-        GUI.Label(new Rect(22,h-110,w-44,46),job.Completed?"本期已达标，剩余天数继续发放贡献点。":
-            $"提前完成仍按日发放。到期未完成扣当期已发的 150%（整期 {(job.Income*job.Length*3+1)/2} 点），另扣 0–15 声望。",pactText);
-        if(active)
-            GUI.Label(new Rect(22,h-58,w-44,36),$"第 {job.Deadline+1} 天结算   ·   每日 +{job.Income}   ·   "+
-                (job.period==job.Periods?"结算后自动结束":"结算后开始下一期"),partySkin.section);
-        else if(confirmShort==job)
+        GUI.Label(new Rect(375, 148, w - 398, 69), job.Completed ? "已发放  " + job.receipt : term.prize, partySkin.body);
+        PartySkin.Fill(new Rect(22, 235, w - 44, 1), PartySkin.Rule);
+        GUI.Label(new Rect(22, 248, w - 300, 34), "义务    ·    " + (job.delivery.orders.Count > 0 ?
+            "仅限自制、完好、未上锁的装备" : $"进度  {job.Done}/{job.Goal}"), partySkin.section);
+        GUI.Label(new Rect(22, 285, w - 44, 39), term.task, partySkin.body);
+        if (job.delivery.orders.Count > 0)
         {
-            if(partySkin.Button(new Rect(22,h-59,210,40),"确认签约",true))
-            {
-                SignShort(city,job);
-                confirmShort=null;
-            }
-            if(partySkin.Button(new Rect(248,h-59,138,40),"取消"))confirmShort=null;
+            SupplyCeiling(w, 248);
+            for (int i = 0; i < job.delivery.orders.Count; i++) DrawOrder(city, w, 330 + i * 63, job.delivery.orders[i], active);
+        }
+        else if (job.kind == ShortKind.Levy)
+        {
+            for (int i = 0; i < 2; i++) DrawOrder(city, w, 330 + i * 63, null, active, job, i);
         }
         else
         {
-            bool available=fealty.temporary.active.Count<ShortLimit;
-            if(PactButton(new Rect(22,h-59,244,40),available?"签署临时契约":"临时契约名额已满",available))confirmShort=job;
+            HallStamp(14, 334, symbol, job.kind == ShortKind.Hunt ? $"{job.victories}/2" : $"{job.Done}/{job.Goal}", job.Title,
+                ready:job.kind == ShortKind.Hunt ? job.victories >= 2 : job.Done >= job.Goal);
+            if (job.kind == ShortKind.Hunt) HallStamp(120, 334, Seal.Levy, $"{job.harvested}/30", "采集兽材",ready:job.harvested>=30);
+            if (active && job.camp != null && !job.Completed && partySkin.Button(new Rect(135, 345, 185, 42), "定位营地", true))
+            {
+                if (DistrictMode)
+                {
+                    ClearResponseSelection(districtEvents.At(city)?.entries.Find(e => e.guards?.camp == job.camp));
+                    activeBuildingIndex = AdventurePage;
+                    return;
+                }
+                CloseCityInterface();
+                var view = GetMapViewport();
+                pan = Vector2.zero;
+                pan = ClampPan(view.size * .5f - MapPointToScreen(TileCenter(job.camp.warband.tile), GetMapRect(view)), view);
+                ApplySelection(new SelectionOption { type = SelectionTargetType.Warband, warband = job.camp.warband });
+            }
+        }
+        HallGlyph(new Rect(22, h - 115, 36, 36), job.Completed ? Seal.Daily : Seal.Penalty);
+        GUI.Label(new Rect(72, h - 117, w - 95, 42), job.Completed ? "本期已达标，剩余天数继续发放贡献点。" :
+            $"到期未完成将扣回本期已发贡献点的 150%（整期 {(job.Income * job.Length * 3 + 1) / 2} 点），另扣 0–15 声望。", partySkin.body);
+        Rect action = new(22, h - 59, 203, 40);
+        if (active) GUI.Label(new Rect(22, h - 59, w - 44, 40), $"第 {job.Deadline} 回合末结算    ·    " +
+            (job.period == job.Periods ? "本期结束后自动终止" : "结算后开始下一期"), partySkin.section);
+        else
+        {
+            bool free = fealty.temporary.active.Count < ShortLimit;
+            if (PactButton(action, free ? "签署契约" : "短期契约名额已满", free)) SignShort(city, job);
         }
     }
 }

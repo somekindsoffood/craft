@@ -18,6 +18,7 @@ public sealed class MainMenuController : MonoBehaviour
     private float volume = 0.8f;
     private bool fastMode;
     private bool fullscreen = true;
+    private bool map3D;
     private const string WidthKey = "Craft.ResolutionWidth", HeightKey = "Craft.ResolutionHeight";
     private List<Vector2Int> resolutions;
     private int resolutionIndex;
@@ -63,8 +64,8 @@ public sealed class MainMenuController : MonoBehaviour
 
     private void EnsureStyles()
     {
-        if (skin != null) return;
-        skin = new PartySkin();
+        if (skin != null && !skin.RefreshTheme()) return;
+        skin ??= new PartySkin();
         primary = new GUIStyle(skin.action) { fontSize = 19 };
         secondary = new GUIStyle(skin.control) { fontSize = 17 };
         header = PartySkin.Label(23, PartySkin.Teal, true);
@@ -146,6 +147,7 @@ public sealed class MainMenuController : MonoBehaviour
         {
             resolutions = DisplaySizes();
             resolutionIndex = Mathf.Max(0, resolutions.IndexOf(SavedSize));
+            map3D = MapScene3D.Enabled;
             page = Page.Settings;
         }
         if (GUI.Button(new Rect(left, y + 178, 224, 46), "退出", secondary))
@@ -173,6 +175,7 @@ public sealed class MainMenuController : MonoBehaviour
         PlayerPrefs.SetInt("Craft.FastMode", fastMode ? 1 : 0);
         PlayerPrefs.Save();
         ApplyDayDuration();
+        GamePlaceholder.StartWithLesson = worldSettings.tutorial;
         statusMessage = "正在创建世界…";
         SceneManager.LoadScene("Game");
     }
@@ -181,6 +184,7 @@ public sealed class MainMenuController : MonoBehaviour
     {
         var panel = new Rect(Mathf.Round((width - w) / 2), Mathf.Round((height - h) / 2), w, h);
         skin.Panel(panel);
+        skin.Panorama(new Rect(panel.x+12,panel.y+7,panel.width-24,65),.68f);
         var area = PartySkin.Inset(panel, 26);
         GUI.Label(new Rect(area.x, area.y, area.width - 100, 36), title, header);
         if (skin.Button(new Rect(area.xMax - 86, area.y, 86, 36), "返回")) GoBack();
@@ -244,20 +248,39 @@ public sealed class MainMenuController : MonoBehaviour
 
     private void DrawScenarios(float width, float height)
     {
-        var area = Dialog(width, height, 660, 238, "选择剧本");
-        if (skin.Button(new Rect(area.x,area.y+72,area.width,52), "自由世界", true))
+        var area = Dialog(width, height, 660, 600, "选择剧本");
+        bool Choice(int index,string title,string description)
         {
-            worldSettings.tutorial = false;
-            worldSettings.fogOfWar = true;
-            page = Page.World;
+            float top=area.y+62+index*100;
+            bool clicked=skin.Button(new Rect(area.x,top,area.width,48),title,index==0);
+            GUI.Label(new Rect(area.x+5,top+51,area.width-10,34),description,skin.body);
+            return clicked;
         }
-        GUI.Label(new Rect(area.x+5,area.y+131,area.width-10,34),
-            "一名工匠、5,000 金币，从基地城市开启你的工坊。",skin.body);
+        if (Choice(0,"自由世界","一名工匠、5,000 金币，从基地城市开启你的工坊。"))
+        {
+            worldSettings.tutorial=false;
+            worldSettings.fogOfWar=true;
+            page=Page.World;
+        }
+        if (Choice(1,"新手教程","一阶普通材料各 100 份，跟随引导为第一位英雄锻造装备。"))
+        {
+            worldSettings.tutorial=true;
+            worldSettings.fogOfWar=true;
+            worldSettings.mapSize=1;
+            worldSettings.settlementCount=20;
+            page=Page.World;
+        }
+        if (Choice(2,"地形1  ·  测试","查看地形、资源、建筑与地点。可缩放和点选，不写入存档。"))
+            GamePlaceholder.OpenTerrainGallery();
+        if (Choice(3,"领地事件1  ·  测试","查看全部事件、临时商人和驻军计划。不会覆盖自动存档。"))
+            GamePlaceholder.OpenDistrictShowcase();
+        if (Choice(4,"队伍1  ·  测试","测试换装、拆分合并、训练场招募和贡献点征用。不会覆盖自动存档。"))
+            GamePlaceholder.OpenTeamShowcase();
     }
 
     private void DrawWorldSetup(float width, float height)
     {
-        var area = Dialog(width, height, 600, 628, "自由世界 · 世界选项");
+        var area = Dialog(width, height, 600, 628, worldSettings.tutorial ? "新手教程 · 世界选项" : "自由世界 · 世界选项");
         float x = area.x, y = area.y + 66;
         GUI.Label(new Rect(x, y, 102, 40), "世界种子", skin.section);
         seedText = Field(new Rect(x + 112, y, 338, 40), seedText);
@@ -299,7 +322,7 @@ public sealed class MainMenuController : MonoBehaviour
 
     private void DrawSettings(float width, float height)
     {
-        var area = Dialog(width, height, 548, 384, "游戏设置");
+        var area = Dialog(width, height, 548, 542, "游戏设置");
         float nextVolume = Slider(new Rect(area.x, area.y + 66, area.width, 44), "主音量", volume, 0, 1, true);
         if (volume != nextVolume)
         {
@@ -322,8 +345,15 @@ public sealed class MainMenuController : MonoBehaviour
         GUI.Label(new Rect(area.x, y + 48, area.width, 30),
             $"当前画面 {Screen.width} × {Screen.height}　选择后点击应用", skin.body);
         fullscreen = nextFullscreen;
+        y += 92;
+        GUI.Label(new Rect(area.x, y, 102, 40), "地图模式", skin.section);
+        float optionWidth = (area.width - 124) / 2;
+        if (skin.Button(new Rect(area.x + 112, y, optionWidth, 40), "2D 地图", !map3D)) map3D = false;
+        if (skin.Button(new Rect(area.xMax - optionWidth, y, optionWidth, 40), "3D 地图", map3D)) map3D = true;
+        skin.ThemeChooser(new Rect(area.x,y+54,area.width,98));
         if (GUI.Button(new Rect(area.center.x - 100, area.yMax - 44, 200, 44), "应用并返回", primary))
         {
+            MapScene3D.Enabled = map3D;
             PlayerPrefs.SetInt(WidthKey, size.x);
             PlayerPrefs.SetInt(HeightKey, size.y);
             PlayerPrefs.SetInt("Craft.Fullscreen", fullscreen ? 1 : 0);

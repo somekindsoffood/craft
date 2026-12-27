@@ -89,7 +89,8 @@ public sealed partial class GamePlaceholder
 
     private string BuyVisitorLot(Visitor v,GuildLot lot)
     {
-        if(!visitors.Waiting(v) || !v.wares.Contains(lot) || lot.sold || lot.OwnedPlan(inventory)) return "商品已售出或已学习";
+        if((!visitors.Waiting(v) && !visitors.accepted.Contains(v)) || !v.wares.Contains(lot) ||
+            lot.sold || lot.OwnedPlan(inventory)) return "商品已售出或已学习";
         if(gold<lot.price) return "金币不足";
         if(!inventory.CanStoreBatch(lot.goods.Where(x=>BlueprintOffer.Find(x.item?.definitionId)==null))) return "基地仓库空间不足，未扣款";
         lot.sold=true;
@@ -114,9 +115,7 @@ public sealed partial class GamePlaceholder
     private bool AcceptVisit(Visitor v)
     {
         if(!visitors.Waiting(v) || v.lines.Count==0 || VisitCount(v.type)>=VisitLimit(v.type)) return false;
-        visitors.Remove(v);
         v.due=Today+v.duration;
-        v.wares.Clear();
         visitors.accepted.Add(v);
         return true;
     }
@@ -137,34 +136,36 @@ public sealed partial class GamePlaceholder
     {
         internal List<(VisitorLine line,InventoryItem item,int count)> picks=new();
         internal int missing;
-        internal int quote, recruitQuote, orderValue;
+        internal int quote, orderValue, fame;
         internal bool Ready => missing==0;
         internal int Count(VisitorLine line)=>picks.Where(x=>x.line==line).Sum(x=>x.count);
     }
     // 绿色标识和委托簿计数只查数量，完整的逐件排序只在打开订单时进行。
     // 每张订单由不重复的图纸或一个物品组成。
-    private bool VisitReady(Visitor v)
+    private bool VisitLineReady(VisitorLine line)
     {
-        if(v.lines.Count==0) return false;
-        foreach(var line in v.lines)
+        int left=line.Left;
+        if(left<=0) return true;
+        foreach(var x in visitorStock ?? inventory.GetItems())
         {
-            int left=line.Left;
-            foreach(var x in visitorStock)
-            {
-                if(left<=0) break;
-                if(line.Matches(x,EquipmentQuality.Holy,false)) left-=x.quantity;
-            }
-            if(left>0) return false;
+            if(line.Matches(x,EquipmentQuality.Holy,true)) left-=x.quantity;
+            if(left<=0) return true;
         }
-        return true;
+        return false;
     }
+
+    private bool VisitReady(Visitor v) => v.lines.Count>0 && v.lines.TrueForAll(VisitLineReady);
     private List<InventoryItem> visitorStock;
-    private DeliveryBatch PreviewVisit(Visitor v,EquipmentQuality cap=EquipmentQuality.Holy,bool extras=false)
+    private DeliveryBatch PreviewVisit(Visitor v,EquipmentQuality cap=EquipmentQuality.Holy,bool extras=false,
+        Dictionary<InventoryItem,int> selected=null)
     {
         var batch=new DeliveryBatch();
         var taken=new Dictionary<InventoryItem,int>();
         var stock=inventory.GetItems();
-        int sum=v.held.Sum(x=>GuildBranch.Value(x)*x.quantity);
+        // 委托报价由要求的品质和总数量确定，不随库存、分批交付或手选高品质物品变化。
+        int sum=v.lines.Sum(line=>line.amount*(line.itemValue>0 ? line.itemValue :
+            line.Gear is EquipmentDefinition d ? EquipmentQualityRules.Price(d.value,line.quality,0) :
+            Math.Max(2,ItemRegistry.Find(line.id)?.value??0)));
         foreach(var line in v.lines)
         {
             int left=line.Left;
@@ -173,32 +174,35 @@ public sealed partial class GamePlaceholder
                 .OrderBy(x=>x.equipment!=null?(int)x.equipment.quality:(int)x.item.quality).ThenBy(GuildBranch.Value))
             {
                 taken.TryGetValue(x,out int used);
-                int n=Math.Min(x.quantity-used,left);
+                int available=x.quantity;
+                if(selected!=null && (!selected.TryGetValue(x,out available) || available>x.quantity)) continue;
+                int n=Math.Min(available-used,left);
                 if(n<=0) continue;
                 batch.picks.Add((line,x,n));
-                sum+=GuildBranch.Value(x)*n;
                 taken[x]=used+n;
                 left-=n;
                 if(left==0) break;
             }
             batch.missing+=left;
         }
-        batch.orderValue=VisitorValue(v,sum,false);
-        batch.quote=craftBlessing.VisitorReward(batch.orderValue);
-        batch.recruitQuote=VisitorCash(v,sum,true);
+        batch.orderValue=VisitorValue(v,sum);
+        batch.quote=VisitorCash(batch.orderValue);
+        if(v.office!=null && (v.office.lord==null || v.office.lord.ActiveCity))
+            batch.fame=Math.Min(craftBlessing.VisitorReward(v.fame),Math.Max(0,1000-v.office.Fame));
         return batch;
     }
-    private static int VisitorValue(Visitor v,int value,bool recruit) =>
-        Math.Max(1,(int)Math.Round((double)value*(recruit?20:v.rate)/100));
-    private int VisitorCash(Visitor v,int value,bool recruit) =>
-        craftBlessing.VisitorReward(VisitorValue(v,value,recruit));
+    private static int VisitorValue(Visitor v,int value) =>
+        Math.Max(1,(int)Math.Round((double)value*v.rate/100));
+    // 在原金币结算结果上增加 20%，按整单四舍五入。贡献、声望和丰饶充能仍按原值。
+    private int VisitorCash(int baseValue)
+    {
+        long original=craftBlessing.VisitorReward(baseValue);
+        return (int)Math.Min(int.MaxValue,(original*6+2)/5);
+    }
 
     private void AwardVisitorPrize(InventoryItem x)
     {
-        // 按总件数处理半件，成品和宝箱逐个入库，避免实例 ID 重复。
-        double exact=x.quantity*craftBlessing.VisitorMultiplier;
-        int count=(int)exact;
-        if(exact>count && UnityEngine.Random.value<0.5f) count++;
+        int count=craftBlessing.VisitorReward(x.quantity);
         if(BlueprintOffer.Find(x.item?.definitionId) is BlueprintOffer plan)
         {
             if(!inventory.Blueprints.HasBlueprint(plan.id))
@@ -229,13 +233,18 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private string DeliverVisit(Visitor v,EquipmentQuality cap,bool extras,bool recruit)
+    private string DeliverVisit(Visitor v,EquipmentQuality cap,bool extras,bool? recruit=null,
+        Dictionary<InventoryItem,int> selected=null)
     {
         bool accepted=visitors.accepted.Contains(v);
-        if(!accepted && !visitors.Waiting(v) || v.lines.Count==0) return "订单已失效";
-        var batch=PreviewVisit(v,cap,extras);
-        if(!batch.Ready && (!accepted || recruit || batch.picks.Count==0)) return "可交付物品不足";
-        if(recruit && (v.hero==null || playerTeams.Base==null)) return "无法招募";
+        if((!accepted && !visitors.Waiting(v)) || v.lines.Count==0) return "订单已失效";
+        var batch=PreviewVisit(v,cap,extras,selected);
+        // 必须逐件验证手选数量，不能用另一件同款自动补足。
+        if(selected!=null && (selected.Count==0 || selected.Values.Any(n=>n<=0) ||
+            batch.picks.Sum(p=>p.count)!=selected.Values.Sum())) return "选择已变化，请重新确认";
+        bool join=recruit==true;
+        if(!batch.Ready && (!accepted || join || batch.picks.Count==0)) return "可交付物品不足";
+        if(join && (v.hero==null || playerTeams.Base==null)) return "无法招募";
         foreach(var pick in batch.picks)
         {
             var x=pick.item;
@@ -246,22 +255,32 @@ public sealed partial class GamePlaceholder
             v.held.Add(detached);
             pick.line.delivered+=pick.count;
         }
-        if(!v.Complete) return "已暂存本批物品，交齐后统一结算";
+        if(!v.Complete) return "已暂存本批物品。";
+        // 实物已交齐，确认前由柜台保管。读档或重开窗口时由订单本身恢复选择。
+        if(v.AwaitingRecruitment && !recruit.HasValue) return "";
+        return SettleVisit(v,batch,join);
+    }
+
+    private string SettleVisit(Visitor v,DeliveryBatch batch,bool recruit)
+    {
+        if(!v.Complete || (!visitors.accepted.Contains(v) && !visitors.Waiting(v))) return "订单已失效";
         if(recruit)
         {
-            foreach(var line in v.lines)
-                v.hero.equipmentSlots[line.heroSlot].SetHeroItem(v.held.First(x=>x.equipment.definitionId==line.id).equipment);
+            if(v.hero==null || v.lines.Any(l=>l.heroSlot<0 || l.heroSlot>=v.hero.equipmentSlots.Count ||
+                !v.held.Any(x=>x.equipment?.definitionId==l.id))) return "无法招募，请检查交付装备";
             if(playerTeams.Recruit(playerTeams.Base,v.hero)==null) return "无法招募，请检查基地";
+            foreach(var line in v.lines)
+                v.hero.equipmentSlots[line.heroSlot].SetHeroItem(v.held.First(x=>x.equipment?.definitionId==line.id).equipment);
         }
         visitors.Remove(v);
-        int amount=recruit?batch.recruitQuote:batch.quote;
+        int amount=batch.quote;
         EarnGold(amount);
         ledger.sales+=amount;
         string result=(recruit?v.hero.displayName+" 已加入驻军，":"")+$"金币 +{amount:N0}";
         if(craftBlessing.OrdersLeft>0) result+=$"  丰饶 ×{craftBlessing.VisitorMultiplier:0.#}";
         if(v.office!=null)
         {
-            int credit=craftBlessing.VisitorReward(v.Points), fame=craftBlessing.VisitorReward(v.fame);
+            int credit=craftBlessing.VisitorReward(v.Points), fame=batch.fame;
             v.office.credit+=credit;
             if(v.office.lord!=null)
             {

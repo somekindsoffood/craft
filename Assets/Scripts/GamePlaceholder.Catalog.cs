@@ -116,7 +116,7 @@ public sealed partial class GamePlaceholder
                     GUI.DrawTexture(art, GetEquipmentIcon(gear), ScaleMode.ScaleToFit);
                     break;
                 case CityBuilding building:
-                    GUI.DrawTexture(art, BuildingIcon(building), ScaleMode.ScaleToFit);
+                    RegisterArt(art, building);
                     break;
                 case GameSkill skill:
                     var node = ProductionSkillTreeRegistry.FindNode(skill.id);
@@ -140,7 +140,7 @@ public sealed partial class GamePlaceholder
                     break;
                 case ItemDefinition item:
                     if (CraftRelic.Find(item.id) is CraftRelic relic) partySkin.Relic(art, relic);
-                    else if (!inventory.TryDrawItemIcon(art, item.id)) partySkin.ItemEmblem(art, item.type);
+                    else DrawResource(art,item.id);
                     break;
             }
             GUI.Label(new Rect(art.xMax + 10, card.y + 9, card.width - 105, 34), name, partySkin.section);

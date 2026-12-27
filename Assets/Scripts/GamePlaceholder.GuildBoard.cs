@@ -6,11 +6,9 @@ public sealed partial class GamePlaceholder
     private GuildOrder selectedOrder, readingOrder;
     private Vector2 guildStoryScroll;
     private GUIContent guildStory;
-    private int guildFilter;
+    private Visitor guildVisit;
     private Vector2 portraitScroll;
-    private GUIStyle guildStoryStyle, guildTitleStyle, orderHeading, orderBadge, longOfficer;
-    private static readonly string[] BoardFilters={"全部","已接","本会"};
-    private static readonly string[] OfficerLabels={"深岩","苍林","红炉","七曜","星环","白银","远行者"};
+    private GUIStyle guildStoryStyle, guildTextBase;
     private static readonly Color32[] ContractColors={
         new(69,101,78,255),new(49,99,135,255),new(109,67,134,255),
         new(161,80,33,255),new(149,45,49,255)
@@ -20,195 +18,223 @@ public sealed partial class GamePlaceholder
     {
         SelectOffice(issuer,0);
         selectedOrder=order;
+        guildVisit=null;
     }
 
     private void VisitGuildCounter(GuildOffice issuer)
     {
-        if (guildFilter==2) guildListScroll=Vector2.zero;
         SelectOffice(issuer,issuer.CanExchange(BuildingDay) ? 1 : 0);
     }
 
     private void DrawOfficer(Rect rect,GuildOffice issuer)
     {
-        if(!guildPortraits.TryGetValue(issuer.kind,out var unit))
-            guildPortraits[issuer.kind]=unit=UnitRegistry.CreateInstance(GuildFaces[(int)issuer.kind]);
-        GUI.DrawTexture(rect,GetUnitPortraitVariant(unit,""),ScaleMode.ScaleToFit);
+        DrawGuildOfficer(rect,issuer);
         if (issuer.lord!=null)
             DrawFactionBanner(new Rect(rect.xMax-rect.width*.32f,rect.center.y,rect.width*.31f,rect.height*.46f),issuer.lord);
     }
 
-    private static string RewardLine(GuildOrder t) =>
-        $"声望 +{t.fame}    贡献 +{GuildOffice.Scale(GuildOffice.Rewards[t.grade],t.tier):N0}";
-
-    private void DrawGuildSidebar()
+    private void DrawGuildOrders(float w,float h)
     {
-        orderHeading ??= PartySkin.Label(15,PartySkin.Ink,true,true);
-        orderBadge ??= PartySkin.Label(12,PartySkin.Cream,true,true);
-        var list=guilds.offices.Where(g=>g.Visible(BuildingDay)).ToList();
-        PartySkin.Fill(new Rect(306,63,1,576),PartySkin.Rule);
-        GUI.Label(new Rect(22,58,156,30),$"委托栏   {guilds.Active} / {guilds.Capacity}",partySkin.heading);
-        GUI.Label(new Rect(184,60,118,28),$"{GuildLeague.Period-guilds.day%GuildLeague.Period} 天后换榜",partySkin.caption);
-        for(int i=0;i<BoardFilters.Length;i++)
-            if(partySkin.Button(new Rect(22+92*i,92,86,30),BoardFilters[i],guildFilter==i))
-            {
-                guildFilter=i;
-                guildListScroll=Vector2.zero;
-            }
+        var all=guilds.offices.Where(g=>g.Visible(BuildingDay))
+            .SelectMany(g=>g.board.Select(t=>(issuer:g,order:t))).ToList();
+        var active=all.Where(x=>x.order.accepted).ToList();
+        var offers=all.Where(x=>!x.order.accepted).ToList();
+        var guests=visitors.accepted.Where(v=>v.office!=null).ToList();
+        if(guildVisit!=null && !guests.Contains(guildVisit)) guildVisit=null;
+        if(guildVisit==null && !all.Any(x=>x.order==selectedOrder))
+        {
+            selectedOrder=active.FirstOrDefault().order;
+            if(selectedOrder==null && guests.Count!=0) guildVisit=guests[0];
+            if(selectedOrder==null && guildVisit==null) selectedOrder=offers.FirstOrDefault().order;
+        }
+        if(guildVisit!=null) office=guildVisit.office;
+        else if(selectedOrder!=null) office=all.First(x=>x.order==selectedOrder).issuer;
 
-        var entries=list.Where(g=>guildFilter!=2 || g==office)
-            .SelectMany(g=>g.board.Where(t=>guildFilter!=1 || t.accepted).Select(t=>(g,t)))
-            .OrderByDescending(pair=>pair.t.accepted).ToList();
-        var orders=new Rect(20,130,279,291);
-        bool inside=orders.Contains(Event.current.mousePosition);
-        guildListScroll=GUI.BeginScrollView(orders,guildListScroll,new Rect(0,0,259,(entries.Count+1)/2*73));
-        if(entries.Count==0) GUI.Label(new Rect(0,12,252,35),"暂无委托",partySkin.center);
-        for(int i=0;i<entries.Count;i++)
+        const float stride=101;
+        for(int column=0;column<2;column++)
         {
-            var (g,t)=entries[i];
-            var tile=new Rect(1+i%2*130,i/2*73,125,68);
-            bool hover=inside && GUI.enabled && tile.Contains(Event.current.mousePosition);
-            bool selected=guildTab==0 && selectedOrder==t;
-            partySkin.Tile(tile,false,hover);
-            if(selected) PartySkin.Fill(tile,new Color(.96f,.69f,.21f,.22f),5);
-            if(GUI.Button(tile,GUIContent.none,GUIStyle.none)) ReadOrder(g,t);
-            QuestArt.Order(new Rect(tile.x+6,tile.y+3,39,37),g.kind,t);
-            var badge=new Rect(tile.x+48,tile.y+10,67,21);
-            PartySkin.Fill(badge,ContractColors[t.grade],4);
-            GUI.Label(badge,GuildOffice.Grades[t.grade],orderBadge);
-            GUI.Label(new Rect(tile.x+2,tile.y+37,tile.width-4,25),t.title,orderHeading);
-            if(selected || t.accepted)
-                PartySkin.Fill(new Rect(tile.x+5,tile.yMax-5,tile.width-10,3),
-                    t.Completed ? Brass : t.accepted ? PartySkin.Teal : PartySkin.Rule);
-            if(t.accepted)
+            bool taken=column==0;
+            var rows=taken ? active : offers;
+            int count=rows.Count+(taken ? guests.Count : 0);
+            float width=HallList(column,h,taken ? "已接委托" : "可接委托",count,stride,
+                taken ? "尚未接取委托" : "本期暂无新委托");
+            for(int i=0;i<count;i++)
             {
-                var seal=new Rect(tile.x,tile.y,19,19);
-                PartySkin.Fill(seal,t.Completed ? new Color32(159,99,27,255) : PartySkin.Teal,9);
-                GUI.Label(seal,t.Completed ? "成" : "接",orderBadge);
+                var v=i<rows.Count ? null : guests[i-rows.Count];
+                var g=v==null ? rows[i].issuer : v.office;
+                var t=v==null ? rows[i].order : null;
+                var cell=new Rect(0,i*stride,width,stride-6);
+                bool selected=v==null ? selectedOrder==t : guildVisit==v;
+                bool over=GUI.enabled && cell.Contains(Event.current.mousePosition);
+                partySkin.ChoiceFrame(cell,selected,over);
+                var icon=new Rect(6,cell.y+15,63,63);
+                if(v!=null) DrawOfficer(icon,g);
+                else QuestArt.Order(icon,g.kind,t);
+                var title=v==null ? t.title : "柜台委托";
+                string state=v!=null ? $"铁匠铺  ·  余 {v.TurnsLeft(Today)} 回合" :
+                    taken ? (t.Completed ? "已达标" : $"进度  {t.Progress(inventory)}/{t.target}") :
+                    $"{GuildOffice.Grades[t.grade]}  ·  {GuildOffice.Deadlines[t.grade]} 天";
+                GUI.Label(new Rect(70,cell.y+7,width-76,28),title,selected ? partySkin.onJade : partySkin.strong);
+                GUI.Label(new Rect(70,cell.y+35,width-76,24),g.Name,selected ? partySkin.level : partySkin.caption);
+                GUI.Label(new Rect(70,cell.y+59,width-76,26),state,selected ? partySkin.level : partySkin.caption);
+                if(GUI.Button(cell,GUIContent.none,GUIStyle.none))
+                {
+                    ReadOrder(g,t);
+                    guildVisit=v;
+                }
             }
-            if(hover)
-            {
-                string progress=t.accepted ? $"进度 {t.Progress(inventory)}/{t.target}" : $"目标 {t.target}";
-                guildTip=$"{g.Name}  ·  {GuildOfficers[(int)g.kind]}\n{t.title}  ·  {GuildOffice.Grades[t.grade]}  ·  {t.TimeLabel(guilds.day)}\n"+
-                    $"{t.Requirement}\n{progress}    {RewardLine(t)}";
-            }
+            GUI.EndScrollView();
         }
-        GUI.EndScrollView();
-        PartySkin.Fill(new Rect(21,429,274,1),PartySkin.Rule);
-        GUI.Label(new Rect(22,436,153,29),"行会代表",partySkin.heading);
-        GUI.Label(new Rect(165,436,129,29),"点击肖像兑换",partySkin.caption);
-        var reps=new Rect(20,469,279,170);
-        bool overReps=reps.Contains(Event.current.mousePosition);
-        portraitScroll=GUI.BeginScrollView(reps,portraitScroll,new Rect(0,0,258,(list.Count+3)/4*84));
-        for(int i=0;i<list.Count;i++)
-        {
-            var g=list[i];
-            var r=new Rect(1+i%4*64,i/4*84,61,80);
-            bool hover=overReps && GUI.enabled && r.Contains(Event.current.mousePosition);
-            if(g==office || hover) partySkin.Tile(r,false,true);
-            if(GUI.Button(r,GUIContent.none,GUIStyle.none)) VisitGuildCounter(g);
-            DrawOfficer(new Rect(r.x+2,r.y+1,57,57),g);
-            DrawGuildSeal(new Rect(r.x+1,r.y+36,21,21),g);
-            string name=g.lord==null ? OfficerLabels[(int)g.kind] : g.Name.Replace("领主府","");
-            longOfficer ??= PartySkin.Label(11,PartySkin.Ink,true,true);
-            if(name.Length>5) name=name.Substring(0,4)+"…";
-            GUI.Label(new Rect(r.x,r.y+56,r.width,20),name,name.Length>4 ? longOfficer : partySkin.caption);
-            if(g==office) PartySkin.Fill(new Rect(r.x+6,r.yMax-4,49,3),PartySkin.Teal);
-            if(hover) guildTip=$"{g.Name}    {GuildOfficers[(int)g.kind]}\n"+
-                $"{GuildOffice.Ranks[g.Level]}   {g.Fame} 声望   ·   {g.credit:N0} 贡献";
-        }
-        GUI.EndScrollView();
+
+        var sheet=HallSheet(w,h);
+        if(guildVisit!=null) DrawGuildVisit(guildVisit,sheet.width,h);
+        else if(selectedOrder!=null) DrawGuildOrder(selectedOrder,sheet.width,h);
+        else GUI.Label(new Rect(12,h*.45f,sheet.width-24,45),"本期委托已处理完毕，请等待换榜。",partySkin.strong);
+        GUI.EndGroup();
     }
 
-    private void DrawGuildOrders()
+    private void DrawGuildOrder(GuildOrder t,float w,float h)
     {
-        if (selectedOrder==null || !office.board.Contains(selectedOrder))
-            selectedOrder=office.board.OrderByDescending(x=>x.accepted).FirstOrDefault();
-        var t=selectedOrder;
-        if(t==null)
-        {
-            GUI.Label(new Rect(336,240,740,60),"本组织暂无委托，可从左侧查看其他委托。",partySkin.center);
-            return;
-        }
-        guildTitleStyle ??= PartySkin.Label(26,PartySkin.Ink,true);
-        guildStoryStyle ??= PartySkin.Label(16,new Color32(77,53,34,255),false,false,true);
-        var sheet=new Rect(318,151,800,447);
-        partySkin.Panel(sheet,true);
-        var ink=ContractColors[t.grade];
-        PartySkin.Fill(new Rect(338,168,3,219),ink);
-        DrawOfficer(new Rect(354,196,126,126),office);
-        QuestArt.Order(new Rect(498,162,48,48),office.kind,t);
-        GUI.Label(new Rect(346,330,145,28),GuildOfficers[(int)office.kind],partySkin.caption);
-        GUI.Label(new Rect(556,166,284,42),t.title,guildTitleStyle);
-        var badge=new Rect(846,175,76,26);
-        PartySkin.Fill(badge,ink,4);
-        GUI.Label(badge,GuildOffice.Grades[t.grade],partySkin.onJade);
         int progress=t.accepted ? t.Progress(inventory) : 0;
-        GUI.Label(new Rect(928,169,174,38),t.Completed && t.Delivery && progress < t.target ? "免过期 · 待补货" : t.TimeLabel(guilds.day),partySkin.center);
+        QuestArt.Order(new Rect(20,12,66,66),office.kind,t);
+        GUI.Label(new Rect(99,15,w-359,33),t.title,partySkin.heading);
+        GUI.Label(new Rect(99,47,w-359,25),office.Name+"   ·   "+GuildOfficers[(int)office.kind],partySkin.body);
+        var badge=new Rect(w-242,28,73,28);
+        PartySkin.Fill(badge,ContractColors[t.grade],4);
+        GUI.Label(badge,GuildOffice.Grades[t.grade],partySkin.onJade);
+        HallGlyph(new Rect(w-153,22,39,39),Seal.Time);
+        string time=t.Completed ? progress<t.target ? "待补货" : t.Delivery && !t.Gear ? "待交货" : "待领奖" :
+            t.accepted ? $"剩 {Mathf.Max(0,t.end-guilds.day)} 天" : $"限 {GuildOffice.Deadlines[t.grade]} 天";
+        GUI.Label(new Rect(w-112,22,92,39),time,partySkin.strong);
+        PartySkin.Fill(new Rect(20,87,w-40,1),PartySkin.Rule);
         if(readingOrder!=t)
         {
             readingOrder=t;
             guildStoryScroll=Vector2.zero;
             guildStory=new GUIContent(GuildStories.Tell(office,t));
         }
-        // 单独滚动来信，任务目标、报酬和操作始终可见。
-        var view=new Rect(503,208,590,183);
-        float width=view.width-21;
-        float height=Mathf.Ceil(guildStoryStyle.CalcHeight(guildStory,width))+4;
+        if(guildTextBase!=partySkin.body)
+        {
+            guildTextBase=partySkin.body;
+            guildStoryStyle=new GUIStyle(partySkin.body){fontSize=16,alignment=TextAnchor.UpperLeft};
+        }
+        float y=h-340;
+        float side=Mathf.Min(164,y-116);
+        DrawOfficer(new Rect(25,100+(y-106-side)/2,side,side),office);
+        var view=new Rect(side+44,103,w-side-62,y-115);
+        float width=view.width-22;
+        float height=Mathf.Ceil(guildStoryStyle.CalcHeight(guildStory,width))+6;
         guildStoryScroll=GUI.BeginScrollView(view,guildStoryScroll,new Rect(0,0,width,height));
         GUI.Label(new Rect(0,0,width,height),guildStory,guildStoryStyle);
         GUI.EndScrollView();
 
-        PartySkin.Fill(new Rect(344,398,747,1),PartySkin.Rule);
-        GUI.Label(new Rect(347,407,110,30),"委托要求",partySkin.heading);
-        string requirement=t.Requirement;
-        if(t.goal==GuildGoal.Crafts && labelStyle.CalcSize(new GUIContent(requirement)).x>610)
-            requirement=requirement.Replace(" 每种","\n每种");
-        GUI.Label(new Rect(464,400,616,52),requirement,labelStyle);
-        GUI.Label(new Rect(347,452,248,26),t.accepted ? $"当前进度    {progress} / {t.target}" : $"目标数量    {t.target}",partySkin.section);
-        if(t.accepted) PartySkin.Meter(new Rect(586,460,497,10),progress,t.target,PartySkin.Teal);
-        else GUI.Label(new Rect(586,452,497,26),t.Delivery ? "从基地仓库交付，提交前可核对明细。" : "从接取起累计进度。",smallStyle);
-        PartySkin.Fill(new Rect(344,482,747,1),PartySkin.Rule);
-        GUI.Label(new Rect(347,484,110,37),"约定报酬",partySkin.heading);
-        DrawGuildCoin(new Rect(461,491,25,25));
-        GUI.Label(new Rect(497,483,590,40),RewardLine(t)+
-            $"      {office.SealName} ×{(t.grade==4 ? "1–2" : "1")}   {GuildOffice.Chance[t.grade]}%",labelStyle);
-        string note=t.Gear ? "可分批交付。须完好、未锁定，无镶嵌和装饰。" :
-            t.spec.targetKind!=GuildTarget.None ? "专属战队只与玩家交战，放弃委托后撤销。" :
-            $"行业 {t.tier} 阶  ·  下期每组织 {guilds.BoardSize} 份委托";
-        GUI.Label(new Rect(346,526,395,55),note,smallStyle);
+        PartySkin.Fill(new Rect(20,y,w-40,1),PartySkin.Rule);
+        GUI.Label(new Rect(26,y+9,170,29),"委托目标",partySkin.section);
+        GUI.Label(new Rect(w-192,y+9,166,29),t.accepted ? $"进度   {progress} / {t.target}" : $"目标   ×{t.target}",partySkin.strong);
+        var target=new Rect(31,y+42,56,56);
+        if(t.Gear && t.spec.recipes?.Length==1) DrawResource(target,t.spec.recipes[0]);
+        else if(t.spec.targetKind!=GuildTarget.None) HallGlyph(target,Seal.Hunt);
+        else QuestArt.Order(target,office.kind,t);
+        GUI.Label(new Rect(106,y+33,w-140,74),t.Requirement,partySkin.body);
+        if(t.accepted) PartySkin.Meter(new Rect(31,y+110,w-62,7),progress,t.target,PartySkin.Teal);
+        PartySkin.Fill(new Rect(20,y+131,w-40,1),PartySkin.Rule);
+        GUI.Label(new Rect(26,y+141,163,28),"委托奖励",partySkin.section);
+        if(DistrictMode)
+            CityStat(new Rect(142,y+139,152,30),Seal.Gold,$"+{t.RewardGold:N0}","委托金币，按委托难度和发布时的行业位阶计算");
+        float pitch=(w-56)/3;
+        int fame=office.lord?.ActiveCity==false ? 0 : Mathf.Clamp(t.fame,0,1000-office.Fame);
+        DrawOrderReward(28,y+176,pitch,r=>HallGlyph(r,Seal.Standing),"声望","+"+fame,office.Name+"声望，上限 1000");
+        DrawOrderReward(28+pitch,y+176,pitch,DrawGuildCoin,"贡献",
+            $"+{GuildOffice.Scale(GuildOffice.Rewards[t.grade],t.tier):N0}",office.Name+"的贡献兑换额度");
+        DrawOrderReward(28+2*pitch,y+176,pitch,r=>DrawGuildSeal(r,office),office.SealName,
+            (t.grade==4 ? "×1–2" : "×1")+"  ·  "+GuildOffice.Chance[t.grade]+"%","结算时有机会获得刷新卷，可刷新该组织的兑换货品。");
+        PartySkin.Fill(new Rect(20,h-85,w-40,1),PartySkin.Rule);
         if(!t.accepted)
         {
-            if(partySkin.Button(new Rect(897,532,180,46),"接取委托",true))
+            bool room=guilds.Active<guilds.Capacity;
+            GUI.Label(new Rect(28,h-73,w-247,57),!room ? "名额已满。完成或放弃已接委托，或研究「多方缔约」。" :
+                t.Gear ? "可分批交货，已提交装备无法退回。" : t.Delivery ? "交付时从基地仓库扣除物品。" : "接取后开始累计进度。",partySkin.body);
+            if(PactButton(new Rect(w-202,h-66,176,46),room ? "接取委托" : "名额已满",room))
+            {
                 guildMessage=guilds.Accept(office,t,inventory);
+                if(t.accepted) hallScroll[0]=Vector2.zero;
+            }
             return;
         }
-        if(partySkin.Button(new Rect(752,532,128,46),"放弃委托"))
-            AskGuild("放弃「"+t.title+"」将清空进度，本期不补发。",()=>guilds.Remove(office,t) ? "已放弃委托。" : "委托已到期。");
-        bool enabled=GUI.enabled;
+        if(partySkin.Button(new Rect(26,h-66,142,46),"放弃委托"))
+        {
+            var issuer=office;
+            AskGuild("放弃「"+t.title+"」将清空进度，本期不补发。"+(t.Gear ? "已提交装备不会退回。" : ""),
+                ()=>guilds.Remove(issuer,t) ? "已放弃委托。" : "委托已到期。");
+        }
+        var submit=new Rect(w-202,h-66,176,46);
         if(t.Gear && progress<t.target)
         {
-            if(partySkin.Button(new Rect(897,532,180,46),"交付装备",true))
-                OpenGuildDelivery(office,t);
+            if(partySkin.Button(submit,"交付装备",true)) OpenGuildDelivery(office,t);
             return;
         }
-        GUI.enabled=enabled && progress>=t.target;
-        if(partySkin.Button(new Rect(897,532,180,46),t.Delivery && !t.Gear ? "交付物品" : "领取奖励",true))
+        if(PactButton(submit,t.Delivery && !t.Gear ? "交付物品" : "领取奖励",progress>=t.target))
         {
-            if(!t.Delivery || t.Gear) guildMessage=SubmitGuildTask(office,t);
+            var issuer=office;
+            if(!t.Delivery || t.Gear) guildMessage=SubmitGuildTask(issuer,t);
             else
             {
                 var take=t.Take(inventory);
                 AskGuild("从基地仓库扣除以下物品（优先低阶、低价值）\n"+string.Join("\n",take.Select(x=>Describe(x.item,x.count))),
-                    ()=>take.SequenceEqual(t.Take(inventory)) ? SubmitGuildTask(office,t) : "物品已变化，请重新确认。");
+                    ()=>take.SequenceEqual(t.Take(inventory)) ? SubmitGuildTask(issuer,t) : "物品已变化，请重新确认。");
             }
         }
-        GUI.enabled=enabled;
     }
+
+    private void DrawOrderReward(float x,float y,float width,System.Action<Rect> draw,string label,string amount,string tip)
+    {
+        var cell=new Rect(x,y,width,63);
+        draw(new Rect(x,y+1,59,59));
+        GUI.Label(new Rect(x+64,y+2,width-67,24),label,partySkin.body);
+        GUI.Label(new Rect(x+64,y+27,width-67,30),amount,partySkin.section);
+        if(GUI.enabled && cell.Contains(Event.current.mousePosition)) guildTip=tip;
+    }
+
+    private void DrawGuildVisit(Visitor v,float w,float h)
+    {
+        visitorStock=inventory.GetItems();
+        DrawOfficer(new Rect(32,16,105,105),v.office);
+        VisitorSign(new Rect(24,16,45,45),v);
+        GUI.Label(new Rect(157,26,w-324,37),v.Title,partySkin.heading);
+        GUI.Label(new Rect(157,66,w-324,32),"铁匠铺  ·  访客委托",partySkin.section);
+        DrawSandglass(new Vector2(w-131,54),38,v.TurnsLeft(Today),v.TurnsLeft(Today)<=1);
+        PartySkin.Fill(new Rect(20,137,w-40,1),PartySkin.Rule);
+        GUI.Label(new Rect(32,146,w-64,35),"交付需求",partySkin.heading);
+        for(int i=0;i<v.lines.Count;i++)
+        {
+            var line=v.lines[i];
+            float x=32+i%2*(w-48)/2, y=187+i/2*97;
+            DrawVisitItem(new Rect(x-4,y-4,86,86),line);
+            GUI.Label(new Rect(x+89,y,(w-48)/2-100,50),line.Label,partySkin.body);
+            GUI.Label(new Rect(x+89,y+51,142,27),$"{line.delivered} / {line.amount}",partySkin.section);
+        }
+        DrawVisitRewards(new Rect(24,h-235,w-48,127),v,PreviewVisit(v));
+        bool home=cityInterfaceLocation==playerTeams.BaseCity;
+        if(PactButton(new Rect(w-224,h-76,194,48),home ? "前往铁匠铺交付" : "需返回基地交付",home))
+        {
+            VisitTownBuilding(1);
+            InspectVisit(v);
+        }
+    }
+
     private string SubmitGuildTask(GuildOffice issuer, GuildOrder order)
     {
         bool accepted = issuer.board.Contains(order) && order.accepted;
         string result = guilds.Submit(issuer,order,inventory);
-        if (accepted && !issuer.board.Contains(order)) PracticeAction(PracticeEvent.Commission);
+        if (accepted && !issuer.board.Contains(order))
+        {
+            if(DistrictMode)
+            {
+                EarnGold(order.RewardGold);
+                result+=$" 金币 +{order.RewardGold:N0}。";
+            }
+            PracticeAction(PracticeEvent.Commission);
+        }
         return result;
     }
 }

@@ -17,14 +17,23 @@ public static class PracticeChecks
         try { obj.AddComponent<GamePlaceholder>().VerifyPractice(); }
         finally { UnityEngine.Object.DestroyImmediate(obj); }
 
+        CheckAudio();
+        Debug.Log("PRACTICE PASS 10 stages, legacy + current save, 15 cues and music");
+    }
+
+    public static void CheckAudio()
+    {
         foreach (Cue id in Enum.GetValues(typeof(Cue)))
         {
             var cue = Resources.Load<AudioClip>("Audio/"+id);
             Check(cue != null && cue.samples>1000 && cue.channels==1,id.ToString());
         }
-        var music = Resources.Load<AudioClip>("Audio/Wayfarers");
-        Check(music != null && music.channels==2 && Mathf.Abs(music.length-80)<.1f,"loop");
-        Debug.Log("PRACTICE PASS 10 stages, legacy + current save, 15 cues and music");
+        var music = CraftAudio.LoadMusic();
+        Check(music != null && music.name=="AnvilMarch" && music.channels==2 &&
+            music.frequency==48000 && Mathf.Abs(music.length-128)<.01f,"Anvil March loop");
+        var backup = Resources.Load<AudioClip>("Audio/Wayfarers");
+        Check(backup != null && backup.channels==2 && Mathf.Abs(backup.length-80)<.1f,"Wayfarers fallback");
+        Debug.Log($"AUDIO PASS {music.name} {music.samples} samples at {music.frequency} Hz, fallback and 15 cues");
     }
 }
 

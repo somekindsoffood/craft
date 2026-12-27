@@ -61,26 +61,29 @@ public sealed partial class GamePlaceholder
             ShopFill(new Rect(rect.center.x + (i - level * .5f) * 11 + 1, rect.yMax - 3, 9, 4), LitBrass, 2);
     }
 
-    private const int EstatePage = 6, AdventurePage = 7, BattlePage = 8;
+    private const int EstatePage = 6, AdventurePage = 7, GuildPage = 8;
+    private const int CityInfoSlot = 9, TeamInfoSlot = 10;
+    private static readonly int[] DistrictRail = { 1, 2, AdventurePage, EstatePage, CityInfoSlot, TeamInfoSlot, 3, 4, GuildPage };
+    private static readonly int[] LegacyRail = { 1, 2, CityInfoSlot, TeamInfoSlot, 3, 4, GuildPage };
+    private Texture2D guildHallIcon;
     private static readonly PartySkin.Emblem[] TownSymbols =
     {
         PartySkin.Emblem.Banner, PartySkin.Emblem.Forge, PartySkin.Emblem.Book,
         PartySkin.Emblem.Swords, PartySkin.Emblem.Gem, PartySkin.Emblem.Build,
-        PartySkin.Emblem.Harvest, PartySkin.Emblem.Orb, PartySkin.Emblem.Shield
+        PartySkin.Emblem.Harvest, PartySkin.Emblem.Shield
     };
     private const float TownRailWidth = 82;
+    private bool estateConstruction;
     private int LessonBuilding => LessonTab == BlacksmithShortcut ? 1 : Building;
 
     private void VisitTownBuilding(int index)
     {
         // 共用城镇入口，切换时清理上一栋建筑的临时选择，保留排队和交易进度。
-        aidChoice=null;
         var city = cityInterfaceLocation;
         PrepareCityView(city);
-        lordPage = 0;
-        oathMessage = null;
-        confirmOath = false;
-        loanRecipient = null;
+        if (index == 2) ResetHallPage(Teaching && LessonBuilding == 2 ? 2 : lordPage);
+        if (index == 2 && DistrictMode && city == playerTeams.BaseCity)
+            SyncLordMissions(districtEvents.At(city));
         if (index != 1) CraftAudio.Play(index switch
         {
             2 => Cue.Lord, 3 => Cue.Drill, 4 => Cue.Market, _ => Cue.Build
@@ -90,24 +93,39 @@ public sealed partial class GamePlaceholder
         selectedRequest = null;
         selectedMission = null;
         selectedRecruitmentBuildingIndex = -1;
+        trainingUnit = null;
+        trainingHero = null;
+        recruitQuantity = 1;
         activeBuildingIndex = index;
+        if (index == CityInfoSlot) ResetRegister();
+        if (index == TeamInfoSlot) SelectRosterTeam(activeTeam);
         if (index == 1) EnterBlacksmith(false);
+        if (index == EstatePage) ResetHoldingView();
     }
+
+    private float TownRailStep => Mathf.Min(75, Mathf.Floor((GameUi.Height - 32 - (ShowTownTrade ? 37 : 0)) / (TownPages.Length + 2)));
+    private int[] TownPages => DistrictMode ? DistrictRail : LegacyRail;
+    private bool ShowTownTrade => !DistrictMode && cityInterfaceLocation != null && cityInterfaceLocation == playerTeams.BaseCity;
+    private bool ShowTownRail => (activeBuildingIndex!=EstatePage || harvestReceipt==null) && (activeBuildingIndex != TeamInfoSlot || equipmentSlotIndex < 0) && visitingBuilding == null && selectedRequest == null && shopOverlay == ShopOverlay.None &&
+        !(tradeHallOpen && guildHall && (guildConfirm!=null || showGuildPrivileges));
+    private Rect TownRailCell(int slot) => new Rect(10, 17 + slot * TownRailStep +
+        (ShowTownTrade && slot >= TownPages.Length ? 37 : 0), TownRailWidth - 18, TownRailStep - 3);
 
     private void DrawTownPage()
     {
-        bool rail = visitingBuilding == null &&
-            selectedRequest == null && shopOverlay == ShopOverlay.None;
-        float scale = Mathf.Min(GameUi.Width / 1280f, GameUi.Height / 720f);
-        float top = Mathf.Max(96, 92 * scale);
-        int entrances = (DistrictMode ? BuildingNames.Length : 6) - 1;
-        // 商店底部保留顾客柜台空间。其余城市页面可利用整条侧栏。
-        float bottom = blacksmithInterfaceOpen ? GameUi.Height * .74f : GameUi.Height - 20;
-        float step = Mathf.Min(75, (bottom - top - 8) / entrances);
-        var strip = new Rect(6, top, TownRailWidth - 10, step * entrances + 8);
+        bool rail = ShowTownRail;
+        var pages = TownPages;
+        int count = pages.Length + 2;
+        bool trade = ShowTownTrade;
+        var strip = new Rect(6, 12, TownRailWidth - 10, TownRailStep * count + 8 + (trade?37:0));
         bool enabled = GUI.enabled;
         if (rail && Event.current.isMouse && strip.Contains(Event.current.mousePosition)) GUI.enabled = false;
-        if (tradeHallOpen) DrawTradeHall();
+        if (cityTool != CityTool.None)
+        {
+            PartySkin.Fill(new Rect(0,0,TownRailWidth,GameUi.Height),PartySkin.Dark);
+            DrawCityTool(new Rect(TownRailWidth,0,GameUi.Width-TownRailWidth,GameUi.Height));
+        }
+        else if (tradeHallOpen) DrawTradeHall();
         else if (blacksmithInterfaceOpen) DrawBlacksmithInterface();
         else DrawCityInterface();
         GUI.enabled = enabled;
@@ -115,32 +133,64 @@ public sealed partial class GamePlaceholder
 
         // 远程访问基地铁匠铺时仍须抵达城市才能使用其它建筑。
         bool local = IsPlayerAtLocation(cityInterfaceLocation) && !activeTeam.isMoving;
-        int current = tradeHallOpen ? -1 : blacksmithInterfaceOpen ? 1 : activeBuildingIndex;
-        ShopFill(strip, Walnut, 9);
-        for (int i = 1; i <= entrances; i++)
+        int current = tradeHallOpen ? (guildHall ? GuildPage : -1) : blacksmithInterfaceOpen ? 1 : activeBuildingIndex;
+        ShopFill(strip,Color.Lerp(PartySkin.Dark,Color.black,.47f),9);
+        bool home = cityInterfaceLocation == playerTeams.BaseCity;
+        for (int slot = 0; slot < count; slot++)
         {
-            var cell = new Rect(strip.x + 4, strip.y + 5 + (i-1) * step, strip.width - 8, step - 3);
-            bool available = local || i == 1 && cityInterfaceLocation == playerTeams.BaseCity;
+            bool utility = slot >= pages.Length;
+            bool library = slot == pages.Length;
+            int i = utility ? -1 : pages[slot];
+            var cell = TownRailCell(slot);
+            bool available = utility || (local || home && (i==1 || i==GuildPage || i==TeamInfoSlot || i==CityInfoSlot)) &&
+                (i!=GuildPage || playerTeams.BaseCity!=null);
             bool hover = cell.Contains(Event.current.mousePosition);
-            bool chosen = current == i;
-            ShopFill(cell, chosen ? LitBrass : hover && available ? Brass : new Color32(119,86,55,255), 6);
+            bool chosen = utility ? library && cityTool == CityTool.Encyclopedia :
+                cityTool == CityTool.None && current == i;
+            ShopFill(cell,chosen ? PartySkin.Gold : hover && available ? PartySkin.Rule : Color.Lerp(PartySkin.Rule,PartySkin.Dark,.49f),6);
             ShopFill(ShopInset(cell, chosen ? 2 : 1), chosen || hover && available
-                ? PartySkin.Teal : new Color32(54,42,34,255), 5);
-            float size = Mathf.Min(48, cell.height - 18);
+                ? PartySkin.Teal : Color.Lerp(PartySkin.Dark,Color.black,.28f),5);
+            float size = Mathf.Min(48, cell.height - 20);
             Color old = GUI.color;
             if (!available) GUI.color = new Color(1,1,1,.48f);
-            partySkin.DrawEmblem(new Rect(cell.center.x - size / 2, cell.y + 1, size, size), TownSymbols[i]);
-            GUI.Label(new Rect(cell.x, cell.yMax - 19, cell.width, 18), BuildingNames[i], partySkin.level);
+            var art=new Rect(cell.center.x-size/2,cell.y+1,size,size);
+            if (utility) AtelierGlyph(art, library ? AtelierIcon.Library : AtelierIcon.System);
+            else if (i == CityInfoSlot || i == TeamInfoSlot) HallGlyph(art, i == CityInfoSlot ? Seal.City : Seal.Team);
+            else if(i==GuildPage)
+            {
+                guildHallIcon ??= Resources.Load<Texture2D>("UI/Town/GuildHall");
+                GUI.DrawTexture(art,guildHallIcon,ScaleMode.ScaleToFit);
+            }
+            else partySkin.DrawEmblem(art,TownSymbols[i]);
+            string caption=utility ? (library ? "百科" : "系统") : i==CityInfoSlot ? "城市" : i==TeamInfoSlot ? "队伍" : i==GuildPage ? (home?"行会大厅":"行会分会") : BuildingNames[i];
+            GUI.Label(new Rect(cell.x, cell.yMax - 19, cell.width, 18), caption, partySkin.level);
             GUI.color = old;
-            if (Teaching && LessonBuilding == i && !chosen && available)
-                Guide(cell, "点击左侧「" + BuildingNames[i] + "」，直接切换建筑。", 15);
+            if (!utility && Teaching && LessonBuilding == i && current != i && available)
+                Guide(cell, "点击左侧「" + caption + "」，直接切换建筑。", 15);
             if (hover && !available)
                 ScenePlaque(new Rect(strip.xMax + 6, cell.center.y - 15, 190, 30), "队伍抵达城市后可用", false);
             if (GUI.Button(cell, GUIContent.none, GUIStyle.none) && available && !chosen)
             {
-                VisitTownBuilding(i);
+                if (utility)
+                {
+                    if (library) OpenCityTool(CityTool.Encyclopedia);
+                    else OpenGameSettings();
+                    return;
+                }
+                CloseCityTool();
+                if(i==GuildPage)
+                {
+                    OpenGuildHall();
+                    if(!home) VisitGuildCounter(guilds.Lord(LocationFaction(cityInterfaceLocation)) ?? guilds.offices[0]);
+                }
+                else VisitTownBuilding(i);
                 return;
             }
+        }
+        if (trade && partySkin.Button(new Rect(strip.x+4,strip.y+5+pages.Length*TownRailStep,strip.width-8,33),"贸易"))
+        {
+            CloseCityTool();
+            if(!tradeHallOpen || guildHall) OpenTradeHall();
         }
     }
 
@@ -151,12 +201,11 @@ public sealed partial class GamePlaceholder
         GUI.DrawTexture(screen, painting, ScaleMode.StretchToFill);
         float scale = Mathf.Min(screen.width / 1280, screen.height / 720);
         bool inside = activeBuildingIndex >= 0;
-        int focus = -1;
         var lots = TownLots[(int)race];
         for (int cell = 0; cell < lots.Length && !inside; cell++)
         {
             int index = TownEntrances[cell];
-            if (index == 0) continue;
+            if (index == 0 || DistrictMode && index == 5) continue;
             var part = lots[cell];
             Rect plaque = part.Label(screen, 116 * scale, 30 * scale);
             Rect hit = part.Area(screen);
@@ -165,7 +214,6 @@ public sealed partial class GamePlaceholder
             bool hover = GUI.enabled && (plaque.Contains(mouse) || part.Contains(screen, mouse));
             if (hover)
             {
-                focus = index;
                 part.Draw(screen, painting, SceneMaterial, true, false);
             }
             ScenePlaque(plaque, BuildingNames[index], hover);
@@ -178,43 +226,13 @@ public sealed partial class GamePlaceholder
         }
 
         if (inside) ShopFill(screen, new Color(.02f,.05f,.06f,.65f));
-        var title = new Rect(18, 12, Mathf.Min(416, screen.width - (inside || cityInterfaceLocation == playerTeams.BaseCity ? 435 : 305)), 70);
-        partySkin.Banner(title);
-        DrawFactionBanner(new Rect(34, 22, 35, 48), LocationFaction(cityInterfaceLocation));
-        GUI.Label(new Rect(82, 16, title.width-74, 31), cityInterfaceLocation.name, partySkin.title);
-        GUI.Label(new Rect(82, 49, title.width-74, 24),
-            focus >= 0 ? BuildingDescriptions[focus] : $"{cityInterfaceLocation.RaceLabel}  ·  {LocationFaction(cityInterfaceLocation)?.StandingText}  ·  {gold:N0} 金币", partySkin.subtitle);
-        Rect baseAction = new Rect(screen.xMax - 268, 20, 118, 40);
-        if (playerTeams.BaseCity == null)
+        if (!inside)
         {
-            if (GUI.Button(baseAction, "设为基地", mapInfoButtonStyle)) SetBaseHere();
-        }
-        else if (cityInterfaceLocation == playerTeams.BaseCity)
-        {
-            if (GUI.Button(new Rect(baseAction.x - (DistrictMode ? 0 : 128),20,118,40), "行会大厅", mapInfoButtonStyle)) OpenGuildHall();
-            if (!DistrictMode && GUI.Button(baseAction, "贸易大厅", mapInfoButtonStyle)) OpenTradeHall();
-        }
-        else if (GUI.Button(baseAction, "行会分会", mapInfoButtonStyle))
-        {
-            OpenGuildHall();
-            SelectOffice(guilds.Lord(LocationFaction(cityInterfaceLocation)) ?? guilds.offices[0],2);
-        }
-        Rect exit = new Rect(screen.xMax - 140, 20, 118, 40);
-        if (Teaching && LessonBuilding < 0) Guide(exit, "离开城市，继续下一步。");
-        if (GUI.Button(exit, "离开城市", mapInfoButtonStyle))
-        {
-            CloseCityInterface();
+            if(playerTeams.BaseCity==null && GUI.Button(new Rect(screen.center.x-73,screen.yMax-68,146,42),
+                "设为基地",mapInfoButtonStyle)) SetBaseHere();
             return;
         }
-        if (!inside) return;
-
-        Rect back = new Rect(screen.xMax - 396, 20, 118, 40);
-        if (GUI.Button(back, "返回城镇", mapInfoButtonStyle))
-        {
-            activeBuildingIndex = -1;
-            return;
-        }
-        DrawBuildingDetail(new Rect(TownRailWidth + 8, 92, screen.width - TownRailWidth - 36, screen.height - 120));
+        DrawBuildingDetail(new Rect(TownRailWidth+8,12,screen.width-TownRailWidth-26,screen.height-24));
     }
 }
 

@@ -250,10 +250,10 @@ internal sealed class Fealty
                 {
                     // 优先可生产的类别，同等条件下分散工位。
                     int Score(EquipmentDefinition d) => (priority?.Invoke(d) ?? 0)*2 +
-                        (BlacksmithFunctionRules.TryGetBlueprintFunction(d,out var f) && !stations.Contains(f) ? 1 : 0);
+                        (BlacksmithFunctionRules.TryGetBlueprintSpecialty(d,out var f) && !stations.Contains(f) ? 1 : 0);
                     var pick=tier==0 ? pool[random.Next(pool.Count)] :
                         pool.OrderByDescending(Score).ThenBy(_=>random.Next()).First();
-                    if (BlacksmithFunctionRules.TryGetBlueprintFunction(pick,out var station)) stations.Add(station);
+                    if (BlacksmithFunctionRules.TryGetBlueprintSpecialty(pick,out var station)) stations.Add(station);
                     orders.Add(new Supply { recipe=pick.id, required=count, minimum=minimum });
                     pool.Remove(pick);
                 }

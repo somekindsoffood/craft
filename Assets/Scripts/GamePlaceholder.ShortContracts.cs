@@ -77,7 +77,7 @@ public sealed partial class GamePlaceholder
         board.active.Add(job);
         job.start=BuildingDay;
         job.period=1;
-        oathMessage=$"已签署{job.Title}契约，第 {job.Deadline+1} 天首次结算。";
+        oathMessage=$"已签署{job.Title}契约，第 {job.Deadline} 回合末首次结算。";
         return true;
     }
 
@@ -168,7 +168,7 @@ public sealed partial class GamePlaceholder
     {
         if(pendingPactDay>0 ? !CanSupplyAtHandoff(job.delivery,job) :
             !OwnLord(city) || city!=cityInterfaceLocation || !IsPlayerAtLocation(city)) return 0;
-        if(!fealty.temporary.active.Contains(job) ||
+        if(!fealty.temporary.active.Contains(job) || Today>job.Deadline ||
             job.kind!=ShortKind.Levy || job.Completed || index<0 || index>=2) return 0;
         int sent=0;
         foreach(var item in SupplyBag.GetItems().Where(x=>x.item?.definitionId==job.materials[index] &&

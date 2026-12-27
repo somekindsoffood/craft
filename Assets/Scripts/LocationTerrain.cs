@@ -35,7 +35,8 @@ public static class LocationTerrainRules
 
     public static LocationTerrain For(WorldLocationType type) => type switch
     {
-        WorldLocationType.City => LocationTerrain.Plains | LocationTerrain.Woods | LocationTerrain.Hills,
+        WorldLocationType.City => LocationTerrain.Plains | LocationTerrain.Woods | LocationTerrain.Hills |
+                                  LocationTerrain.Snow | LocationTerrain.Desert,
         WorldLocationType.Ruins or WorldLocationType.Fortress or WorldLocationType.AncientSite
             or WorldLocationType.Camp => LocationTerrain.AllLand,
         // 冒险地点和采集点由各自的定义指定。

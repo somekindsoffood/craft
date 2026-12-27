@@ -14,7 +14,7 @@ public sealed partial class GamePlaceholder
 
     private void DrawNoticeSettings(Rect area)
     {
-        var toggle = GUI.Toggle(new Rect(area.x,area.y,area.width,30),notifyBattle,"  遭遇战斗时提醒",settingsToggleStyle);
+        var toggle = partySkin.SettingSwitch(new Rect(area.x,area.y,area.width,30),notifyBattle,"遭遇战斗时提醒");
         if (toggle != notifyBattle) { notifyBattle = toggle; PlayerPrefs.SetInt(BattleNoticeKey,toggle?1:0); }
         GUI.Label(new Rect(area.x,area.y+37,150,29),"制造完成提醒",labelStyle);
         int change = 0;
@@ -69,7 +69,6 @@ public sealed partial class GamePlaceholder
             else if (entry?.item != null) partySkin.DrawItemQuality(cell,entry.item);
         }
         DrawResource(PartySkin.Inset(cell,1),id);
-        if (cell.width >= 30) DemandMark(cell,id);
         if (cell.Contains(Event.current.mousePosition))
             craftTip = entry?.displayName ?? ItemRegistry.Find(id)?.displayName;
     }
@@ -87,6 +86,7 @@ public sealed partial class GamePlaceholder
             if (ItemRegistry.Find(id) is ItemDefinition def) partySkin.ItemEmblem(rect,def.type);
             else partySkin.DrawEmblem(rect,PartySkin.Emblem.Book);
         }
+        DemandMark(rect,id);
     }
 
     // 消息只在重绘阶段绘制，交易、教学和地图的点击都能穿过提示层。

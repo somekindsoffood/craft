@@ -15,6 +15,8 @@ public static class ArtisanGrowth
     public static int CraftExperience(int rank) => Mathf.Clamp(rank, 1, 7) * 10;
     public const string Branch = "artisan_talents", TreasureBranch = "artisan_treasure_line";
     public const int LevelsPerTier = 2;
+    public const int PointsPerLevel = 3, CapacityPerLevel = 5;
+    public static int CapacityBonus(GameCharacter worker) => CapacityPerLevel * Mathf.Max(0, (worker?.level ?? 1) - 1);
     public const string GemCare = "artisan_gem_care";
     public const string Reinforce = "artisan_reinforce", Socket = "artisan_socket", Mana = "artisan_mana",
         RuneSlot = "artisan_rune_slot", Decoration = "artisan_decoration";
@@ -33,9 +35,15 @@ public static class ArtisanGrowth
         "artisan_quality_guard", "artisan_quality_cushion", "artisan_luster_guard",
         "artisan_luster_cushion", "artisan_pattern_guard", "artisan_pattern_cushion"
     };
-    public static bool IsSpeedBranch(string id) => id is Forging or Crafting or Science or Magic;
-    public static string SpeedId(string branch, int tier) => $"{branch}_{tier}";
-    public static bool IsTalentBranch(string id) => id is Branch or TreasureBranch or GemCare || IsSpeedBranch(id);
+    // 兼容两版已移除的加速技能 ID。旧节点不再占用技能点。
+    public static bool RetiredSpeed(string id)
+    {
+        if (id == null) return false;
+        int split=id.LastIndexOf('_');
+        if (split==id.Length-2 && id[split+1]>='1' && id[split+1]<='5') id=id.Substring(0,split);
+        return id is Forging or Crafting or Science or Magic;
+    }
+    public static bool IsTalentBranch(string id) => id is Branch or TreasureBranch or GemCare;
     public const string Forging = "artisan_forging", Crafting = "artisan_crafting",
         Science = "artisan_science", Magic = "artisan_magic", Precision = "artisan_precision",
         OreWood = "artisan_ore_wood", Hides = "artisan_hides", BoneBlood = "artisan_bone_blood",
@@ -45,7 +53,7 @@ public static class ArtisanGrowth
     {
         var node = ProductionSkillTreeRegistry.FindNode(id);
         if (node == null) return 0;
-        if (node.IsSpeed || node.branchId == GemCare) return LevelsPerTier;
+        if (node.branchId == GemCare) return LevelsPerTier;
         if (node.IsBase || node.tree == ProductionSkillTreeType.Construction) return 1;
         return node.branchId switch
         {
@@ -74,9 +82,10 @@ public static class ArtisanGrowth
 
     public static int RequiredLevel(ProductionSkillTreeNode node, int target)
     {
+        if (node.IsBase && node.tree == ProductionSkillTreeType.Forging) return node.tier * 3 - 2;
         if (node.IsBase || node.tree == ProductionSkillTreeType.Construction) return TierLevel(node.tier);
-        if (node.branchId is "equipment_specialization" or TreasureBranch) return target * 2;
-        if (node.tree == ProductionSkillTreeType.Gathering) return target * 4;
+        if (node.branchId == TreasureBranch) return target;
+        if (node.branchId == "equipment_specialization" || node.tree == ProductionSkillTreeType.Gathering) return target * 2;
         var parent = Prerequisite(node, target);
         return parent == null ? 1 : TierLevel(parent.tier);
     }
@@ -114,7 +123,7 @@ public static class ArtisanGrowth
     }
 
     private static string GatheringEffect(string types, int level) =>
-        $"{types} · 耗时 −{4 * level}%  产量 +{5 * level}%";
+        $"{types} · 采集数量 +{5 * level}%";
 
     public static string Effect(string id, int level)
     {
@@ -126,16 +135,12 @@ public static class ArtisanGrowth
             return node.tier % 2 == 1 ? $"{attribute}损耗概率降低 {level} 个百分点" : $"{attribute}损耗减少 {level} 点";
         }
         if (IsProcessingTalent(node) && id != Precision)
-            return $"打造时有 {100 - CraftBonusRules.Chance(id, level, 0)}% 概率额外获得{CraftBonusRules.Label(id)}，最多 +{CraftBonusRules.Maximum(id, level)}";
-        if (node.branchId == "equipment_specialization") return "提高对应装备的打造品质";
+            return $"打造时有机会额外获得{CraftBonusRules.Label(id)}";
+        if (node.branchId == "equipment_specialization") return "提高该类各阶装备的制造品质";
         if (node.tree == ProductionSkillTreeType.Construction)
             return $"协建工期减少 {node.tier * CityProject.SkillReduction}%";
-        return (node.IsSpeed ? node.branchId : id) switch
+        return id switch
         {
-            Forging => $"锻造类装备产能消耗 −{3 * level}%",
-            Crafting => $"制作类装备产能消耗 −{3 * level}%",
-            Science => $"科学类装备产能消耗 −{3 * level}%",
-            Magic => $"魔法类装备产能消耗 −{3 * level}%",
             Precision => $"精密制造及所有加工产能消耗 −{5 * level}%",
             OreWood => GatheringEffect("矿物、木材", level),
             Hides => GatheringEffect("皮革、毛皮", level),
@@ -162,8 +167,6 @@ public static class ArtisanGrowth
         }
         if (node.prerequisiteId != null && worker.GetSkillLevel(node.prerequisiteId, SkillType.Production) == 0)
             return 0;
-        if (node.IsSpeed && node.tier > 1 &&
-            worker.GetSkillLevel(SpeedId(node.branchId, node.tier - 1), SkillType.Production) < LevelsPerTier) return 0;
         if (node.branchId == "equipment_specialization") cap = Mathf.Min(cap, HighestBaseTier(worker) * 2);
         while (cap > 0 && worker.level < RequiredLevel(node, cap)) cap--;
         return cap;
@@ -175,7 +178,7 @@ public static class ArtisanGrowth
     public static int Points(GameCharacter worker)
     {
         if (worker?.HasProductionProfession != true) return 0;
-        int left = Level(worker.productionExperience) + worker.scrollSkillPoints + worker.trait.Bonus(TraitId.老练);
+        int left = 1 + (Level(worker.productionExperience) - 1) * PointsPerLevel + worker.scrollSkillPoints + worker.trait.Bonus(TraitId.老练);
         foreach (var skill in worker.skills)
         {
             if (skill == null || skill.type != SkillType.Production) continue;
@@ -205,48 +208,7 @@ public static class ArtisanGrowth
         return true;
     }
 
-    // 旧档每种工艺只有一项 10 级提速。按原来的次序分配给各个 2 级节点。
-    public static void SplitLegacySpeed(GameCharacter worker, GameSkill legacy)
-    {
-        int remaining = legacy.level;
-        for (int i = 1; i <= 5 && remaining > 0; i++)
-        {
-            string id = SpeedId(legacy.id, i);
-            var node = ProductionSkillTreeRegistry.FindNode(id);
-            if (worker.GetSkillLevel(node.prerequisiteId, SkillType.Production) == 0) break;
-            int level = Mathf.Min(remaining, LevelsPerTier);
-            var existing = worker.skills.Find(s => s?.id == id);
-            if (existing == null) worker.skills.Add(SkillRegistry.CreateInstance(id, level));
-            else existing.level = Mathf.Max(existing.level, level);
-            remaining -= level;
-        }
-    }
-
-    public static int TotalSpeed(GameCharacter worker, string branch)
-    {
-        int total = 0;
-        if (!IsSpeedBranch(branch)) return 0;
-        var line = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Forging).branches.Find(b => b.id == branch);
-        foreach (var node in line.nodes) total += Skill(worker, node.id);
-        return total;
-    }
-
     public static float ProcessingFactor(GameCharacter worker) => 1f - .05f * Skill(worker, Precision);
-
-    // 图纸第一项制造前置决定工位，辅助前置不重复提供提速。
-    public static float CraftFactor(GameCharacter worker, BlacksmithFunction station, bool precise)
-    {
-        string skill = station switch
-        {
-            BlacksmithFunction.Forging => Forging,
-            BlacksmithFunction.Crafting => Crafting,
-            BlacksmithFunction.Socketing => Science,
-            BlacksmithFunction.Enchanting => Magic,
-            _ => null
-        };
-        if (skill == null) return 1f;
-        return (1f - .03f * TotalSpeed(worker, skill)) * (precise ? ProcessingFactor(worker) : 1f);
-    }
 
     private static string GatheringSkill(GatheringResourceType resource) => resource switch
     {
@@ -258,7 +220,7 @@ public static class ArtisanGrowth
     };
 
     public static float GatherFactor(GameCharacter worker, GatheringResourceType resource) =>
-        (1f - .04f * Skill(worker, GatheringSkill(resource))) * (1f - TraitPool.WorkBonus(worker, TraitId.吃苦耐劳) / 100f);
+        1f - TraitPool.WorkBonus(worker, TraitId.吃苦耐劳) / 100f;
     public static int ExtraPercent(GameCharacter worker, GatheringResourceType resource) =>
         5 * Skill(worker, GatheringSkill(resource)) + TraitPool.WorkBonus(worker, GatheringSkill(resource) switch
         {
@@ -268,7 +230,8 @@ public static class ArtisanGrowth
 
     private static int TeamBonus(PlayerTeam team, TraitId id)
     {
-        if (team == null || team.IsBase) return 0;
+        if (team == null) return 0;
+        if (team.IsBase) return TraitPool.WorkBonus(team.WorkshopArtisan?.Invoke(), id);
         foreach (var worker in team.Characters.Members)
             if (worker.CanWork && worker.trait.id == id) return worker.trait.Points;
         return 0;
@@ -276,7 +239,8 @@ public static class ArtisanGrowth
 
     private static int BestInTeam(PlayerTeam team, string id)
     {
-        if (team == null || team.IsBase) return 0;
+        if (team == null) return 0;
+        if (team.IsBase) return Skill(team.WorkshopArtisan?.Invoke(), id);
         int best = 0;
         foreach (var person in team.Characters.Members)
             best = Mathf.Max(best, Skill(person, id));

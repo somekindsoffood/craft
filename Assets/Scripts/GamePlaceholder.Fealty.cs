@@ -206,12 +206,12 @@ public sealed partial class GamePlaceholder
         }
         if(reports.Count>0)
         {
-            fealty.statement=$"第 {day+1} 天  "+string.Join("   /   ",reports);
+            fealty.statement=$"第 {day} 回合末  "+string.Join("   /   ",reports);
             if(fealty.Credit>Fealty.ForfeitAt) AlertPlayer(fealty.statement);
         }
         if (fealty.Credit <= Fealty.ForfeitAt)
         {
-            if (reports.Count==0) fealty.statement = $"第 {day+1} 天贡献点 {fealty.Credit}。";
+            if (reports.Count==0) fealty.statement = $"第 {day} 回合末贡献点 {fealty.Credit}。";
             EndOath(true,true);
             return;
         }
@@ -234,7 +234,7 @@ public sealed partial class GamePlaceholder
     {
         var temporary=fealty.temporary.active.Find(c=>c.delivery.orders.Contains(order));
         var contract=temporary?.delivery ?? fealty.Contracts.Find(c=>c.orders.Contains(order));
-        if (contract==null || order.Left<=0) return 0;
+        if (contract==null || order.Left<=0 || Today>(temporary?.Deadline ?? contract.deadline)) return 0;
         if (pendingPactDay>0 ? !CanSupplyAtHandoff(contract,temporary) :
             !OwnLord(city) || city!=cityInterfaceLocation || !IsPlayerAtLocation(city)) return 0;
         int sent = 0;

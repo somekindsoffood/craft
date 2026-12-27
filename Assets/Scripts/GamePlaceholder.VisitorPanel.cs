@@ -5,7 +5,8 @@ using UnityEngine;
 public sealed partial class GamePlaceholder
 {
     private EquipmentQuality visitCap;
-    private bool allowFinished;
+    private bool allowFinished,showVisitCap,showVisitorWares,visitHeroDetails;
+    private GUIStyle visitItemTitle;
     private string visitorRecipe, visitMessage;
     private Vector2 visitScroll, bookScroll, visitorHeroScroll;
     private int visitFilter;
@@ -13,8 +14,8 @@ public sealed partial class GamePlaceholder
     private void InspectVisit(Visitor v)
     {
         selectedRequest=v;
-        visitCap=EquipmentQuality.Holy;
-        allowFinished=false;
+        visitCap=EquipmentQuality.Excellent;
+        allowFinished=showVisitCap=showVisitorWares=visitHeroDetails=false;
         visitorHeroScroll=visitScroll=Vector2.zero;
         visitMessage="";
     }
@@ -28,6 +29,25 @@ public sealed partial class GamePlaceholder
             if(unit!=null) GUI.DrawTexture(r,GetUnitPortraitVariant(unit,v.style==0?"_low":v.style==2?"_high":""),ScaleMode.ScaleToFit);
         }
     }
+    private void VisitorSign(Rect box,Visitor v)
+    {
+        var (symbol,color,label)=v.type switch
+        {
+            VisitorType.Hero => (Seal.Allegiance,new Color32(255,193,62,255),"英雄"),
+            VisitorType.Guild => (Seal.Contract,new Color32(63,222,179,255),"行会"),
+            VisitorType.Lord => (Seal.Crown,new Color32(206,137,255,255),"领主府"),
+            _ => (Seal.Militia,new Color32(114,198,255,255),"士兵")
+        };
+        if(Event.current.type==EventType.Repaint)
+        {
+            partySkin.Glow(box.center,box.width*1.8f,color);
+            PartySkin.Fill(box,new Color32(37,31,27,204),box.width/2);
+            GUI.DrawTexture(box,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,color,2,box.width/2);
+            HallGlyph(PartySkin.Inset(box,box.width*.07f),symbol);
+        }
+        if(GUI.enabled && box.Contains(Event.current.mousePosition)) craftTip=label+"来访";
+    }
+
     private void VisitFeedback(string message)
     {
         visitMessage=message;
@@ -61,9 +81,10 @@ public sealed partial class GamePlaceholder
             bool ready=VisitReady(v);
             partySkin.Tile(row,ready,row.Contains(Event.current.mousePosition));
             VisitorPortrait(new Rect(5,y+2,65,65),v);
+            VisitorSign(new Rect(2,y+2,31,31),v);
             GUI.Label(new Rect(80,y+7,615,27),v.Title+"   ·   "+GuildOffice.Grades[v.grade],partySkin.strong);
-            GUI.Label(new Rect(80,y+34,620,28),string.Join("  ",v.lines.Select(l=>$"{l.Gear?.displayName ?? l.Label} {l.delivered}/{l.amount}")),partySkin.body);
-            GUI.Label(new Rect(701,y+6,199,55),$"第 {v.due} 回合截止\n"+(ready?"可以交付":"查看详情"),partySkin.body);
+            VisitProgress(new Rect(80,y+34,616,28),v);
+            GUI.Label(new Rect(701,y+6,199,55),v.AwaitingRecruitment?"待选择是否招募":$"第 {v.due} 回合截止\n"+(ready?"可以交付":"查看详情"),partySkin.body);
             if(GUI.Button(row,GUIContent.none,GUIStyle.none)) InspectVisit(v);
         }
         GUI.EndScrollView();
@@ -72,160 +93,336 @@ public sealed partial class GamePlaceholder
         GUI.EndGroup();
     }
 
+    private void VisitProgress(Rect row,Visitor visitor,DeliveryBatch selection=null)
+    {
+        float width=row.width/Mathf.Max(1,visitor.lines.Count);
+        foreach(var line in visitor.lines)
+        {
+            int submitted=line.delivered+(selection?.Count(line)??0);
+            bool ready=selection==null ? VisitLineReady(line) : submitted>=line.amount;
+            string name=line.Gear?.displayName ?? line.requestedName ?? line.ItemName;
+            var label=new GUIContent($"{name} {submitted}/{line.amount}");
+            float w=Mathf.Min(width-25,partySkin.body.CalcSize(label).x+3);
+            GUI.Label(new Rect(row.x,row.y,w,row.height),label,partySkin.body);
+            if(ready) RequirementCheck(new Rect(row.x+w,row.y,18,row.height));
+            row.x+=width;
+        }
+    }
+
+    private void DrawVisitItem(Rect slot,VisitorLine line)
+    {
+        if (Event.current.type!=EventType.Repaint) return;
+        if (line.Gear!=null) partySkin.DrawQuality(slot,line.quality,line.id,background:false);
+        else if (line.materialQuality>=ItemQuality.Normal)
+            partySkin.Glow(slot.center,slot.width*1.35f,MaterialQualityColor(line.materialQuality));
+        DrawResource(slot,line.id);
+        if(VisitLineReady(line)) RequirementCheck(slot);
+        if (GUI.enabled && slot.Contains(Event.current.mousePosition)) craftTip=$"{line.Label}  ×{line.Left}";
+    }
+
     private void DrawVisit(Rect view,Visitor v)
     {
-        var box=new Rect(view.center.x-526,view.center.y-326,1052,652);
+        var box=AtCenter(view.center,988,572);
         partySkin.Panel(box);
-        if(PageCloseButton(box)) {selectedRequest=null;return;}
+        if(PageCloseButton(box)) {BackFromVisit();return;}
         GUI.BeginGroup(box);
         bool waiting=visitors.Waiting(v);
         bool buying=v.lines.Count>0;
+        bool selling=v.wares.Count>0;
+        bool wares=selling && (showVisitorWares || !buying);
+        if(wares) showVisitCap=false;
+        var limit=new Rect(864,510,46,42);
+        var menu=new Rect(378,426,590,76);
+        var e=Event.current;
+        if(showVisitCap && e.type==EventType.MouseDown && !menu.Contains(e.mousePosition) && !limit.Contains(e.mousePosition))
+        {
+            showVisitCap=false;
+            e.Use();
+        }
         var batch=PreviewVisit(v,visitCap,allowFinished);
-        var wrap=new GUIStyle(partySkin.body){wordWrap=true,alignment=TextAnchor.UpperLeft,clipping=TextClipping.Clip};
-        GUI.Label(new Rect(24,14,720,38),v.Title+"   ·   "+(waiting?v.Action:"已接委托"),headingStyle);
-        GUI.Label(new Rect(756,17,237,30),waiting?$"停留 {v.staysUntil-Today+1} 回合（含今天）":$"第 {v.due} 回合结束前交付",partySkin.strong);
-        partySkin.Panel(new Rect(21,61,275,458),true);
-        VisitorPortrait(new Rect(64,71,190,178),v);
-        GUI.Label(new Rect(37,258,247,96),v.story,wrap);
-        if(v.hero is GameCharacter h)
+        DrawVisitPortrait(v);
+        if(v.hero!=null && (visitHeroDetails || v.AwaitingRecruitment))
         {
-            var details=$"Lv.{h.level}  生命 {h.maxHealth}   速度 {h.speed}\n攻击 {h.attackPower}  双防 {h.physicalDefense}/{h.magicDefense}\n{h.trait.Label}  {h.trait.Effect}\n"+
-                string.Join("\n",h.skills.Select(x=>x.DisplayLabel+"  "+HeroSkills.Find(x.id)?.Detail(h.rank,null,h.trait.Bonus(TraitId.灵感))));
-            float size=wrap.CalcHeight(new GUIContent(details),226)+10;
-            visitorHeroScroll=GUI.BeginScrollView(new Rect(35,344,250,164),visitorHeroScroll,new Rect(0,0,226,size));
-            GUI.Label(new Rect(0,0,226,size),details,wrap);
-            GUI.EndScrollView();
+            GUI.Label(new Rect(26,11,650,39),visitHeroDetails?"英雄详情":"委托已完成",partySkin.heading);
+            if(visitHeroDetails) DrawVisitHeroDetails(v);
+            else DrawRecruitChoice(v,batch);
+            GUI.EndGroup();
+            return;
         }
-        else if(v.office!=null)
-            GUI.Label(new Rect(37,362,244,144),$"{GuildOfficers[(int)v.office.kind]}\n{GuildOffice.Ranks[v.office.Level]}  ·  声望 {v.office.Fame}\n贡献点 {v.office.credit:N0}\n违约扣 {VisitPenalty(v)} 声望",wrap);
-        else GUI.Label(new Rect(37,372,244,116),"普通采购只验收款式和最低品质。\n无需加工，默认保护镶嵌及装饰装备。",wrap);
-
-        float height=buying?244+v.lines.Count*58+batch.picks.Count*25+v.prize.Count*42:20;
-        height+=v.wares.Sum(x=>Math.Max(72,10+52*x.goods.Count));
-        visitScroll=GUI.BeginScrollView(new Rect(310,61,721,458),visitScroll,new Rect(0,0,694,height+80));
-        float y=4;
-        void Text(string s,bool strong=false,float h=28)
+        GUI.Label(new Rect(26,11,416,39),v.hero!=null?"英雄来访":v.Title,partySkin.heading);
+        if(selling && buying)
         {
-            GUI.Label(new Rect(7,y,680,h),s,strong?partySkin.strong:partySkin.body);
-            y+=h;
+            if(partySkin.Button(new Rect(458,12,111,34),"委托",!wares)) showVisitorWares=false;
+            if(partySkin.Button(new Rect(576,12,118,34),"随身商品",wares)) showVisitorWares=true;
         }
-        if(buying)
+        int left=v.TurnsLeft(Today);
+        GUI.Label(new Rect(725,11,53,38),waiting?"停留":"期限",partySkin.center);
+        DrawSandglass(new Vector2(811,30),31,left,!waiting && left<=1);
+        if (GUI.enabled && new Rect(721,10,122,40).Contains(Event.current.mousePosition))
+            craftTip=waiting?$"还会停留 {left} 回合（含今天）":$"第 {v.due} 回合结束前交付";
+        if(wares) DrawVisitWares(v);
+        else if(buying)
         {
-            Text($"{GuildOffice.Grades[v.grade]}委托    ·    接单后 {v.duration} 回合    ·    报价 {v.rate}%    ·    交齐结算",true);
-            foreach(var l in v.lines)
-            {
-                var icon=new Rect(7,y+3,48,48);
-                partySkin.Tile(icon,false,false);
-                DrawResource(ShopInset(icon,3),l.id);
-                GUI.Label(new Rect(66,y,540,26),l.Label,partySkin.strong);
-                GUI.Label(new Rect(66,y+26,510,26),$"已交 {l.delivered}/{l.amount}     本次交付 {batch.Count(l)}",partySkin.body);
-                if(l.Gear is EquipmentDefinition gear && inventory.Blueprints.HasBlueprint(l.id) &&
-                    BlacksmithFunctionRules.TryGetBlueprintFunction(gear,out var station) &&
-                    partySkin.Button(new Rect(568,y+8,110,35),"去制造"))
-                {
-                    visitorRecipe=l.id;
-                    selectedBlacksmithFunction=(int)station;
-                    selectedBlacksmithProcessingOption=EquipmentProcessingOption.None;
-                    lastWorkshop=(int)station;
-                    workshopCategory=gear.category;
-                    favoritesOnly=suppliesOnly=sortByStock=false;
-                    blacksmithOperationScroll=Vector2.zero;
-                    selectedRequest=null;
-                    shopOverlay=ShopOverlay.None;
-                }
-                y+=58;
-            }
-            DrawResource(new Rect(7,y,27,27),CoinId);
-            GUI.Label(new Rect(40,y,645,29),(batch.Ready?$"货款 {batch.quote:N0} 金币":$"已配货 {batch.quote:N0} 金币 · 还缺 {batch.missing} 件")+
-                (v.office!=null?$"    贡献点 +{craftBlessing.VisitorReward(v.Points)}    声望 +{craftBlessing.VisitorReward(v.fame)}":""),partySkin.strong);
-            y+=32;
-            if(craftBlessing.OrdersLeft>0)
-                Text($"丰饶 ×{craftBlessing.VisitorMultiplier:0.#} · 以上已含加成，余 {craftBlessing.OrdersLeft} 单 · 本单不充能");
-            else
-            {
-                int value=batch.Ready?batch.orderValue:VisitorValue(v,v.lines.Sum(x=>x.amount*x.itemValue),false);
-                const BlessingKind kind=BlessingKind.Abundance;
-                int room=craftBlessing.CapacityFor(kind)-craftBlessing.ChargeFor(kind);
-                double charge=Math.Min(room,CraftBlessing.VisitorCharge(value)*craftBlessing.ChargeRate(kind));
-                Text(room==0?"丰饶已满 · 可先开启赐福，再交付订单":$"丰饶预计充能 +{charge:0.##} · 按交齐时整单价值计算，储满为止");
-            }
-            if(!batch.Ready) Text($"按需求估价 {VisitorCash(v,v.lines.Sum(x=>x.amount*x.itemValue),false):N0} 金币，最终按交付物品与成交时赐福结算");
-            if(v.hero!=null) Text("招募后英雄穿戴交付装备，支付两成基础货款。选择全款则英雄离开并结算谢礼。");
-            foreach(var x in v.prize)
-            {
-                GuildIcon(new Rect(8,y,38,38),x);
-                double units=x.quantity*craftBlessing.VisitorMultiplier;
-                string extra=units>(int)units?"  ·  50% 再得 1 件":"";
-                string desc=Describe(x,(int)units);
-                if(BlueprintOffer.Find(x.item?.definitionId) is BlueprintOffer plan)
-                {
-                    bool learned=inventory.Blueprints.HasBlueprint(plan.id);
-                    int scrolls=((int)units-(learned?0:1))*3;
-                    desc=(learned?"":x.displayName)+(scrolls>0?$"  升星卷轴 ×{scrolls}":"");
-                    if(extra!="") extra="  ·  50% 再得 3 张升星卷轴";
-                }
-                GUI.Label(new Rect(55,y,635,37),"谢礼  "+desc+extra,partySkin.body);
-                y+=42;
-            }
+            DrawVisitRequests(v);
+            DrawVisitRewards(new Rect(312,348,656,127),v,batch);
         }
-        if(v.wares.Count>0)
+        GUI.Label(new Rect(26,478,927,31),visitMessage,partySkin.hint);
+        if(partySkin.Button(new Rect(20,510,126,42),waiting?"谢绝访客":"放弃委托"))
         {
-            Text($"随身商品    ·    持有 {gold:N0} 金币    ·    请在接单或交货前购买",true);
-            foreach(var lot in v.wares)
-            {
-                float rowHeight=Math.Max(72,10+52*lot.goods.Count);
-                for(int i=0;i<lot.goods.Count;i++)
-                {
-                    var product=lot.goods[i];
-                    GuildIcon(new Rect(8,y+52*i,48,48),product);
-                    GUI.Label(new Rect(68,y+52*i,474,50),Describe(product,product.quantity),wrap);
-                }
-                if(!lot.sold && !lot.OwnedPlan(inventory))
-                {
-                    if(partySkin.Button(new Rect(548,y+6,133,39),$"买入 {lot.price:N0}"))
-                        VisitFeedback(BuyVisitorLot(v,lot));
-                }
-                else GUI.Label(new Rect(548,y+6,133,39),lot.sold?"已购买":"已学习",partySkin.body);
-                y+=rowHeight;
-            }
-        }
-        if(batch.picks.Count>0)
-        {
-            Text("本次扣除明细 · 低品质优先",true);
-            foreach(var pick in batch.picks)
-            {
-                var x=pick.item;
-                GuildIcon(new Rect(8,y,23,23),x);
-                GUI.Label(new Rect(39,y,650,25),Describe(x,pick.count)+(x.equipment is EquipmentItem e ?
-                    $"  宝石 {e.socketedGems.Count}  符文 {e.socketedRunes.Count}  装饰 {e.DecorationStyleLabel}":""),partySkin.body);
-                y+=25;
-            }
-        }
-        GUI.EndScrollView();
-        if(v.lines.Any(x=>x.Gear!=null))
-        {
-            if(partySkin.Button(new Rect(311,525,200,32),"最高交付 · "+EquipmentQualityRules.Label(visitCap)))
-                visitCap=visitCap==EquipmentQuality.Poor?EquipmentQuality.Holy:visitCap-1;
-            if(partySkin.Button(new Rect(517,525,242,32),allowFinished?"允许额外加工品":"保护额外加工品",allowFinished)) allowFinished=!allowFinished;
-            GUI.Label(new Rect(770,525,263,32),"排除上锁、损坏与穿戴中装备",partySkin.hint);
-        }
-        GUI.Label(new Rect(26,564,1000,29),visitMessage.Length>0?visitMessage:
-            waiting && buying?$"接单容量 {VisitCount(v.type)}/{VisitLimit(v.type)}    接单后访客离开，空柜台下回合补充。可直接交齐，不占名额。":
-            waiting?"付费后商品直接送入基地仓库。":"放弃或超期会退回暂存物品。交齐即发奖。",partySkin.hint);
-        if(partySkin.Button(new Rect(24,599,130,36),waiting?"谢绝访客":"放弃委托"))
-        {
-            if(!waiting && visitMessage!="再次点击确认放弃") visitMessage="再次点击确认放弃";
+            if(!waiting && !visitMessage.StartsWith("再次点击确认放弃")) visitMessage="再次点击确认放弃"+(v.office==null?"":$"，声望 −{VisitPenalty(v)}");
             else {CancelVisit(v); VisitFeedback(waiting?"访客已离开":"已放弃，暂存物品已退回");}
         }
-        if(waiting && buying && partySkin.Button(new Rect(169,599,146,36),"接受委托"))
+        if(!wares && buying) DrawVisitActions(v,waiting,batch,limit,menu);
+        GUI.EndGroup();
+    }
+
+    private void BackFromVisit()
+    {
+        if(visitHeroDetails) visitHeroDetails=false;
+        else if(showVisitCap) showVisitCap=false;
+        else if(showVisitorWares && selectedRequest.lines.Count>0) showVisitorWares=false;
+        else selectedRequest=null;
+    }
+
+    private void DrawVisitPortrait(Visitor v)
+    {
+        partySkin.Panel(new Rect(20,57,278,418),true);
+        if(v.hero is not GameCharacter h)
         {
-            if(AcceptVisit(v)) { selectedRequest=null;shopOverlay=ShopOverlay.Orders;visitFilter=0;bookScroll=Vector2.zero; }
+            VisitorPortrait(AtCenter(new Vector2(159,166),197,197),v);
+            VisitorSign(new Rect(33,70,56,56),v);
+            PartySkin.Fill(new Rect(43,272,232,1),PartySkin.Rule);
+            GUI.Label(new Rect(42,281,234,185),v.story,new GUIStyle(partySkin.body){wordWrap=true,alignment=TextAnchor.UpperLeft});
+            return;
+        }
+
+        var face=new Rect(48,68,222,222);
+        if(GUI.enabled && face.Contains(Event.current.mousePosition))
+        {
+            partySkin.Glow(face.center,254,new Color(.96f,.72f,.32f,.55f));
+            craftTip=visitHeroDetails?"返回委托":"查看英雄详情";
+        }
+        VisitorPortrait(face,v);
+        VisitorSign(new Rect(33,70,56,56),v);
+        if(GUI.Button(face,GUIContent.none,GUIStyle.none))
+        {
+            visitHeroDetails=!visitHeroDetails;
+            visitorHeroScroll=Vector2.zero;
+            craftTip=null;
+        }
+        visitItemTitle??=PartySkin.Label(20,PartySkin.Teal,true,true);
+        GUI.Label(new Rect(26,294,266,34),h.displayName,visitItemTitle);
+        IconText(new Rect(45,330,148,38),Seal.Requisition,h.profession,"职业");
+        IconText(new Rect(198,330,80,38),Seal.Experience,h.level.ToString(),"等级");
+        PartySkin.Fill(new Rect(43,376,232,1),PartySkin.Rule);
+        var talent = new Rect(49,391,222,62);
+        string trait=string.IsNullOrEmpty(h.trait.Label)?"无天赋":h.trait.Label;
+        if(h.trait.id!=TraitId.None)
+            DrawTraitIcon(new Rect(talent.x,talent.y+4,54,54),h.trait.id,h.trait.level);
+        GUI.Label(new Rect(talent.x+60,talent.y,162,62),trait,partySkin.section);
+        if(GUI.enabled && talent.Contains(Event.current.mousePosition)) craftTip="天赋 · "+trait+"\n"+h.trait.Effect;
+    }
+
+    private void DrawVisitHeroDetails(Visitor v)
+    {
+        var h=v.hero;
+        partySkin.Panel(new Rect(312,57,656,418),true);
+        var values=HeroCombatValues(h);
+        float statsHeight=34*Mathf.CeilToInt(values.Length/3f);
+        const float width=595;
+        var wrap=new GUIStyle(partySkin.body){wordWrap=true,alignment=TextAnchor.UpperLeft};
+        string trait=string.IsNullOrEmpty(h.trait.Effect)?"暂无天赋":h.trait.Label+"    "+h.trait.Effect;
+        float skillY=46+wrap.CalcHeight(new GUIContent(trait),width);
+        float statY=skillY+CharacterSkillRows(h,skillY,width,false)+16;
+        float storyY=statY+statsHeight+52;
+        float total=storyY+wrap.CalcHeight(new GUIContent(v.story),width)+8;
+        visitorHeroScroll=GUI.BeginScrollView(new Rect(332,72,623,388),visitorHeroScroll,new Rect(0,0,width,total));
+        GUI.Label(new Rect(0,0,width,28),"天赋",partySkin.section);
+        GUI.Label(new Rect(0,32,width,skillY-32),trait,wrap);
+        CharacterSkillRows(h,skillY,width,true);
+        GUI.Label(new Rect(0,statY,width,28),"战斗属性",partySkin.section);
+        for(int i=0;i<values.Length;i++)
+            StatValue(new Rect(i%3*width/3,statY+32+i/3*34,width/3-4,34),values[i].label,values[i].value);
+        GUI.Label(new Rect(0,storyY,width,total-storyY),v.story,wrap);
+        GUI.EndScrollView();
+        if(partySkin.Button(new Rect(792,510,174,42),v.AwaitingRecruitment?"返回招募选择":"返回委托",true))
+            visitHeroDetails=false;
+    }
+
+    private void DrawRecruitChoice(Visitor v,DeliveryBatch batch)
+    {
+        GUI.Label(new Rect(320,60,640,36),$"{v.hero.displayName} 已收到全部装备，是否邀请加入驻军？",partySkin.heading);
+        DrawVisitRewards(new Rect(312,108,656,132),v,batch,true,"招募英雄");
+        DrawVisitRewards(new Rect(312,312,656,132),v,batch,false,"不招募");
+        GUI.Label(new Rect(330,246,425,41),"领取全额货款，英雄携带所交装备加入基地。",partySkin.body);
+        GUI.Label(new Rect(330,450,425,41),"领取全额货款及所示谢礼，英雄离开。",partySkin.body);
+        if(partySkin.Button(new Rect(786,245,174,43),"招募英雄",true,true))
+            VisitFeedback(SettleVisit(v,batch,true));
+        else if(partySkin.Button(new Rect(786,449,174,43),"不招募"))
+            VisitFeedback(SettleVisit(v,batch,false));
+        GUI.Label(new Rect(320,509,640,36),string.IsNullOrEmpty(visitMessage)?"关闭后可回到柜台继续选择。":visitMessage,partySkin.hint);
+    }
+
+    private void DrawVisitRequests(Visitor v)
+    {
+        partySkin.Panel(new Rect(312,57,656,279),true);
+        GUI.Label(new Rect(335,68,140,32),"需求",partySkin.heading);
+        GUI.Label(new Rect(747,69,196,30),v.due>0?$"第 {v.due} 回合截止":$"接单后 {v.duration} 回合内交付",partySkin.center);
+        PartySkin.Fill(new Rect(335,103,610,1),PartySkin.Rule);
+        int count=v.lines.Count;
+        bool single=count==1;
+        for(int i=0;i<count;i++)
+        {
+            var line=v.lines[i];
+            float size=single?202:count==2?139:103;
+            float x=single?365:326+i%2*315;
+            float cy=count<=2?218:163+i/2*108;
+            DrawVisitItem(new Rect(x,cy-size*.5f,size,size),line);
+            float textX=x+size+(single?22:6);
+            float w=single?309:304-size;
+            visitItemTitle??=PartySkin.Label(20,PartySkin.Teal,true,true);
+            var label=single?visitItemTitle:partySkin.strong;
+            string number=line.delivered==0 ? $"×{line.amount}" : $"{line.delivered}/{line.amount}";
+            GUI.Label(new Rect(textX,cy-(single?69:50),w,single?43:31),$"{line.ItemName}   {number}",label);
+            GUI.Label(new Rect(textX,cy-(single?28:20),w,31),line.Requirement,partySkin.center);
+            var action=AtCenter(new Vector2(textX+w*.5f,cy+(single?42:31)),single?158:115,single?40:30);
+            if(TutorialGuide.Enabled && v==StarterGuest && !visitors.Waiting(v) && !VisitReady(v)) StarterHint(action,"打开这件装备的锻造图纸。");
+            if(line.Left==0) GUI.Label(action,"已交齐",partySkin.strong);
+            else if(line.Gear is EquipmentDefinition gear && inventory.Blueprints.HasBlueprint(line.id) &&
+                BlacksmithFunctionRules.TryGetBlueprintFunction(gear,out var station) &&
+                partySkin.Button(action,"去制造"))
+            {
+                visitorRecipe=line.id;
+                taskFilter=taskPlans.ContainsKey(line.id) ? null : false;
+                selectedBlacksmithFunction=(int)station;
+                selectedBlacksmithProcessingOption=EquipmentProcessingOption.None;
+                lastWorkshop=(int)station;
+                workshopCategory=gear.category;
+                favoritesOnly=suppliesOnly=sortByStock=false;
+                blacksmithOperationScroll=Vector2.zero;
+                selectedRequest=null;
+                shopOverlay=ShopOverlay.None;
+            }
+        }
+    }
+
+    private void DrawVisitWares(Visitor v)
+    {
+        partySkin.Panel(new Rect(312,57,656,418),true);
+        GUI.Label(new Rect(335,68,310,32),"随身商品",partySkin.heading);
+        DrawPlotMark(new Rect(808,67,34,34),PlotMark.Coins);
+        GUI.Label(new Rect(845,68,102,32),gold.ToString("N0"),partySkin.strong);
+        float height=v.wares.Sum(x=>Math.Max(76,10+54*x.goods.Count));
+        visitScroll=GUI.BeginScrollView(new Rect(326,107,628,348),visitScroll,new Rect(0,0,604,height));
+        float y=0;
+        foreach(var lot in v.wares)
+        {
+            float rowHeight=Math.Max(76,10+54*lot.goods.Count);
+            PartySkin.Fill(new Rect(3,y,600,1),PartySkin.Rule);
+            for(int i=0;i<lot.goods.Count;i++)
+            {
+                var product=lot.goods[i];
+                GuildIcon(new Rect(8,y+10+54*i,49,49),product);
+                GUI.Label(new Rect(68,y+9+54*i,395,52),Describe(product,product.quantity),partySkin.body);
+            }
+            var button=new Rect(463,y+16,134,39);
+            if(!lot.sold && !lot.OwnedPlan(inventory))
+            {
+                if(partySkin.Button(button,$"买入 {lot.price:N0}")) VisitFeedback(BuyVisitorLot(v,lot));
+            }
+            else GUI.Label(button,lot.sold?"已购买":"已学习",partySkin.center);
+            y+=rowHeight;
+        }
+        GUI.EndScrollView();
+    }
+
+    private void DrawVisitRewards(Rect panel,Visitor v,DeliveryBatch batch,bool recruit=false,string title="奖励")
+    {
+        partySkin.Panel(panel,true);
+        GUI.Label(new Rect(panel.x+23,panel.y+7,140,31),title,partySkin.heading);
+        float step=Mathf.Min(104,(panel.width-46)/(2+(v.office!=null?2:0)+(recruit?0:v.prize.Count*2)));
+        float x=panel.x+23+step*.5f;
+        void Reward(Action<Rect> draw,string amount,string tip)
+        {
+            var area=AtCenter(new Vector2(x,panel.y+77),step,83);
+            float size=Mathf.Min(step-3,52);
+            draw(AtCenter(new Vector2(x,panel.y+61),size,size));
+            GUI.Label(AtCenter(new Vector2(x,panel.y+103),step+2,24),amount,partySkin.center);
+            if(GUI.enabled && !showVisitCap && area.Contains(Event.current.mousePosition)) craftTip=tip;
+            x+=step;
+        }
+
+        Reward(r=>DrawPlotMark(r,PlotMark.Coins),$"+{batch.quote:N0}","委托固定货款 · 按要求品质计价");
+        if(v.office!=null)
+        {
+            Reward(DrawGuildCoin,$"+{craftBlessing.VisitorReward(v.Points):N0}",v.office.Name+"贡献点");
+            Reward(r=>HallGlyph(r,Seal.Standing),$"+{batch.fame}",v.office.Name+"声望");
+        }
+        const BlessingKind god=BlessingKind.Abundance;
+        int room=craftBlessing.CapacityFor(god)-craftBlessing.ChargeFor(god);
+        int charge=craftBlessing.PreviewVisitorCharge(batch.orderValue);
+        Reward(r=>DrawBlessingIcon(r,god),$"+{charge}",
+            craftBlessing.OrdersLeft>0?"丰饶赐福生效中，本单不充能":room<=0?"丰饶之神充能已满":"丰饶之神充能");
+        if(recruit) return;
+        foreach(var item in v.prize)
+        {
+            int count=craftBlessing.VisitorReward(item.quantity);
+            if(BlueprintOffer.Find(item.item?.definitionId) is BlueprintOffer plan)
+            {
+                if(!inventory.Blueprints.HasBlueprint(plan.id))
+                {
+                    Reward(r=>GuildIcon(r,item),"×1",item.displayName);
+                    count--;
+                }
+                if(count>0) Reward(r=>DrawResource(r,EquipmentBlueprintItemRules.ScrollId),$"×{count*3:N0}","重复图纸折算为升星卷轴");
+            }
+            else Reward(r=>GuildIcon(r,item),$"×{count:N0}",Describe(item,count));
+        }
+    }
+
+    private void DrawVisitActions(Visitor v,bool waiting,DeliveryBatch batch,Rect limit,Rect menu)
+    {
+        if(waiting && partySkin.Button(new Rect(154,510,134,42),"接受委托",true))
+        {
+            if(AcceptVisit(v)) { selectedRequest=null;shopOverlay=ShopOverlay.None; }
             else visitMessage="该类委托已满，可在备齐后直接交付。";
         }
-        if(v.hero!=null && batch.Ready && buying && partySkin.Button(new Rect(495,599,268,36),$"交付并招募 · 收取 {batch.recruitQuote:N0} 金币"))
-            VisitFeedback(DeliverVisit(v,visitCap,allowFinished,true));
-        if(buying && partySkin.Button(new Rect(772,599,255,36),batch.Ready?"交付并收取全款":waiting?"备齐可直接交付":"部分交付"))
-            VisitFeedback(DeliverVisit(v,visitCap,allowFinished,false));
-        GUI.EndGroup();
+        if(v.hero!=null) GUI.Label(new Rect(298,510,267,42),"交齐后可选择是否招募",partySkin.center);
+        if(partySkin.Button(new Rect(570,510,132,42),"交付",true)) OpenVisitDelivery(v);
+        if(partySkin.Button(new Rect(711,510,144,42),"一键交付",true,true))
+        {
+            if(!batch.Ready && (waiting || batch.picks.Count==0))
+                visitMessage=VisitReady(v)?"一键交付受品质上限或加工保护限制，可手动选择。":"符合要求的物品不足。";
+            else VisitFeedback(DeliverVisit(v,visitCap,allowFinished));
+        }
+        if(!v.lines.Any(l=>l.Gear!=null)) return;
+        var protect=new Rect(918,510,46,42);
+        if(Mini(limit,"",showVisitCap,"一键交付最高品质 · "+EquipmentQualityRules.Label(visitCap)))
+            showVisitCap=!showVisitCap;
+        partySkin.DrawEmblem(PartySkin.Inset(limit,6),PartySkin.Emblem.Gem);
+        PartySkin.Fill(new Rect(limit.x+5,limit.yMax-7,36,4),PartySkin.QualityHue(visitCap),2);
+        if(Mini(protect,"",!allowFinished,"保护额外加工品"+(allowFinished?"（已关闭）":"")+"\n避免自动交出额外镶嵌、附魔或装饰的装备。"))
+        {
+            allowFinished=!allowFinished;
+            visitMessage="";
+        }
+        var color=GUI.color;
+        if(allowFinished) GUI.color*=new Color(.58f,.58f,.58f,.66f);
+        partySkin.DrawEmblem(PartySkin.Inset(protect,5),PartySkin.Emblem.Shield);
+        GUI.color=color;
+        if(!showVisitCap) return;
+        partySkin.Panel(menu);
+        for(int i=0;i<9;i++)
+        {
+            var q=(EquipmentQuality)i;
+            var option=new Rect(menu.x+11+i*63,menu.y+13,59,47);
+            if(partySkin.Button(option,EquipmentQualityRules.Label(q),q==visitCap))
+            {
+                visitCap=q;
+                showVisitCap=false;
+                visitMessage="";
+            }
+            PartySkin.Fill(new Rect(option.x+7,option.yMax-8,option.width-14,4),PartySkin.QualityHue(q),2);
+        }
     }
 }

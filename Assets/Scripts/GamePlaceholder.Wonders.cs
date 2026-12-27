@@ -56,7 +56,7 @@ public sealed partial class GamePlaceholder
                 break;
             case "Arena":
             case "Abyss":
-                Give(ItemRegistry.CreateInstance(CraftRelic.Id(Math.Min(6,tier),rng.Next(3))));
+                Give(ItemRegistry.CreateInstance(CraftRelic.Id(Math.Min(CraftRelic.MaxTier,tier),rng.Next(3))));
                 break;
             case "Exchange":
                 int coins=EconomyRules.RewardValue(tier)*4;

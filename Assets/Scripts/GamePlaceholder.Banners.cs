@@ -2,27 +2,36 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    // Banner 暂用势力色占位，后续可在同一矩形内替换成纹章资源。
+    private static readonly Texture2D[] realmFlags = new Texture2D[3];
+    // 三张原图的旗杆和流苏没有严格等距，按实际留白取样，避免缩小时串到隔壁旗面。
+    private static readonly int[,] flagX =
+    {
+        { 9, 216, 423, 629, 835, 1040, 1246 },
+        { 9, 220, 424, 629, 835, 1040, 1246 },
+        { 9, 223, 430, 633, 841, 1046, 1247 }
+    };
+    private static readonly int[] flagY = { 20, 323, 628, 928, 1230 };
+
     private static void DrawFactionBanner(Rect slot, Faction faction)
     {
         if (faction == null || Event.current.type != EventType.Repaint) return;
-        float w = Mathf.Round(slot.width), h = Mathf.Round(slot.height);
-        float x = Mathf.Round(slot.x), y = Mathf.Round(slot.y);
-        Color edge = new Color32(33, 26, 22, 255);
-        Color trim = new Color32(227, 193, 121, 255);
-        void Bar(float dx, float dy, float width, float height, Color tint) =>
-            GUI.DrawTexture(new Rect(x + dx, y + dy, width, height), Texture2D.whiteTexture,
-                ScaleMode.StretchToFill, true, 0f, tint, 0f, 0f);
-        float tail = Mathf.Max(2, Mathf.Round(h * 0.2f));
-        Bar(0, 0, w, h - tail, edge);
-        Bar(1, 1, w - 2, 1, trim);
-        Bar(1, 2, w - 2, h - tail - 2, faction.color);
-        for (int i = 0; i < tail; i++)
+        DrawRealmFlag(slot, FactionRegistry.BannerIndex(faction));
+    }
+
+    private static void DrawRealmFlag(Rect slot, int index)
+    {
+        int page = index / 24, row = index % 24 / 6, col = index % 6;
+        var sheet = realmFlags[page];
+        if (!sheet)
         {
-            float offset = Mathf.Floor((i + 1) * (w / 2 - 1) / tail);
-            Bar(offset, h - tail + i, w - offset * 2, 1, edge);
-            if (w - offset * 2 > 2) Bar(offset + 1, h - tail + i, w - offset * 2 - 2, 1, faction.color);
+            sheet = realmFlags[page] = Resources.Load<Texture2D>("UI/RealmBanners" + (page + 1));
+            if (!sheet) return;
         }
+        float height = Mathf.Round(Mathf.Min(slot.height, slot.width * 1.45f));
+        float width = Mathf.Round(height * .69f);
+        var dest = new Rect(Mathf.Round(slot.center.x - width / 2), Mathf.Round(slot.center.y - height / 2), width, height);
+        var source = Rect.MinMaxRect(flagX[page, col] + 2, flagY[row] + 1, flagX[page, col + 1] - 2, flagY[row + 1] - 2);
+        DrawCutout(dest, sheet, source);
     }
 
     private Faction LocationFaction(WorldLocation location)
@@ -41,8 +50,8 @@ public sealed partial class GamePlaceholder
     private static void DrawMarkerBanner(Rect marker, Faction faction, bool city = false, bool left = false)
     {
         if (faction == null || marker.width < 15f && !city) return;
-        float width = Mathf.Clamp(marker.width * (city ? 0.31f : 0.23f), city ? 8f : 6f, city ? 25f : 18f);
+        float width = Mathf.Clamp(marker.width * (city ? 0.35f : 0.27f), city ? 12f : 9f, city ? 30f : 22f);
         float x = left ? marker.x : marker.xMax - width;
-        DrawFactionBanner(new Rect(x, marker.y, width, width * 1.35f), faction);
+        DrawFactionBanner(new Rect(x, marker.y, width, width * 1.45f), faction);
     }
 }

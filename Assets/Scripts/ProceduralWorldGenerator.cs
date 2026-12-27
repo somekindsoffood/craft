@@ -29,7 +29,8 @@ public enum WorldLocationType
     Gathering,
     Adventure,
     Camp,
-    CityBuilding
+    CityBuilding,
+    OwnedPlot
 }
 
 public enum SettlementRace
@@ -72,6 +73,7 @@ public sealed class WorldLocation
     public LocationTerrain AllowedTerrain => type switch
     {
         WorldLocationType.CityBuilding => construction?.Plan.terrain ?? building?.Plan.terrain ?? LocationTerrain.None,
+        WorldLocationType.OwnedPlot => LocationTerrain.AllLand | LocationTerrain.Lake,
         WorldLocationType.Gathering => gathering?.Definition?.allowedTerrain ?? LocationTerrain.None,
         WorldLocationType.Adventure => site?.AllowedTerrain ?? LocationTerrain.None,
         _ => LocationTerrainRules.For(type)
@@ -132,9 +134,24 @@ public sealed class MarketGood
     public bool BatchMaterial => !string.IsNullOrEmpty(materialSource);
     public bool IsBasicMaterial => fromMine ||
         (!isEquipment && ItemRegistry.Find(definitionId) is ItemDefinition def && CitySupply.Basic(def.type));
+    internal void RestoreListingData()
+    {
+        if (isEquipment) return;
+        quality = (int)ItemQualityRules.Normalize((ItemQuality)quality);
+        if (definitionId != CraftRelic.CanonicalId(definitionId) && CraftRelic.Find(definitionId) is CraftRelic relic)
+        {
+            definitionId = relic.id;
+            displayName = relic.displayName;
+            rank = relic.tier;
+            quality = (int)ItemQuality.None;
+            price = Math.Max(1, Mathf.RoundToInt(price * (float)relic.Value / EconomyRules.RewardValue(6)));
+        }
+    }
+
     [System.Runtime.Serialization.OnDeserialized]
     private void RestoreGood(System.Runtime.Serialization.StreamingContext context)
     {
+        RestoreListingData();
         if (isEquipment)
         {
             definitionId = EquipmentRegistry.CanonicalId(definitionId);
@@ -185,7 +202,6 @@ public sealed class GeneratedWorld
     internal readonly Dictionary<TerrainType, Texture2D[]> features = new();
     internal readonly HashSet<int> foreground = new();
     internal readonly Dictionary<TerrainType, ProceduralWorldGenerator.TerrainTextureData[]> thumbnails = new();
-    internal readonly ProceduralWorldGenerator.TerrainTextureData[] crowns = new ProceduralWorldGenerator.TerrainTextureData[ProceduralWorldGenerator.TerrainVariantCount];
     internal readonly HashSet<int> thumbnailForeground = new();
     [NonSerialized] internal bool districts;
     public int[] regionOwner;                 // 每格所属区域索引（对应 regionCities），-1=无归属
@@ -198,20 +214,18 @@ public sealed class GeneratedWorld
 
 public static partial class ProceduralWorldGenerator
 {
-    // Terrain artwork is processed at 512x512, while one tile retains a 64x64
-    // logical footprint in the generated world atlas.  Keeping those concepts
-    // separate preserves the high-quality source and avoids a 69K-wide texture
-    // on medium maps, which exceeds Unity's single-texture limit.
+    // 地图保持 64×64 的逻辑格尺寸。近景按原图分辨率采样，缩略图单独降采样。
     public const float HexRadius = 32f;
     public const float HexVerticalRadius = 17f;
     private const int BaseTileFootprint = 64;
     private const int TerrainTextureResolution = 512;
     internal const int TerrainVariantCount = 4;
-    private const int MountainVariantCount = 3;
-    private const int GardenVariantCount = 2;
-    private const int OasisVariantCount = 3;
-    private const int SnowHillVariantCount = 3;
-    private const int SnowMountainVariantCount = 3;
+    private const int MountainVariantCount = 4;
+    private const int GardenVariantCount = 3;
+    private const int OasisVariantCount = 4;
+    private const int SnowHillVariantCount = 4;
+    private const int SnowMountainVariantCount = 4;
+    private const int MarshVariantCount = 3;
     public const float HexHorizontalStep = 44f;
     public const float HexVerticalStep = HexVerticalRadius * 2f;
     public const float TerrainArtworkSize = BaseTileFootprint;
@@ -231,21 +245,6 @@ public static partial class ProceduralWorldGenerator
         public int height;
     }
 
-    private static readonly string[] DesertResources =
-        { "desert_0", "desert_1", "desert_2", "desert_3" };
-    private static readonly string[] DesertHillResources =
-        { "desert_hill_0", "desert_hill_1", "desert_hill_2", "desert_hill_3" };
-    private static readonly string[] OasisResources =
-        { "oasis_0", "oasis_1", "oasis_2" };
-    private static readonly string[] GardenResources =
-        { "garden_0", "garden_1" };
-    private static readonly string[] SnowResources =
-        { "snow_0", "snow_1", "snow_2", "snow_3" };
-    private static readonly string[] SnowHillResources =
-        { "snow_hill_0", "snow_hill_2", "snow_hill_3" };
-    private static readonly string[] SnowMountainResources =
-        { "snow_mountain_0", "snow_mountain_1", "snow_mountain_2" };
-    private static readonly string[] SeaResources = { "sea_0" };
 
     // 区域调色板：与地图上区域着色保持一致
     private static readonly Color[] RegionColors =
@@ -1103,7 +1102,8 @@ public static partial class ProceduralWorldGenerator
         {
             var tile = new Vector2Int(random.Next(5, world.width - 5), random.Next(5, world.height - 5));
             TerrainType terrain = GetTerrain(world, tile);
-            if (!LocationTerrainRules.For(WorldLocationType.City).Allows(terrain)) continue;
+            // 旧版自由地图重建时，城市候选地必须保持原有顺序。
+            if (!(LocationTerrain.Plains | LocationTerrain.Woods | LocationTerrain.Hills).Allows(terrain)) continue;
 
             if (!settlementRegion[tile.y * world.width + tile.x])
             {
@@ -1362,7 +1362,7 @@ public static partial class ProceduralWorldGenerator
                 : 0,
             TerrainType.Marsh => world?.marshVariants != null &&
                                  tileIndex >= 0 && tileIndex < world.marshVariants.Length
-                ? world.marshVariants[tileIndex] % TerrainVariantCount
+                ? world.marshVariants[tileIndex] % MarshVariantCount
                 : 0,
             TerrainType.Desert => GetClimateTerrainVariant(world, tileIndex, TerrainVariantCount),
             TerrainType.DesertHills => GetClimateTerrainVariant(world, tileIndex, TerrainVariantCount),
@@ -1372,6 +1372,8 @@ public static partial class ProceduralWorldGenerator
             TerrainType.SnowHills => GetClimateTerrainVariant(world, tileIndex, SnowHillVariantCount),
             TerrainType.SnowMountains => GetClimateTerrainVariant(
                 world, tileIndex, SnowMountainVariantCount),
+            TerrainType.ShallowWater when world?.districts == true =>
+                GetClimateTerrainVariant(world, tileIndex, TerrainVariantCount),
             TerrainType.DeepWater or TerrainType.ShallowWater => 0,
             _ => GetGrassVariant(world, tileIndex)
         };
@@ -1379,7 +1381,6 @@ public static partial class ProceduralWorldGenerator
 
     public static Texture2D[] GetTerrainTileTextures(GeneratedWorld world, TerrainType terrain)
     {
-        if (terrain == TerrainType.ShallowWater) terrain = TerrainType.DeepWater;
         return world != null && world.features.TryGetValue(terrain, out var textures) ? textures : null;
     }
 
@@ -1398,7 +1399,8 @@ public static partial class ProceduralWorldGenerator
         if (data == null) return null;
         var texture = new Texture2D(data.width, data.height, TextureFormat.RGBA32, true)
         {
-            filterMode = FilterMode.Bilinear,
+            filterMode = FilterMode.Trilinear,
+            mipMapBias = -.35f,
             wrapMode = TextureWrapMode.Clamp,
             name = textureName
         };
@@ -1585,12 +1587,12 @@ public static partial class ProceduralWorldGenerator
     }
 
     private static TerrainTextureData LoadTerrainTexture(string resourcePath,
-        bool allowNavyBackdrop = true, bool preserveAlpha = false)
+        bool allowNavyBackdrop = true, bool preserveAlpha = false, int size = TerrainTextureResolution)
     {
         Texture2D source = Resources.Load<Texture2D>(resourcePath);
         if (source == null) return null;
+        if (size == 0) size = source.width;
 
-        const int size = TerrainTextureResolution;
         RenderTexture previous = RenderTexture.active;
         var target = RenderTexture.GetTemporary(size, size, 0,
             RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);

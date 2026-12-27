@@ -13,24 +13,28 @@ public sealed partial class GamePlaceholder
         PartySkin.Fill(new Rect(x+5,y+4,7,6),new Color(1,1,1,.65f),4);
     }
 
-    private void EventHeader(Rect r)
+    private void DrawActionOrbs(Rect map)
     {
-        float y=r.y+20;
-        GUI.Label(new Rect(r.x+154,y-4,300,30),$"{cityInterfaceLocation.name}   /   第 {Today} 回合",partySkin.section);
-        if(r.width>=1030)
-            GUI.Label(new Rect(r.xMax-671,y-4,176,30),$"地下城发现率 {DungeonOdds(cityInterfaceLocation)}%",partySkin.section);
-        PointOrb(r.xMax-486,y,MartialRed);
-        GUI.Label(new Rect(r.xMax-454,y-4,128,30),$"军事点  {districtEvents.military}",partySkin.section);
-        PointOrb(r.xMax-340,y,CraftBlue);
-        GUI.Label(new Rect(r.xMax-308,y-4,126,30),$"工匠点  {districtEvents.artisan}",partySkin.section);
-        DrawResource(new Rect(r.xMax-202,y-6,34,34),ItemRegistry.EventPriorityScroll);
-        GUI.Label(new Rect(r.xMax-160,y-4,154,30),$"事件加速卷 ×{inventory.GetConsumableQuantity(ItemRegistry.EventPriorityScroll)}",partySkin.section);
+        int red=playerTeams.TechnologyTree.MilitaryLimit, blue=playerTeams.TechnologyTree.ArtisanLimit;
+        int width=19+27*(red+blue);
+        var strip=new Rect(map.xMax-width-6,map.y+5,width,30);
+        PartySkin.Fill(strip,new Color32(25,37,40,213),15);
+        for(int i=0;i<red+blue;i++)
+        {
+            bool military=i<red;
+            bool full=military ? i<districtEvents.military : i-red<districtEvents.artisan;
+            PointOrb(strip.x+6+i*27+(military?0:12),strip.y+4,
+                full ? (military?MartialRed:CraftBlue) : PartySkin.Ink);
+        }
+        if(strip.Contains(Event.current.mousePosition))
+            craftTip=$"红球 · 军事点 {districtEvents.military} / {red}    蓝球 · 工匠点 {districtEvents.artisan} / {blue}";
     }
 
     private Texture2D EventPicture(DistrictIncident e)
     {
+        if(e.Visit!=null) return LocationIcon(e.Visit);
         if(e.kind==D.Resource) return LocationLayer(WorldLocationType.Gathering,(int)e.Node.Definition.resourceType)??gatheringTexture;
-        if(e.kind==D.Dungeon) return SiteArtwork(SiteKind.Dungeon);
+        if(e.kind==D.Dungeon) return DungeonArt(e.theme);
         if(e.kind==D.War) return CityLayer(e.targetCity.race);
         if(e.kind==D.Camp) return LocationLayer(WorldLocationType.Camp,(int)e.guards.camp.definition.race)??SiteArtwork(SiteKind.MercenaryCamp);
         return e.guards?.Members.Count>0?GetUnitPortrait(e.guards.Members[0]):null;
@@ -38,6 +42,7 @@ public sealed partial class GamePlaceholder
 
     private string MarkerText(CityAgenda board,DistrictIncident e)
     {
+        if(e.Visit!=null) return $"停留还剩 {e.until-Today} 回合";
         if(e.encounter!=null) return "交战中";
         var job=e.dispatch??board.Plan(e);
         if(job!=null) return (e.dispatch!=null?"我方":"驻军")+(job.Left(Today)>0?$" · {job.Left(Today)} 回合":" · 就绪");
@@ -59,189 +64,173 @@ public sealed partial class GamePlaceholder
         for(int j=1;j<n;j++) PartySkin.Fill(new Rect(r.x+r.width*j/n,r.y,1,r.height),PartySkin.Ink);
     }
 
-    private static void OrderArrow(Vector2 start,Vector2 end,bool active)
+    private bool BackFromIncident()
     {
-        if(Event.current.type!=EventType.Repaint) return;
-        var original=GUI.matrix;
-        var d=end-start;
-        GUIUtility.RotateAroundPivot(Mathf.Atan2(d.y,d.x)*Mathf.Rad2Deg,start);
-        Color c=active?new Color32(255,225,125,255):new Color32(240,220,168,225);
-        float t=active?3:1.6f;
-        PartySkin.Fill(new Rect(start.x,start.y-t/2,d.magnitude-5,t),c);
-        for(int j=0;j<11;j++) PartySkin.Fill(new Rect(start.x+d.magnitude-j-1,start.y-1-j*.46f,1.5f,2+j*.92f),c);
-        GUI.matrix=original;
+        if(aidChoice!=null) { aidChoice=null;return true; }
+        if(assembling) { ClearResponseSelection(selectedIncident);return true; }
+        if(showingGarrison || selectedIncident!=null) { ClearResponseSelection();return true; }
+        return false;
+    }
+
+    private void OpenGarrison()
+    {
+        ClearResponseSelection();
+        planScroll=Vector2.zero;
+        showingGarrison=true;
     }
 
     private void DrawDistrictAdventure(Rect rect)
     {
         var board=districtEvents.At(cityInterfaceLocation);
         if(board==null) return;
-        EventHeader(rect);
-        var map=new Rect(rect.x+16,rect.y+67,rect.width-394,rect.height-84);
-        var detail=new Rect(map.xMax+12,map.y,350,map.height);
-        if(!board.entries.Contains(selectedIncident) || selectedIncident?.done==true)
+        if(selectedIncident!=null && (selectedIncident.done || !board.entries.Contains(selectedIncident)))
         {
-            var msg=responseNotice;
-            ClearResponseSelection(board.entries.FirstOrDefault(e=>!e.done && e.dispatch?.Left(Today)==0) ??
-                board.entries.FirstOrDefault(e=>!e.done && e.Attack) ??
-                board.entries.FirstOrDefault(e=>!e.done && board.Plan(e)==null));
-            responseNotice=msg;
+            string result=responseNotice;
+            ClearResponseSelection();
+            responseNotice=result;
         }
-        PartySkin.Fill(map,new Color32(25,49,48,255),9);
-        float w=map.width/10.36f,h=(map.height-81)/10.5f;
-        Vector2 Center(int x,int y)=>new(map.x+(x+.68f)*w,map.y+42+(y+.5f+(x%2)*.5f)*h);
-        EnsureDistrictHex();
-        if(Event.current.type==EventType.Repaint)
+        if(aidChoice!=null || showingGarrison)
         {
-            var old=GUI.color;
-            for(int x=0;x<10;x++)
-            for(int y=0;y<10;y++)
+            partySkin.Panel(rect,true);
+            rect.yMin-=48;
+            if(aidChoice!=null) DrawAidPage(rect);
+            else DrawGarrisonLog(rect,board);
+            return;
+        }
+
+        var map=EventArea(rect);
+        bool detail=selectedIncident!=null;
+        PartySkin.Fill(PartySkin.Inset(map,-2),PartySkin.Ink,4);
+        DrawEventBoard(map,board,!detail);
+        var incoming=Threats(board.city).FirstOrDefault();
+        DrawActionOrbs(map);
+        var plans=new Rect(map.x+6,map.y+5,incoming==null?211:374,30);
+        if(!detail && plans.Contains(Event.current.mousePosition))
+            craftTip=$"{board.city.name}   ·   第 {Today} 回合   ·   地下城发现率 {DungeonOdds(board.city)}%\n事件加速卷 ×{inventory.GetConsumableQuantity(ItemRegistry.EventPriorityScroll)}";
+        PartySkin.Fill(plans,incoming==null?PartySkin.Teal:MartialRed,6);
+        HallGlyph(new Rect(plans.x+5,plans.y+1,28,28),incoming==null?Seal.Team:Seal.Defend);
+        GUI.Label(new Rect(plans.x+34,plans.y,plans.width-36,plans.height),
+            incoming==null?$"驻军部署   ·   {board.orders.Count} 项计划  ›":
+            "敌军来袭   ·   "+(incoming.Left(Today)==0?"本回合全员守城":incoming.Timing(Today))+"   ›",partySkin.onJade);
+        if(!detail && GUI.Button(plans,GUIContent.none,GUIStyle.none)) OpenGarrison();
+        if(!detail)
+        {
+            if(!string.IsNullOrEmpty(responseNotice))
             {
-                var mid=Center(x,y);
-                GUI.color=Color.Lerp(x<5?new Color32(40,73,68,255):new Color32(73,99,78,255),
-                    new Color32(30,54,47,255),((x*73+y*17+x*y)%9)*.05f);
-                GUI.DrawTexture(new Rect(mid.x-w*.66f,mid.y-h*.493f,w*1.32f,h*.986f),districtHex);
+                var note=AtCenter(new Vector2(map.center.x,map.yMax-32),Mathf.Min(map.width-48,542),44);
+                PartySkin.Fill(note,PartySkin.Teal,6);
+                GUI.Label(note,responseNotice,partySkin.onJade);
             }
-            for(int y=1;y<10;y++)
-            for(int x=0;x<10;x++)
+            return;
+        }
+        if(selectedIncident.Visit!=null)
+        {
+            if(board.city!=playerTeams.BaseCity || selectedIncident.until<=Today || SiteTime>=selectedIncident.Visit.site.Expires)
             {
-                int variant=(x*11+y*7+x*y+board.city.tile.x)%13;
-                if (variant>5) continue;
-                var terrain=variant switch
-                {
-                    0=>TerrainType.Mountains, 1=>TerrainType.Hills, 2 or 3=>TerrainType.Forest, _=>TerrainType.Plains
-                };
-                var art=ProceduralWorldGenerator.GetTerrainTileTextures(world,terrain);
-                if(art==null || art.Length==0) continue;
-                var mid=Center(x,y);
-                GUI.color=new Color(.86f,.94f,.79f,.55f);
-                GUI.DrawTexture(new Rect(mid.x-w*.65f,mid.y-h*1.25f,w*1.3f,h*1.8f),art[(x+y)%art.Length],ScaleMode.ScaleToFit);
+                ClearResponseSelection();
+                responseNotice="该地点已离开本城。";
             }
-            GUI.color=old;
-            GUI.DrawTexture(new Rect(map.x+26,map.yMax-147,115,119),CityLayer(board.city.race),ScaleMode.ScaleToFit);
+            else DrawSiteWindow(map,selectedIncident);
+            return;
         }
-        var threats=Threats(board.city).ToArray();
-        var incoming=threats.FirstOrDefault();
-        if(incoming==null)
-            GUI.Label(new Rect(map.x+152,map.yMax-104,210,42),board.city.name+" · 驻军",partySkin.onJade);
-        else
+        OpenDistrictDungeon(selectedIncident);
+        var panel=AtCenter(map.center,692,Mathf.Min(IncidentHeight(board,selectedIncident),map.height-16));
+        PartySkin.Fill(map,new Color(.03f,.07f,.08f,.47f));
+        partySkin.Panel(panel);
+        if(PageCloseButton(panel) || Event.current.type==EventType.MouseDown && Event.current.button==0 &&
+            GUI.enabled && map.Contains(Event.current.mousePosition) && !panel.Contains(Event.current.mousePosition))
         {
-            var alarm=new Rect(map.x+139,map.yMax-122,map.width*.46f-139,76);
-            PartySkin.Fill(alarm,MartialRed,7);
-            string state=incoming.Left(Today)==0?"本回合全员守城":incoming.Timing(Today);
-            GUI.Label(new Rect(alarm.x,alarm.y+3,alarm.width,27),$"敌军来袭 ×{threats.Length}   ·   查看防守",partySkin.onJade);
-            GUI.Label(new Rect(alarm.x,alarm.y+30,alarm.width,25),state,partySkin.bright);
-            PreparationBar(new Rect(alarm.x+12,alarm.yMax-15,alarm.width-24,8),incoming);
-            if(GUI.Button(alarm,GUIContent.none,GUIStyle.none)) {aidChoice=null;activeBuildingIndex=BattlePage;}
+            if(Event.current.type==EventType.MouseDown) Event.current.Use();
+            ClearResponseSelection();
+            return;
         }
-        GUI.Label(new Rect(map.x,map.y+6,map.width/2,30),$"驻军部署    /    {board.orders.Count} 项计划",partySkin.onJade);
-        GUI.Label(new Rect(map.center.x,map.y+6,map.width/2,30),"本回合事件",partySkin.onJade);
-        var plans=board.orders.OrderBy(p=>Center(p.goal.column,p.goal.row).y).ToList();
-        int index=0;
-        foreach(var p in plans)
+        DrawResponseDetail(panel,board,selectedIncident);
+    }
+
+    private float IncidentHeight(CityAgenda board,DistrictIncident e)
+    {
+        if(assembling) return e.Combat ? 620 : 332;
+        var plan=board.Plan(e);
+        bool feature=e.dungeon!=null && plan==null && e.dispatch==null && e.encounter==null;
+        float height=93+(e.Node!=null?77:0)+(feature?194:e.dungeon!=null?116:0);
+        if(!feature && e.guards!=null && e.dispatch==null && e.Combat) height+=62;
+        if(e.dispatch!=null) return height+140+75+78;
+        if(e.kind==D.Patrol && !e.elite && plan==null) height+=37;
+        if(e.Node!=null && e.owner!=Claim.City && e.Pending==LocationEventKind.None && plan==null) height+=48;
+        if(plan!=null)
         {
-            var e=p.goal;
-            bool active=selectedIncident==e;
-            var box=new Rect(map.x+24,map.y+42+(index+++.5f)*(map.height-172)/plans.Count-48,map.width*.39f,96);
-            var to=Center(e.column,e.row);
-            OrderArrow(new Vector2(box.xMax,box.center.y),new Vector2(to.x-w*.49f,to.y),active);
-            PartySkin.Fill(box,active?PartySkin.Gold:PartySkin.Cream,6);
-            PartySkin.Fill(PartySkin.Inset(box,1.5f),PartySkin.Teal,5);
-            var icon=p.heroes.Count>0?HeroPortrait(p.heroes[0]):GetUnitPortrait(p.units[0]);
-            if(icon) GUI.DrawTexture(new Rect(box.x+5,box.y+3,72,72),icon,ScaleMode.ScaleToFit);
-            GUI.Label(new Rect(box.x+75,box.y+3,box.width-78,25),$"第 {index} 队 · {e.Action}",partySkin.onJade);
-            GUI.Label(new Rect(box.x+75,box.y+26,box.width-78,22),$"{p.heroes.Count} 英雄  {p.units.Count} 编队  ·  {p.Power:N0}",partySkin.bright);
-            GUI.Label(new Rect(box.x+75,box.y+49,box.width-78,22),p.Timing(Today),partySkin.onJade);
-            PreparationBar(new Rect(box.x+10,box.yMax-16,box.width-20,9),p);
-            TaskMark(new Rect(box.xMax-19,box.y-13,29,29),e);
-            if(GUI.Button(box,GUIContent.none,GUIStyle.none)) ClearResponseSelection(e);
+            height+=186;
+            if(e.kind!=D.War && e.owner==Claim.Free && !ledger.aid.Exists(a=>a.order==plan)) height+=36;
         }
-        if(plans.Count==0) GUI.Label(new Rect(map.x,map.center.y-20,map.width/2,40),incoming?.Left(Today)==0?"全员防守 · 暂停其他行动":"本回合驻军留守",partySkin.onJade);
-        foreach(var e in board.entries)
-        {
-            if(e.done) continue;
-            var mid=Center(e.column,e.row);
-            float width=w*.97f;
-            var box=new Rect(mid.x-width/2,mid.y-h*.49f,width,h*.98f);
-            bool focus=e==selectedIncident;
-            var job=e.dispatch??board.Plan(e);
-            var tint=e.dispatch!=null?CraftBlue:e.Attack?MartialRed:focus?PartySkin.Gold:e.owner==Claim.City?CraftBlue:PartySkin.Teal;
-            PartySkin.Fill(box,focus?PartySkin.Gold:PartySkin.Rule,6);
-            PartySkin.Fill(PartySkin.Inset(box,focus?2:1),focus?new Color32(109,76,41,255):new Color32(28,48,42,255),4);
-            var icon=EventPicture(e);
-            if(icon)
-            {
-                bool wide=e.kind is D.Resource or D.Camp;
-                var thumb=new Rect(box.x,box.y,box.width,h*.68f);
-                GUI.BeginGroup(thumb);
-                float size=h*(wide?1.41f:.71f);
-                GUI.DrawTexture(new Rect((box.width-size)/2,(thumb.height-size)/2,size,size),icon,ScaleMode.ScaleToFit);
-                GUI.EndGroup();
-            }
-            var tag=new Rect(box.x+2,box.yMax-18,box.width-4,16);
-            PartySkin.Fill(tag,tint,4);
-            GUI.Label(tag,MarkerText(board,e),focus&&!e.Attack&&e.dispatch==null?partySkin.caption:partySkin.level);
-            if(job!=null) PreparationBar(new Rect(box.x+3,box.y+2,box.width-6,6),job);
-            if(GUI.Button(box,GUIContent.none,GUIStyle.none)) ClearResponseSelection(e);
-            if(box.Contains(Event.current.mousePosition)) craftTip=e.name+"   "+MarkerText(board,e)+
-                (job!=null?"   "+job.Timing(Today):e.PreparationTurns>0?$"   派遣后准备 {e.PreparationTurns} 回合":"");
-            TaskMark(new Rect(box.xMax-17,box.y-6,21,21),e);
-        }
-        GUI.Label(new Rect(map.x,map.yMax-35,map.width,30),"箭头为驻军计划    ·    蓝色为我方派遣    ·    准备完毕后点击目标执行",partySkin.bright);
-        partySkin.Panel(detail);
-        if(selectedIncident!=null) DrawResponseDetail(detail,board,selectedIncident);
-        else GUI.Label(detail,"本回合的事件已处理完毕",partySkin.strong);
+        if(e.encounter!=null) return height+78;
+        if(e.Pending is LocationEventKind.Seam or LocationEventKind.Cache && e.owner==Claim.Player) return height+112;
+        if(e.dungeon?.AttemptActive==true) height+=37;
+        bool canRespond=e.owner!=Claim.City && e.kind!=D.War;
+        return height+(canRespond?132:30)+(string.IsNullOrEmpty(responseNotice)?0:50);
     }
 
     private void DrawResponseDetail(Rect r,CityAgenda board,DistrictIncident e)
     {
         float x=r.x+14,y=r.y+14,w=r.width-28;
         var p=board.Plan(e);
-        OpenDistrictDungeon(e);
-        var art=EventPicture(e);
-        if(art) GUI.DrawTexture(new Rect(x,y,78,71),art,ScaleMode.ScaleToFit);
-        GUI.Label(new Rect(x+81,y+3,w-82,28),e.name,partySkin.heading);
-        string expire=e.Retained?"持续中":$"有效 {e.until-Today} 回合";
-        GUI.Label(new Rect(x+81,y+35,w-82,25),$"{MarkerText(board,e)}    {expire}",partySkin.body);
+        bool feature=e.dungeon!=null && !assembling && p==null && e.dispatch==null &&
+            e.encounter==null;
+        // 标题行右端为关闭键预留固定空间。
+        IncidentTitle(new Rect(x,y,w-112,72),e,board,feature);
         y+=79;
+        PartySkin.Fill(new Rect(x,y-5,w,1),PartySkin.Rule);
         if(assembling) { DrawSortie(r,board,e);return; }
-        void Line(string text,float height=29)
-        {
-            GUI.Label(new Rect(x,y,w,height),text,partySkin.body);
-            y+=height;
-        }
         if(e.Node!=null)
         {
-            var n=e.Node;
-            Line($"{n.Definition.rank} 阶 {n.Definition.ResourceLabel}  ·  {n.RichnessLabel}  ·  储量 {n.remainingReserve}/{n.maxReserve}");
-            Line($"开采还需 {MiningTurns(e)} 回合   ·   进度 {n.miningProgress:P0}");
-            if(e.Attack) Line("开采遇袭，清剿成功前暂停。");
-            else if(e.guarded) Line("先清剿守卫，胜利后获得开采权。");
-            else if(e.owner==Claim.City) Line("本城开采，产物供应交易区和国库。");
+            DepositFacts(new Rect(x,y,w,70),e);
+            y+=77;
         }
-        if(e.dungeon!=null)
+        if(feature)
         {
-            Line(e.dungeon.DungeonStatus+"   ·   "+e.dungeon.CurrentStage?.name);
-            Line(e.dungeon.ThemeRule,48);
-            Line("仅英雄参战，每回合可推进一层。");
+            var dungeon=e.dungeon;
+            Color theme=e.theme switch
+            {
+                DungeonTheme.Frost=>new Color32(39,121,159,255),
+                DungeonTheme.Forest=>new Color32(84,119,39,255),
+                DungeonTheme.Sanctum=>new Color32(173,121,34,255),
+                DungeonTheme.Arena=>MartialRed,
+                DungeonTheme.Void=>new Color32(119,62,161,255),
+                _=>new Color32(186,77,24,255)
+            };
+            GUI.DrawTexture(new Rect(x+1,y+3,186,186),EventPicture(e),ScaleMode.ScaleToFit);
+            float left=x+198,space=w-205;
+            string floor=dungeon.CurrentStage==null ? "已通关" :
+                $"第 {dungeon.ClearedStages+1} 层   {dungeon.CurrentStage.name}";
+            GUI.Label(new Rect(left,y+6,space,30),floor,partySkin.section);
+            int count=dungeon.stages.Count;
+            for(int i=0;i<count;i++)
+                PartySkin.Fill(new Rect(left+i*space/count,y+42,space/count-4,6),
+                    i<dungeon.ClearedStages ? PartySkin.Teal : i==dungeon.ClearedStages ? theme : PartySkin.Rule,3);
+            CityStat(new Rect(left,y+56,space,31),Seal.Reserve,dungeon.DungeonStatus,"地下城进度");
+            IncidentNote(new Rect(left,y+89,space,52),Seal.Trial,dungeon.ThemeRule);
+            IncidentNote(new Rect(left,y+144,space,43),Seal.Requisition,"仅英雄参战，每回合可推进一层。");
+            y+=194;
         }
-        if(e.Combat) Line($"敌方战力  {DistrictPower(e):N0}");
-        if(e.guards!=null && p==null && e.dispatch==null)
+        else if(e.dungeon!=null)
         {
-            var enemies=string.Join("、",e.guards.Characters.Select(c=>c.displayName)
-                .Concat(e.guards.Members.Select(u=>u.displayName+" ×"+u.formationCount)));
-            Line(enemies,74);
+            IncidentNote(new Rect(x,y,w,32),Seal.Floors,e.dungeon.DungeonStatus+"   ·   "+e.dungeon.CurrentStage?.name);
+            IncidentNote(new Rect(x,y+34,w,44),Seal.Trial,e.dungeon.ThemeRule);
+            IncidentNote(new Rect(x,y+80,w,32),Seal.Requisition,"仅英雄参战，每回合可推进一层。");
+            y+=116;
+        }
+        if(!feature && e.guards!=null && e.dispatch==null && e.Combat)
+        {
+            IncidentParty(new Rect(x,y,w,56),"敌军",e.guards.Characters,e.guards.Members);
+            y+=62;
         }
         if(e.dispatch is DistrictOrder job)
         {
-            Line($"我方派遣   第 {job.started} 回合出发   ·   第 {job.executeDay} 回合可执行");
-            PreparationBar(new Rect(x,y+3,w,12),job);
-            y+=23;
-            Line(e.Combat?string.Join("、",job.heroes.Select(c=>c.displayName).Concat(job.units.Select(u=>u.displayName+" ×"+u.formationCount))):"工匠已安排开采。",57);
+            OrderFacts(new Rect(x,y,w,133),job,true);
+            y+=140;
             int left=job.Left(Today);
-            Line(left>0?$"还需 {left} 回合。每张加速卷提前 1 回合。":
+            IncidentNote(new Rect(x,y,w,35),Seal.Contract,left>0?"每张加速卷提前 1 回合。":
                 !e.Retained && e.until==Today+1?"已就绪，请在本回合执行，逾期目标消失。":"准备完毕，执行时不再扣除点数。");
-            Line("撤回将解除派遣，仅当回合返还行动点，加速卷不退还。",44);
+            IncidentNote(new Rect(x,y+39,w,36),Seal.Penalty,"撤回将解除派遣，仅当回合返还行动点，加速卷不退还。");
             float by=r.yMax-62;
             if(partySkin.Button(new Rect(x,by,90,42),"撤回")) CancelDispatch(board,e,"主动撤回");
             else if(left>0)
@@ -255,20 +244,27 @@ public sealed partial class GamePlaceholder
                 ExecuteDispatch(board,e);
             return;
         }
-        if(e.kind==D.Patrol && !e.elite) Line("轻装巡逻队，适合新兵和低阶英雄练习。",43);
-        if(e.Node!=null && e.owner!=Claim.City && !e.Attack && p==null)
-            Line("开采期间可能发现隐藏资源、宝箱或遭遇袭击。遇袭后需要重新派队清剿。",54);
+        if(e.kind==D.Patrol && !e.elite && p==null)
+        {
+            IncidentNote(new Rect(x,y,w,34),Seal.Training,"轻装巡逻队，适合新兵和低阶英雄练习。");
+            y+=37;
+        }
+        if(e.Node!=null && e.owner!=Claim.City && e.Pending==LocationEventKind.None && p==null)
+        {
+            IncidentNote(new Rect(x,y,w,45),Seal.Loot,"开采可能发现矿脉或宝箱。遇袭后需要重新派队清剿。");
+            y+=48;
+        }
         if(p!=null)
         {
-            Line($"领主计划    {e.Action}    ·    派出战力 {p.Power:N0}");
-            Line(p.Timing(Today)+"   ·   回合末结算");
-            PreparationBar(new Rect(x,y,w,9),p);
-            y+=13;
-            var members=string.Join("、",p.heroes.Select(c=>c.displayName).Concat(p.units.Select(u=>u.displayName+" ×"+u.formationCount)));
-            Line(members,62);
-            AidMenu(new Rect(x,y,w,36),p);
-            y+=44;
-            if(e.kind!=D.War && e.owner==Claim.Free && !ledger.aid.Exists(a=>a.order==p)) Line("抢占消耗 1 张卷并提前 1 回合。驻军计划撤销，派遣从本回合起算。",46);
+            OrderFacts(new Rect(x,y,w,133),p,false);
+            y+=139;
+            AidMenu(new Rect(x,y,w,40),p);
+            y+=47;
+            if(e.kind!=D.War && e.owner==Claim.Free && !ledger.aid.Exists(a=>a.order==p))
+            {
+                IncidentNote(new Rect(x,y,w,34),Seal.Contract,"抢占消耗 1 张卷并提前 1 回合，驻军计划随之撤销。");
+                y+=36;
+            }
         }
         float bottom=r.yMax-62;
         if(e.encounter!=null)
@@ -278,22 +274,31 @@ public sealed partial class GamePlaceholder
         }
         if(e.Pending is LocationEventKind.Seam or LocationEventKind.Cache && e.owner==Claim.Player)
         {
-            Line(e.Pending==LocationEventKind.Seam?$"发现{e.resource.events.SeamName(e.Node)} · 储量 +{e.resource.events.ExtraPercent}%":"发现隐藏宝箱");
+            IncidentNote(new Rect(x,y,w,34),e.Pending==LocationEventKind.Seam?Seal.Mine:Seal.Loot,
+                e.Pending==LocationEventKind.Seam?$"发现{e.resource.events.SeamName(e.Node)} · 储量 +{e.resource.events.ExtraPercent}%":"发现隐藏宝箱");
             if(partySkin.Button(new Rect(x,bottom,150,42),"收取 / 勘探",true)) DecideDeposit(board,e,true);
             if(partySkin.Button(new Rect(x+162,bottom,150,42),"放弃")) DecideDeposit(board,e,false);
             return;
         }
-        if(e.dungeon?.AttemptActive==true && partySkin.Button(new Rect(x,y,w,33),"撤离地下城 · 结束此次挑战"))
+        if(e.dungeon?.AttemptActive==true)
         {
-            e.dungeon.LeaveDungeon();
-            e.done=!e.dungeon.CanProgress;
+            if(partySkin.Button(new Rect(x,y,w,33),"撤离地下城 · 结束此次挑战"))
+            {
+                e.dungeon.LeaveDungeon();
+                e.done=!e.dungeon.CanProgress;
+            }
+            y+=37;
+        }
+        if(!string.IsNullOrEmpty(responseNotice))
+        {
+            GUI.Label(new Rect(x,y+2,w,46),responseNotice,partySkin.body);
+            y+=50;
         }
         if(e.owner!=Claim.City && e.kind!=D.War)
         {
             int delay=Math.Max(0,e.PreparationTurns-(p!=null?1:0));
-            GUI.Label(new Rect(x,bottom-73,w,29),delay>0?$"我方需准备 {delay} 回合   ·   第 {Today+delay} 回合可执行":"本回合可执行",partySkin.strong);
-            PointOrb(x,bottom-34,e.Combat?MartialRed:CraftBlue);
-            GUI.Label(new Rect(x+30,bottom-40,w-35,33),e.Combat?$"军事点 × {RedPrice(e)}":"工匠点 × 1   ·   推进一回合",partySkin.section);
+            PartySkin.Fill(new Rect(x,bottom-60,w,1),PartySkin.Rule);
+            CostAndTime(new Rect(x,bottom-52,w,36),e,delay);
             string reason=BlockResponse(board,e,false);
             bool enabled=GUI.enabled;
             GUI.enabled=enabled && reason==null;
@@ -305,46 +310,49 @@ public sealed partial class GamePlaceholder
             }
             GUI.enabled=enabled;
         }
-        if(!string.IsNullOrEmpty(responseNotice) && bottom-83>y)
-            GUI.Label(new Rect(x,Mathf.Max(y,bottom-136),w,Mathf.Min(56,bottom-79-y)),responseNotice.Length>55?responseNotice.Substring(0,54)+"…":responseNotice,partySkin.hint);
     }
 
     private void DrawSortie(Rect r,CityAgenda board,DistrictIncident e)
     {
         float x=r.x+14,w=r.width-28,top=r.y+98;
         int power=sortieHeroes.Sum(h=>h.CombatPower)+sortieUnits.Sum(u=>(int)u.EstimateFormationPower(u.formationCount));
-        GUI.Label(new Rect(x,top,w,26),e.Combat?$"已选战力 {power:N0}    /    敌军 {DistrictPower(e):N0}":"由基地工匠组织开采",partySkin.strong);
+        if(e.Combat)
+            CityStat(new Rect(x,top,w,32),Seal.Team,$"已选战力 {power:N0}","派出部队");
+        else IncidentNote(new Rect(x,top,w,32),Seal.Harvest,"由基地工匠组织开采");
         var team=playerTeams.Base;
         var heroes=team.Characters.Members.Where(c=>c.CanFight && !AssignedHero(c)).ToList();
         var units=team.Units.Members.Where(u=>!AssignedUnit(u) && ReadyUnit(u)&&e.kind!=D.Dungeon).ToList();
         if(e.Combat)
         {
-            var area=new Rect(x,top+35,w,r.height-298);
+            var area=new Rect(x,top+35,w,r.height-312);
             responseScroll=GUI.BeginScrollView(area,responseScroll,new Rect(0,0,w-21,(heroes.Count+units.Count)*60));
             int i=0;
+            bool Member(Texture2D portrait,string name,string strength,bool selected)
+            {
+                var row=new Rect(0,i++*60,w-22,56);
+                partySkin.Tile(row,selected,row.Contains(Event.current.mousePosition));
+                GUI.DrawTexture(new Rect(6,row.y+2,52,52),portrait,ScaleMode.ScaleToFit);
+                GUI.Label(new Rect(72,row.y,row.width-242,row.height),name,partySkin.strong);
+                CityStat(new Rect(row.xMax-156,row.y+10,150,36),Seal.Power,strength,"战力");
+                return GUI.Button(row,GUIContent.none,GUIStyle.none);
+            }
             foreach(var h in heroes)
             {
                 bool chosen=sortieHeroes.Contains(h);
-                var row=new Rect(0,i++*60,w-22,56);
-                if(partySkin.Button(row,"",chosen))
+                if(Member(HeroPortrait(h),$"{h.displayName} · {h.profession}",h.CombatPower.ToString("N0"),chosen))
                 {
                     if(chosen) sortieHeroes.Remove(h);
                     else sortieHeroes.Add(h);
                 }
-                GUI.DrawTexture(new Rect(4,row.y,56,56),HeroPortrait(h),ScaleMode.ScaleToFit);
-                GUI.Label(new Rect(60,row.y,row.width-64,56),$"{h.displayName} · {h.profession}  {h.CombatPower}",chosen?partySkin.onJade:partySkin.center);
             }
             foreach(var u in units)
             {
                 bool chosen=sortieUnits.Contains(u);
-                var row=new Rect(0,i++*60,w-22,56);
-                if(partySkin.Button(row,"",chosen))
+                if(Member(GetUnitPortrait(u),$"{u.displayName} ×{u.formationCount}",u.EstimateFormationPower(u.formationCount).ToString("N0"),chosen))
                 {
                     if(chosen) sortieUnits.Remove(u);
                     else sortieUnits.Add(u);
                 }
-                GUI.DrawTexture(new Rect(4,row.y,56,56),GetUnitPortrait(u),ScaleMode.ScaleToFit);
-                GUI.Label(new Rect(60,row.y,row.width-64,56),$"{u.displayName} ×{u.formationCount}    {u.EstimateFormationPower(u.formationCount)}",chosen?partySkin.onJade:partySkin.center);
             }
             if(i==0) GUI.Label(new Rect(2,4,w-30,68),e.kind==D.Dungeon?"请先在铁匠铺完成英雄订单并招募。":"驻军暂无可用兵力，请前往铁匠铺或训练场招募。",partySkin.body);
             GUI.EndScrollView();
@@ -353,10 +361,9 @@ public sealed partial class GamePlaceholder
         var reason=BlockResponse(board,e,true);
         bool priority=board.Plan(e)!=null;
         int delay=Math.Max(0,e.PreparationTurns-(priority?1:0));
-        GUI.Label(new Rect(x,bottom-111,w,68),(priority?"抢占消耗 1 张卷，撤销领主计划。":"确认派遣后锁定成员。")+
-            (delay>0?$"准备 {delay} 回合，第 {Today+delay} 回合可执行。":"确认后立即执行。"),partySkin.body);
-        PointOrb(x,bottom-38,e.Combat?MartialRed:CraftBlue);
-        GUI.Label(new Rect(x+29,bottom-43,w-30,32),e.Combat?$"军事点 × {RedPrice(e)}":"工匠点 × 1",partySkin.section);
+        IncidentNote(new Rect(x,bottom-112,w,32),priority?Seal.Speed:Seal.Team,
+            priority?"抢占消耗 1 张卷，撤销领主计划。":"确认派遣后锁定成员。");
+        CostAndTime(new Rect(x,bottom-45,w,35),e,delay);
         if((GuildHunt.Private(e.guards) || ReservedCamp(e.guards)) && Today+delay>=e.until)
             GUI.Label(new Rect(x,bottom-70,w,22),$"需再用 {Today+delay-e.until+1} 张卷才能赶上期限",partySkin.strong);
         if(partySkin.Button(new Rect(x,bottom,78,41),"取消")) ClearResponseSelection(e);
@@ -367,19 +374,21 @@ public sealed partial class GamePlaceholder
         GUI.enabled=enabled;
     }
 
-    private void DrawFactionActions(Rect r)
+    private void DrawGarrisonLog(Rect r,CityAgenda board)
     {
-        var board=districtEvents.At(cityInterfaceLocation);
-        if(board==null) return;
-        EventHeader(r);
-        if(aidChoice!=null) {DrawAidPage(r);return;}
+        if(partySkin.Button(new Rect(r.xMax-174,r.y+66,150,36),"返回领地事件"))
+        {
+            ClearResponseSelection();
+            return;
+        }
         var visible=districtEvents.cities.SelectMany(c=>c.orders)
-            .Where(o=>o.goal.targetCity==board.city).Concat(board.orders).ToList();
+            .Where(o=>o.goal.targetCity==board.city).Concat(board.orders).Distinct().ToList();
         var faction=LocationFaction(board.city);
         var guard=CityGuard(board.city);
-        GUI.Label(new Rect(r.x+24,r.y+66,r.width-50,35),
-            $"{faction.displayName}    ·    {DiplomaticStatus(faction)}    ·    驻军 {guard?.FormationCount??0} 编队    ·    已部署战力 {board.orders.Sum(o=>o.Power):N0}",partySkin.heading);
-        GUI.Label(new Rect(r.x+24,r.y+105,r.width-50,28),"驻军在执行回合结束时行动，来袭当回合全员守城。协作成员锁定至行动结束。",partySkin.body);
+        CityStat(new Rect(r.x+24,r.y+66,405,35),Seal.City,faction.displayName+"  ·  "+DiplomaticStatus(faction),"驻军所属势力");
+        CityStat(new Rect(r.x+438,r.y+66,204,35),Seal.Troops,$"{guard?.FormationCount??0} 编队","本城驻军");
+        CityStat(new Rect(r.x+646,r.y+66,242,35),Seal.Power,board.orders.Sum(o=>o.Power).ToString("N0"),"已部署战力");
+        IncidentNote(new Rect(r.x+24,r.y+105,r.width-50,29),Seal.Defend,"驻军在执行回合结束时行动，来袭当回合全员守城。协作成员锁定至行动结束。");
         var area=new Rect(r.x+20,r.y+142,r.width-40,r.height-163);
         float w=area.width-21,y=0;
         planScroll=GUI.BeginScrollView(area,planScroll,new Rect(0,0,w,visible.Count*112+board.history.Count*35+100));
@@ -391,31 +400,30 @@ public sealed partial class GamePlaceholder
             if(icon) GUI.DrawTexture(new Rect(10,y+8,90,90),icon,ScaleMode.ScaleToFit);
             TaskMark(new Rect(75,y+5,28,28),e);
             bool defense=Incoming(p);
-            string label=defense?"来袭 · "+FactionRegistry.Find(p.lord).displayName+"  敌军 "+p.Power.ToString("N0"):
-                $"{e.name}   ·   派出 {p.Power:N0}   /   敌方 {DistrictPower(e):N0}";
-            GUI.Label(new Rect(114,y+10,w-524,34),label,partySkin.heading);
-            GUI.Label(new Rect(114,y+43,w-530,54),string.Join("、",p.heroes.Select(h=>h.displayName)
-                .Concat(p.units.Select(u=>u.displayName+" ×"+u.formationCount))),partySkin.body);
-            GUI.Label(new Rect(w-390,y+4,366,27),p.Timing(Today),partySkin.strong);
+            CityStat(new Rect(114,y+6,w-811,32),IncidentSign(e),defense?"来袭 · "+FactionRegistry.Find(p.lord).displayName:e.name,e.Action);
+            CityStat(new Rect(w-694,y+6,142,32),Seal.Attack,p.Power.ToString("N0"),defense?"来袭战力":"派出战力");
+            if(!defense && e.Combat) CityStat(new Rect(w-548,y+6,148,32),Seal.Defend,DistrictPower(e).ToString("N0"),"敌方战力");
+            else if(e.Node!=null) CityStat(new Rect(w-548,y+6,148,32),Seal.Reserve,e.Node.RichnessLabel,"资源丰度");
+            IncidentParty(new Rect(114,y+41,w-530,56),defense?"敌军":"驻军",p.heroes,p.units);
+            CityStat(new Rect(w-390,y+2,366,29),Seal.Time,p.Timing(Today),"准备时间");
             PreparationBar(new Rect(w-390,y+81,366,9),p);
             AidMenu(new Rect(w-390,y+33,defense?366:232,38),p);
             if(!defense && partySkin.Button(new Rect(w-150,y+33,135,38),"查看目标",true))
             {
                 ClearResponseSelection(e);
-                activeBuildingIndex=AdventurePage;
             }
             y+=112;
         }
         if(visible.Count==0)
         {
-            GUI.Label(new Rect(16,y,w,32),"驻军本回合留守。",partySkin.body);
+            IncidentNote(new Rect(16,y,w,32),Seal.Defend,"驻军本回合留守。");
             y+=40;
         }
         GUI.Label(new Rect(16,y,w,36),"近期行动记录",partySkin.heading);
         y+=39;
         foreach(string line in board.history)
         {
-            GUI.Label(new Rect(16,y,w-32,33),line,partySkin.body);
+            IncidentNote(new Rect(16,y,w-32,33),Seal.Contract,line);
             y+=35;
         }
         GUI.EndScrollView();

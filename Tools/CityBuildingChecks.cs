@@ -59,7 +59,7 @@ public static class CityBuildingChecks
         foreach (var g in city.marketGoods.Where(g => g.BatchMaterial))
         {
             Check(g.rank >= 3 && g.rank <= 4 && g.quantity is >= 6 and <= 16, "clamp and quantity");
-            Check(g.quality >= (int)ItemQuality.Normal && g.quality <= (int)ItemQuality.Pure, "quality");
+            Check(ItemQualityRules.Qualities.Contains((ItemQuality)g.quality), "quality");
             var item = ItemRegistry.CreateInstance(g.definitionId);
             item.SetQuality((ItemQuality)g.quality);
             Check(g.price == Mathf.RoundToInt(item.value * g.quantity * (g.materialSource == mine.Name ? 1.2f : 1.35f)),
@@ -69,7 +69,6 @@ public static class CityBuildingChecks
 
     private static void Construction()
     {
-        var training = new RecruitmentBuildingSystem(SettlementRace.Human);
         int[] days = { 3, 4, 5, 6, 7, 9, 10 };
         var defs = RecruitmentBuildingRegistry.FindByRace(SettlementRace.Human);
         var manual = new RecruitmentBuildingSystem(SettlementRace.Human);
@@ -85,16 +84,47 @@ public static class CityBuildingChecks
         manual.FinishConstruction(2.6f);
         Check(manual.IsBuilt(first.id) && first.materials.All(m => materials.GetQuantity(m.materialId) == 0),
             "manual materials consumed");
-        for (int rank = 1; rank <= 7; rank++)
+        worker.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(8));
+        Check(ArtisanGrowth.Train(worker, RecruitmentBuildingSystem.BuildSkillId(2)), "second rank training");
+        var guard = defs.First(b => b.rank == 2);
+        foreach (var need in guard.materials)
+            materials.Receive(ItemRegistry.Find(need.materialId).CreateInstance().ToInventoryItem(need.amount));
+        Check(!manual.Build(guard.id, materials, worker, 3, 0) && manual.Construction == null &&
+            guard.materials.All(m => materials.GetQuantity(m.materialId) == m.amount), "blocked rank consumes nothing");
+        manual.ForceBuild(defs.Last(b => b.rank == 1).id);
+        Check(manual.Build(guard.id, materials, worker, 3, 0), "same materials and skill after unlock");
+        foreach (var race in new[] { SettlementRace.Human, SettlementRace.Elf, SettlementRace.Dwarf })
         {
-            var def = defs.First(b => b.rank == rank);
-            int finish = rank * 20 + days[rank - 1];
-            Check(training.StartConstruction(def, rank * 20) && training.FinishDay == finish, "duration " + rank);
-            Check(!training.CanBuild(def) && !training.StartConstruction(defs.Last(), rank * 20), "busy");
-            training.FinishConstruction(finish - 1);
-            Check(!training.IsBuilt(def.id), "no premature recruits");
-            training.FinishConstruction(finish);
-            Check(training.IsBuilt(def.id) && training.Construction == null, "finished barracks");
+            var training = new RecruitmentBuildingSystem(race);
+            var buildings = RecruitmentBuildingRegistry.FindByRace(race);
+            for (int rank = 1; rank <= 7; rank++)
+            {
+                var tier = buildings.Where(b => b.rank == rank).ToArray();
+                var next = buildings.FirstOrDefault(b => b.rank == rank + 1);
+                int startDay = rank * 30;
+                Check(tier.Length >= 2 && tier.All(b => training.CanBuild(b)), $"unlocked {race} {rank}");
+                if (next != null)
+                    Check(!training.CanBuild(next) && !training.StartConstruction(next, startDay), "cannot skip a rank");
+                foreach (var def in tier.Take(2))
+                {
+                    int finish = startDay + days[rank - 1];
+                    Check(training.StartConstruction(def, startDay) && training.FinishDay == finish, "duration " + rank);
+                    Check(!training.CanBuild(def) && !training.StartConstruction(tier.Last(), startDay), "busy");
+                    training.FinishConstruction(finish - 1);
+                    Check(!training.IsBuilt(def.id) && (next == null || !training.CanBuild(next)), "unfinished site does not count");
+                    training.FinishConstruction(finish);
+                    Check(training.IsBuilt(def.id) && training.Construction == null, "finished barracks");
+                    if (next != null && def == tier[0])
+                    {
+                        training.ForceBuild(def.id);
+                        Check(training.BuiltAtRank(rank) == 1 && !training.StartConstruction(next, finish), "one distinct building");
+                    }
+                    startDay = finish;
+                }
+                Check(training.BuiltAtRank(rank) == 2 && (next == null || training.CanBuild(next)), "second completion unlocks next");
+            }
+            var other = new RecruitmentBuildingSystem(race);
+            Check(!other.CanBuild(buildings.First(b => b.rank == 2)), "different cities progress independently");
         }
         var world = World(2000);
         var town = world.regionCities[0];
@@ -154,6 +184,12 @@ public static class CityBuildingChecks
         int cell = 1;
         foreach (var plan in CityBuildingPlan.All)
         {
+            // 本用例使用无地区的旧地图，地区专属建筑应被拒绝。
+            if (plan.DistrictOnly)
+            {
+                Check(CityBuilding.Restriction(w, city, plan) == "仅地区地图可建", plan.names[0]);
+                continue;
+            }
             w.terrain[cell] = Enumerable.Range(0,14).Select(i => (TerrainType)i).First(t => plan.terrain.Allows(t));
             var b = Build(plan.kind, cell);
             Check(b != null && b.marker.CanExistOn(w.terrain[cell]), plan.names[0]);

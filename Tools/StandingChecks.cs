@@ -106,7 +106,7 @@ public static class StandingChecks
         See();
         Check(map.KnownAt(old) && !map.VisibleAt(old),"moved army");
         Check(f.GainReputation(1000)==500 && f.PlayerReputation==1000,"cap");
-        var iron=new MarketGood{definitionId="iron_ore_001",quality=(int)ItemQuality.Pure,quantity=8,price=137};
+        var iron=new MarketGood{definitionId="iron_ore_001",quality=(int)ItemQuality.Fine,quantity=8,price=137};
         var gear=EquipmentRegistry.Find("iron_sword_001").CreateInstance();
         gear.SetQuality(EquipmentQuality.Epic);
         var sword=new MarketGood{definitionId=gear.definitionId,isEquipment=true,soldEquipment=gear,quantity=1,price=246};
@@ -190,7 +190,7 @@ public static class StandingChecks
         Call("TickConvoys",5000f);
         Call("TickConvoys",5000f);
         var goods=warehouse.GetItems();
-        Check(convoys.Count==0 && goods.Count==2 && goods.Any(i=>i.item?.quality==ItemQuality.Pure && i.quantity==8)
+        Check(convoys.Count==0 && goods.Count==2 && goods.Any(i=>i.item?.quality==ItemQuality.Fine && i.quantity==8)
             && goods.Any(i=>i.equipment?.instanceId==gear.instanceId && i.equipment.quality==EquipmentQuality.Epic),"exact delivery");
         // 训练场按实际招走人数记账，切换领主时继续沿用本城本周的记录。
         other.race=town.race=SettlementRace.Human;

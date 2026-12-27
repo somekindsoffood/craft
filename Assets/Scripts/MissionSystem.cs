@@ -12,7 +12,10 @@ public enum MissionType
     SiteVisit,
     GuildGather,
     GuildTrade,
-    Construction
+    Construction,
+    DistrictAid,
+    DistrictVictory,
+    DistrictHarvest
 }
 
 public enum MissionSettlementMode
@@ -87,6 +90,7 @@ public sealed class MissionInstance
     public WorldLocation targetLocation;
     public string recipeId;
     public CityProject project;
+    public bool IsDistrict => type is MissionType.DistrictAid or MissionType.DistrictVictory or MissionType.DistrictHarvest;
     public bool IsDelivery => type is MissionType.GarrisonEquipment or MissionType.HeroEquipment or MissionType.CraftOrder;
     public MissionReward reward = new();
     public int failureGoldPenalty;
@@ -102,6 +106,9 @@ public sealed class MissionInstance
 
     public string TypeLabel => type switch
     {
+        MissionType.DistrictAid => "领地 · 支援驻军",
+        MissionType.DistrictVictory => "领地 · 清剿威胁",
+        MissionType.DistrictHarvest => "领地 · 采集物资",
         MissionType.Construction => "城建官 · 协助建设",
         MissionType.GuildGather => "冒险者公会 · 采集调查",
         MissionType.GuildTrade => "冒险者公会 · 采购委托",
@@ -126,7 +133,7 @@ public sealed class MissionInstance
             if (type == MissionType.Construction)
                 return project.Building ? $"建材已交付，施工共需 {project.durationDays:0.##} 天，完工自动结算。" :
                     $"本城出资 {project.Fee} 金币，自备建材开工，基础工期 {project.Duration} 天\n{project.Requirements}";
-            if (type is MissionType.GuildGather or MissionType.GuildTrade) return targetName;
+            if (IsDistrict || type is MissionType.GuildGather or MissionType.GuildTrade) return targetName;
             if (type == MissionType.CraftOrder)
                 return $"亲手打造 {requestedRank}阶「{targetName}」×{requestedQuantity}，至少{EquipmentQualityRules.Label(minimumQuality)}品质";
             if (IsDelivery)
@@ -204,7 +211,9 @@ public sealed class MissionManager
 
     public IReadOnlyList<MissionInstance> Accepted => accepted;
 
-    internal void RetireTutorialOrder(MissionInstance order)
+    internal void RetireTutorialOrder(MissionInstance order) => WithdrawOrder(order);
+
+    internal void WithdrawOrder(MissionInstance order)
     {
         if (order == null) return;
         accepted.Remove(order);
@@ -250,6 +259,14 @@ public sealed class MissionManager
         return missions;
     }
 
+    internal MissionInstance DistrictOrderFor(WorldLocation city, string target, bool acceptedOnly)
+    {
+        bool Match(MissionInstance m) => m.IsDistrict && m.publisher == city && !m.IsComplete && m.targetId == target;
+        var active = accepted.Find(Match);
+        return active != null || acceptedOnly || !available.TryGetValue(city, out var offers)
+            ? active : offers.Find(Match);
+    }
+
     public void ProcessThroughDay(int currentDay)
     {
         if (currentDay < lastProcessedDay) return;
@@ -286,6 +303,7 @@ public sealed class MissionManager
     public bool IsTargetValid(MissionInstance mission)
     {
         if (mission == null) return false;
+        if (mission.IsDistrict) return mission.publisher != null && !string.IsNullOrEmpty(mission.targetId);
         if (mission.type == MissionType.Construction)
             return mission.project != null && mission.publisher.project == mission.project &&
                 (!mission.project.Building || mission.project.accepted && mission.IsAccepted);
@@ -643,7 +661,7 @@ public sealed class MissionManager
         }
 
         // 刷新只替换仍未接受的任务；已接受任务不受大厅刷新影响。
-        missions.RemoveAll(mission => mission == null || (mission.state == MissionState.Available && mission.project == null && mission.expiresDay != int.MaxValue));
+        missions.RemoveAll(mission => mission == null || (mission.state == MissionState.Available && !mission.IsDistrict && mission.project == null && mission.expiresDay != int.MaxValue));
         if (localTier != null)
         {
             int tier = Tier(city);
@@ -708,7 +726,7 @@ public sealed class MissionManager
         var list = available[order.publisher];
         if (Opening && list.Count >= OpeningMissions)
         {
-            bool Ordinary(MissionInstance m) => m.project == null && m.expiresDay != int.MaxValue;
+            bool Ordinary(MissionInstance m) => !m.IsDistrict && m.project == null && m.expiresDay != int.MaxValue;
             int replace = list.FindLastIndex(m => Ordinary(m) && m.type == order.type);
             if (replace < 0) replace = list.FindLastIndex(Ordinary);
             if (replace >= 0) list.RemoveAt(replace);

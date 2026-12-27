@@ -69,6 +69,8 @@ public sealed class PlayerTeam
     public InventorySystem Bag { get; internal set; }
     public int Number { get; }
     public bool IsBase => Number == 0;
+    // 基地派出的部队共享全局工匠的寻宝专长。读档时重新绑定，不复制人物。
+    internal System.Func<GameCharacter> WorkshopArtisan;
     public string Name => IsBase ? "基地" : $"队伍{Number}";
     public CharacterPartySystem Characters { get; } = new(null);
     public PartySystem Units { get; } = new(false);
@@ -431,29 +433,35 @@ public sealed partial class PlayerTeamSystem
     }
 
     // 空栏位索引表示整张兵牌。
-    public int QuickEquip(PlayerTeam team, TeamMember member, int? slotIndex, int maxRank, bool highFirst)
+    public int QuickEquip(PlayerTeam team, TeamMember member, int? slotIndex, int minArmament, int maxArmament, bool highFirst)
     {
         if (!AtBase(team) || team.Bag == null || !member.BelongsTo(team) ||
             (member.Unit == null && member.Role != CharacterRole.Hero)) return 0;
         var slots = member.Unit?.equipmentSlots ?? member.Character.equipmentSlots;
         if (slotIndex < 0 || slotIndex >= slots.Count) return 0;
 
+        // 同一件装备在不同栏位的基准可能不同，按实际配发的单件贡献筛选。
+        bool Fits(UnitEquipmentSlot slot, EquipmentItem item)
+        {
+            if (!slot.Accepts(item)) return false;
+            float value = slot.Contribution(item);
+            return value >= minArmament && value <= maxArmament;
+        }
         var eligible = EquipmentStock(team).Where(entry => entry.quantity == 1 &&
-            entry.equipment != null && !entry.equipment.isLocked && !entry.equipment.isBroken &&
-            entry.equipment.rank <= maxRank);
+            entry.equipment != null && !entry.equipment.isLocked && !entry.equipment.isBroken);
         var stock = (highFirst
-            ? eligible.OrderByDescending(e => e.equipment.rank).ThenByDescending(e => e.equipment.quality)
-            : eligible.OrderBy(e => e.equipment.rank).ThenBy(e => e.equipment.quality)).ToList();
+            ? eligible.OrderByDescending(e => e.equipment.quality).ThenByDescending(e => e.equipment.rank)
+            : eligible.OrderBy(e => e.equipment.quality).ThenBy(e => e.equipment.rank)).ToList();
 
         int count = 0;
         // 先处理选择较少的装备栏，避免通用栏抢走专用栏唯一可用的装备。
         var indices = Enumerable.Range(0, slots.Count).Where(i => !slotIndex.HasValue || i == slotIndex)
-            .OrderBy(i => stock.Count(e => slots[i].Accepts(e.equipment)));
+            .OrderBy(i => stock.Count(e => Fits(slots[i], e.equipment)));
         foreach (int i in indices)
         {
             if (stock.Count == 0) break;
             var slot = slots[i];
-            var matches = stock.Where(e => slot.Accepts(e.equipment));
+            var matches = stock.Where(e => Fits(slot, e.equipment));
             if (member.Unit != null)
             {
                 var batch = matches.Take(slot.Remaining(member.Unit.formationCount)).ToList();

@@ -14,6 +14,12 @@ internal static class CraftAudio
     private static readonly float[] next = new float[clips.Length];
     private static readonly float[] levels = { .24f,.52f,.54f,.5f,.52f,.48f,.44f,.48f,.54f,.28f,.67f,.54f,.4f,.48f,.54f };
     private static int step;
+    internal static AudioClip LoadMusic()
+    {
+        var march = Resources.Load<AudioClip>("Audio/AnvilMarch");
+        return march != null ? march : Resources.Load<AudioClip>("Audio/Wayfarers");
+    }
+
     internal static void Start()
     {
         if (!Application.isPlaying || Application.isBatchMode || music != null) return;
@@ -23,7 +29,7 @@ internal static class CraftAudio
         music.playOnAwake = false;
         music.loop = true;
         music.volume = .48f;
-        music.clip = Resources.Load<AudioClip>("Audio/Wayfarers");
+        music.clip = LoadMusic();
         effects = player.AddComponent<AudioSource>();
         effects.playOnAwake = false;
         System.Array.Clear(next,0,next.Length);

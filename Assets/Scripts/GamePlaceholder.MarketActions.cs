@@ -29,38 +29,23 @@ public sealed partial class GamePlaceholder
     }
     private readonly TradeSelection<InventoryItem> tradeSales=new();
     private readonly TradeSelection<MarketGood> tradeBuys=new();
-    private bool tradeByQuality;
     private int tradeMenuSide, marketSlots=1;
     private Rect tradePopup;
     private InventorySystem lastTradeBag;
     private WorldLocation lastMarket;
 
-    private List<T> SortTrade<T>(IEnumerable<T> entries,Func<T,string> name,Func<T,int> quality)
-    {
-        return (tradeByQuality ? entries.OrderByDescending(quality).ThenBy(name,StringComparer.Ordinal) :
-            entries.OrderBy(name,StringComparer.Ordinal).ThenByDescending(quality)).ToList();
-    }
-    private List<MarketGood> OrderedGoods() => SortTrade(cityInterfaceLocation.marketGoods
-        .Where(g=>!materialsOnly || g.IsBasicMaterial),g=>g.displayName,g=>g.quality);
-
-    private void TradeHeader(Rect r)
+    private void BeginTradeInput()
     {
         if (lastTradeBag!=MarketBag || lastMarket!=cityInterfaceLocation)
         {
             tradeMenuSide=0;
+            openTradeFilter=null;
             lastTradeBag=MarketBag; lastMarket=cityInterfaceLocation;
             tradeBuys.Clear();tradeSales.Clear();
             selectedTradingGood=null;
             marketPage=tradeBagPage=0;
         }
-        if (partySkin.Button(new Rect(r.xMax-181,r.y+56,76,29),"名称",!tradeByQuality)) SetSort(false);
-        if (partySkin.Button(new Rect(r.xMax-99,r.y+56,76,29),"品质",tradeByQuality)) SetSort(true);
-        void SetSort(bool byGrade)
-        {
-            tradeByQuality=byGrade;
-            marketPage=tradeBagPage=0;
-            tradeMenuSide=0;
-        }
+        if (openTradeFilter != null && Event.current.type == EventType.MouseDown) TradeFilterPopup();
         if (tradeMenuSide==0 || Event.current.type!=EventType.MouseDown) return;
         if (tradePopup.Contains(Event.current.mousePosition))
         {
@@ -117,20 +102,20 @@ public sealed partial class GamePlaceholder
         var last=rows.LastOrDefault();
         int next=visible.IndexOf(last)+1;
         foreach(var good in rows) BuyMarketGood(good);
-        var left=cityInterfaceLocation.marketGoods;
-        tradeBuys.chosen.RemoveWhere(g=>!left.Contains(g));
-        int count=rows.Count-tradeBuys.chosen.Count;
+        int count=rows.Count(g=>!cityInterfaceLocation.marketGoods.Contains(g));
+        var left=OrderedGoods();
+        tradeBuys.Trim(left);
         var focus=visible.FirstOrDefault(tradeBuys.chosen.Contains) ??
             visible.Skip(next).FirstOrDefault(left.Contains) ?? visible.LastOrDefault(left.Contains);
         if(tradeBuys.chosen.Count==0 && focus!=null) tradeBuys.chosen.Add(focus);
         tradeBuys.current=selectedTradingGood=focus;
-        if(focus!=null) marketPage=Mathf.Max(0,OrderedGoods().IndexOf(focus))/Mathf.Max(1,marketSlots);
+        if(focus!=null) marketPage=Mathf.Max(0,left.IndexOf(focus))/Mathf.Max(1,marketSlots);
         if(rows.Count>1) tradingNotice=$"买入 {count}/{rows.Count} 组，花费 {before-gold} 金币"+(count<rows.Count?"，余下未成交":"");
     }
     private void SellBatch()
     {
         int before=gold;
-        var rows=MarketBag.GetItems().Where(tradeSales.chosen.Contains).ToList();
+        var rows=OrderedStock().Where(tradeSales.chosen.Contains).ToList();
         foreach(var item in rows) SellInventoryItem(item);
         tradeSales.Trim(MarketBag.GetItems());
         if(rows.Count>1) tradingNotice=$"卖出 {rows.Count-tradeSales.chosen.Count}/{rows.Count} 组，获得 {gold-before} 金币";

@@ -309,9 +309,8 @@ public sealed class GameCharacter
                 continue;
             }
 
-            if (skill.type == SkillType.Production && ArtisanGrowth.IsSpeedBranch(skill.id))
+            if (skill.type == SkillType.Production && ArtisanGrowth.RetiredSpeed(skill.id))
             {
-                ArtisanGrowth.SplitLegacySpeed(this, skill);
                 skills.RemoveAt(index);
                 continue;
             }

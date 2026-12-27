@@ -55,7 +55,7 @@ public sealed partial class GamePlaceholder
             GUI.Label(new Rect(rect.x + 20, rect.y + 176, rect.width - 40, 36), "由城市领主规划建设，目前没有在办工程", smallStyle);
         else
         {
-            GUI.DrawTexture(new Rect(rect.x + 20, rect.y + 169, 42, 42), BuildingIcon(ConstructionIcon));
+            RegisterArt(new Rect(rect.x + 20, rect.y + 169, 42, 42), ConstructionIcon);
             GUI.Label(new Rect(rect.x + 68, rect.y + 170, rect.width - 242, 24),
                 $"{project.Title}  ({project.x}, {project.y})  ·  {project.Status(WorldDays)}", smallStyle);
             if (project.Building)
@@ -67,6 +67,7 @@ public sealed partial class GamePlaceholder
             GUI.Button(new Rect(rect.xMax - 166, rect.y + 174, 146, 32), "前往领主大厅", mapInfoButtonStyle))
         {
             activeBuildingIndex = 2;
+            ResetHallPage(2);
             selectedMission = missionManager.GetAccepted(city).Find(m => m.project == project) ??
                 missionManager.GetAvailable(city).Find(m => m.project == project);
             missionNotice = null;
@@ -86,7 +87,7 @@ public sealed partial class GamePlaceholder
         foreach (var b in buildings)
         {
             partySkin.Panel(new Rect(0, y, w, row - 5), true);
-            GUI.DrawTexture(new Rect(10, y + 8, 62, 62), BuildingIcon(b));
+            RegisterArt(new Rect(10, y + 8, 62, 62), b);
             GUI.Label(new Rect(84, y + 7, w - 94, 25), $"{b.Name}    ({b.x}, {b.y})    {BuildingStatus(b)}", labelStyle);
             GUI.Label(new Rect(84, y + 37, w - 94, 36), BuildingService(b.Plan,b.level), smallStyle);
             if (DistrictMode && b.kind==CityBuildingKind.SiteMercenaryCamp)
@@ -135,8 +136,8 @@ public sealed partial class GamePlaceholder
         if(!DistrictMode) return plan.service;
         return plan.kind switch
         {
-            CityBuildingKind.Guild => $"玩家唯一 · 基地地下城刷新率 {15+10*level}%",
-            CityBuildingKind.BorderPost => $"第二支巡逻队 {50+10*level}% · 精英巡逻队 {15+5*level}%",
+            CityBuildingKind.Guild => $"玩家唯一 · 基地地下城刷新率 {DungeonChance(level)}%",
+            CityBuildingKind.BorderPost => $"第二支巡逻队 {SecondPatrolChance(level)}% · 精英巡逻队 {ElitePatrolChance(level)}%",
             CityBuildingKind.FrontierFort => $"普通营地 +{5*level}、精英营地 +{2*level} 个百分点",
             CityBuildingKind.MerchantFair => $"本地区双方产业主副产量 +{10*level}%",
             CityBuildingKind.GeologyHall => $"新资源点有 {10*level}% 概率提升一级丰度",
@@ -171,7 +172,7 @@ public sealed partial class GamePlaceholder
         GUI.DrawTexture(screen, settingsOverlayTexture);
         GUI.BeginGroup(new Rect(screen.center.x - w / 2, screen.center.y - h / 2, w, h));
         partySkin.Panel(new Rect(0, 0, w, h));
-        GUI.DrawTexture(new Rect(24, 18, 78, 78), BuildingIcon(b));
+        RegisterArt(new Rect(24, 18, 78, 78), b);
         DrawMarkerBanner(new Rect(24, 18, 78, 78), LocationFaction(b.marker));
         GUI.Label(new Rect(117, 20, w - 250, 34), b.Name, headingStyle);
         GUI.Label(new Rect(117, 57, w - 140, 26), $"{b.city.name}    ·    {BuildingStatus(b)}", smallStyle);

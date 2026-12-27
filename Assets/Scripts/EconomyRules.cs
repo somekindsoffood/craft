@@ -27,7 +27,7 @@ public static class EconomyRules
     {
         foreach (var recipe in EquipmentRegistry.Definitions)
             if (recipe.rank == rank && recipe.type == EquipmentType.Weapon &&
-                BlacksmithFunctionRules.TryGetBlueprintFunction(recipe, out var function) &&
+                BlacksmithFunctionRules.TryGetBlueprintSpecialty(recipe, out var function) &&
                 function == BlacksmithFunction.Forging) return recipe;
         return null;
     }

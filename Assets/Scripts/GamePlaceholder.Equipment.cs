@@ -7,13 +7,13 @@ public sealed partial class GamePlaceholder
     private Vector2 equipmentPickerScroll;
     private readonly List<InventoryItem> equipmentSelection = new();
     private string equipmentNotice;
-    private int quickMaxRank = EquipmentQualityRules.MaxRank;
+    private int quickMinArmament, quickMaxArmament = 200;
     private bool quickHighFirst = true;
-    private bool choosingQuickRank;
+    private bool choosingArmament;
 
     private void ApplyQuickEquip(PlayerTeam team, TeamMember member, int? index)
     {
-        int count = playerTeams.QuickEquip(team, member, index, quickMaxRank, quickHighFirst);
+        int count = playerTeams.QuickEquip(team, member, index, quickMinArmament, quickMaxArmament, quickHighFirst);
         if (count == 0)
         {
             string reason = !playerTeams.AtBase(team) ? "请先返回基地。" :
@@ -28,35 +28,25 @@ public sealed partial class GamePlaceholder
 
     private bool DrawQuickEquip(Rect area, PlayerTeam team, TeamMember member, int? index)
     {
-        if (choosingQuickRank && index.HasValue == (equipmentSlotIndex >= 0))
+        if (choosingArmament && index.HasValue == (equipmentSlotIndex >= 0))
         {
-            GUI.Label(new Rect(area.x, area.y, 68, area.height), "最高位阶", partySkin.caption);
-            float step = (area.width - 68) / EquipmentQualityRules.MaxRank;
-            for (int rank = EquipmentQualityRules.MinRank; rank <= EquipmentQualityRules.MaxRank; rank++)
-            {
-                Rect option = new Rect(area.x + 68 + (rank - 1) * step, area.y, step - 2, area.height);
-                if (!partySkin.Button(option, rank.ToString(), rank == quickMaxRank)) continue;
-                quickMaxRank = rank;
-                choosingQuickRank = false;
-                equipmentNotice = null;
-            }
-            if (GUI.enabled && Event.current.type == EventType.MouseDown && !area.Contains(Event.current.mousePosition))
-                choosingQuickRank = false;
+            DrawArmamentRange(area);
             return false;
         }
-        if (partySkin.Button(new Rect(area.x, area.y, 90, area.height), $"最高 {quickMaxRank} 阶"))
-            choosingQuickRank = true;
-        if (partySkin.Button(new Rect(area.x + 96, area.y, 92, area.height), quickHighFirst ? "从高到低" : "从低到高"))
+
+        bool home = playerTeams.AtBase(team);
+        var range = new Rect(area.x, area.y, area.width - 108, area.height);
+        if (EquipmentAction(range, 2, "设置单件装备对本栏的武装度贡献范围", $"{quickMinArmament}–{quickMaxArmament}%"))
+            choosingArmament = true;
+        if (EquipmentAction(new Rect(area.xMax - 102, area.y, 44, area.height), quickHighFirst ? 0 : 1,
+            quickHighFirst ? "优先高品质 · 点击切换为低品质优先" : "优先低品质 · 点击切换为高品质优先"))
         {
             quickHighFirst = !quickHighFirst;
             equipmentNotice = null;
         }
-        bool enabled = GUI.enabled;
-        bool atBase = playerTeams.AtBase(team);
-        GUI.enabled = enabled && atBase;
-        bool clicked = partySkin.Button(new Rect(area.x + 194, area.y, area.width - 194, area.height),
-            !atBase ? "回基地配装" : index.HasValue ? "本栏一键装备" : "一键装备", true);
-        GUI.enabled = enabled;
+        var spot = new Rect(area.xMax - 52, area.y - 2, 52, area.height + 4);
+        bool clicked = EquipmentAction(spot, 3, !home ? "回到基地后可一键装备" :
+            index.HasValue ? "本栏一键装备" : "一键装备当前成员的所有栏位 · 右键装备格可单独配装", available: home);
         if (clicked) ApplyQuickEquip(team, member, index);
         return clicked;
     }
@@ -155,19 +145,21 @@ public sealed partial class GamePlaceholder
 
     private void CloseEquipmentPicker()
     {
-        choosingQuickRank = false;
+        choosingArmament = false;
         equipmentSlotIndex = -1;
         equipmentPickerScroll = Vector2.zero;
         equipmentSelection.Clear();
         equipmentNotice = null;
     }
 
-    private void DrawMemberEquipment(Rect area, Rect header, TeamMember member)
+    private void DrawMemberEquipment(Rect area, Rect header, TeamMember member, bool inline = false)
     {
         GameUnit unit = member.Unit;
         var slots = unit?.equipmentSlots ?? member.Character.equipmentSlots;
         float total = unit?.TotalArmamentPercent ?? member.Character.TotalArmamentPercent;
-        PartySkin.Fill(new Rect(area.x - 7f, area.y, 1f, area.height), PartySkin.Rule);
+        if (!inline) PartySkin.Fill(new Rect(area.x - 7f, area.y, 1f, area.height), PartySkin.Rule);
+        header.y += (header.height - 32f) * .5f;
+        header.height = 32f;
         GUI.DrawTexture(new Rect(header.x, header.y, 32f, 32f), GetBlacksmithProgressRing(total / 100f));
         GUI.DrawTexture(new Rect(header.x + 6f, header.y + 6f, 20f, 20f),
             GetEquipmentIcon(EquipmentRegistry.Find("doc_armor_309")), ScaleMode.ScaleToFit);
@@ -180,9 +172,9 @@ public sealed partial class GamePlaceholder
             return;
         }
         PlayerTeam owner = inspectLower ? lowerTeam : upperTeam;
-        Rect controls = new Rect(header.xMax - 312, header.y, 312, header.height);
+        Rect controls = new Rect(header.xMax - 300, header.y - 3, 300, 38);
         DrawQuickEquip(controls, owner, member, null);
-        string help = unit == null ? "同阶按品质" : "配发后不可卸下";
+        string help = unit == null ? "右键单栏装备" : "配发后不可卸下";
         // 按实际行列分配空间，空栏和士兵装备预留底部说明。
         int columnsPerRow = slots.Count == 4 ? 2 : 3;
         int rows = Mathf.CeilToInt(slots.Count / (float)columnsPerRow);
@@ -242,7 +234,7 @@ public sealed partial class GamePlaceholder
                 equipmentSlotIndex = i;
             }
         }
-        if (header.width >= 600)
+        if (!inline && header.width >= 600)
             GUI.Label(new Rect(header.x + 164, header.y, controls.x - header.x - 168, header.height), help, partySkin.caption);
     }
 

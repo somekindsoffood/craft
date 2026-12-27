@@ -35,12 +35,9 @@ public sealed partial class GamePlaceholder
         ["elf_1_fairy"] = new(-2.6f, 3.6f, -8, 3, 102, 79, 26, 25),
         ["elf_2_young_warrior"] = new(1, 0.7f, -1.4f, -0.7f, 107, 81, 22, 23),
         ["elf_2_forest_wolf"] = new(-0.6f, 1.7f, 0.2f, 6.1f, 85, 90, 34, 26),
-        ["elf_2_charm_witch"] = new(-9, -5.7f, 1.5f, -1.1f, 105, 76, 22, 23),
         ["elf_3_centaur"] = new(0.9f, -0.7f, -0.3f, -1.2f, 80, 72, 19, 21),
         ["elf_3_warrior"] = new(-0.5f, -0.6f, -1.8f, 3.1f, 112, 85, 21, 21),
         ["elf_3_huntress"] = new(0.3f, -0.5f, -1.7f, -4.2f, 115, 77, 22, 23),
-        ["elf_4_treant"] = new(4, 8.2f, 2.5f, 20.1f, 116, 97, 26, 21),
-        ["elf_4_raven_prophet"] = new(-4.5f, -1.6f, -2.1f, 8, 115, 80, 19, 21),
         ["elf_4_nature_spirit"] = new(4.7f, 2.1f, -1.3f, 7.7f, 118, 79, 22, 21),
         ["elf_5_war_dancer"] = new(4.6f, -4.7f, -0.1f, -1.3f, 112, 80, 20, 21),
         ["elf_5_elementalist"] = new(5.1f, -2.1f, -0.5f, -0.1f, 111, 75, 21, 23),
@@ -78,6 +75,10 @@ public sealed partial class GamePlaceholder
 
     private Texture2D AlignPortrait(Texture2D gear, string path, string slug, string variant)
     {
+        // 新版轻装肖像已对齐原装，不能再套用旧图的偏移和面部蒙版。
+        if (variant == "_low" && slug is "elf_1_scout" or "elf_2_young_warrior" or "elf_3_centaur"
+            or "elf_3_warrior" or "elf_4_nature_spirit" or "elf_3_huntress" or "elf_5_elementalist"
+            or "elf_6_wind_guardian" or "elf_1_fairy" or "elf_1_sprite") return gear;
         if (variant.Length == 0 || !PortraitPoses.TryGetValue(slug, out var pose)) return gear;
         var original = Resources.Load<Texture2D>(path);
         if (!original || original == gear) return gear;

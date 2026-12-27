@@ -40,13 +40,11 @@ public static class BattleLoot
 
     private static ItemQuality MaterialQuality(float armament, Random rng)
     {
-        // 武装度 0 / 100 / 200 时的四道累计分界，档间线性插值。
+        // 武装度 0 / 100 / 200 时的两道累计分界，档间线性插值。
         float a = Mathf.Clamp(armament, 0, 200) / 100f;
         float roll = rng.Next(10000) / 100f;
-        if (roll < 35 - 15 * a) return ItemQuality.Impure;
         if (roll < 95 - 22 * a) return ItemQuality.Normal;
-        if (roll < 100 - 5 * a) return ItemQuality.Fine;
-        return roll < 100 - Mathf.Max(0, a - 1) ? ItemQuality.Pure : ItemQuality.Perfect;
+        return roll < 100 - Mathf.Max(0, a - 1) ? ItemQuality.Fine : ItemQuality.Perfect;
     }
 
     private static InventoryItem Gear(EquipmentDefinition recipe, Random rng)
@@ -58,13 +56,13 @@ public static class BattleLoot
         return item.ToInventoryItem();
     }
 
-    // 每阶第 1、10 级的掉落率，以及掉落后 1–6 阶圣遗物的权重。
+    // 每阶第 1、10 级的掉落率，以及掉落后 1–5 阶圣遗物的权重。原六阶权重归入五阶。
     private static readonly int[,] heroRelics =
     {
-        { 50, 90, 10,  0,  0,  0,   0 }, { 62, 55, 40,  5,  0,  0,   0 },
-        { 63, 45, 45, 10,  0,  0,   0 }, { 74,  5, 40, 45, 10,  0,   0 },
-        { 75,  0, 35, 50, 15,  0,   0 }, { 86,  0,  0, 15, 55, 28,   2 },
-        { 87,  0,  0,  5, 40, 45,  10 }, {100,  0,  0,  0,  0,  0, 100 }
+        { 50, 90, 10,  0,  0,   0 }, { 62, 55, 40,  5,  0,   0 },
+        { 63, 45, 45, 10,  0,   0 }, { 74,  5, 40, 45, 10,   0 },
+        { 75,  0, 35, 50, 15,   0 }, { 86,  0,  0, 15, 55,  30 },
+        { 87,  0,  0,  5, 40,  55 }, {100,  0,  0,  0,  0, 100 }
     };
 
     public static int HeroRelicTier(int rank, int level, Random rng)

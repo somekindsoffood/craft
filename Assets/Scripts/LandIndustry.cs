@@ -37,7 +37,8 @@ internal static class LandIndustry
         { I.RawGem, I.ProcessingSupply, I.Mineral, I.MagicStone },
         { I.Decoration, I.Special, I.Rune, I.Soul },
     };
-    private static readonly int[,] normalYield = { {4,2}, {6,3}, {9,4}, {12,6} };
+    private static readonly int[,] marketYield = { {4,2}, {6,3}, {9,4}, {12,6} };
+    private static readonly int[,] normalYield = { {10,5}, {15,8}, {22,11}, {30,15} };
     private static readonly int[] costs = {1000,5000,20000,60000};
     public static int Fee(int level) => costs[level-1];
     public static bool Special(K kind) => kind is K.GemWorks or K.RelicWorks;
@@ -136,9 +137,11 @@ internal static class LandIndustry
         (!RequiresFeature(plan.kind) || Feature(w,tile)==plan.kind);
 
     // 以百分之一件计算，整件直接发，余数按百分比补一件。小批量产物也能获得加成。
-    public static int YieldHundredths(K kind,int level,int tier,int slot,bool bonus,int fair)
+    public static int YieldHundredths(K kind,int level,int tier,int slot,bool bonus,int fair,bool market=false)
     {
-        int count=Special(kind) ? (slot < 2 ? 2+(level-1)/2 : 1) : normalYield[level-tier,slot<2 ? 0 : 1];
+        // 特殊产业只增加基础材料副产，原石、加工品、卷轴及符文不增发。
+        int count=Special(kind) ? (slot < 2 ? 2+(level-1)/2 : !market && CitySupply.Basic(Product(kind,slot)) ? 3 : 1)
+            : (market ? marketYield : normalYield)[level-tier,slot<2 ? 0 : 1];
         return count*(100+(bonus && !Special(kind) && slot<2 ? 60 : 0)+10*fair);
     }
 
@@ -158,22 +161,21 @@ internal static class LandIndustry
 
     private static ItemQuality Quality(int level,Rng random)
     {
-        var (normal,fine,pure)=level switch
+        var (normal,fine) = level switch
         {
-            1 => (850,990,1000), 2 => (700,970,1000), 3 => (550,920,995), _ => (400,850,980)
+            1 => (850,1000), 2 => (700,1000), 3 => (550,995), _ => (400,980)
         };
         int roll=random.Next(1000);
-        return roll<normal ? ItemQuality.Normal : roll<fine ? ItemQuality.Fine :
-            roll<pure ? ItemQuality.Pure : ItemQuality.Perfect;
+        return roll<normal ? ItemQuality.Normal : roll<fine ? ItemQuality.Fine : ItemQuality.Perfect;
     }
 
     // 每批独立结算。原石和符文逐件生成，保留各自的词条。
-    public static void Produce(CityBuilding b,int tier,bool bonus,Rng rng,Action<GameItem,int> add,int fair=0)
+    public static void Produce(CityBuilding b,int tier,bool bonus,Rng rng,Action<GameItem,int> add,int fair=0,bool market=false)
     {
         for (int i=0;i<4;i++)
         {
             var type=Product(b.kind,i);
-            int yield=YieldHundredths(b.kind,b.level,tier,i,bonus,fair);
+            int yield=YieldHundredths(b.kind,b.level,tier,i,bonus,fair,market);
             int amount=yield/100;
             if (yield%100>0 && rng.Next(100)<yield%100) amount++;
             int rank=Rank(type,tier);

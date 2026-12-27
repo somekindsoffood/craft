@@ -25,20 +25,24 @@ public sealed class CityProject
         return deadline < 0 ? "等待领主开工" : $"招标中 · 剩余 {Math.Max(0, deadline + 1 - (int)now)} 天";
     }
 
-    public static int Reduction(PlayerTeam team, GlobalTechnology tree)
+    public static int Reduction(PlayerTeam team, GlobalTechnology tree, GameCharacter artisan = null)
     {
         int highest = 0;
-        if (team != null)
-            foreach (var person in team.Characters.Members)
-                if (person.CanWork)
-                    for (int rank = 7; rank > highest; rank--)
-                        if (person.GetSkillLevel(RecruitmentBuildingSystem.BuildSkillId(rank), SkillType.Production) > 0)
-                        {
-                            highest = rank;
-                            break;
-                        }
+        void CountSkill(GameCharacter person)
+        {
+            if (person?.CanWork != true) return;
+            for (int rank = 7; rank > highest; rank--)
+                if (person.GetSkillLevel(RecruitmentBuildingSystem.BuildSkillId(rank), SkillType.Production) > 0)
+                {
+                    highest = rank;
+                    break;
+                }
+        }
+        if (artisan != null) CountSkill(artisan);
+        else if (team != null)
+            foreach (var person in team.Characters.Members) CountSkill(person);
         int reduction = highest * SkillReduction + (tree?[Technology.Construction] ?? 0) * TechReduction;
-        int bonus = TraitPool.WorkBonus(team?.Characters.SelectedCraftsman, TraitId.建筑师);
+        int bonus = TraitPool.WorkBonus(artisan ?? team?.Characters.SelectedCraftsman, TraitId.建筑师);
         return reduction + (100 - reduction) * bonus / 100;
     }
 

@@ -72,7 +72,7 @@ public sealed partial class GamePlaceholder
         }
         else if (!bag.IsWarehouse)
             GUI.Label(new Rect(x,top,360,32),"队伍驻扎基地后可存取物品和扩容",partySkin.body);
-        return bag.Draw(panel,partySkin,false,atBase ? (viewingBase ? field : inventory) : null);
+        return bag.Draw(panel,partySkin,false,atBase ? (viewingBase ? field : inventory) : null,balance:GoldBalance);
     }
 }
 

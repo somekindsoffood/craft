@@ -97,6 +97,9 @@ internal static class QuestArt
             MissionType.SiteVisit => 8,
             MissionType.GuildGather => 9,
             MissionType.GuildTrade => 10,
+            MissionType.DistrictAid => 13,
+            MissionType.DistrictVictory => 1,
+            MissionType.DistrictHarvest => 9,
             MissionType.Construction => m.project?.level > 1 ? 12 : 11,
             _ => 13
         };

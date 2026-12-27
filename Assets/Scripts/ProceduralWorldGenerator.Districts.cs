@@ -30,11 +30,8 @@ public static partial class ProceduralWorldGenerator
         return result;
     }
 
-    private static GeneratedWorld DistrictLayout(WorldGenerationSettings settings)
+    internal static GeneratedWorld CreateDistrictGrid(int width,int height,int count,int seed)
     {
-        int width=settings.Width, height=settings.Height, count=settings.CityCount, cols=settings.Columns;
-        int seed=settings.seed;
-        var rng=new System.Random(seed);
         var w=new GeneratedWorld {
             districts=true,width=width, height=height, terrain=new T[width*height],
             regionOwner=new int[width*height],regionLandforms=new T[count],
@@ -47,6 +44,15 @@ public static partial class ProceduralWorldGenerator
             climateTerrainVariants=CreateTerrainVariants(width,height,unchecked(seed+38609),252)
         };
         Array.Fill(w.regionOwner,-1);
+        return w;
+    }
+
+    private static GeneratedWorld DistrictLayout(WorldGenerationSettings settings)
+    {
+        int width=settings.Width, height=settings.Height, count=settings.CityCount, cols=settings.Columns;
+        int seed=settings.seed;
+        var rng=new System.Random(seed);
+        var w=CreateDistrictGrid(width,height,count,seed);
         var names=new HashSet<string>();
         var plots=new List<Vector2Int>[count];
         var target=new int[count];
@@ -115,7 +121,25 @@ public static partial class ProceduralWorldGenerator
                            w.regionOwner[Index(n)]!=-1 || NpcPolicy.Distance(w.regionCities[r].tile,n)>4) continue;
                         frontier.Add(n);
                     }
-                if(frontier.Count>0) Claim(r,frontier[rng.Next(frontier.Count)]);
+                if(frontier.Count==0) continue;
+                var next=frontier[rng.Next(frontier.Count)];
+                if(settings.terrainVersion>=4)
+                {
+                    // 优先填平已有海岸线的缺口，减少单格海湾和狭长凸角。
+                    int Neighbors(Vector2Int cell)
+                    {
+                        int n=0;
+                        foreach(var d in GetRegionNeighbors(cell.x))
+                            if(w.regionOwner[Index(cell+d)]>=0) n++;
+                        return n;
+                    }
+                    for (int i=0;i<3;i++)
+                    {
+                        var candidate=frontier[rng.Next(frontier.Count)];
+                        if (Neighbors(candidate)>Neighbors(next)) next=candidate;
+                    }
+                }
+                Claim(r,next);
             }
         }
         for(int r=0;r<count;r++)
@@ -123,6 +147,13 @@ public static partial class ProceduralWorldGenerator
             var city=w.regionCities[r];
             foreach(var p in plots[r])
             {
+                if (settings.terrainVersion >= 4)
+                {
+                    w.terrain[Index(p)] = p!=city.tile && !fixedLand.Contains(p)
+                        && rng.NextDouble()<settings.waterLevel*.14 && IsLeaf(p,r) ? T.ShallowWater : T.Plains;
+                    continue;
+                }
+                // v3 的逐格掷骰会影响后续湖泊和出生点，保留旧档的随机数序列。
                 T t=rng.Next(100)<45?w.regionLandforms[r]:biomes[rng.Next(biomes.Length)];
                 if(t==T.Mountains && rng.NextDouble()<settings.mountainLevel-.50f) t=T.Hills;
                 if(p==city.tile) t=city.race==SettlementRace.Elf?T.Forest:city.race==SettlementRace.Dwarf?T.Hills:T.Plains;
@@ -150,7 +181,120 @@ public static partial class ProceduralWorldGenerator
             }
             return seen.Count==plots[r].FindAll(p=>p!=skip && w.terrain[Index(p)]!=T.ShallowWater).Count;
         }
+        if (settings.terrainVersion >= 4) ShapeDistrictClimate(w,settings,plots);
         w.playerSpawnTile=w.regionCities[rng.Next(count)].tile;
         return w;
+    }
+
+    // 全图共享地形场。气候随实际陆地的南北跨度变化，不在领地边界重新抽取。
+    private static void ShapeDistrictClimate(GeneratedWorld w,WorldGenerationSettings settings,List<Vector2Int>[] plots)
+    {
+        int Index(Vector2Int p) => p.y*w.width+p.x;
+        float Latitude(Vector2Int p) => p.y + (p.x&1)*.5f;
+        var land=new List<Vector2Int>();
+        float south=w.height,north=0;
+        foreach (var district in plots)
+            foreach (var p in district)
+            {
+                if (IsWater(w.terrain[Index(p)])) continue;
+                land.Add(p);
+                north=Mathf.Max(north,Latitude(p));
+                south=Mathf.Min(south,Latitude(p));
+            }
+        var rng=new System.Random(unchecked(settings.seed^0x2795a1));
+        float ox=rng.Next(100,900), oy=rng.Next(100,900);
+        float slope=rng.Next(2)==0 ? .24f : -.24f;
+        var cold=new float[w.terrain.Length];
+        var height=new float[w.terrain.Length];
+        var rain=new float[w.terrain.Length];
+        foreach (var p in land)
+        {
+            int i=Index(p);
+            float x=p.x*.8660254f, y=Latitude(p);
+            height[i]=LocalNoise(x,y,.16f,ox,oy);
+            rain[i]=LocalNoise(x,y,.13f,oy+43,ox);
+            cold[i]=(y-south)/(north-south)+slope*(p.x/(float)w.width-.5f)
+                    + .36f*LocalNoise(x,y,.115f,ox+83,oy+29)+height[i]*.15f;
+        }
+
+        // 在南北各自最大的连通陆地内，从最冷或最热的一格向外生长。
+        // 城市下方也保留当地地表，避免雪原、沙海中出现突兀的绿色格子。
+        void Spread(T biome,float direction)
+        {
+            float Score(int i) => direction*(cold[i]-.5f);
+            bool Eligible(int i)
+            {
+                if (Score(i)<.055f) return false;
+                if (biome==T.Desert)
+                    foreach (int n in LandNeighbors(w,i))
+                        if (w.terrain[n]==T.Snow) return false;
+                return true;
+            }
+            var candidates=new List<int>();
+            var seen=new HashSet<int>();
+            foreach (var p in land)
+            {
+                int i=Index(p);
+                if (!seen.Add(i) || !Eligible(i)) continue;
+                var component=new List<int>{i};
+                for (int j=0;j<component.Count;j++)
+                    foreach (var n in LandNeighbors(w,component[j]))
+                        if (seen.Add(n) && Eligible(n)) component.Add(n);
+                if (component.Count>candidates.Count) candidates=component;
+            }
+            if (candidates.Count==0) return;
+            int seed=candidates[0];
+            foreach (int i in candidates) if (Score(i)>Score(seed)) seed=i;
+            var remaining=new HashSet<int>(candidates);
+            remaining.Remove(seed);
+            var front=new List<int>{seed};
+            int target=Mathf.RoundToInt(land.Count*.19f);
+            while (front.Count>0 && target>0)
+            {
+                target--;
+                int best=0;
+                for (int j=1;j<front.Count;j++)
+                    if (Score(front[j])>Score(front[best])) best=j;
+                int i=front[best];
+                front.RemoveAt(best);
+                w.terrain[i]=biome;
+                foreach (var n in LandNeighbors(w,i))
+                    if (remaining.Remove(n)) front.Add(n);
+            }
+        }
+        Spread(T.Snow,1);
+        Spread(T.Desert,-1);
+
+        // 高处形成连续山脊，湿润低地过渡到沼泽，中等湿度为林地。
+        float high=.145f+(settings.mountainLevel-.72f)*.32f;
+        int summit=-1;
+        foreach (var p in land)
+        {
+            int i=Index(p);
+            if (w.terrain[i]!=T.Plains) continue;
+            var city=w.regionCities[w.regionOwner[i]];
+            if (p==city.tile)
+            {
+                w.terrain[i]=city.race==SettlementRace.Elf ? T.Forest : city.race==SettlementRace.Dwarf ? T.Hills : T.Plains;
+                continue;
+            }
+            if (summit<0 || height[i]>height[summit]) summit=i;
+            w.terrain[i]=height[i]>high ? T.Mountains : height[i]>high-.105f ? T.Hills :
+                rain[i]>.10f && height[i]<-.08f ? T.Marsh : rain[i]>.005f ? T.Forest : T.Plains;
+        }
+        if (summit>=0) w.terrain[summit]=T.Mountains;
+        for (int r=0;r<plots.Length;r++)
+        {
+            int[] counts=new int[TerrainCount];
+            T dominant=w.terrain[Index(w.regionCities[r].tile)];
+            foreach (var p in plots[r])
+            {
+                T t=w.terrain[Index(p)];
+                if (!IsWater(t)) counts[(int)t]++;
+            }
+            for (int i=0;i<counts.Length;i++)
+                if (counts[i]>counts[(int)dominant]) dominant=(T)i;
+            w.regionLandforms[r]=dominant;
+        }
     }
 }

@@ -120,12 +120,17 @@ internal sealed partial class PartySkin
     internal void DrawQuality(Rect slot, EquipmentItem gear) =>
         DrawQuality(slot, gear.quality, gear.instanceId);
 
+    internal static EquipmentQuality MaterialBackground(ItemQuality quality) => ItemQualityRules.Normalize(quality) switch
+    {
+        ItemQuality.Perfect => EquipmentQuality.Legendary,
+        ItemQuality.Fine => EquipmentQuality.Fine,
+        _ => EquipmentQuality.Qualified
+    };
+
     internal static EquipmentQuality ItemBackground(GameItem item)
     {
-        // 材料按五档品质，其他物品按七档位阶。第一个色阶保留原底板。
-        int step = InventorySystem.IsMaterial(item.type)
-            ? (int)item.quality - (int)ItemQuality.Impure : item.rank - 1;
-        return (EquipmentQuality)((int)EquipmentQuality.Qualified + Mathf.Clamp(step, 0, 6));
+        if (InventorySystem.IsMaterial(item.type)) return MaterialBackground(item.quality);
+        return (EquipmentQuality)((int)EquipmentQuality.Qualified + Mathf.Clamp(item.rank-1, 0, 6));
     }
 
     internal static Color QualityLight(InventoryItem entry)
@@ -141,12 +146,24 @@ internal sealed partial class PartySkin
             DrawQuality(slot, ItemBackground(item), item.instanceId);
     }
 
-    internal void DrawQuality(Rect slot, EquipmentQuality quality, string instanceId)
+    internal static Color QualityHue(EquipmentQuality quality)
+    {
+        int index=(int)quality-(int)EquipmentQuality.Fine;
+        return (uint)index<qualityColors.Length ? qualityColors[index] :
+            quality==EquipmentQuality.Qualified ? Cream : Rgb(0xa69a88);
+    }
+
+    internal void DrawQuality(Rect slot, EquipmentQuality quality, string instanceId, bool background=true)
     {
         int index = (int)quality - (int)EquipmentQuality.Fine;
+        if (!background)
+        {
+            Glow(slot.center,slot.width*1.52f,QualityHue(quality));
+            Glow(slot.center,slot.width*1.16f,QualityHue(quality));
+        }
         if ((uint)index >= qualityFields.Length) return;
         Rect area = Inset(slot, 1.5f);
-        GUI.DrawTexture(area, qualityFields[index] ??= QualityField(index));
+        if (background) GUI.DrawTexture(area, qualityFields[index] ??= QualityField(index));
         if (quality < EquipmentQuality.Epic) return;
 
         // 固定角度的对称放射光束。只改变亮度，不旋转或扫过装备。

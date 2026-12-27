@@ -97,7 +97,9 @@ public static class NpcChecks
         Check(project.Building && project.durationDays == project.Days(30) && Cash() == 0 &&
             bag.GetQuantity(project.First.id) == 0 && project.site.construction == project, "delivery starts work");
         var school = (RecruitmentBuildingSystem)Call("GetOrCreateCityBuildingSystem", town);
-        var def = RecruitmentBuildingRegistry.FindByRace(town.race).First(b => b.rank == 4);
+        var plans = RecruitmentBuildingRegistry.FindByRace(town.race);
+        var def = plans.First(b => b.rank == 4);
+        foreach (var previous in plans.Where(b => b.rank == def.rank - 1).Take(2)) school.ForceBuild(previous.id);
         Check(school.StartConstruction(def, 5.25f, 30), "parallel recruitment building");
         Day(6.25f);
         var snapshot = teams.Capture(1, 0);

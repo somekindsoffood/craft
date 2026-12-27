@@ -31,6 +31,7 @@ internal sealed class GuildOffice
     internal static readonly int[] Deadlines = {12,18,24,30,40};
     internal static readonly string[] Grades = {"普通","困难","精英","大师","传奇"};
     internal static readonly int[] Rewards = {60,120,220,360,600};
+    internal static readonly int[] GoldByGrade = {350,500,700,950,1250};
     internal static readonly int[] Chance = {5,12,25,50,100};
     private static readonly int[] multipliers={10,13,17,22,29,38,50};
     internal static int Scale(int amount, int tier) =>
@@ -129,8 +130,8 @@ internal sealed partial class GuildLeague
     internal Action<MapWarband> releaseTarget;
     internal Func<Vector2Int,int> region;
     internal Func<string,bool> hasPlan;
-    internal int Capacity => technology?.Invoke(Technology.GuildContracts) ?? 2;
-    internal int BoardSize => technology?.Invoke(Technology.GuildBoard) ?? 3;
+    internal int Capacity => technology?.Invoke(Technology.GuildContracts) ?? GlobalTechnology.Initial(Technology.GuildContracts);
+    internal int BoardSize => technology?.Invoke(Technology.GuildBoard) ?? GlobalTechnology.Initial(Technology.GuildBoard);
     internal Func<int> visitorCount;
     internal int Active => (visitorCount?.Invoke() ?? 0) + offices.Sum(g => g.board.Count(t=>t.accepted));
     internal GuildLeague(int seed) { rng = new Random(seed); }
@@ -144,6 +145,8 @@ internal sealed partial class GuildLeague
     {
         foreach (var g in offices)
         {
+            // 保留旧档的分会字段以便读取，废弃的库存不再补货。
+            g.branches.Clear();
             g.RegisterSeal();
             foreach (var t in g.board)
                 if(t.spec==null) Migrate(t,g);
@@ -164,8 +167,8 @@ internal sealed partial class GuildLeague
             if(needed>0) g.GiveSeals(bag,needed);
             g.board.Clear();
             g.issued=0;
-            Fill(g);
         }
+        PublishBoard();
     }
 #endif
     internal bool Remove(GuildOffice g,GuildOrder t)
@@ -227,30 +230,64 @@ internal sealed partial class GuildLeague
             g.supplyTier=Stage(g.kind);
             foreach(var t in g.board.ToArray())
                 if (t.accepted && day>=t.end && !t.Completed) Remove(g,t);
-            if (last<0 || last/Period!=now/Period || g.issued==0)
-            {
-                g.board.RemoveAll(t=>!t.accepted);
-                g.issued=0;
-                g.boardTier=g.supplyTier;
-                Fill(g);
-            }
             if (last<0 || last/7!=now/7 || g.lots.Count==0)
             {
                 g.boughtSeal=false;
                 g.Supply(bag,rng);
             }
-            if (last<0 || last/3!=now/3 || g.branches.Count==0)
+        }
+        if (last<0 || last/Period!=now/Period) PublishBoard();
+    }
+
+    // 一期共用一张榜。每个行业占一个候选名额，所有领主府合计一个，避免大地图挤掉行业委托。
+    private void PublishBoard()
+    {
+        var issuers = new List<GuildOffice>();
+        var lords = new List<GuildOffice>();
+        foreach (var g in offices)
+        {
+            g.board.RemoveAll(t=>!t.accepted);
+            g.issued=0;
+            g.boardTier=g.supplyTier;
+            if (g.closed<0) (g.lord==null ? issuers : lords).Add(g);
+        }
+        if (lords.Count>0) issuers.Add(lords[rng.Next(lords.Count)]);
+        int slots=BoardSize, remaining=slots;
+        // 首期引导选用常规「制式装备」委托，目标、报酬与之后同阶同难度的委托一致。
+        if(day==0 && districtRules?.Invoke()==true && remaining>0 &&
+            issuers.Find(g=>g.kind==Guild.Forge) is GuildOffice smiths)
+        {
+            int index=Array.FindIndex(Catalog[(int)Guild.Forge],entry=>entry.goal==GuildGoal.Forged);
+            smiths.board.Add(Create(Guild.Forge,index,smiths.boardTier));
+            smiths.issued++;
+            issuers.Remove(smiths);
+            remaining--;
+        }
+        while (remaining>0 && issuers.Count>0)
+        {
+            int index=rng.Next(issuers.Count);
+            var g=issuers[index];
+            issuers.RemoveAt(index);
+            Fill(g,1,slots-remaining);
+            remaining-=g.issued;
+        }
+    }
+
+    // 旧档曾给每个组织独立发榜。只收起多余的未接委托，不影响进行中或已完成的任务。
+    internal void TrimLegacyBoard()
+    {
+        if (offices.Sum(g=>g.issued)<=BoardSize) return;
+        int spare=BoardSize;
+        foreach(var g in offices.OrderByDescending(g=>g.board.Any(t=>!t.accepted && t.title=="盛典献艺")))
+        {
+            bool kept=false;
+            foreach(var t in g.board.ToArray())
             {
-                g.branches.Clear();
-                foreach (var city in cities)
-                    if (GuildBranch.Hosts(city,g)) g.branches.Add(new GuildBranch(city,g,bag,rng));
-                // 小地图也必须能找到全部行业。仅缺席的行会补设巡回分会。
-                if (g.lord==null && g.branches.Count==0 && cities.Count>0)
-                {
-                    var host=cities.OrderBy(c=>offices.Sum(o=>o.branches.Count(b=>b.city==c))).First();
-                    g.branches.Add(new GuildBranch(host,g,bag,rng));
-                }
+                if(t.accepted) continue;
+                if(spare>0 && !kept) { spare--; kept=true; }
+                else g.board.Remove(t);
             }
+            g.issued=kept ? 1 : 0;
         }
     }
 

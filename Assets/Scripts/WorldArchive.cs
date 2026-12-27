@@ -55,6 +55,9 @@ internal sealed class WorldArchive
             throw new InvalidDataException("未支持的存档字段 " + t);
         fields = t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Where(Persistent).OrderBy(f => f.Name, StringComparer.Ordinal).ToArray();
+        // 上一版行会委托保存了限时金额。只在加载旧布局时读取，之后不再写入。
+        if (t == typeof(GuildOrder) && output != null)
+            fields = fields.Where(f => !f.IsNotSerialized).ToArray();
         // 不依赖反射枚举顺序。结构变动时拒绝错位读取。
         string signature = t + "|" + string.Join("|", fields.Select(f => f.Name + ":" + f.FieldType));
         if (output != null) output.Write(signature);
@@ -64,8 +67,16 @@ internal sealed class WorldArchive
             if (saved != signature)
             {
                 // 仅接受明确支持的上一版字段布局。
-                if (t == typeof(DistrictIncident))
-                    fields=fields.Where(f=>f.Name!=nameof(DistrictIncident.dispatch)).ToArray();
+                if (t == typeof(BlacksmithWorkshopSystem))
+                    fields=fields.Where(f=>f.Name!=nameof(BlacksmithWorkshopSystem.processingSpent) &&
+                        f.Name!=nameof(BlacksmithWorkshopSystem.magicSpent) &&
+                        (f.Name!=nameof(BlacksmithWorkshopSystem.forgeSpent) || saved.Contains("|forgeSpent:"))).ToArray();
+                else if (t == typeof(BlacksmithJob))
+                    fields=fields.Where(f=>f.Name!=nameof(BlacksmithJob.materialQualityMask) &&
+                        f.Name!=nameof(BlacksmithJob.preferHighQuality)).ToArray();
+                else if (t == typeof(DistrictIncident))
+                    fields=fields.Where(f=>f.Name!=nameof(DistrictIncident.commissionIssued) &&
+                        (f.Name!=nameof(DistrictIncident.dispatch) || saved.Contains("|dispatch:"))).ToArray();
                 else if (t == typeof(DistrictOrder))
                     fields=fields.Where(f=>f.Name!=nameof(DistrictOrder.started) &&
                         f.Name!=nameof(DistrictOrder.executeDay)).ToArray();
@@ -103,7 +114,8 @@ internal sealed class WorldArchive
                 else if (t == typeof(AdventureSite))
                     fields = fields.Where(f => f.Name != nameof(AdventureSite.supplies)).ToArray();
                 else if (t == typeof(GuildOrder))
-                    fields = fields.Where(f => f.Name != nameof(GuildOrder.spec)).ToArray();
+                    fields = fields.Where(f => f.Name != nameof(GuildOrder.openingGold) &&
+                        (f.Name != nameof(GuildOrder.spec) || saved.Contains("|spec:"))).ToArray();
                 else if (t == typeof(ArenaSeries))
                     fields = fields.Where(f => f.Name != nameof(ArenaSeries.npcLevel)).ToArray();
                 else if (t == typeof(BattleReport))
@@ -230,6 +242,7 @@ internal sealed class WorldArchive
             return value;
         }
 
+        int referenceIndex = objects.Count;
         var fields = Layout(t);
         if (!write)
         {
@@ -244,6 +257,21 @@ internal sealed class WorldArchive
         if (!write)
         {
             if (value is GameCharacter person) TraitPool.Ensure(person);
+            if (value is GameSkill skill) skill.RestoreSpecialization();
+            // 已入队的任务保留原评分，仅将选项及返还物品归入当前目录。
+            if (value is CraftRelic saved && CraftRelic.Find(saved.id) is CraftRelic relic)
+                objects[referenceIndex] = value = relic;
+            if (value is GameItem item) item.RestoreItemData();
+            if (value is InventoryItem stackItem && CraftRelic.Find(stackItem.item?.definitionId) != null)
+                stackItem.displayName = stackItem.item.displayName;
+            if (value is MarketGood listing) listing.RestoreListingData();
+            if (value is MissionInstance mission && mission.IsDistrict && mission.reward!=null)
+                mission.reward.gold=DistrictCalendar.LordGold(mission.type,mission.rank);
+            if (value is VisitorLine line) line.materialQuality = ItemQualityRules.Normalize(line.materialQuality);
+            if (value is GuildOrder order && order.Delivery && order.text != null)
+                order.text = order.text.Replace("纯粹以上", "优质以上").Replace("优良以上", "优质以上");
+            if (value is CampLootStack stack) stack.quality = ItemQualityRules.Normalize(stack.quality);
+            if (value is GatheringDropStack drop) drop.quality = ItemQualityRules.Normalize(drop.quality);
             if (value is EquipmentItem gear) gear.RestoreEfficiency();
             if (value is UnitEquipmentSlot slot) slot.RestoreEfficiency();
         }

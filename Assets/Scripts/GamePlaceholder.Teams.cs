@@ -50,8 +50,8 @@ public sealed partial class GamePlaceholder
     private PlayerTeam upperTeam, lowerTeam;
     private PartySkin partySkin;
     private GUIStyle memberTextStyle, memberHeadingStyle;
-    private readonly HashSet<string> lowerProductionTiers = new();
-    private readonly List<(GameSkill skill, string text, float height)> memberSkillRows = new();
+    private readonly List<(GameSkill skill, string title, string detail, string note, bool active, float height, float noteHeight)> memberSkillRows = new();
+    private GUIStyle skillDescription, skillSourceStyle;
     private sealed class CardSelection
     {
         public readonly List<TeamMember> Cards = new();
@@ -86,7 +86,7 @@ public sealed partial class GamePlaceholder
     private Vector2? cardMenuPosition;
     private bool menuFromLower;
     private int splitCount;
-    private bool inspectLower, showCraftsmen, revealPicks;
+    private bool inspectLower, revealPicks;
     private bool showCombatDetails;
     private Vector2 upperCardsScroll, lowerCardsScroll, memberSkillScroll;
     private TeamMember InspectedMember => (inspectLower ? lowerSelection : upperSelection).Focus;
@@ -144,7 +144,6 @@ public sealed partial class GamePlaceholder
     private TeamMember FirstCard(PlayerTeam team)
     {
         if (team == null) return default;
-        if (showCraftsmen) return new TeamMember(team.Characters.SelectedCraftsman);
         foreach (GameCharacter person in team.Characters.Members)
             if (person.Role == CharacterRole.Hero) return new TeamMember(person);
         return new TeamMember(team.Units.SelectedUnit);
@@ -181,11 +180,6 @@ public sealed partial class GamePlaceholder
         try
         {
             Rect view = new Rect(rect.position, rect.size / scale);
-            if (showCraftTree && selectedCharacter?.HasProductionProfession == true)
-            {
-                DrawArtisanTree(view);
-                return;
-            }
             Event current = Event.current;
             if (cardMenuPosition.HasValue)
             {
@@ -333,20 +327,10 @@ public sealed partial class GamePlaceholder
 
     private void DrawExchangeBar(Rect rect)
     {
-        if (Step == Lesson.Hammer && !showCraftsmen)
-            Guide(new Rect(rect.x+150,rect.y,84,32),"查看工匠兵牌。");
-        if (Step is Lesson.Transfer or Lesson.Equip && showCraftsmen)
-            Guide(new Rect(rect.x,rect.y,144,32),"切换到英雄与战斗单位。");
-        bool combat = partySkin.Button(new Rect(rect.x, rect.y, 144f, 32f), "英雄与战斗单位", false, !showCraftsmen);
-        bool workers = partySkin.Button(new Rect(rect.x + 150f, rect.y, 84f, 32f), "工匠", false, showCraftsmen);
-        if ((combat && showCraftsmen) || (workers && !showCraftsmen))
-        {
-            showCraftsmen = workers;
-            ResetTeamCards();
-        }
+        GUI.Label(new Rect(rect.x+6,rect.y,168,32),"英雄与战斗单位",partySkin.bright);
         if (DistrictMode)
         {
-            GUI.Label(new Rect(rect.x+248,rect.y,rect.width-254,32),
+            GUI.Label(new Rect(rect.x+184,rect.y,rect.width-190,32),
                 teamNotice ?? "驻军   ·   Shift 连选，右键拆分或合并兵牌", partySkin.subtitle);
             return;
         }
@@ -357,7 +341,7 @@ public sealed partial class GamePlaceholder
             upperTeam.encounter != null || lowerTeam.encounter != null ? "交战中的队伍暂时不能调动。" :
             !CanExchange ? $"调动双方都需驻在基地「{playerTeams.BaseCity.name}」。" :
             "Shift 连选  ·  Ctrl 单张调动  ·  右键调动、拆分或合并";
-        GUI.Label(new Rect(rect.x + 248f, rect.y, rect.width - 574f, 32f), hint, partySkin.subtitle);
+        GUI.Label(new Rect(rect.x + 184f, rect.y, rect.width - 510f, 32f), hint, partySkin.subtitle);
         bool enabled = GUI.enabled;
         if (Step == Lesson.Transfer)
         {
@@ -495,12 +479,11 @@ public sealed partial class GamePlaceholder
         for (int i = 0; i < team.Characters.Members.Count; i++)
         {
             GameCharacter person = team.Characters.Members[i];
-            if (person.HasProductionProfession == showCraftsmen)
+            if (person.Role == CharacterRole.Hero)
                 rowCards.Add((new TeamMember(person), i));
         }
-        if (!showCraftsmen)
-            for (int i = 0; i < team.Units.Members.Count; i++)
-                rowCards.Add((new TeamMember(team.Units.Members[i]), i));
+        for (int i = 0; i < team.Units.Members.Count; i++)
+            rowCards.Add((new TeamMember(team.Units.Members[i]), i));
     }
 
     private void HandleCardClick(bool lower, int slot, bool right, bool control, bool shift, Vector2 pointer)
@@ -543,10 +526,9 @@ public sealed partial class GamePlaceholder
             DistrictMode ? "基地驻军" : $"{rowName}排  ·  {team.Name}", partySkin.bright);
         string Count(int current, int max) => team.IsBase ? current.ToString() : $"{current}/{max}";
         GUI.Label(new Rect(rect.x + 5f, centerY - 7f, sidebar - 10f, 22f),
-            showCraftsmen ? $"工匠  {Count(team.Characters.CraftsmanCount, team.CraftsmanCapacity)}"
-                          : $"战斗  {Count(team.CombatCount, team.CombatCapacity)}", partySkin.onJade);
+            $"战斗  {Count(team.CombatCount, team.CombatCapacity)}", partySkin.onJade);
         GUI.Label(new Rect(rect.x + 5f, centerY + 16f, sidebar - 10f, 22f),
-            showCraftsmen ? TeamStatus(team) : $"英雄  {Count(team.Characters.HeroCount, team.HeroCapacity)}", partySkin.onJade);
+            $"英雄  {Count(team.Characters.HeroCount, team.HeroCapacity)}", partySkin.onJade);
         Rect view = new Rect(rect.x + sidebar + 10f, rect.y + 8f, rect.width - sidebar - 20f, rect.height - 16f);
         BuildCardRow(team);
         int count = rowCards.Count;
@@ -555,7 +537,7 @@ public sealed partial class GamePlaceholder
                 $"已选 {selection.Cards.Count} 张", partySkin.bright);
         if (count == 0)
         {
-            partySkin.Empty(view, showCraftsmen ? "暂无工匠" : "暂无英雄或战斗单位");
+            partySkin.Empty(view, "暂无英雄或战斗单位");
             return;
         }
         float stride = Mathf.Clamp(view.width / Mathf.Max(count, 1), 78f, Mathf.Min(108f, view.height));
@@ -572,13 +554,9 @@ public sealed partial class GamePlaceholder
             Event.current.Use();
         }
         scroll.x = Mathf.Clamp(scroll.x, 0f, content.width - view.width);
-        if (Teaching)
+        if (Step is Lesson.Transfer or Lesson.Equip)
         {
-            string wanted = Step switch
-            {
-                Lesson.Hammer => SmithId, Lesson.Transfer or Lesson.Equip => CaptainId, _ => null
-            };
-            int target = wanted == null ? -1 : rowCards.FindIndex(c => c.member.Character?.id == wanted);
+            int target = rowCards.FindIndex(c => c.member.Character?.id == CaptainId);
             if (target >= 0 && !selection.Cards.Contains(rowCards[target].member))
                 Guide(new Rect(view.x + target * stride - scroll.x,view.y,stride - 5,cardHeight),
                     "选中" + rowCards[target].member.Name + "的兵牌。",6);
@@ -613,16 +591,14 @@ public sealed partial class GamePlaceholder
                 PartySkin.Fill(tag,PartySkin.Teal,4);
                 GUI.Label(tag,"租借",partySkin.level);
             }
-            if (DistrictMode && !showCraftsmen && (unit!=null?AssignedUnit(unit):AssignedHero(member.Character)))
+            if (DistrictMode && (unit!=null?AssignedUnit(unit):AssignedHero(member.Character)))
             {
                 var assignment=new Rect(card.xMax-39,card.y+7,36,18);
                 PartySkin.Fill(assignment,CraftBlue,4);
                 GUI.Label(assignment,"派遣",partySkin.level);
             }
-            if (showCraftsmen && unit==null) SkillMark(new Rect(card.xMax-23,card.y+2,21,21),member.Character);
-            string caption = unit != null ? $"{unit.rank}阶  ×{unit.formationCount}" :
-                showCraftsmen ? $"工匠  Lv.{member.Character.level}" : member.Character.profession;
-            if (unit == null && !showCraftsmen)
+            string caption = unit != null ? $"{unit.rank}阶  ×{unit.formationCount}" : member.Character.profession;
+            if (unit == null)
             {
                 // 职业独占一行，五字职业名在窄兵牌上也能完整显示。
                 Rect badge = new Rect(card.x + 4f, image.yMax - 15f, 36f, 16f);
@@ -652,34 +628,14 @@ public sealed partial class GamePlaceholder
             partySkin.Portrait(rect, MemberPortrait(member), false);
             return;
         }
-        var portrait = member.Role == CharacterRole.Craftsman
-            ? ArtisanPortrait(member.Character) : HeroPortrait(member.Character);
+        var portrait = HeroPortrait(member.Character);
         partySkin.Portrait(rect, null, false);
         DrawMaskedPortrait(PartySkin.Inset(rect, rect.width * .05f), portrait);
-    }
-
-    // 复用现有的种族半身像。用固定标识选取，让同一位工匠在工位、队伍和读档后保持一致。
-    private Texture2D ArtisanPortrait(GameCharacter worker)
-    {
-        uint index = 0;
-        foreach (var c in worker.id ?? worker.displayName ?? "") index = unchecked(index * 31 + c);
-        string id = (worker.race, index % 3) switch
-        {
-            (UnitRace.Dwarf, 0) => "dwarf_blacksmith",
-            (UnitRace.Dwarf, 1) => "dwarf_mechanic_apprentice",
-            (UnitRace.Elf, 0) => "elf_chanter",
-            (UnitRace.Elf, 1) => "elf_nature_child",
-            (UnitRace.Human, 0) => "human_mage_apprentice",
-            (UnitRace.Human, 1) => "human_ranger",
-            _ => ProfessionRegistry.NomadId(worker.race)
-        };
-        return ProfessionPortrait(id);
     }
 
     private Texture2D MemberPortrait(TeamMember member)
     {
         if (member.Unit != null) return GetUnitPortrait(member.Unit);
-        if (member.Role == CharacterRole.Craftsman) return productionCharacterTexture;
         return HeroPortrait(member.Character);
     }
 
@@ -707,14 +663,12 @@ public sealed partial class GamePlaceholder
     }
 
     // 简略和详细模式共用同一组栏位。窄屏给肖像和属性预留空间，技能独立滚动。
-    private static (Rect info, Rect equipment, Rect skills) MemberColumns(Rect body, bool worker)
+    private static (Rect info, Rect equipment, Rect skills) MemberColumns(Rect body)
     {
         const float gap = 12f;
-        // 工匠没有装备，生产技能可用属性栏以外的全部空间。
-        float skillWidth = worker ? body.width - 468f - gap : Mathf.Clamp(body.width * 0.245f, 200f, 320f);
+        float skillWidth = Mathf.Clamp(body.width * 0.245f, 200f, 320f);
         Rect skills = new Rect(body.xMax - skillWidth, body.y, skillWidth, body.height);
         body.xMax = skills.x - gap;
-        if (worker) return (body, default, skills);
 
         float width = Mathf.Min(body.width - gap - 270f, body.width * 0.515f);
         width = Mathf.Min(width, Mathf.Min(body.height * 2.1f, 548f));
@@ -734,48 +688,36 @@ public sealed partial class GamePlaceholder
         }
         GameUnit unit = member.Unit;
         GameCharacter person = member.Character;
-        bool worker = member.Role == CharacterRole.Craftsman;
-        string type = unit != null ? unit.OnLoan ? "租借编队" : "普通编队" : worker ? "工匠" : "英雄";
+        string type = unit != null ? unit.OnLoan ? "租借编队" : "普通编队" : "英雄";
         PlayerTeam owner = inspectLower ? lowerTeam : upperTeam;
         memberTextStyle = partySkin.body;
         memberHeadingStyle = partySkin.section;
         Rect body = new Rect(rect.x + 12f, rect.y + 51f, rect.width - 24f, rect.height - 59f);
-        var columns = MemberColumns(body, worker);
+        var columns = MemberColumns(body);
         float barWidth = rect.width >= 1020 ? 600 : 478;
         Rect armament = new Rect(rect.xMax - 222 - barWidth, rect.y + 10f, barWidth, 32f);
-        float titleWidth = (worker ? rect.xMax - 224f : armament.x) - rect.x - 18f;
+        float titleWidth = armament.x - rect.x - 18f;
         string title = $"{member.Name}  ·  {type} / {owner.Name}";
         if (partySkin.heading.CalcSize(new GUIContent(title)).x > titleWidth)
             title = $"{member.Name} · {type}";
         if (partySkin.heading.CalcSize(new GUIContent(title)).x > titleWidth) title = member.Name;
         GUI.Label(new Rect(rect.x + 14f, rect.y + 10f, titleWidth, 32f), title, partySkin.heading);
-        if (worker)
-        {
-            SkillMark(new Rect(rect.xMax-178,rect.y+14,24,24),member.Character);
-            if (Step == Lesson.Hammer && member.Character.id == SmithId)
-                Guide(new Rect(rect.xMax-150,rect.y+10,134,32),"打开初始工匠的技能树。",8);
-            if (partySkin.Button(new Rect(rect.xMax - 150f, rect.y + 10f, 134f, 32f), "查看技能树", true))
-                showCraftTree = true;
-        }
-        else
-        {
-            if (partySkin.Button(new Rect(rect.xMax - 214f, rect.y + 10f, 92f, 32f), "简略", !showCombatDetails))
-                showCombatDetails = false;
-            if (partySkin.Button(new Rect(rect.xMax - 116f, rect.y + 10f, 100f, 32f), "详细", showCombatDetails))
-                showCombatDetails = true;
-            DrawMemberEquipment(columns.equipment, armament, member);
-        }
+        if (partySkin.Button(new Rect(rect.xMax - 214f, rect.y + 10f, 92f, 32f), "简略", !showCombatDetails))
+            showCombatDetails = false;
+        if (partySkin.Button(new Rect(rect.xMax - 116f, rect.y + 10f, 100f, 32f), "详细", showCombatDetails))
+            showCombatDetails = true;
+        DrawMemberEquipment(columns.equipment, armament, member);
         PartySkin.Fill(new Rect(rect.x + 12f, rect.y + 46f, rect.width - 24f, 1f), PartySkin.Rule);
-        DrawMemberSkills(columns.skills, member, !worker && showCombatDetails);
+        DrawMemberSkills(columns.skills, member, showCombatDetails);
         body = columns.info;
-        if (!worker && showCombatDetails)
+        if (showCombatDetails)
         {
             if (unit != null) DrawDetailedCatalogUnit(body, unit, false);
             else DrawHeroDetails(body);
             return;
         }
 
-        bool stacked = body.height >= 300f && !worker;
+        bool stacked = body.height >= 300f;
         float size = stacked ? Mathf.Min(170f, body.height - 189f) : Mathf.Min(body.width - 204f, body.width * 0.34f, body.height * 0.7f);
         Rect portrait = stacked
             ? new Rect(body.center.x - size / 2, body.y + 4f, size, size)
@@ -791,22 +733,16 @@ public sealed partial class GamePlaceholder
         else
         {
             stats.xMin = portrait.xMax + 6f;
-            stats.yMin += Mathf.Max(0f, (stats.height - (worker ? 98f : 165f)) / 2f);
+            stats.yMin += Mathf.Max(0f, (stats.height - 165f) / 2f);
         }
         GUI.Label(new Rect(stats.x, stats.y, stats.width, 23f),
             unit != null ? $"{unit.RaceLabel}   {unit.rank}阶   {unit.PositionLabel}" : CharacterProfessionLabel(person),
             memberHeadingStyle);
         GUI.Label(new Rect(stats.x, stats.y + 23f, stats.width, 22f),
             unit != null ? $"兵力 {unit.formationCount}/{unit.maxFormationCount}   负伤 {unit.injuredCount}" :
-            !worker && person.IsInjured
+            person.IsInjured
                 ? (DistrictMode ? $"疗养中 · {person.RestTurns} 次结算后可参战" : playerTeams.AtBase(owner) ? $"基地疗养中 · 剩余 {Mathf.CeilToInt(person.BaseRecoveryRemaining / CityEconomy.GameDayDurationSeconds)} 天" : "负伤 · 返回基地疗养")
                 : CharacterSummary(person), memberTextStyle);
-        if (worker)
-        {
-            GUI.Label(new Rect(stats.x, stats.y + 47f, stats.width, 24f), ArtisanGrowth.Progress(person), memberTextStyle);
-            GUI.Label(new Rect(stats.x, stats.y + 70f, stats.width, 24f), $"可用技能点  {ArtisanGrowth.Points(person)}", memberTextStyle);
-        }
-        else
         {
             var statsActor = unit == null ? BattleActor.FromCharacter(person, BattleTeam.Left, 0) : null;
             var gear = unit != null ? unit.GetEquipmentCombatStats() : default;
@@ -848,7 +784,6 @@ public sealed partial class GamePlaceholder
     {
         GameUnit unit = member.Unit;
         GameCharacter person = member.Character;
-        bool worker = member.Role == CharacterRole.Craftsman;
         PartySkin.Fill(new Rect(body.x - 6f, body.y, 1f, body.height), PartySkin.Rule);
         float traits = TraitRow(person, body.y, body.width, false);
         if (traits > 0)
@@ -858,48 +793,57 @@ public sealed partial class GamePlaceholder
             GUI.EndGroup();
             body.yMin += traits;
         }
-        Rect skills = new Rect(body.x, body.y + 25f, body.width, body.height - 25f);
-        GUI.Label(new Rect(skills.x, body.y, skills.width, 23f), worker ? "生产技能" : "战斗技能", memberHeadingStyle);
+        if (skillSourceStyle != memberTextStyle)
+        {
+            skillSourceStyle = memberTextStyle;
+            skillDescription = new GUIStyle(memberTextStyle)
+                { fontSize=15, wordWrap=true, alignment=TextAnchor.UpperLeft };
+        }
+        Rect skills = new Rect(body.x, body.y + 38f, body.width, body.height - 38f);
+        ActionGlyph(new Rect(body.x+4,body.y,32,32),7);
+        GUI.Label(new Rect(skills.x+43, body.y, skills.width-45, 33f), "战斗技能", memberHeadingStyle);
         var entries = unit != null ? unit.skills : person.skills;
-        SkillType kind = worker ? SkillType.Production : SkillType.Combat;
         memberSkillRows.Clear();
-        if (worker && !detailed)
-            ProductionSkillTreeRegistry.CollectLowerTiers(entries, lowerProductionTiers);
-        var sets = detailed && person != null && !worker ? new List<string>() : null;
+        var sets = detailed && person != null ? new List<string>() : null;
         var resonance = sets == null ? null : DecorationRegistry.EvaluateResonance(person.equipmentSlots, sets);
         float labelWidth = skills.width - 18f - 52f;
         float height = 0f;
         foreach (GameSkill skill in entries)
         {
-            if (skill == null || skill.type != kind) continue;
-            if (worker && !detailed && (skill.level <= 0 || lowerProductionTiers.Contains(skill.id))) continue;
+            if (skill == null || skill.type != SkillType.Combat) continue;
             bool unlocked = unit != null ? unit.IsSkillUnlocked(skill) : person.IsSkillUnlocked(skill);
-            string text = unlocked ? skill.DisplayLabel : skill.DisplayLabel + "（未激活）";
-            if (worker && ProductionSkillTreeRegistry.FindNode(skill.id) is { } node &&
-                node.branchId != "equipment_specialization" && !ArtisanGrowth.IsTalentBranch(node.branchId))
-                text = $"{node.displayName}  ·  {node.tier}阶";
-            if (worker && ArtisanGrowth.Effect(skill.id, skill.level) is string bonusText)
-                text += $"  ·  {bonusText}";
+            string title = skill.DisplayLabel;
+            string text = "", note = "";
             if (person != null && HeroSkills.Find(skill.id) is HeroSkillDefinition heroSkill)
-                text = detailed ? skill.DisplayLabel + "\n" + heroSkill.Detail(person.rank, resonance, person.trait.Bonus(TraitId.灵感))
-                    : $"{(heroSkill.Signature ? "专属" : heroSkill.KindLabel)} · {skill.DisplayLabel}";
-            if (detailed && person != null && HeroSkills.Find(skill.id)?.IsMastery == true)
             {
-                var bonus = person.EquipmentMasteryBonus();
-                text += bonus == null || bonus.IsEmpty ? "\n当前未获得额外属性" :
-                    "\n当前额外获得 " + string.Join("、", bonus.FormatParts());
+                if (detailed)
+                {
+                    string full = heroSkill.Detail(person.rank, resonance, person.trait.Bonus(TraitId.灵感));
+                    int line = full.IndexOf('\n');
+                    if (line>=0) note = full.Substring(0,line);
+                    text = full.Substring(line+1);
+                }
+                else title = $"{(heroSkill.Signature ? "专属" : heroSkill.KindLabel)} · {title}";
+                if (detailed && heroSkill.IsMastery)
+                {
+                    var bonus = person.EquipmentMasteryBonus();
+                    text += bonus == null || bonus.IsEmpty ? "\n当前未获得额外属性" :
+                        "\n当前额外获得 " + string.Join("、", bonus.FormatParts());
+                }
             }
-            if (detailed && !string.IsNullOrWhiteSpace(skill.unlockDescription))
-                text += "\n" + skill.unlockDescription;
             if (unit != null && skill.armamentThreshold > 0 && detailed)
-                text += "\n" + unit.SkillEffectLabel(skill);
-            float rowHeight = Mathf.Max(48f, memberTextStyle.CalcHeight(new GUIContent(text), labelWidth) + 12f);
-            memberSkillRows.Add((skill, text, rowHeight));
+                text = unit.SkillEffectLabel(skill);
+            if (detailed && !string.IsNullOrWhiteSpace(skill.unlockDescription))
+                note += (note.Length > 0 ? "\n" : "") + skill.unlockDescription;
+            float lines = text.Length==0 ? 0 : skillDescription.CalcHeight(new GUIContent(text),labelWidth);
+            float noteHeight = note.Length==0 ? 0 : partySkin.hint.CalcHeight(new GUIContent(note),labelWidth)+6;
+            float rowHeight = Mathf.Max(55f,lines+noteHeight+47f);
+            memberSkillRows.Add((skill,title,text,note,unlocked,rowHeight,noteHeight));
             height += rowHeight;
         }
         string summary = sets != null && sets.Count > 0 ? "装饰套装\n" + string.Join("\n", sets) : null;
         if (unit != null) summary = TroopTactics.Description(TroopTactics.Role(unit.id));
-        if (person != null && !worker)
+        if (person != null)
         {
             var gems = person.GemSkills;
             if (gems.Count > 0)
@@ -910,15 +854,15 @@ public sealed partial class GamePlaceholder
             }
         }
         float summaryHeight = summary == null ? 0f :
-            memberTextStyle.CalcHeight(new GUIContent(summary), skills.width - 18f) + 6f;
+            skillDescription.CalcHeight(new GUIContent(summary), skills.width - 30f) + 20f;
         height += summaryHeight;
         if (height <= 0f)
         {
             GUI.Label(new Rect(skills.x, skills.y, skills.width, 24f),
-                worker ? "尚未学习技能，点击「查看技能树」分配技能点。" : "暂无技能", memberTextStyle);
+                "暂无技能", memberTextStyle);
             return;
         }
-        bool canTrain = detailed && person != null && !worker && person.rank > 0 &&
+        bool canTrain = detailed && person != null && person.rank > 0 &&
             (inspectLower ? lowerTeam : upperTeam)?.encounter == null;
         var promotions = canTrain && person.level >= HeroGrowth.MaxLevel
             ? ProfessionRegistry.FindPromotions(person.professionId) : null;
@@ -948,24 +892,28 @@ public sealed partial class GamePlaceholder
         foreach (var row in memberSkillRows)
         {
             PartySkin.Fill(new Rect(0f, y + row.height - 1, content.width, 1f), PartySkin.Rule);
-            Rect icon = new Rect(1f, y + 4f, 40f, 40f);
-            if (worker && ProductionSkillTreeRegistry.FindNode(row.skill.id) is { } node)
-            {
-                DrawProductionIcon(icon, node, row.skill.level);
-                if (GUI.Button(new Rect(0f, y, content.width, row.height), GUIContent.none, GUIStyle.none))
-                {
-                    SelectArtisanPage(node.tree, IsSpecialization(node));
-                    selectedArtisanNode = node;
-                    revealArtisanSelection = true;
-                    showCraftTree = true;
-                }
-            }
-            else partySkin.Skill(icon, row.skill);
-            GUI.Label(new Rect(48f, y, labelWidth, row.height), row.text, memberTextStyle);
+            Rect icon = new Rect(1f, y + 7f, 41f, 41f);
+            var tint = GUI.color;
+            if (!row.active) GUI.color *= new Color(1,1,1,.6f);
+            partySkin.Skill(icon, row.skill);
+            GUI.color = tint;
+            float titleWidth = labelWidth - (row.active ? 0 : 59);
+            GUI.Label(new Rect(48,y+4,titleWidth,26),row.title,memberHeadingStyle);
+            if (!row.active)
+                GUI.Label(new Rect(content.width-60,y+4,58,26),"未激活",partySkin.caption);
+            if (row.detail.Length!=0)
+                GUI.Label(new Rect(48,y+34,labelWidth,row.height-44-row.noteHeight),row.detail,skillDescription);
+            if (row.noteHeight>0)
+                GUI.Label(new Rect(48,y+row.height-row.noteHeight-8,labelWidth,row.noteHeight),row.note,partySkin.hint);
             y += row.height;
         }
         if (summary != null)
-            GUI.Label(new Rect(0, y, content.width, summaryHeight), summary, memberTextStyle);
+        {
+            var tint = PartySkin.Teal;
+            tint.a = .07f;
+            PartySkin.Fill(new Rect(0,y+5,content.width,summaryHeight-5),tint,5);
+            GUI.Label(new Rect(6,y+11,content.width-12,summaryHeight-11),summary,skillDescription);
+        }
         GUI.EndScrollView();
     }
 
@@ -987,7 +935,7 @@ public sealed partial class GamePlaceholder
         const string charge = "充能速度 ×1 → ×1.25 → ×1.5，最多储备 1 → 2 → 3 次。";
         return tech switch
         {
-            Technology.ForgeQuality => ("天工神火", "制造品质评分加成 +0.5 → +0.75 → +1。"),
+            Technology.ForgeQuality => ("天工神火", "制造品质评分加成 +1 → +1.5 → +2。"),
             Technology.ForgeUses => ("千锤百炼", "每次赐福覆盖的装备制造次数 5 → 8 → 11。"),
             Technology.ForgeCharge => ("不熄炉心", charge),
             Technology.BattleUses => ("不落战旗", "所有队伍共享的赐福场数 1 → 2 → 3。"),
@@ -1109,24 +1057,33 @@ public sealed partial class GamePlaceholder
         partySkin.Panel(viewport);
         viewport = PartySkin.Inset(viewport, 10);
         bool stations = technologyGroup == 1 && !counterResearch;
-        int count = technologyGroup == 0 ? (DistrictMode ? 1 : technologyNames.Length + 1) :
-            stations ? BlacksmithWorkshopSystem.FunctionCount : divine ? 3 : technologyGroup >= 4 ? 2 : 1;
+        int count = technologyGroup == 0 ? (DistrictMode ? 3 : technologyNames.Length + 1) :
+            stations ? BlacksmithFunctionRules.Stations.Length : divine ? 3 : technologyGroup >= 4 ? 2 : 1;
         Rect content = new Rect(0, 0, viewport.width - 18f, count * ResearchRowHeight);
         technologyScroll = GUI.BeginScrollView(viewport, technologyScroll, content);
         for (int index = 0; index < count; index++)
         {
-            var function = (BlacksmithFunction)index;
+            var function = stations ? BlacksmithFunctionRules.Stations[index] : default;
             bool logistics = technologyGroup == 0 && (DistrictMode || index == technologyNames.Length);
             var tech = logistics ? Technology.Logistics : technologyGroup == 0 ? (Technology)index :
                 stations ? GlobalTechnology.Station(function) : Technology.Counter;
             string title = logistics ? "全局  ·  军需统筹" : technologyGroup == 0 ? technologyNames[index] :
-                stations ? BlacksmithFunctionRules.Label(function) + "产能" : "访客柜台";
+                stations ? BlacksmithFunctionRules.StationTitle(function) + "产能" : "访客柜台";
             string detail = logistics
                 ? $"基地与全队维护费每级降低 {GlobalTechnology.LogisticsStep}%，最高 25%，当前减免 {GlobalTechnology.PayrollScale - tree.PayrollFactor}%。"
                 : technologyGroup == 0 ? technologyDetails[index] : stations
                 ?  $"当前 {blacksmithWorkshop.DailyCapacity(function)} 产能 / 天。每级增加 120，只影响该工艺。"
                 : "增加一个柜台并扩充委托簿。下回合接待新访客。";
-            if (divine)
+            if (technologyGroup==0 && DistrictMode && index>0)
+            {
+                bool combat=index==1;
+                tech=combat ? Technology.MilitaryPoints : Technology.ArtisanPoints;
+                title=combat ? "军事动员" : "工匠调度";
+                string kind=combat ? "军事点" : "工匠点";
+                int max=combat ? tree.MilitaryLimit : tree.ArtisanLimit;
+                detail=$"每回合 {kind} {max} 点。每级上限 +1，研究后立即获得 1 点。";
+            }
+            else if (divine)
             {
                 tech = GlobalTechnology.ChargeTech(divineTab) - (2 - index);
                 (title, detail) = DivineResearch(tech);
@@ -1135,13 +1092,13 @@ public sealed partial class GamePlaceholder
             {
                 tech = Technology.Construction;
                 title = "协同营造";
-                detail = $"每级缩短协建工期 {CityProject.TechReduction}%，与随队工匠的建造减时相加。";
+                detail = $"每级缩短协建工期 {CityProject.TechReduction}%，与工匠的建造减时相加。";
             }
             else if (technologyGroup == 4)
             {
                 tech = index == 0 ? Technology.GuildContracts : Technology.GuildBoard;
                 title = index == 0 ? "多方缔约" : "行会联络网";
-                detail = index == 0 ? "所有行会与领主府共用的接取上限 +1。" : "每个组织每期新发委托 +1，下一期生效。";
+                detail = index == 0 ? "所有行会与领主府共用的接取上限 +1。" : "行会大厅每期新发委托总数 +1，下一期生效。";
             }
             else if (technologyGroup == 5)
             {
@@ -1162,6 +1119,13 @@ public sealed partial class GamePlaceholder
             if (index > 0) PartySkin.Fill(new Rect(4, row.y - 3, row.width - 8, 1), PartySkin.Rule);
             Rect symbol = new Rect(12, row.y + 12, 70, 70);
             if (divine) DrawBlessingIcon(PartySkin.Inset(symbol, -5f), divineTab);
+            else if (stations) DrawBenchIcon(symbol,function);
+            else if (tech is Technology.MilitaryPoints or Technology.ArtisanPoints)
+            {
+                bool red=tech==Technology.MilitaryPoints;
+                partySkin.DrawEmblem(symbol,red ? PartySkin.Emblem.Swords : PartySkin.Emblem.Forge);
+                PointOrb(symbol.xMax-21,symbol.yMax-21,red ? MartialRed : CraftBlue);
+            }
             else
             {
                 var emblem = technologyGroup switch
@@ -1169,16 +1133,7 @@ public sealed partial class GamePlaceholder
                     0 => index switch { 0 => PartySkin.Emblem.Banner, 1 => PartySkin.Emblem.Swords,
                         2 => PartySkin.Emblem.Shield, _ => PartySkin.Emblem.Forge },
                     4 => PartySkin.Emblem.Book,
-                    1 when !stations => PartySkin.Emblem.Book,
-                    1 => function switch
-                    {
-                        BlacksmithFunction.Forging => PartySkin.Emblem.Forge,
-                        BlacksmithFunction.Crafting => PartySkin.Emblem.Armor,
-                        BlacksmithFunction.Processing => PartySkin.Emblem.Shield,
-                        BlacksmithFunction.Socketing => PartySkin.Emblem.Gem,
-                        BlacksmithFunction.Enchanting => PartySkin.Emblem.Orb,
-                        _ => PartySkin.Emblem.Banner
-                    },
+                    1 => PartySkin.Emblem.Book,
                     _ => PartySkin.Emblem.Build
                 };
                 partySkin.DrawEmblem(symbol, emblem);

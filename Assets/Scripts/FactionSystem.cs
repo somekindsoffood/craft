@@ -215,6 +215,58 @@ public static class FactionRegistry
 {
     private static readonly List<Faction> factions = new();
 
+    // 图集按行排列。前三面专属旗分别属于玩家、暗影教团、野怪。
+    // 颜色按旗布采样，城市优先挑接近原势力色的空闲旗。存档保留了势力的创建顺序及原色。
+    private static readonly int[] cloth =
+    {
+        0x0C4748, 0x231615, 0x6C2107, 0x7A2211, 0x335118, 0x35426F,
+        0x5E1E1B, 0x044129, 0x232E40, 0x582558, 0x7C5510, 0x0E4852,
+        0x771219, 0x3B3B0C, 0x022A6A, 0x613630, 0xDEC297, 0x974E13,
+        0x455233, 0x373534, 0x812625, 0x204727, 0x343265, 0xCC9016,
+        0x1D365B, 0x46213A, 0x204E28, 0xA46A48, 0xC98404, 0x362D1F,
+        0x7D3B3F, 0x113615, 0x075C68, 0x431D4B, 0x4480A9, 0x58311A,
+        0x9E3702, 0x2D481B, 0x0B2D66, 0x211E1D, 0x772919, 0x4D255B,
+        0x143262, 0x173C1A, 0x933816, 0x5B3A70, 0x2F300B, 0x221F4C,
+        0x601111, 0x5A6940, 0x6B404B, 0x2C4482, 0x484541, 0x81330E,
+        0x9A7CA4, 0x1A4E4F, 0xC24506, 0x2B2D3B, 0xBF947D, 0x41511D,
+        0xD29A18, 0x9A3E45, 0x37405A, 0x2A451F, 0x6F4453, 0x3D1E5B,
+        0x89320D, 0x4F4E4F, 0x445D4B, 0x762D1C, 0x33767F, 0x3E3834
+    };
+    private static readonly Dictionary<string, int> cityFlags = new();
+
+    private static void AssignCityFlag(Faction faction)
+    {
+        Color.RGBToHSV(faction.color, out float hue, out float saturation, out _);
+        int choice = 3;
+        float best = float.MaxValue;
+        for (int i = 3; i < cloth.Length; i++)
+        {
+            if (cityFlags.ContainsValue(i)) continue;
+            int rgb = cloth[i];
+            Color flag = new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
+            Color.RGBToHSV(flag, out float h, out float s, out _);
+            float dh = Mathf.Abs(hue - h);
+            float difference = Mathf.Min(dh, 1f - dh) * saturation + .23f * Mathf.Abs(saturation - s);
+            if (difference >= best) continue;
+            best = difference;
+            choice = i;
+        }
+        cityFlags[faction.id] = choice;
+    }
+
+    internal static int BannerIndex(Faction faction)
+    {
+        if (faction.id == PlayerFactionId) return 0;
+        if (faction.id == EvilFactionId) return 1;
+        if (faction.id == WildFactionId) return 2;
+        if (cityFlags.TryGetValue(faction.id, out int index)) return index;
+        // 行会悬赏偶尔借用城市的旗号，不能因此占用另一面城市旗帜。
+        foreach (var city in factions)
+            if (city.isCityFaction && city.displayName == faction.displayName && city.color == faction.color &&
+                cityFlags.TryGetValue(city.id, out index)) return index;
+        return 2;
+    }
+
     public const string PlayerFactionId = "faction_player";
     public const string EvilFactionId = "faction_evil";
     public const string WildFactionId = "faction_wild";
@@ -241,6 +293,9 @@ public static class FactionRegistry
     {
         factions.Clear();
         factions.AddRange(saved);
+        cityFlags.Clear();
+        foreach (var faction in factions)
+            if (faction.isCityFaction) AssignCityFlag(faction);
         Player = Find(PlayerFactionId);
         Evil = Find(EvilFactionId);
         Wild = Find(WildFactionId);
@@ -262,6 +317,7 @@ public static class FactionRegistry
             string.IsNullOrWhiteSpace(cityName) ? $"城市势力 {factions.Count}" : $"{cityName}领",
             color);
         faction.isCityFaction = true;
+        AssignCityFlag(faction);
         factions.Add(faction);
         return faction;
     }
@@ -278,6 +334,7 @@ public static class FactionRegistry
         IReadOnlyList<WorldLocation> locations = world.locations;
 
         factions.RemoveAll(f => f.isCityFaction);
+        cityFlags.Clear();
         foreach (var f in factions) f.ResetRelations();
         foreach (WorldLocation location in locations)
         {

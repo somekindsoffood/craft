@@ -80,6 +80,7 @@ public sealed partial class GamePlaceholder
     private MapExploration exploration;
     private Texture2D fog;
     private Color32[] fogPixels;
+    private Material chartFog;
     private bool fogDirty;
     private readonly Dictionary<Vector2Int, MapIntel> lastSeen = new();
     private readonly HashSet<Vector2Int> observed = new();
@@ -90,37 +91,34 @@ public sealed partial class GamePlaceholder
     {
         if (!settings.FogOfWarEnabled) return;
         exploration ??= new MapExploration(world.width, world.height);
-        fog = new Texture2D((world.texture.width + 3) / 4, (world.texture.height + 3) / 4,
-            TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
-        fogPixels = new Color32[fog.width * fog.height];
-        System.Array.Fill(fogPixels, new Color32(22, 31, 40, 255));
+        // 一格一个采样点，红通道为已探索、绿通道为当前可见。轮廓按屏幕分辨率绘制。
+        fog = new Texture2D(world.width,world.height,TextureFormat.RGBA32,false,true)
+            { wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Point };
+        fogPixels = new Color32[world.width*world.height];
         fogDirty = true;
+        chartFog=new Material(Resources.Load<Shader>("UI/ChartFog")) { hideFlags=HideFlags.HideAndDontSave };
+        chartFog.SetTexture("_Paper",Resources.Load<Texture2D>("UI/ArtisanParchment"));
+        chartFog.SetVector("_World",new Vector4(world.texture.width,world.texture.height,
+            ProceduralWorldGenerator.HexRadius,ProceduralWorldGenerator.HexRadius));
+        chartFog.SetVector("_Step",new Vector4(ProceduralWorldGenerator.HexHorizontalStep,
+            ProceduralWorldGenerator.HexVerticalStep,1f/world.width,1f/world.height));
     }
 
     private bool Explored(Vector2Int tile) => exploration == null || exploration.KnownAt(tile);
 
     private void PaintFogTile(Vector2Int tile)
     {
-        Color32 tint = Visible(tile) ? default : new Color32(19, 29, 42, 138);
-        Vector2 center = TileCenter(tile);
-        float sx = world.texture.width / (float)fog.width, sy = world.texture.height / (float)fog.height;
-        int cx = Mathf.FloorToInt(center.x / sx), cy = Mathf.FloorToInt(center.y / sy);
-        for (int y = Mathf.Max(0,cy-5); y <= Mathf.Min(fog.height-1,cy+5); y++)
-        {
-            float dy = Mathf.Abs((y+0.5f)*sy-center.y) / ProceduralWorldGenerator.HexVerticalRadius;
-            if (dy > 1.01f) continue;
-            float w = (2f-dy) * ProceduralWorldGenerator.HexHorizontalStep / 3f;
-            for (int x = Mathf.Max(0,cx-8); x <= Mathf.Min(fog.width-1,cx+8); x++)
-                if (Mathf.Abs((x+0.5f)*sx-center.x) <= w + 0.1f)
-                    fogPixels[y*fog.width+x] = tint;
-        }
-        fogDirty = true;
+        fogPixels[tile.y*world.width+tile.x]=new Color32(255,Visible(tile)?(byte)255:(byte)0,0,255);
+        fogDirty=true;
     }
 
     private void UpdateExploration()
     {
         if (exploration == null) return;
         exploration.BeginSight();
+        if (DistrictMode)
+            foreach(var place in world.locations)
+                if(PlayerHolding(place)) exploration.See(place.tile,0);
         if (DistrictMode && playerTeams.BaseCity != null)
             foreach (var tile in ProceduralWorldGenerator.Plots(world,playerTeams.BaseCity)) exploration.See(tile,0);
         foreach (var team in playerTeams.Teams)
@@ -146,7 +144,8 @@ public sealed partial class GamePlaceholder
         RecordIntel();
         bool Hidden(MapWarband army, WorldLocation place) =>
             (army != null && !Visible(army.tile)) || (place != null && !Visible(place.tile));
-        if (Hidden(selectedMapWarband,selectedLocation)) ClearMapSelection();
+        if (Hidden(selectedMapWarband,selectedLocation) || (selectedPlot is Vector2Int plot && !Visible(plot) && selectedLocation != null))
+            ClearMapSelection();
         if (pendingSelectionOptions.Count > 0) pendingSelectionOptions.RemoveAll(o => Hidden(o.warband,o.location));
         if (contextActionOptions.Count > 0) contextActionOptions.RemoveAll(o => Hidden(o.warband,o.location));
     }
@@ -158,7 +157,7 @@ public sealed partial class GamePlaceholder
         observed.Clear();
         foreach (var loc in world.locations)
         {
-            if (!Surveyed(loc.tile) || loc.site != null || loc.camp != null) continue;
+            if (loc.type==WorldLocationType.OwnedPlot || !Surveyed(loc.tile) || loc.site != null || loc.camp != null) continue;
             observed.Add(loc.tile);
             if (!lastSeen.TryGetValue(loc.tile,out var info))
                 lastSeen[loc.tile] = info = new MapIntel { tile = loc.tile };
@@ -176,7 +175,7 @@ public sealed partial class GamePlaceholder
             {
                 info.name = loc.building.Name;
                 info.kind = loc.building.kind;
-                info.level = loc.building.level;
+                info.level = IsFoundation(loc) ? 0 : loc.building.level;
             }
         }
         obsolete.Clear();
@@ -185,7 +184,7 @@ public sealed partial class GamePlaceholder
         foreach (var tile in obsolete) lastSeen.Remove(tile);
     }
 
-    private void DrawLastSeen(Rect mapRect, bool overview)
+    private void DrawLastSeen(Rect mapRect, bool overview, bool holdings=false)
     {
         if (exploration == null) return;
         float size = Mathf.Max(overview ? 10 : 12, mapRect.width / world.width * (overview ? .85f : .92f));
@@ -193,12 +192,13 @@ public sealed partial class GamePlaceholder
         {
             if (Visible(info.tile)) continue;
             Vector2 point = TileToMapPoint(info.tile,mapRect);
-            var bounds = PixelRect(point.x - size*.5f,point.y-size*.72f,size,size);
-            Texture2D icon = info.type switch
+            var bounds = DistrictMode && !overview ? PlotMarkerRect(point,mapRect)
+                : PixelRect(point.x - size*.5f,point.y-size*.72f,size,size);
+            Texture2D icon = drawing3D ? null : info.type switch
             {
-                WorldLocationType.City => CityLayer(info.race),
+                WorldLocationType.City => hexTiles.City(info.race,GroundAt(info.tile)),
                 WorldLocationType.Gathering => info.resource.HasValue
-                    ? LocationLayer(info.type, (int)info.resource.Value) ?? gatheringTexture : gatheringTexture,
+                    ? hexTiles.Gather(info.resource.Value,GroundAt(info.tile)) : gatheringTexture,
                 WorldLocationType.CityBuilding => null,
                 _ => LocationLayer(info.type) ?? landmarkTexture
             };
@@ -207,15 +207,22 @@ public sealed partial class GamePlaceholder
                 info.icon ??= new CityBuilding();
                 info.icon.kind = info.kind;
                 info.icon.level = info.level;
-                icon = BuildingIcon(info.icon);
+                if (!drawing3D) icon = hexTiles.Building(info.icon,GroundAt(info.tile));
             }
             var color = GUI.color;
             GUI.color = new Color(.64f,.68f,.74f,.8f);
             var art = LocationTileRect(point, mapRect, bounds);
-            GUI.DrawTexture(art,icon,ScaleMode.StretchToFill,true);
+            if (!drawing3D)
+            {
+                GUI.DrawTexture(art,icon,ScaleMode.StretchToFill,true);
+                if (info.type==WorldLocationType.CityBuilding && info.level>0)
+                    DrawArcaneProps(art,info.kind,true,GroundAt(info.tile));
+            }
             if (info.type == WorldLocationType.CityBuilding) DrawBuildingLevel(art, info.icon);
             var owner = FactionRegistry.Find(info.owner);
-            DrawMarkerBanner(bounds,owner,info.type == WorldLocationType.City);
+            if (holdings && owner!=null)
+                DrawFactionBanner(PlotSymbolSlot(point,mapRect.width/world.texture.width,false),owner);
+            else DrawMarkerBanner(bounds,owner,info.type == WorldLocationType.City);
             GUI.color = color;
             if (bounds.Contains(Event.current.mousePosition))
                 GUI.Label(new Rect(point.x-160,bounds.yMax,320,24),
@@ -223,16 +230,22 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private void DrawFog(Rect mapRect)
+    private void DrawFog(Rect mapRect,Rect viewport)
     {
-        if (fog == null) return;
+        if (fog == null || Event.current.type!=EventType.Repaint) return;
         if (fogDirty)
         {
             fog.SetPixels32(fogPixels);
             fog.Apply(false, false);
             fogDirty = false;
         }
-        GUI.DrawTexture(mapRect, fog);
+        // Graphics.DrawTexture 不使用 IMGUI 的组裁切，放大地图时需同步裁切目标区域与地图坐标。
+        var clip=Rect.MinMaxRect(Mathf.Max(mapRect.x,viewport.x),Mathf.Max(mapRect.y,viewport.y),
+            Mathf.Min(mapRect.xMax,viewport.xMax),Mathf.Min(mapRect.yMax,viewport.yMax));
+        if (clip.width<=0 || clip.height<=0) return;
+        var uv=new Rect((clip.x-mapRect.x)/mapRect.width,(mapRect.yMax-clip.yMax)/mapRect.height,
+            clip.width/mapRect.width,clip.height/mapRect.height);
+        Graphics.DrawTexture(clip,fog,uv,0,0,0,0,chartFog);
     }
 
     private void DrawObservation(AdventureSite site)

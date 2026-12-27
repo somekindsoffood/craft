@@ -260,9 +260,10 @@ internal static class GuildSupply
                 price=75;
                 break;
             case Relic:
-                int rank=Mathf.Clamp(tier-(grade==1 ? 1 : 0),1,grade==1 ? 5 : 6);
+                int rank=Mathf.Clamp(tier-(grade==1 ? 1 : 0),1,CraftRelic.MaxTier);
+                lot.tier=rank;
                 Add(ItemRegistry.CreateInstance(CraftRelic.Id(rank,variant)));
-                price=rank<=3 ? 180 : rank<=5 ? 400 : 800;
+                price=rank<=3 ? 180 : 400;
                 break;
             case Chest:
                 int size=index==11 ? 3 : index==7 ? 2 : index==5 && g.kind==Explorer ? 1 : grade==2 ? rng.Next(2,4) :
@@ -272,7 +273,7 @@ internal static class GuildSupply
                 break;
             default:
                 var mat=CitySupply.Pick(Types[(int)p],p==Building ? tier : material,rng);
-                mat.SetQuality(gold ? ItemQuality.Normal : grade>0 ? ItemQuality.Perfect : ItemQuality.Pure);
+                mat.SetQuality(gold ? ItemQuality.Normal : grade>0 ? ItemQuality.Perfect : ItemQuality.Fine);
                 int amount=p==Building ? rng.Next(10,21) : grade==2 ? rng.Next(40,61) :
                     grade==1 ? rng.Next(20,36) : p==Ore ? rng.Next(30,51) : rng.Next(25,46);
                 Add(mat,Count(amount));
@@ -291,41 +292,11 @@ internal static class GuildSupply
     }
 }
 
+// 旧版存档会引用分会和已售商品。保留序列化结构，访客交易仍共用物品估价。
 internal sealed class GuildBranch
 {
     internal WorldLocation city;
     internal List<GuildLot> stock=new();
     internal int remaining=10;
-    internal GuildBranch(WorldLocation city,GuildOffice g,InventorySystem bag,Random rng)
-    {
-        this.city=city;
-        for(int i=0;i<4;i++) stock.Add(GuildSupply.Roll(g,i,bag,rng,true,(int)city.race));
-    }
     internal static int Value(InventoryItem x) => Math.Max(2,x.equipment?.SalePrice ?? x.item.value);
-    internal static bool Hosts(WorldLocation c,GuildOffice g)
-    {
-        if(g.lord!=null) return c.ownerFactionId==g.lord.id;
-        int count=Mathf.Clamp(2+c.prosperity/700,2,6);
-        int[] traits={c.mineralDiscovery,c.ecologyRichness,c.craftsmanship,
-            (c.mineralDiscovery+c.craftsmanship)/2, (c.ecologyRichness+c.craftsmanship)/2,c.militaryTradition,50};
-        return Enumerable.Range(0,7).OrderByDescending(k=>traits[k]+Math.Abs((c.tile.x*37+c.tile.y*19+k*13)%29))
-            .Take(count).Contains((int)g.kind);
-    }
-    internal static bool Buys(GuildOffice g,InventorySystem bag,InventoryItem x)
-    {
-        if (x.equipment is {isLocked:true} or {isBroken:true}) return false;
-        if (x.equipment is EquipmentItem gear && (gear.socketedGems.Count>0 || gear.socketedRunes.Count>0 || gear.decorationStyleRank>0))
-            return false;
-        return GuildSupply.Product(x) is GuildProduct p && GuildSupply.Offers(g.kind,p);
-    }
-
-    internal bool Sell(GuildOffice g, InventorySystem bag, InventoryItem x, int n, int price, ref int gold)
-    {
-        if (remaining<=0 || g.lord!=null && g.lord.id!=city.ownerFactionId ||
-            !Buys(g,bag,x) || x.quantity!=n || price!=Value(x)*n*3/4 ||
-            !bag.TryRemoveItemQuantity(x,n)) return false;
-        remaining--;
-        gold+=price;
-        return true;
-    }
 }

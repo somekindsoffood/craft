@@ -54,7 +54,7 @@ public sealed partial class GamePlaceholder
         // 城市不能包揽所有的初级战斗，最后一支普通巡逻队留给玩家。
         var practice=board.entries.FirstOrDefault(e=>e.kind==D.Patrol && !e.elite && e.dispatch==null && board.Plan(e)==null);
         foreach(var e in board.entries.Where(e=>e.Available && e.dispatch==null && board.Plan(e)==null && e!=practice && e.kind!=D.Dungeon &&
-            e.owner!=Claim.Player && !GuildHunt.Private(e.guards) && !ReservedCamp(e.guards)).OrderByDescending(Priority))
+            e.owner!=Claim.Player && !HasLordAssignment(board,e) && !GuildHunt.Private(e.guards) && !ReservedCamp(e.guards)).OrderByDescending(Priority))
         {
             if(board.orders.Count>=cap || remaining<=reserve) break;
             long threat=DistrictPower(e);

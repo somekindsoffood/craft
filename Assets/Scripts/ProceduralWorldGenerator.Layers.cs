@@ -4,32 +4,90 @@ using UnityEngine;
 
 public static partial class ProceduralWorldGenerator
 {
-    // 只描述地面材质。林下、山脚仍是草地，绿洲周围仍是沙地。
+    // 各地貌的裸地中间色。混色只发生在地表，树冠、石块和建筑保留自己的明暗。
     internal static Color32 GroundColor(TerrainType terrain) => terrain switch
     {
-        TerrainType.DeepWater => new Color32(10, 75, 110, 255),
-        TerrainType.ShallowWater => new Color32(37, 138, 161, 255),
-        TerrainType.Forest => new Color32(46, 81, 31, 255),
-        TerrainType.Hills => new Color32(115, 134, 55, 255),
-        TerrainType.Mountains => new Color32(90, 117, 53, 255),
-        TerrainType.Marsh => new Color32(52, 57, 42, 255),
+        TerrainType.DeepWater => new Color32(10, 81, 115, 255),
+        TerrainType.ShallowWater => new Color32(32, 122, 139, 255),
+        TerrainType.Forest => new Color32(92, 116, 41, 255),
+        TerrainType.Hills => new Color32(94, 115, 39, 255),
+        TerrainType.Mountains => new Color32(95, 111, 42, 255),
+        TerrainType.Marsh => new Color32(86, 98, 42, 255),
         TerrainType.Desert or TerrainType.DesertHills or TerrainType.Oasis =>
-            new Color32(231, 189, 128, 255),
-        TerrainType.Garden => new Color32(96, 132, 46, 255),
+            new Color32(235, 180, 110, 255),
+        TerrainType.Garden => new Color32(100, 112, 36, 255),
         TerrainType.Snow or TerrainType.SnowHills or TerrainType.SnowMountains =>
-            new Color32(213, 226, 235, 255),
-        _ => new Color32(124, 153, 47, 255)
+            new Color32(206, 213, 223, 255),
+        _ => new Color32(108, 129, 43, 255)
     };
+
+    // 从原画中央提取地表笔触。两端交叠保证可平铺，限制明暗范围，避免把主体也复制到地面上。
+    private sealed class GroundDetail
+    {
+        private const int Size = 128, Overlap = 32;
+        private readonly float[] samples = new float[Size * Size];
+
+        internal GroundDetail(string family, int mid, int contrast)
+        {
+            var data = LoadTerrainTexture(HexTileArt.Root + "Terrain/" + family, preserveAlpha: true, size: 384);
+            if (data == null) throw new System.InvalidOperationException("缺少地表原画 " + family);
+            const int start = (384 - Size - Overlap) / 2;
+            float Light(int x, int y) => Mathf.Clamp(data.pixels[(y + start) * data.width + x + start].g - mid,
+                -contrast, contrast);
+            float sum = 0;
+            for (int y = 0; y < Size; y++)
+            for (int x = 0; x < Size; x++)
+            {
+                float u = Fade((x + .5f) / Overlap), v = Fade((y + .5f) / Overlap);
+                float Row(int row) => x >= Overlap ? Light(x, row) : Mathf.Lerp(Light(x + Size, row), Light(x, row), u);
+                float value = y >= Overlap ? Row(y) : Mathf.Lerp(Row(y + Size), Row(y), v);
+                samples[y * Size + x] = value;
+                sum += value;
+            }
+            float mean = sum / samples.Length;
+            for (int i = 0; i < samples.Length; i++) samples[i] -= mean;
+        }
+
+        private float Read(float u, float v)
+        {
+            int x = Mathf.FloorToInt(u), y = Mathf.FloorToInt(v);
+            const int mask = Size - 1;
+            int left = x & mask, right = (x + 1) & mask;
+            int lo = (y & mask) * Size, hi = ((y + 1) & mask) * Size;
+            float a = samples[lo + left], b = samples[hi + left];
+            a += (samples[lo + right] - a) * (u - x);
+            b += (samples[hi + right] - b) * (u - x);
+            return a + (b - a) * (v - y);
+        }
+
+        // 两层不同尺度的纹理按整张地图采样，不在格心或六边形边缘重置。
+        internal float Sample(float x, float y) =>
+            .74f * Read(x * 4.1f, y * 4.1f) + .55f * Read(x * 7.3f - y, y * 7.3f + x);
+    }
+
+    private static GroundDetail grassDetail, sandDetail, snowDetail, seaDetail;
 
     internal static Texture2D RenderGround(GeneratedWorld world, int mapWidth, int mapHeight)
     {
         // 与地貌共用 UV，优先保留接缝细节。大地图限制底图像素数，避免再分配上亿像素。
-        float resolution = Mathf.Min(1f, Mathf.Sqrt(24000000f / (mapWidth * mapHeight)));
+        float resolution = Mathf.Min(world.districts ? 3f : 1f, Mathf.Sqrt(24000000f / (mapWidth * mapHeight)));
         int width = Mathf.CeilToInt(mapWidth * resolution), height = Mathf.CeilToInt(mapHeight * resolution);
         var ground = new Color32[width * height];
         var colors = new Color32[world.terrain.Length];
-        for (int i = 0; i < colors.Length; i++) colors[i] = GroundColor(world.terrain[i]);
+        // 地区地图中的湖泊像绿洲一样自带岸线。旧世界的浅水仍属于海岸。
+        bool inlandLakes = world.districts;
+        for (int i = 0; i < colors.Length; i++)
+        {
+            var t = world.terrain[i];
+            colors[i] = GroundColor(inlandLakes && t == TerrainType.ShallowWater ? TerrainType.Plains : t);
+        }
         Color32 sea = GroundColor(TerrainType.DeepWater);
+        Color32 pond = GroundColor(TerrainType.ShallowWater);
+        // 只在主线程读取 Unity 资源，工作线程共享只读数组。
+        var grass = grassDetail ??= new GroundDetail("grass_0", 129, 29);
+        var desert = sandDetail ??= new GroundDetail("desert_3", 180, 23);
+        var ice = snowDetail ??= new GroundDetail("snow_0", 213, 16);
+        var ocean = seaDetail ??= new GroundDetail("sea_0", 81, 36);
         int columns = world.width, rows = world.height;
         Parallel.For(0, height, y =>
         {
@@ -37,48 +95,82 @@ public static partial class ProceduralWorldGenerator
             for (int x = 0; x < width; x++)
             {
                 float px = (x + 0.5f) * mapWidth / width - HexRadius;
-                // 世界坐标上的扰动让边界略有起伏。同一条边两侧、三格交点共用一次采样。
+                // 在世界空间弯曲采样坐标。大尺度决定海湾、林缘，小尺度打散沙土、雪线的轮廓。
                 float a = Mathf.PerlinNoise(px * 0.065f + 51f, py * 0.085f + 17f) - 0.5f;
                 float b = Mathf.PerlinNoise(px * 0.036f + 31f, py * 0.053f + 93f) - 0.5f;
                 float grain = Mathf.PerlinNoise(px * 0.17f + 21f, py * 0.23f + 45f) - 0.5f;
-                float u = (px + 8f * a + 3.5f * grain) / HexHorizontalStep;
-                float v = (py + 6f * b - 2.5f * grain) / HexVerticalStep;
+                float broad = Mathf.PerlinNoise(px*.017f+72f,py*.024f+36f)-.5f;
+                float u = px / HexHorizontalStep, v = py / HexVerticalStep;
+                // 离中心越近，扰动越小。保证细长海岬和单格湖泊的中心仍是本格材质。
+                int nearest=Mathf.RoundToInt(u);
+                float dx=u-nearest, dyCenter=v-(nearest&1)*.5f;
+                dyCenter-=Mathf.Round(dyCenter);
+                float warp=Fade((.75f*dx*dx+dyCenter*dyCenter-.035f)/.15f);
+                u+=warp*(13f*b+7f*a+2.6f*grain)/HexHorizontalStep;
+                v+=warp*(11f*broad-7f*a+2.2f*grain)/HexVerticalStep;
                 int left = Mathf.FloorToInt(u);
-                float r = 0, g = 0, blue = 0, total = 0, water = 0;
-                // 还原正六边形后，格心距离为 1。半径 0.64（大于三格交点的 0.577） 只可能覆盖最近两列各两行，
-                // 包含本格的六个方向，离开混合带后只剩当前格的颜色。
+                float r = 0, g = 0, blue = 0, total = 0, water = 0, lake = 0, sand = 0, snow = 0;
+                // 以格心间距为单位。多格交点统一归一化，只有底色参与过渡，保留树冠、岩石和草叶的清晰轮廓。
                 for (int col = left; col <= left + 1; col++)
                 {
                     float dy = v - (col & 1) * 0.5f;
                     int bottom = Mathf.FloorToInt(dy);
-                    float reach = 0.4096f - 0.75f * (u - col) * (u - col);
+                    float reach = .745f - .75f * (u - col) * (u - col);
                     for (int row = bottom; row <= bottom + 1; row++)
                     {
                         float w = reach - (dy - row) * (dy - row);
                         if (w <= 0) continue;
-                        w *= w;
+                        // 削弱远处格子的贡献，让边缘可以弯曲而不侵入邻格中心。
+                        w *= w * Mathf.Min(1,w*3.8f);
                         int index = (uint)col < columns && (uint)row < rows ? row * columns + col : -1;
-                        Color32 c = index >= 0 ? colors[index] : sea;
-                        if (index < 0 || IsWater(world.terrain[index])) water += w;
+                        if (index < 0 || world.terrain[index] == TerrainType.DeepWater ||
+                            (!inlandLakes && world.terrain[index] == TerrainType.ShallowWater))
+                        {
+                            water += w;
+                            if (index >= 0 && world.terrain[index] == TerrainType.ShallowWater) lake += w;
+                            continue;
+                        }
+                        Color32 c = colors[index];
+                        if (world.terrain[index] is TerrainType.Desert or TerrainType.DesertHills or TerrainType.Oasis) sand+=w;
+                        if (world.terrain[index] is TerrainType.Snow or TerrainType.SnowHills or TerrainType.SnowMountains) snow+=w;
                         r += w * c.r;
                         g += w * c.g;
                         blue += w * c.b;
                         total += w;
                     }
                 }
-                // 只在海陆交界加窄浅滩，海水深浅之间保持自然过渡。
-                if (water > 0f && water < total)
+                float tx = px + 3.5f * b + 1.3f * a, ty = py + 3.5f * broad + 1.1f * a;
+                // 这组噪声的均值略低于 0.5，补回约两级亮度，避免地表整体偏暗。
+                float shade = 8f * a + 13f * b + 5f * grain + 18f * broad + 1.6f;
+                if (total > 0)
                 {
-                    float coast = Fade(1f - Mathf.Abs(water / total - 0.51f) * 2.35f);
-                    float shore = coast * 0.52f;
-                    r += (223f * total - r) * shore;
-                    g += (216f * total - g) * shore;
-                    blue += (160f * total - blue) * shore;
+                    float temperate = Mathf.Max(0, total - sand - snow);
+                    float steppe = 4 * sand * temperate / total;
+                    float tundra = 4 * snow * temperate / total;
+                    float grassInk = temperate > 0 ? temperate * (.72f * grass.Sample(tx, ty) + .73f * shade) : 0;
+                    float sandInk = sand > 0 ? sand * (desert.Sample(tx, ty) + shade * .7f) : 0;
+                    float snowInk = snow > 0 ? snow * (ice.Sample(tx, ty) + shade * .42f) : 0;
+                    r += 1.23f * grassInk + .82f * sandInk + 1.15f * snowInk + 16 * steppe + 5 * tundra;
+                    g += grassInk + sandInk + snowInk + 6 * steppe + 3 * tundra;
+                    blue += .46f * grassInk + sandInk + .75f * snowInk + 12 * tundra - 4 * steppe;
                 }
-                float shade = 1f + a * 0.11f + b * 0.16f + grain * 0.15f;
-                float scale = shade / total;
-                ground[y * width + x] = new Color32((byte)Mathf.Min(255f, r * scale),
-                    (byte)Mathf.Min(255f, g * scale), (byte)Mathf.Min(255f, blue * scale), 255);
+                if (water > 0)
+                {
+                    float fraction = water / (total + water);
+                    float wet = Fade((fraction - .41f) / .18f);
+                    float dry = total > 0 ? (1 - wet) / total : 0;
+                    float shallow = Mathf.Max(lake / water, 1 - Fade((fraction - .53f) / .46f));
+                    float shore = 2.1f * wet * (1 - wet);
+                    float waves = ocean.Sample(tx, ty) * (.68f - .24f * shallow) + shade;
+                    waves += 21 * Fade((waves - 16) / 16);
+                    r = Mathf.Lerp(r * dry + wet * (Mathf.Lerp(sea.r, pond.r, shallow) + .4f * waves), 202, shore);
+                    g = Mathf.Lerp(g * dry + wet * (Mathf.Lerp(sea.g, pond.g, shallow) + waves), 210, shore);
+                    blue = Mathf.Lerp(blue * dry + wet * (Mathf.Lerp(sea.b, pond.b, shallow) + waves), 169, shore);
+                    total = 1f;
+                }
+                float scale = 1f / total;
+                ground[y * width + x] = new Color32((byte)Mathf.Clamp(r * scale + .5f, 0, 255),
+                    (byte)Mathf.Clamp(g * scale + .5f, 0, 255), (byte)Mathf.Clamp(blue * scale + .5f, 0, 255), 255);
             }
         });
         var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
@@ -90,45 +182,46 @@ public static partial class ProceduralWorldGenerator
         return texture;
     }
 
+    internal static Vector2Int MapPixels(GeneratedWorld world) => new(
+        Mathf.CeilToInt((world.width - 1) * HexHorizontalStep + BaseTileFootprint),
+        Mathf.CeilToInt((world.height - 0.5f) * HexVerticalStep + BaseTileFootprint));
+
     private static Texture2D Render(GeneratedWorld world)
     {
-        int width = Mathf.CeilToInt((world.width - 1) * HexHorizontalStep + BaseTileFootprint);
-        int height = Mathf.CeilToInt((world.height - 0.5f) * HexVerticalStep + BaseTileFootprint);
+        var size = MapPixels(world);
+        int width = size.x, height = size.y;
         world.groundTexture = RenderGround(world, width, height);
 
-        var crowns = world.crowns;
         var atlas = world.thumbnails;
-        void Load(TerrainType type, params string[] names)
+        void Load(TerrainType type,string family,int count)
         {
-            var thumbnails = new TerrainTextureData[names.Length];
-            var textures = new Texture2D[names.Length];
-            for (int i = 0; i < names.Length; i++)
+            var thumbnails = new TerrainTextureData[count];
+            var textures = new Texture2D[count];
+            for (int i=0;i<count;i++)
             {
-                var data = type == TerrainType.Plains ? Meadow(i) : LoadLayer(names[i], type);
-                if (type is TerrainType.Hills or TerrainType.DesertHills or TerrainType.SnowHills)
-                    LowerHills(data);
-                if (type == TerrainType.Forest)
-                    crowns[i] = CreateDownsampledTerrainTexture(data, CrownSize, CrownSize);
-                textures[i] = CreateTerrainTexture(data, "Feature " + names[i]);
-                thumbnails[i] = CreateDownsampledTerrainTexture(data, BaseTileFootprint, BaseTileFootprint);
+                string name=$"Terrain/{family}_{i}";
+                var data = ReadHexTile(name,type,false);
+                textures[i] = CreateTerrainTexture(data,name);
+                thumbnails[i] = CreateDownsampledTerrainTexture(data,BaseTileFootprint,BaseTileFootprint);
             }
-            world.features.Add(type, textures);
-            atlas.Add(type, thumbnails);
+            world.features.Add(type,textures);
+            atlas.Add(type,thumbnails);
         }
-        Load(TerrainType.Plains, "grass_0", "grass_1", "grass_2", "grass_3");
-        Load(TerrainType.Hills, "hill_0", "hill_1", "hill_2", "hill_3");
-        Load(TerrainType.Forest, "forest_0", "forest_1", "forest_2", "forest_3");
-        Load(TerrainType.Mountains, "mountain_0", "mountain_1", "mountain_2");
-        Load(TerrainType.Marsh, "swamp_0", "swamp_1", "swamp_2", "swamp_3");
-        Load(TerrainType.Desert, DesertResources);
-        Load(TerrainType.DesertHills, DesertHillResources);
-        Load(TerrainType.Oasis, OasisResources);
-        Load(TerrainType.Garden, GardenResources);
-        Load(TerrainType.Snow, SnowResources);
-        Load(TerrainType.SnowHills, SnowHillResources);
-        Load(TerrainType.SnowMountains, SnowMountainResources);
-        Load(TerrainType.DeepWater, SeaResources);
-        atlas.Add(TerrainType.ShallowWater, atlas[TerrainType.DeepWater]);
+        Load(TerrainType.Plains,"grass",TerrainVariantCount);
+        Load(TerrainType.Hills,"hill",TerrainVariantCount);
+        Load(TerrainType.Forest,"forest",TerrainVariantCount);
+        Load(TerrainType.Mountains,"mountain",MountainVariantCount);
+        Load(TerrainType.Marsh,"swamp",MarshVariantCount);
+        Load(TerrainType.Desert,"desert",TerrainVariantCount);
+        Load(TerrainType.DesertHills,"desert_hill",TerrainVariantCount);
+        Load(TerrainType.Oasis,"oasis",OasisVariantCount);
+        Load(TerrainType.Garden,"garden",GardenVariantCount);
+        Load(TerrainType.Snow,"snow",TerrainVariantCount);
+        Load(TerrainType.SnowHills,"snow_hill",SnowHillVariantCount);
+        Load(TerrainType.SnowMountains,"snow_mountain",SnowMountainVariantCount);
+        Load(TerrainType.DeepWater,"sea",1);
+        if (world.districts) Load(TerrainType.ShallowWater,"lake",TerrainVariantCount);
+        else Load(TerrainType.ShallowWater,"sea",1);
 
         var pixels = new Color32[width * height];
         for (int depth = world.height * 2 - 1; depth >= 0; depth--)
@@ -147,32 +240,6 @@ public static partial class ProceduralWorldGenerator
         return texture;
     }
 
-    // 草地只叠加稀疏草丛，连续的地表底色和纹理由 RenderGround 负责。
-    private static TerrainTextureData Meadow(int variant)
-    {
-        const int size = 256;
-        var pixels = new Color32[size * size];
-        var random = new System.Random(7103 + variant);
-        for (int i = 0; i < 18 + variant * 2; i++)
-        {
-            int y = random.Next(73, 182);
-            int span = 104 - Mathf.Abs(y - 128);
-            int x = random.Next(128 - span, 128 + span);
-            int height = random.Next(4, 10);
-            for (int blade = -2; blade <= 2; blade++)
-            {
-                int length = random.Next(3, height + 1);
-                var color = blade > 0 ? new Color32(222, 211, 93, 112) : new Color32(55, 91, 23, 122);
-                for (int k = 0; k < length; k++)
-                {
-                    int px = x + blade + Mathf.RoundToInt((blade + 0.5f) * k * 0.39f);
-                    pixels[(y + k) * size + px] = color;
-                    if (k < length / 2) pixels[(y + k) * size + px + 1] = color;
-                }
-            }
-        }
-        return new TerrainTextureData { pixels = pixels, width = size, height = size };
-    }
 
     private static void DrawThumbnail(GeneratedWorld world, Color32[] pixels, int width, int height,
         int x, int y, Vector2 offset)
@@ -180,15 +247,11 @@ public static partial class ProceduralWorldGenerator
         int index = y * world.width + x;
         if (world.foreground.Contains(index)) return;
         TerrainType type = world.terrain[index];
-        if (type == TerrainType.Forest)
-            for (int edge = 0; edge < 3; edge++)
-                if (ForestEdge(world, x, y, edge, out var shift, out int variant))
-                    DrawTileTexture(pixels, width, height, x, y, world.crowns[variant], offset + shift);
         var source = world.thumbnails[type][GetTerrainVariant(world, type, index)];
         if (source != null) DrawTileTexture(pixels, width, height, x, y, source, offset);
     }
 
-    // 只刷新地点出现或消失的局部区域。覆盖本格和六条边的树冠，按原顺序补画邻格。
+    // 只刷新地点出现或消失的局部区域，按原顺序补画邻格。
     internal static void UpdateOverview(GeneratedWorld world)
     {
         var previous = world.thumbnailForeground;
@@ -221,41 +284,7 @@ public static partial class ProceduralWorldGenerator
         previous.UnionWith(world.foreground);
     }
 
-    // 只检查后方三条边，跨格树冠按景深夹在两片林子之间。缩略图与近景共用位置。
-    internal const int CrownSize = 38;
-    internal static bool ForestEdge(GeneratedWorld world, int x, int y, int edge,
-        out Vector2 offset, out int variant)
-    {
-        int dx = edge - 1;
-        int nx = x + dx, ny = y + (dx == 0 ? 1 : (x & 1));
-        offset = new Vector2(dx * HexHorizontalStep * 0.5f, dx == 0 ? HexVerticalRadius : 8f);
-        variant = (GetForestVariant(world, y * world.width + x) + edge + 1) % TerrainVariantCount;
-        return (uint)nx < world.width && ny < world.height &&
-            world.terrain[ny * world.width + nx] == TerrainType.Forest &&
-            !world.foreground.Contains(ny * world.width + nx);
-    }
 
-    // 保持山脚、格宽和命中区不变，只降低丘陵的高度和明暗反差。
-    private static void LowerHills(TerrainTextureData data)
-    {
-        if (data == null) return;
-        var pixels = new Color32[data.pixels.Length];
-        float foot = data.height * 0.34f;
-        for (int y = 0; y < data.height; y++)
-        {
-            float src = y <= foot ? y : foot + (y - foot) / 0.76f;
-            int row = (int)src;
-            if (row + 1 >= data.height) break;
-            for (int x = 0; x < data.width; x++)
-            {
-                int i = row * data.width + x;
-                Color32 c = Color32.Lerp(data.pixels[i], data.pixels[i + data.width], src - row);
-                c.a = (byte)(c.a * 0.83f);
-                pixels[y * data.width + x] = c;
-            }
-        }
-        data.pixels = pixels;
-    }
 
     // 在透明城市层内烘焙接地阴影，让本格地表透出，不另铺一块固定颜色的草坪。
     internal static Texture2D CreateCityLayer(SettlementRace race)
@@ -302,26 +331,10 @@ public static partial class ProceduralWorldGenerator
 
     internal static string SiteResource(SiteKind kind) => $"Images/plot/Sites/{kind}";
 
-    internal static Texture2D CreateSiteLayer(SiteKind kind)
+    internal static Texture2D CreateMapTile(string name,TerrainType ground)
     {
-        var data = LoadLayer(kind.ToString(), null);
-        return data != null ? CreateTerrainTexture(data, "Landmark " + kind) : SiteIcons.Create(kind, false);
-    }
-
-    // 可以逐张换成独立的透明素材。旧版整格插画只在首次加载时拆层，不修改原图和详情页。
-    private static TerrainTextureData LoadLayer(string name, TerrainType? type)
-    {
-        bool site = !type.HasValue;
-        string folder = site ? "Landmarks" : "Features";
-        var layer = LoadTerrainTexture($"Images/plot/{folder}/{name}",
-            preserveAlpha: true);
-        if (layer != null) return layer;
-
-        string path = site ? $"Images/plot/Sites/{name}" : $"Images/plot/{name}";
-        layer = LoadTerrainTexture(path,
-            type != TerrainType.Mountains && type != TerrainType.SnowMountains, site);
-        if (layer != null) MaskIllustration(layer, type);
-        return layer;
+        var data=ReadHexTile(name,ground,true);
+        return CreateTerrainTexture(data,name);
     }
 
     private static float Fade(float value)
@@ -330,90 +343,112 @@ public static partial class ProceduralWorldGenerator
         return t * t * (3f - 2f * t);
     }
 
-    // 旧插画的草皮上表面约为 460×282，下面另带一圈深色土层。
-    // 地面笔触在六边附近渐隐，树梢、山峰、风帆等可以伸出后缘。
-    private static void MaskIllustration(TerrainTextureData layer, TerrainType? type)
+    // 保留导入尺寸，将两种分辨率都映射到同一个 352×204 的局部坐标系。
+    // 独立查看时保留土层。拼接地图时只淡化边缘，保留主体、投影和越过后缘的轮廓。
+    private static TerrainTextureData ReadHexTile(string name,TerrainType ground,bool landmark)
     {
-        bool site = !type.HasValue;
-        bool grass = site || type is TerrainType.Plains or TerrainType.Forest or TerrainType.Hills
-            or TerrainType.Mountains or TerrainType.Garden;
-        bool water = type == TerrainType.DeepWater;
-        bool snow = type is TerrainType.Snow or TerrainType.SnowHills or TerrainType.SnowMountains;
-        // 按列找出真正超出六边形的轮廓。没有凸出物的后缘与前缘一样逐渐透明。
-        var overhang = new float[layer.width];
-        for (int x = 0; x < layer.width; x++)
+        var tile=LoadTerrainTexture(HexTileArt.Root+name,preserveAlpha:true,size:0);
+        if (tile==null) throw new System.InvalidOperationException("缺少六边形地块 "+name);
+        int size=tile.width;
+        float unit=384f/size;
+        bool water=IsWater(ground);
+        bool lake=name.StartsWith("Terrain/lake_",System.StringComparison.Ordinal) ||
+            (ground==TerrainType.ShallowWater && name.StartsWith("Features/",System.StringComparison.Ordinal));
+        bool forest=ground==TerrainType.Forest;
+        bool plain=ground is TerrainType.Desert or TerrainType.Snow;
+        string climate=landmark ? HexTileArt.Climate(ground) : "";
+        bool adapt=climate.Length>0 && !name.EndsWith(climate,System.StringComparison.Ordinal);
+        var tint=GroundColor(ground);
+        // 用连续的剪影保护整段屋檐、树冠和风车叶片。单列采样会在树梢下面留下竖线。
+        var canopy=new float[size];
+        for (int x=0;x<size;x++)
         {
-            float u = Mathf.Abs((x + 0.5f) / layer.width - 0.5f);
-            float back = Mathf.Min(0.79f, 1.10f - 1.24f * u);
-            for (int y = layer.height - 1; y > back * layer.height; y--)
-            {
-                if (layer.pixels[y * layer.width + x].a < 128) continue;
-                overhang[x] = Fade((y / (float)layer.height - back) / 0.025f);
-                break;
-            }
-        }
-        // 横向羽化，避免细树梢和山尖下方产生竖直切线。
-        const float falloff = 1f / 15f;
-        for (int x = 1; x < overhang.Length; x++)
-            overhang[x] = Mathf.Max(overhang[x], overhang[x - 1] - falloff);
-        for (int x = overhang.Length - 2; x >= 0; x--)
-            overhang[x] = Mathf.Max(overhang[x], overhang[x + 1] - falloff);
-
-        for (int y = 0; y < layer.height; y++)
-        {
-            float v = (y + 0.5f) / layer.height;
-            for (int x = 0; x < layer.width; x++)
-            {
-                int i = y * layer.width + x;
-                Color32 c = layer.pixels[i];
-                if (c.a == 0) continue;
-                float u = Mathf.Abs((x + 0.5f) / layer.width - 0.5f);
-                float side = 0.435f - u - 0.79f * Mathf.Abs(v - 0.525f);
-                float edge = Mathf.Min(side, Mathf.Min(v - 0.24f, 0.77f - v));
-                float surface = Fade((edge + (site ? 0f : 0.012f)) / (site ? 0.135f : 0.063f));
-                float detail;
-                if (grass)
+            for (int y=size-1;y*unit>=295;y--)
+                if (tile.pixels[y*size+x].a>=90)
                 {
-                    // 草地偏黄绿。较暗的投影、树冠以及岩石和建筑的颜色保留原有轮廓。
-                    float meadow = Fade((c.g - c.r + 10f) / 19f) * Fade((c.g - c.b - 10f) / 34f)
-                        * Fade((c.g - 48f) / 48f);
-                    detail = 1f - meadow;
+                    canopy[x]=Fade((y*unit-294)*.18f);
+                    break;
                 }
-                else if (snow)
-                    detail = Fade((206f - c.r) / 55f);
-                else if (water)
-                    detail = 0f;
-                else if (type == TerrainType.Marsh)
-                    detail = Fade((c.g - 47f) / 42f);
-                else
-                    detail = Fade((220f - c.r) / 68f);
-
-                float foreground = Fade(edge / (site ? 0.068f : 0.035f));
-                if (v > 0.525f)
+        }
+        for (int x=1;x<size;x++) canopy[x]=Mathf.Max(canopy[x],canopy[x-1]-.055f*unit);
+        for (int x=size-2;x>=0;x--) canopy[x]=Mathf.Max(canopy[x],canopy[x+1]-.055f*unit);
+        for (int y=0;y<size;y++)
+        {
+            float dy=(y+.5f)*unit-192f;
+            for(int x=0;x<size;x++)
+            {
+                int i=y*size+x;
+                Color32 c=tile.pixels[i];
+                if (c.a==0) continue;
+                float dx=Mathf.Abs((x+.5f)*unit-192f);
+                float edge=Mathf.Min(102-Mathf.Abs(dy), (176-dx)*.76f-Mathf.Abs(dy)*.655f);
+                float mask=Fade((edge-3)/(landmark ? 35 : 16));
+                float silhouette=canopy[x]*Fade((dy-45)/32);
+                if (lake)
                 {
-                    // 保留与后缘相交的屋顶、风帆、岩石。颜色接近草地的部分仍随边缘淡出。
-                    float projection = overhang[x];
-                    if (grass)
+                    float bank=Fade((c.g-c.b-6)/36f);
+                    mask=Fade((edge-4)/13)*(1-.72f*bank*Fade((42-edge)/30));
+                }
+                else if (landmark)
+                {
+                    float meadow=Fade((c.g-c.r+4)/15f)*Fade((c.g-c.b-18)/31f)*Fade((c.g-55)/42f);
+                    // 不将塔尖、屋瓦、深色门洞和岩石当成空地淡化。
+                    float detail=climate switch
                     {
-                        float structure = Mathf.Max(Fade((c.r - c.g) / 16f), Fade((c.b - c.g + 5f) / 23f));
-                        projection = Mathf.Max(projection, structure * Fade((0.33f - u) / 0.075f));
+                        "_Snow" when !adapt=>Fade((211-c.r)/63f),
+                        "_Desert" when !adapt=>Fade((220-c.r)/68f),
+                        "_Lake" when !adapt=>Fade((c.r-c.b+50)/66f),
+                        _=>1-meadow
+                    };
+                    float nearEdge=Fade((edge-6)/9f);
+                    if (dy>54) nearEdge=Mathf.Max(nearEdge,Fade((102-dy)/5)*Fade((91-dx)/18));
+                    mask=Mathf.Max(mask,nearEdge*detail);
+                    if (adapt && meadow>0)
+                    {
+                        float shade=Mathf.Clamp((c.g+30)/162f,.58f,1.13f);
+                        Color32 target=new((byte)Mathf.Min(255,tint.r*shade),(byte)Mathf.Min(255,tint.g*shade),
+                            (byte)Mathf.Min(255,tint.b*shade),c.a);
+                        c=Color32.Lerp(c,target,meadow);
                     }
-                    if (snow)
-                        projection = Mathf.Max(projection, detail * Fade((0.26f - u) / 0.06f));
-                    foreground = Mathf.Max(foreground, projection);
-                    detail = Mathf.Max(detail, projection * Fade((v - 0.67f) / 0.09f));
+                    if (climate.Length==0 || adapt)
+                        mask*=1-meadow*(forest ? .73f : .51f);
                 }
-                if (site)
+                else if (water)
                 {
-                    // 地点只留中心建筑和接地阴影，消除外围草坪及原画两侧的零散小树。
-                    foreground *= Fade((0.345f - u) / 0.095f);
-                    detail = Mathf.Max(detail, Fade((0.295f - u) / 0.10f) * Fade((v - 0.29f) / 0.12f)
-                        * Fade((0.78f - v) / 0.12f) * 0.28f);
+                    // 保留浅水中的睡莲，波纹随连续水面延伸。
+                    mask *= ground == TerrainType.ShallowWater
+                        ? .09f + .46f * Fade((c.r - c.b + 31) / 51f)
+                        : .12f;
                 }
-                float paint = site ? 0f : water ? 0.28f : 0.58f;
-                float alpha = Mathf.Lerp(surface * paint, foreground, detail);
-                layer.pixels[i].a = (byte)(c.a * alpha + 0.5f);
+                else if (ground==TerrainType.Plains)
+                {
+                    // 连续地表负责大范围明暗。原画保留草叶、石头和低矮灌木的轮廓。
+                    float accent=Mathf.Max(Fade((88-c.g)/29f),Fade((c.b-105)/48f));
+                    // 保留草叶的细笔触，避免黄绿色高光反复排成亮线。
+                    float daylight=Fade((c.g-154)/64f)*(1-accent);
+                    c=Color32.Lerp(c,tint,.42f*daylight);
+                    mask*=.28f+.72f*accent;
+                }
+                else if (forest || ground==TerrainType.Hills)
+                {
+                    // 只收紧最暗的树荫和最亮的草坡，保留树冠与岩石的光照方向。
+                    float extremes=Fade((65-c.g)/55f)+Fade((c.g-185)/65f);
+                    c=Color32.Lerp(c,tint,.12f*extremes);
+                    mask=Fade((edge-4)/32f);
+                }
+                else
+                {
+                    // 把与裸地接近的颜色交给连续材质，保留与地面明暗或色相不同的细节。
+                    float luma = Mathf.Abs(c.g - tint.g);
+                    float chroma = Mathf.Max(Mathf.Abs((c.r - c.g) - (tint.r - tint.g)),
+                        Mathf.Abs((c.b - c.g) - (tint.b - tint.g)));
+                    float detail = Mathf.Max(Fade((luma - 15) / 26), Fade((chroma - 7) / 23));
+                    mask *= Mathf.Lerp(plain ? .22f : .54f, 1, detail);
+                }
+                c.a=(byte)(Mathf.Max(silhouette,mask)*c.a+.5f);
+                tile.pixels[i]=c;
             }
         }
+        return tile;
     }
 }

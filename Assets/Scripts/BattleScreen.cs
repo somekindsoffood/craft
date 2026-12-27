@@ -470,7 +470,7 @@ public sealed class BattleScreen : MonoBehaviour
             lastActor.displayName + " 行动中" : "战斗进行中";
         GUI.Label(new Rect(bar.xMax - 242, bar.center.y - 37, 236, 30), status, label);
         var exit = new Rect(bar.xMax - 195, bar.center.y, 148, 36);
-        if (ShowTutorialExit && encounter.finished && Event.current.type == EventType.Repaint)
+        if (TutorialGuide.Enabled && ShowTutorialExit && encounter.finished && Event.current.type == EventType.Repaint)
             tutorialGuide.Draw(exit, false, ExitLabel, "教学 7 / 7　·　保卫采集队", "战斗结束，返回地图查看采集进度。");
         if (GUI.Button(exit, ExitLabel, buttonStyle)) ExitBattle();
     }

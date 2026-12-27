@@ -31,20 +31,6 @@ public sealed class CityBuildingPlan
     public bool DistrictOnly => kind > CityBuildingKind.Arena;
     public SiteKind? Artwork => kind switch
     {
-        CityBuildingKind.BorderPost => SiteKind.Watchtower,
-        CityBuildingKind.FrontierFort => SiteKind.DwarfExpedition,
-        CityBuildingKind.MerchantFair => SiteKind.Exchange,
-        CityBuildingKind.StarTower => SiteKind.Observatory,
-        CityBuildingKind.GeologyHall => SiteKind.Survey,
-        CityBuildingKind.Manor => SiteKind.Windmill,
-        CityBuildingKind.Hospice => SiteKind.Monastery,
-        CityBuildingKind.Academy => SiteKind.Blueprint,
-        CityBuildingKind.OreWorks => SiteKind.Mine,
-        CityBuildingKind.BoneWorks => SiteKind.Refinery,
-        CityBuildingKind.HideWorks => SiteKind.Hunter,
-        CityBuildingKind.SpiritWorks => SiteKind.Monastery,
-        CityBuildingKind.GemWorks => SiteKind.Jeweler,
-        CityBuildingKind.RelicWorks => SiteKind.ElfRetreat,
         CityBuildingKind.SiteWatermill => SiteKind.Watermill,
         CityBuildingKind.SiteWindmill => SiteKind.Windmill,
         CityBuildingKind.SiteMine => SiteKind.Mine,

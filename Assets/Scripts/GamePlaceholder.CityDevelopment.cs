@@ -28,7 +28,7 @@ public sealed partial class GamePlaceholder
     private float previousBuildingDays;
     private float WorldDays => previousBuildingDays + SiteTime;
     private int BuildingDay => Mathf.FloorToInt(WorldDays);
-    private int ConstructionReduction => CityProject.Reduction(activeTeam, playerTeams?.TechnologyTree);
+    private int ConstructionReduction => CityProject.Reduction(activeTeam, playerTeams?.TechnologyTree, selectedCraftsman);
     private List<CityDevelopmentSave> savedCities;
 
     private void SaveCities(PlayerTeamSystem.Snapshot snapshot)

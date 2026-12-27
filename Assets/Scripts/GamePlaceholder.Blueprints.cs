@@ -3,6 +3,7 @@ using UnityEngine;
 public sealed partial class GamePlaceholder
 {
     private bool blueprintUpgradeOpen;
+    private EquipmentDefinition workshopUpgrade;
     private bool gemDetailsOpen;
 
     private void OpenGemDetails()
@@ -67,7 +68,7 @@ public sealed partial class GamePlaceholder
 
     private static readonly (string name, string effect, string detail, PartySkin.Emblem icon)[] upgradeNodes =
     {
-        ("快工", "制造产能 −20%", "装备基础制造产能消耗降低 20%，与工匠提速相乘。", PartySkin.Emblem.Speed),
+        ("快工", "制造产能 −20%", "装备基础制造产能消耗降低 20%，与精工和适用特质的减免相乘。", PartySkin.Emblem.Speed),
         ("巧裁", "材料需求 −20%", "每种材料用量减少 20%，四舍五入，至少保留 1 份。", PartySkin.Emblem.Harvest),
         ("固本", "破损率 −20%", "破损率按原值降低 20%，合格级从 6% 降至 4.8%，圣灵级从 0.5% 降至 0.4%。", PartySkin.Emblem.Shield),
         ("余力", "25% 概率强化点 +1", "制造时有 25% 概率额外获得 1 点强化点，可用于后续加工。", PartySkin.Emblem.Forge),
@@ -141,8 +142,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(12, 0, 93, 44), "价值（普通）", labelStyle);
         GUI.Label(new Rect(105, 0, width * .5f - 108, 44), $"{value:N0} 金币", partySkin.section);
         PartySkin.Fill(new Rect(width * .5f, 8, 1, 28), PartySkin.Rule);
-        GUI.Label(new Rect(width * .5f + 14, 0, 76, 44), "制造产能消耗", labelStyle);
-        GUI.Label(new Rect(width * .5f + 90, 0, width * .5f - 92, 44), FormatCraftDuration(duration), partySkin.section);
+        CapacityCost(new Rect(width*.5f+14,0,width*.5f-16,44),duration,partySkin.section);
 
         void Section(float y, string name)
         {
@@ -165,11 +165,11 @@ public sealed partial class GamePlaceholder
             Rect tile = Requirement(materialsY, i++);
             SourceHint(tile, material.id);
             Rect badge = new Rect(tile.xMax - 50, tile.center.y - 12, 43, 24);
-            PartySkin.Fill(badge, PartySkin.Teal, 5);
-            GUI.Label(badge, $"×{amount}", partySkin.onJade);
+            GUI.Label(badge, $"*{amount}", partySkin.strong);
             float side = Mathf.Min(tile.height - 4, Mathf.Max(20, tile.width - 126));
             var art = new Rect(tile.x + 4, tile.center.y - side * .5f, side, side);
             float nameX = inventory.TryDrawItemIcon(art, material.id) ? art.xMax + 4 : tile.x + 10;
+            DemandMark(art,material.id);
             GUI.Label(new Rect(nameX, tile.y, badge.x - nameX - 2, tile.height), material.displayName,
                 compact || badge.x - nameX < 84 ? partySkin.notes : labelStyle);
         }
@@ -201,12 +201,11 @@ public sealed partial class GamePlaceholder
         float duration)
     {
         float width = area.width - 18;
-        const float materialsTop = 46 + CraftOptionsHeight;
+        const float materialsTop = 8 + CraftOptionsHeight;
         float top = materialsTop + gear.materialRequirements.Count * 24;
         blueprintDetailScroll = GUI.BeginScrollView(area, blueprintDetailScroll,
             new Rect(0, 0, width, top + 130));
-        DrawCraftBlessing(new Rect(0, 0, 258, 30));
-        DrawCraftOptions(new Rect(0, 38, width, CraftOptionsHeight), gear.id);
+        DrawCraftOptions(new Rect(0, 0, width, CraftOptionsHeight), gear.id);
         var options = blacksmithWorkshop.OptionsFor(gear.id);
         float y = materialsTop;
         foreach (var material in gear.materialRequirements)
@@ -219,15 +218,17 @@ public sealed partial class GamePlaceholder
         var skills = BlueprintSkills(gear);
         bool learned = blacksmithWorkshop.BlueprintProficiency.IsUnlocked(gear.id);
         string worker = skills?.displayName ?? "缺少初始工匠";
-        GUI.Label(new Rect(0, top, width, 27), $"{worker}    ·    制造消耗 {FormatCraftDuration(duration)}", labelStyle);
+        CapacityCost(new Rect(0,top,101,27),duration,labelStyle);
+        GUI.Label(new Rect(110,top,width-110,27),worker,labelStyle);
         DrawCraftOrders(new Rect(0, top + 32, width, 36), gear, learned, skills);
         if (!string.IsNullOrEmpty(craftNotice))
             GUI.Label(new Rect(0, top + 74, width, 52), craftNotice, partySkin.body);
         GUI.EndScrollView();
     }
 
-    private void OpenBlueprintUpgradePanel(EquipmentDefinition definition)
+    private void OpenBlueprintUpgradePanel(EquipmentDefinition definition,bool fromWorkshop=false)
     {
+        workshopUpgrade=fromWorkshop?definition:null;
         BlueprintUpgrades upgrades = blacksmithWorkshop.BlueprintProficiency.GetUpgrades(definition.id);
         selectedUpgrade = upgrades.material < 3 ? upgrades.material :
             upgrades.quality < 3 ? 3 + upgrades.quality : Mathf.Min(8, 6 + upgrades.commerce);
@@ -245,7 +246,7 @@ public sealed partial class GamePlaceholder
 
     private void DrawBlueprintUpgradePanel(Rect viewport)
     {
-        EquipmentDefinition definition = FindSelectedBlueprint();
+        EquipmentDefinition definition = workshopUpgrade ?? FindSelectedBlueprint();
         if (definition == null || viewport.width <= 0f || viewport.height <= 0f)
         {
             blueprintUpgradeOpen = false;
@@ -263,7 +264,13 @@ public sealed partial class GamePlaceholder
             (viewport.height - 2f * margin) / height);
         Matrix4x4 previous = GUI.matrix;
         GameUi.ScaleAt(scale, viewport.center);
-        GUI.BeginGroup(new Rect(viewport.center.x - width / 2, viewport.center.y - height / 2, width, height));
+        Rect window=new Rect(viewport.center.x-width/2,viewport.center.y-height/2,width,height);
+        if(GUI.enabled && Event.current.type==EventType.MouseDown && !window.Contains(Event.current.mousePosition))
+        {
+            blueprintUpgradeOpen=false;
+            Event.current.Use();
+        }
+        GUI.BeginGroup(window);
         Rect frame = new Rect(0, 0, width, height);
         partySkin.Panel(frame);
         GUI.Label(new Rect(24, 14, 300, 30), "装备图纸升级", headingStyle);

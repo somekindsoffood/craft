@@ -12,25 +12,49 @@ public sealed partial class GamePlaceholder
     private readonly List<GameUnit> sortieUnits=new();
     private readonly List<GameCharacter> sortieHeroes=new();
     private Vector2 responseScroll,planScroll;
+    private bool showingGarrison;
 
     private void ClearResponseSelection(DistrictIncident selection=null)
     {
         aidChoice=null;
+        if(selectedIncident?.Visit!=null) siteSales.Clear();
         selectedIncident=selection;
+        if(selection?.Visit is WorldLocation visitor)
+        {
+            siteNotice=null;
+            SetSiteMode(visitor.site.kind==SiteKind.Caravan);
+        }
         assembling=false;
         sortieUnits.Clear();
         sortieHeroes.Clear();
         responseScroll=Vector2.zero;
+        showingGarrison=false;
         responseNotice=null;
     }
 
     private void ResetResponsePoints()
     {
-        districtEvents.military=3;
-        districtEvents.artisan=2;
+        districtEvents.military=playerTeams.TechnologyTree.MilitaryLimit;
+        districtEvents.artisan=playerTeams.TechnologyTree.ArtisanLimit;
     }
-    private static int RedPrice(DistrictIncident e)=>!e.Combat?0:e.kind==D.Camp?2:1;
+    private static int RedPrice(DistrictIncident e)=>e.Combat?1:0;
     private static int BluePrice(DistrictIncident e)=>!e.Combat?1:0;
+
+    private string MissingPoint(DistrictIncident e) =>
+        RedPrice(e)>districtEvents.military ? "军事点不足" :
+        BluePrice(e)>districtEvents.artisan ? "工匠点不足" : null;
+
+    private void SpendPoint(DistrictIncident e)
+    {
+        districtEvents.military-=RedPrice(e);
+        districtEvents.artisan-=BluePrice(e);
+    }
+
+    private void RefundPoint(DistrictIncident e)
+    {
+        districtEvents.military=Math.Min(playerTeams.TechnologyTree.MilitaryLimit,districtEvents.military+RedPrice(e));
+        districtEvents.artisan=Math.Min(playerTeams.TechnologyTree.ArtisanLimit,districtEvents.artisan+BluePrice(e));
+    }
 
     private DistrictIncident DistrictBattle(BattleEncounter b) =>
         DistrictMode ? districtEvents.At(playerTeams.BaseCity)?.entries.Find(e=>e.encounter==b) : null;
@@ -38,7 +62,7 @@ public sealed partial class GamePlaceholder
     private string BlockResponse(CityAgenda board,DistrictIncident e,bool checkRoster)
     {
         if(board==null || e==null || board.city!=playerTeams.BaseCity || !board.entries.Contains(e) ||
-            e.done || e.owner==Claim.City || e.kind==D.War) return "不可单独响应";
+            e.done || e.owner==Claim.City || e.kind is D.War or D.Visit) return "不可单独响应";
         if(e.dispatch!=null) return "已确认派遣";
         if(playerTeams.Base.encounter!=null || pendingPactDay!=0) return "当前无法出发";
         if(e.Pending is LocationEventKind.Cache or LocationEventKind.Seam) return "请先处理发现";
@@ -48,8 +72,7 @@ public sealed partial class GamePlaceholder
            Today+e.PreparationTurns>=e.until && inventory.GetConsumableQuantity(ItemRegistry.EventPriorityScroll)<Today+e.PreparationTurns-e.until+1)
             return "期限不足，需更多加速卷";
         if(board.Plan(e)!=null && inventory.GetConsumableQuantity(ItemRegistry.EventPriorityScroll)<1) return "需要事件加速卷";
-        if(RedPrice(e)>districtEvents.military) return "军事点数不足";
-        if(BluePrice(e)>districtEvents.artisan) return "工匠点数不足";
+        if(MissingPoint(e) is string reason) return reason;
         if(!checkRoster || !e.Combat) return null;
         int count=sortieUnits.Count+sortieHeroes.Count;
         if(count==0) return "请选择参战成员";
@@ -90,8 +113,7 @@ public sealed partial class GamePlaceholder
             board.orders.Remove(order);
             board.Record(Today,"抢先响应 "+e.name+"，原计划撤销，部队留驻");
         }
-        districtEvents.military-=RedPrice(e);
-        districtEvents.artisan-=BluePrice(e);
+        SpendPoint(e);
         assembling=false;
         e.dispatch=job;
         if(!GuildHunt.Private(e.guards) && !ReservedCamp(e.guards))
@@ -112,11 +134,7 @@ public sealed partial class GamePlaceholder
     {
         var job=e.dispatch;
         if(job==null) return;
-        if(job.started==Today)
-        {
-            districtEvents.military+=RedPrice(e);
-            districtEvents.artisan+=BluePrice(e);
-        }
+        if(job.started==Today) RefundPoint(e);
         e.dispatch=null;
         board.Record(Today,e.name+" · "+reason+"，派遣解除");
     }
@@ -184,6 +202,7 @@ public sealed partial class GamePlaceholder
 
     private void ResolveResponse(DistrictIncident e,BattleEncounter b,PlayerTeam team)
     {
+        if(e.done) return;
         bool victory=b.resultStatus==BattleStatus.LeftVictory;
         b.LeftWarband?.Dispose();
         b.RightWarband?.Dispose();
@@ -208,6 +227,12 @@ public sealed partial class GamePlaceholder
         {
             e.done=true;
             notice="已清剿"+e.name;
+            int bounty=DistrictCalendar.Bounty(e);
+            if(bounty>0)
+            {
+                EarnGold(bounty);
+                notice+=$"，清剿赏金 +{bounty} 金币";
+            }
             AwardLocalStanding(b,WildReputation(e.guards,e.guards.camp,missionManager?.Accepted));
             if(e.guards.camp!=null)
             {

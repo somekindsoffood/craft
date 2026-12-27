@@ -12,12 +12,51 @@ public sealed partial class GamePlaceholder
         location?.type == WorldLocationType.CityBuilding && location.building != null &&
         location.ownerFactionId == FactionRegistry.PlayerFactionId;
 
+    // 空地只在世界地点列表中登记，占地但不创建虚假的建筑或库存。建造后沿用同一对象。
+    private static bool PlayerHolding(WorldLocation place) => IsEstatePlot(place) ||
+        place?.type==WorldLocationType.OwnedPlot && place.ownerFactionId==FactionRegistry.PlayerFactionId;
+
+    private WorldLocation HoldingCity(WorldLocation place) =>
+        place.building?.city ?? world.regionCities[world.regionOwner[place.tile.y*world.width+place.tile.x]];
+
+    private WorldLocation ReserveEstatePlot(WorldLocation city,Vector2Int tile)
+    {
+        if(!DistrictMode || !CityBuilding.InRegion(world,city,tile) || city.project?.Tile==tile ||
+            world.locations.Exists(l=>l.tile==tile)) return null;
+        var place=new WorldLocation { type=WorldLocationType.OwnedPlot, tile=tile, race=city.race,
+            ownerFactionId=FactionRegistry.PlayerFactionId, name="玩家空地" };
+        world.locations.Add(place);
+        return place;
+    }
+
+    private bool CanDevelop(WorldLocation place,CityBuildingPlan plan)
+    {
+        if(!DistrictMode || !PlayerHolding(place) || place.type!=WorldLocationType.OwnedPlot ||
+            !world.locations.Contains(place) || !plan.Estate ||
+            plan.kind==K.Guild && industries.Exists(a=>a.building.kind==K.Guild)) return false;
+        var city=HoldingCity(place);
+        return city.project?.Tile!=place.tile && CityBuilding.CanPlace(world,city,plan,place.tile,place);
+    }
+
+    private bool DevelopPlot(WorldLocation place,CityBuildingPlan plan)
+    {
+        if(!CanDevelop(place,plan)) return false;
+        int fee=EstateFee(plan,1);
+        if(gold<fee) return false;
+        var building=new CityBuilding { kind=plan.kind, city=HoldingCity(place), x=place.tile.x,
+            y=place.tile.y, marker=place };
+        gold-=fee;
+        RegisterPlot(building,true);
+        return true;
+    }
+
     private IndustryLedger RegisterPlot(CityBuilding b, bool foundation)
     {
-        var marker = b.marker ?? new WorldLocation { type=WorldLocationType.CityBuilding, tile=b.Tile,
-            race=b.city.race, building=b };
+        var marker = b.marker ?? new WorldLocation { tile=b.Tile, race=b.city.race };
         if (b.marker==null) world.locations.Add(marker);
         b.marker=marker;
+        marker.type=WorldLocationType.CityBuilding;
+        marker.building=b;
         marker.ownerFactionId=FactionRegistry.PlayerFactionId;
         marker.name="玩家产业 · "+b.Name;
         estate.Add(marker);
@@ -70,8 +109,13 @@ public sealed partial class GamePlaceholder
             if (industries.Exists(a=>a.building==b)) estate.Add(marker);
             else RegisterPlot(b,false);
         }
-        if (estate.Count>0) return;
-        foreach (var b in OpeningPlots(world,home)) RegisterPlot(b,false);
+        if (estate.Count>0 || world.locations.Exists(PlayerHolding)) return;
+        foreach (var b in OpeningPlots(world,home))
+        {
+            var plot=RegisterPlot(b,false);
+            // 开局已有产业备好首批，留在地块上待收获。转让、施工和读档不补发。
+            if (BuildingDay==0 && districtEvents.day==0) ProduceIndustry(plot);
+        }
     }
 
     private static List<CityBuilding> OpeningPlots(GeneratedWorld world, WorldLocation home)
@@ -134,7 +178,12 @@ public sealed partial class GamePlaceholder
         var b=city.buildings.Find(x=>x.Tile==tile);
         bool build=b==null;
         if (!build) city.buildings.Remove(b);
-        else b=new CityBuilding { kind=kind, x=tile.x, y=tile.y, city=city };
+        else
+        {
+            var plot=ReserveEstatePlot(city,tile);
+            if(plot==null) return false;
+            b=new CityBuilding { kind=kind, x=tile.x, y=tile.y, city=city, marker=plot };
+        }
         gold-=price;
         FactionRegistry.Find(city.ownerFactionId).treasury+=price;
         RegisterPlot(b,build);
@@ -226,6 +275,14 @@ public sealed partial class GamePlaceholder
         return $"已招募 {unit.displayName} ×{count}";
     }
 
+    private void ProduceIndustry(IndustryLedger a)
+    {
+        var b=a.building;
+        var rng=new System.Random(unchecked(settings.seed ^ BuildingDay*48611 ^ b.x*7919 ^ b.y*104729));
+        LandIndustry.Produce(b,a.tier,LandIndustry.Feature(world,b.Tile)==b.kind,rng,a.Deposit,LocalLevel(b.city,K.MerchantFair));
+        a.cooldown=LandIndustry.Period(b.kind);
+    }
+
     private void AdvanceIndustries()
     {
         if (!DistrictMode) return;
@@ -236,11 +293,7 @@ public sealed partial class GamePlaceholder
         {
             var b=a.building;
             if (!a.foundation && b.Plan.Industry && --a.cooldown==0)
-            {
-                var rng=new System.Random(unchecked(settings.seed ^ BuildingDay*48611 ^ b.x*7919 ^ b.y*104729));
-                LandIndustry.Produce(b,a.tier,LandIndustry.Feature(world,b.Tile)==b.kind,rng,a.Deposit,LocalLevel(b.city,K.MerchantFair));
-                a.cooldown=LandIndustry.Period(b.kind);
-            }
+                ProduceIndustry(a);
         }
         foreach (var a in industries)
         {
@@ -256,18 +309,17 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private int HarvestIndustries()
+    private int HarvestIndustry(IndustryLedger a)
     {
         int total=0;
-        foreach (var a in industries)
+        foreach(var entry in a.stock)
         {
-            foreach (var entry in a.stock)
-            {
-                total+=entry.quantity;
-                inventory.Receive(entry);
-            }
-            a.stock.Clear();
+            total+=entry.quantity;
+            inventory.Receive(entry);
         }
+        a.stock.Clear();
         return total;
     }
+
+    private int HarvestIndustries() => industries.Sum(HarvestIndustry);
 }

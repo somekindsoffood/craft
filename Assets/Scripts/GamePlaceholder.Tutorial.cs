@@ -296,7 +296,6 @@ public sealed partial class GamePlaceholder
 
     private BlacksmithFunction LessonStation => Step switch
     {
-        Lesson.AssignMaker or Lesson.Bows => BlacksmithFunction.Crafting,
         Lesson.AssignSmith or Lesson.Polish => BlacksmithFunction.Processing,
         _ => BlacksmithFunction.Forging
     };
@@ -321,7 +320,6 @@ public sealed partial class GamePlaceholder
     private bool NeedsListing => Step == Lesson.List || (Step == Lesson.Sell && Listed + LessonState.count < 3);
     private bool AtHome => playerTeams.AtBase(activeTeam);
     private bool HaveCargo => TeamBag.Used > 0 || TeamBag.Pending.Count > 0;
-    private string HammerId => ArtisanGrowth.SpeedId(ArtisanGrowth.Forging,1);
 
     // 教学只观察正常系统的结果。入队、候选人预览、打开地点等都不算完成。
     private void ObserveLesson()
@@ -359,7 +357,7 @@ public sealed partial class GamePlaceholder
             case Lesson.Sell: if (state.count < 3) return; break;
             case Lesson.Counter: if (playerTeams.TechnologyTree[Technology.Counter] < 2) return; break;
             case Lesson.Hammer:
-                if (Apprentice(SmithId).GetSkillLevel(HammerId,SkillType.Production) < 1) return;
+                if (Apprentice(SmithId).level < 2) return;
                 break;
             case Lesson.Team: if (playerTeams.TeamCount < 1) return; break;
             case Lesson.Transfer: if (activeTeam.IsBase || Captain == null) return; break;
@@ -398,7 +396,7 @@ public sealed partial class GamePlaceholder
         }
         AdvanceLesson();
     }
-    private static readonly string[] chapterNames = { "边境急报", "第二位工匠", "开门迎客", "快锤入门", "第一次远行", "精锻护具", "保卫采集队" };
+    private static readonly string[] chapterNames = { "边境急报", "第二位工匠", "开门迎客", "工匠成长", "第一次远行", "精锻护具", "保卫采集队" };
     private string LessonGoal => Step switch
     {
         Lesson.Audience => "到领主大厅接下第一份订单，领取开工材料。",
@@ -417,7 +415,7 @@ public sealed partial class GamePlaceholder
         Lesson.Counter => "解锁第二个柜台，同时接待更多顾客。",
         Lesson.Market => "从交易区购买基础材料，补充库存。",
         Lesson.Practice => "再锻造一把铁剑，让初始工匠升到 2 级。",
-        Lesson.Hammer => "为初始工匠学习快锤，缩短锻造时间。",
+        Lesson.Hammer => "让初始工匠提升至 2 级，增加工艺产能。",
         Lesson.Hero => "在铁匠铺完成英雄采购订单并邀请英雄加入。",
         Lesson.Team => "在基地创建队伍 1。",
         Lesson.Transfer => "把雷恩从基地调入队伍 1。",
@@ -444,7 +442,7 @@ public sealed partial class GamePlaceholder
         Lesson.HireMaker => "第一把铁剑交付了！领主又订了一把猎弓，这回需要一位制作工匠。",
         Lesson.Stock => "猎弓如期交货，两个工位都能独立开工了。现在试试自己备货开店。",
         Lesson.Market => "第二个柜台开张了！想让顾客少等一会儿，可以从补足原料、提高工速做起。",
-        Lesson.Hero => "快锤已经学会。工匠们能照看炉火了，找一位英雄带队出城吧。",
+        Lesson.Hero => "工匠已经升级，找一位英雄带队出城吧。",
         Lesson.Processing => "第一次远行平安归来！把带回的物资用在装备上，试试精锻。",
         Lesson.Equip => "三件护具都已精锻。把它们交给雷恩，准备保护采集队。",
         _ => null
@@ -470,8 +468,8 @@ public sealed partial class GamePlaceholder
         Step >= Lesson.March ? ContextActionType.Gather : ContextActionType.EnterLocation;
     private int LessonTab => Step switch
     {
-        Lesson.Counter or Lesson.Processing => TechnologyTab,
-        Lesson.Hammer or Lesson.Team or Lesson.Transfer or Lesson.Equip => 0,
+        Lesson.Counter or Lesson.Processing or Lesson.Hammer => BlacksmithShortcut,
+        Lesson.Team or Lesson.Transfer or Lesson.Equip => 0,
         Lesson.Home or Lesson.Return => AtHome ? 1 : -1,
         Lesson.List or Lesson.Sell or Lesson.Polish => BlacksmithShortcut,
         _ => Assigning || Recipe != null ? BlacksmithShortcut : -1
@@ -487,7 +485,7 @@ public sealed partial class GamePlaceholder
     private readonly TutorialGuide tutorialGuide = new();
     private void Guide(Rect rect, string text, int priority = 5)
     {
-        if (!Teaching || Event.current.type != EventType.Repaint || priority <= guidePriority || !GUI.enabled) return;
+        if (!TutorialGuide.Enabled || !Teaching || Event.current.type != EventType.Repaint || priority <= guidePriority || !GUI.enabled) return;
         guidePriority = priority;
         guideHint = text;
         guideRect = rect.width > 0 ? GameUi.RootRect(rect,guideOrigin) : default;
@@ -500,6 +498,12 @@ public sealed partial class GamePlaceholder
         try
         {
             craftTip = null;
+            if(demandFrame!=Time.frameCount)
+            {
+                RefreshTaskDemand();
+                demandFrame=Time.frameCount;
+            }
+            if (gallery!=null) { DrawTerrainGallery(GetMapViewport()); return; }
             if(reportOpen) { DrawTurnSummary(); return; }
             if (pendingPactDay!=0) { DrawPactHandoff(); return; }
             if (CompletionOpen)
@@ -524,11 +528,42 @@ public sealed partial class GamePlaceholder
         finally { GUI.matrix = previous; CraftAudio.EndClick(control); }
     }
 
+    // 回合制新手剧本只引导真实柜台与锻造操作。依靠首位英雄的订单状态恢复进度。
+    internal static bool StartWithLesson;
+    private const int StarterId=0x545531;
+    private bool StarterScenario => settings?.testScenario==StarterId;
+    private Visitor StarterGuest => StarterScenario && visitors.lastHero==1 &&
+        visitors.slots[0] is Visitor v && v.hero!=null && v.lines.Count>0 ? v : null;
+    private bool FirstLessonCraft(string id) => StarterGuest?.lines[0].id==id &&
+        blacksmithWorkshop.GetBlueprintMasteryPoints(id)==0;
+    private bool StarterQueued(Visitor guest) => blacksmithWorkshop.GetQueue(BlacksmithFunction.Forging)
+        .Any(job => job.blueprintId == guest.lines[0].id);
+    private bool StarterReady(Visitor guest)
+    {
+        visitorStock=inventory.GetItems();
+        return VisitReady(guest);
+    }
+    private void StarterHint(Rect rect,string hint)
+    {
+        if(!TutorialGuide.Enabled || !GUI.enabled || Event.current.type!=EventType.Repaint) return;
+        guideRect=GameUi.RootRect(rect,guideOrigin);
+        guideHint=hint;
+    }
+
     private void DrawGuidedGame()
     {
-        if (!Teaching || gameSettingsOpen || battleViewOpen || decision != null)
+        if (!TutorialGuide.Enabled || !Teaching || gameSettingsOpen || battleViewOpen || decision != null)
         {
+            bool guide=TutorialGuide.Enabled && Event.current.type==EventType.Repaint && StarterGuest!=null &&
+                !gameSettingsOpen && !battleViewOpen && decision==null;
+            if(guide) {guideOrigin=Event.current.mousePosition;guideHint=null;}
             DrawGameUI();
+            if(guide && guideHint!=null && StarterGuest is Visitor guest)
+            {
+                if(selectedRequest==guest) tutorialGuide.DrawVisitorStep(guideRect,guideHint);
+                else tutorialGuide.Draw(guideRect,false,guideHint,"新手教程  ·  第一位英雄",
+                    $"为 {guest.hero.displayName} 交付 {guest.lines[0].ItemName} ×1，{guest.lines[0].Requirement}。");
+            }
             if (PracticeVisible && (!HasMapSelection || !mapInfoRect.Overlaps(new Rect(PracticeBox.position,new Vector2(392,390)))))
                 DrawPractice(PracticeState,PracticeBox,false);
             return;
@@ -547,6 +582,7 @@ public sealed partial class GamePlaceholder
         if (ev.type == EventType.MouseDown && guideSize != new Vector2(Screen.width,Screen.height)) ev.Use();
         if (ev.type == EventType.MouseDown && guideHint != null &&
             !GetSettingsButtonRect(GetMapViewport()).Contains(ev.mousePosition) &&
+            !(cityInterfaceOpen && ShowTownRail && TownRailCell(TownPages.Length+1).Contains(ev.mousePosition)) &&
             (!guideRect.Contains(ev.mousePosition) || ev.button != (guideRightClick ? 1 : 0)))
             ev.Use();
         DrawGameUI();

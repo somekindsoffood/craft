@@ -84,7 +84,8 @@ public static class TreasureChest
     public static string Award(InventorySystem bag, InventoryItem chest, CraftBlessing blessing, Random luckRoll = null)
     {
         bag.Receive(chest);
-        blessing?.AddCharge(BlessingKind.Luck, CraftBlessing.ChargePerChest);
+        if (blessing != null && catalog.TryGetValue(chest.item.definitionId, out var entry))
+            blessing.AddCharge(BlessingKind.Luck, CraftBlessing.ChargePerChest(entry.size));
         if (blessing?.LuckTurns > 0f && (luckRoll ?? random).Next(100) < blessing.DoubleChestChance)
         {
             // 同一图鉴条目决定主题、大小、位阶。新实例在入包时独立生成钥匙。

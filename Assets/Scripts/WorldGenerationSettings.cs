@@ -6,7 +6,7 @@ public sealed class WorldGenerationSettings
 {
     public const int NoTestScenario = 0;
     // 城市与基地按坐标存档，读取已有世界时必须复用当时的地形生成规则。
-    public const int CurrentTerrainVersion = 3;
+    public const int CurrentTerrainVersion = 4;
     public int terrainVersion = CurrentTerrainVersion;
     public int seed = 12345;
     public int mapSize = 1;

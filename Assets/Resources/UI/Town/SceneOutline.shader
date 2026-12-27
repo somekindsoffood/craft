@@ -23,6 +23,20 @@ Shader "Hidden/Craft/SceneOutline"
             fixed4 frag(v2f_img i) : SV_Target
             {
                 float2 p = (i.uv - _Cell.xy) / _Cell.zw;
+                // The lower part of a bench cutout includes a pale studio floor.
+                // Remove its low-alpha matte without clipping smoke, glass or fire above.
+                if (_Station < -.5)
+                {
+                    fixed4 paint = tex2D(_MainTex, i.uv);
+                    float ground = 1 - smoothstep(.23, .39, p.y);
+                    paint.a = lerp(paint.a, smoothstep(.86, .976, paint.a), ground);
+                    float edge = tex2Dlod(_MainTex, float4(i.uv,0,2)).a;
+                    edge = lerp(edge, smoothstep(.84,.97,edge), ground);
+                    float rim = smoothstep(.26,.66,edge) * (1 - paint.a) * _Hover;
+                    paint.rgb = lerp(paint.rgb, fixed3(1,.84,.44), rim + .12 * _Hover);
+                    paint.a = max(paint.a, rim);
+                    return paint;
+                }
                 float a = tex2D(_Mask, p).a;
                 float fringe = tex2Dlod(_Mask, float4(p,0,3)).a;
                 float shadow = tex2Dlod(_Mask, float4(p,0,4)).a;

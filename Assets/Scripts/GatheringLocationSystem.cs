@@ -75,15 +75,7 @@ public sealed class GatheringDropStack
     public int quantity;
     public int totalValue;
 
-    public string QualityLabel => quality switch
-    {
-        ItemQuality.Impure => "杂质",
-        ItemQuality.Normal => "普通",
-        ItemQuality.Fine => "优良",
-        ItemQuality.Pure => "纯粹",
-        ItemQuality.Perfect => "完美",
-        _ => quality.ToString()
-    };
+    public string QualityLabel => ItemQualityRules.Label(quality);
 }
 
 public sealed class GatheringResult
@@ -455,13 +447,10 @@ public static class GatheringLocationSystem
     private static ItemQuality RollQuality(System.Random random, int bonus)
     {
         int roll = random.Next(100);
-        // 将杂质概率移至对应品质，保留其余概率。
-        if (roll < bonus) return bonus == 15 ? ItemQuality.Perfect :
-            bonus == 10 ? ItemQuality.Pure : ItemQuality.Fine;
-        if (roll < 33) return ItemQuality.Impure;
+        // 同轮共享品质。额外矿脉由普通档转出 5/10% 优质或 15% 完美。
+        if (roll < bonus) return bonus == 15 ? ItemQuality.Perfect : ItemQuality.Fine;
         if (roll < 63) return ItemQuality.Normal;
-        if (roll < 83) return ItemQuality.Fine;
-        if (roll < 95) return ItemQuality.Pure;
+        if (roll < 95) return ItemQuality.Fine;
         return ItemQuality.Perfect;
     }
 

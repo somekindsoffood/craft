@@ -80,18 +80,7 @@ public sealed class CampLootResult
         return string.Join("、", entries);
     }
 
-    public static string QualityLabel(ItemQuality quality)
-    {
-        return quality switch
-        {
-            ItemQuality.Impure => "杂质",
-            ItemQuality.Normal => "普通",
-            ItemQuality.Fine => "优良",
-            ItemQuality.Pure => "纯粹",
-            ItemQuality.Perfect => "完美",
-            _ => quality.ToString()
-        };
-    }
+    public static string QualityLabel(ItemQuality quality) => ItemQualityRules.Label(quality);
 }
 
 public static class CampRegistry
@@ -981,34 +970,15 @@ public sealed partial class CampManager
     private static ItemQuality RollQuality(System.Random rng, bool elite)
     {
         int roll = rng.Next(100);
-        if (elite)
-        {
-            if (roll < 10) return ItemQuality.Impure;
-            if (roll < 52) return ItemQuality.Normal;
-            if (roll < 85) return ItemQuality.Fine;
-            if (roll < 97) return ItemQuality.Pure;
-            return ItemQuality.Perfect;
-        }
-
-        if (roll < 25) return ItemQuality.Impure;
-        if (roll < 75) return ItemQuality.Normal;
-        if (roll < 95) return ItemQuality.Fine;
-        if (roll < 99) return ItemQuality.Pure;
-        return ItemQuality.Perfect;
+        if (roll < (elite ? 52 : 75)) return ItemQuality.Normal;
+        return roll < (elite ? 97 : 99) ? ItemQuality.Fine : ItemQuality.Perfect;
     }
 
     private static void ApplyQualityGuarantee(ItemQuality[] qualities, bool elite, System.Random rng)
     {
-        if (qualities == null || qualities.Length == 0) return;
-        if (elite)
-        {
-            foreach (ItemQuality quality in qualities) if (quality >= ItemQuality.Fine) return;
-            qualities[rng.Next(Mathf.Min(3, qualities.Length))] = ItemQuality.Fine;
-            return;
-        }
-
-        foreach (ItemQuality quality in qualities) if (quality >= ItemQuality.Normal) return;
-        qualities[rng.Next(qualities.Length)] = ItemQuality.Normal;
+        if (!elite || qualities == null || qualities.Length == 0) return;
+        foreach (ItemQuality quality in qualities) if (quality >= ItemQuality.Fine) return;
+        qualities[rng.Next(Mathf.Min(3, qualities.Length))] = ItemQuality.Fine;
     }
 
     private static void AddOrMerge(List<CampLootStack> stacks, ItemDefinition definition,

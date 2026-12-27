@@ -16,7 +16,7 @@ internal sealed class WorldActivities
         ("矿脉涌现",10,"新矿区偏向富矿与宝藏矿"),
         ("魔力潮汐",12,"魔石和灵魂资源点更常出现"),
         ("兽潮",15,"各地出现兽群和额外营地"),
-        ("商贸盛会",10,"商人增多，行会分会多售两组"),
+        ("商贸盛会",10,"商人增多，访客提供更多货物"),
         ("大陆战争",30,"城市势力主动宣战倾向提高"),
         ("寒冬",20,"木材、皮革、毛皮采集速度降低 25%"),
         ("星陨之夜",7,"宝石商人增加，采集偶遇陨星宝石"),
@@ -43,7 +43,17 @@ internal sealed class WorldActivities
                 var kind=(SeasonEvent)i;
                 bag.Add(kind);
             }
-        int index = rng.Next(bag.Count);
+        int index;
+        if (districts && today==0 && day<0 && bag.Count==Events.Length-1)
+        {
+            // 第一场全局活动优先提供物资和交易机会。依然从本轮十项中移除，后续不重复。
+            int roll=rng.Next(100);
+            var opening=roll<30 ? SeasonEvent.Harvest : roll<55 ? SeasonEvent.Trade :
+                roll<70 ? SeasonEvent.Veins : roll<85 ? SeasonEvent.Festival :
+                roll<95 ? SeasonEvent.Mana : SeasonEvent.Stars;
+            index=bag.IndexOf(opening);
+        }
+        else index=rng.Next(bag.Count);
         if (bag[index] == current && bag.Count > 1) index = (index+1)%bag.Count;
         next = bag[index];
         bag.RemoveAt(index);
@@ -129,7 +139,7 @@ public sealed partial class GamePlaceholder
 
     private string CalendarEffect(SeasonEvent kind) => (DistrictMode,kind) switch
     {
-        (true,SeasonEvent.Trade)=>"行会分会补充供应",
+        (true,SeasonEvent.Trade)=>"黑市或图纸商人来访，访客提供更多货物",
         (true,SeasonEvent.Stars)=>"开采有机会发现原石或宝石",
         (true,SeasonEvent.Invasion)=>"每 5 回合领地出现裂隙卫队",
         (true,SeasonEvent.Beasts)=>"领地兽群增多，营地刷新加快",
@@ -184,11 +194,6 @@ public sealed partial class GamePlaceholder
                 g.board.Insert(0,t);
             }
         }
-        if (During(SeasonEvent.Trade) && (begins || day%3==0))
-            foreach (var g in guilds.offices.Where(g=>g.closed<0))
-                foreach (var branch in g.branches)
-                    while (branch.stock.Count < 6)
-                        branch.stock.Add(GuildSupply.Roll(g,branch.stock.Count%4,inventory,a.rng,true,(int)branch.city.race));
         if (!DistrictMode && (During(SeasonEvent.Beasts) || During(SeasonEvent.Invasion)))
         {
             bool elite=During(SeasonEvent.Invasion);

@@ -15,13 +15,27 @@ internal sealed class VisitorBook
         internal int day, count;
         internal string category;
     }
-    internal bool Waiting(Visitor v) => v!=null && Array.IndexOf(slots,v)>=0;
+    // 接单后柜位和委托簿指向同一个订单，只有未接单的来客才受停留期限约束。
+    internal bool Waiting(Visitor v) => v!=null && !accepted.Contains(v) && Array.IndexOf(slots,v)>=0;
+
+    // 旧档已经接下的订单没有柜位。先使用空位，余下的仍可从委托簿交付。
+    internal void SeatOrders(int openSlots)
+    {
+        foreach (var order in accepted)
+        {
+            if (Array.IndexOf(slots,order)>=0) continue;
+            int index=Array.IndexOf(slots,null,0,openSlots);
+            if (index<0) break;
+            slots[index]=order;
+        }
+    }
+
     internal bool Remove(Visitor v)
     {
-        int i=Array.IndexOf(slots,v);
-        if(i<0) return accepted.Remove(v);
-        slots[i]=null;
-        return true;
+        if (v==null) return false;
+        int index=Array.IndexOf(slots,v);
+        if (index>=0) slots[index]=null;
+        return accepted.Remove(v) || index>=0;
     }
 }
 
@@ -39,11 +53,14 @@ internal sealed class VisitorLine
     internal string requestedName;
     internal int Left => amount-delivered;
     internal EquipmentDefinition Gear => EquipmentRegistry.Find(id);
-    internal string Label => Gear is EquipmentDefinition d ?
-        $"{d.rank}阶 {d.displayName} ≥{EquipmentQualityRules.Label(quality)}" + (finish switch {
+    internal string ItemName => Gear is EquipmentDefinition d ? $"{d.rank}阶 {d.displayName}" :
+        requestedName ?? ItemRegistry.Find(id)?.displayName;
+    internal string Requirement => Gear!=null ?
+        $"≥ {EquipmentQualityRules.Label(quality)}" + (finish switch {
             FinishRequest.Gem=>$" · 已镶 ≥{level}阶宝石", FinishRequest.Rune=>$" · 已镶 ≥{level}枚符文",
             FinishRequest.Decoration=>" · 已完成装饰", _=>"" }) :
-        (requestedName ?? ItemRegistry.Find(id)?.displayName) + (materialQuality>=0 ? " ≥"+ItemQualityRules.Label(materialQuality) : "");
+        materialQuality>=0 ? "≥ "+ItemQualityRules.Label(materialQuality) : "";
+    internal string Label => (ItemName+" "+Requirement).TrimEnd();
 
     // 非指定加工默认保护。玩家可以明确允许使用带有其他加工的成品。
     internal bool Matches(EquipmentItem e,EquipmentQuality cap=EquipmentQuality.Holy,bool allowExtra=false)
@@ -75,14 +92,14 @@ internal sealed class Visitor
     internal List<InventoryItem> prize=new();
     internal List<InventoryItem> held=new();
     internal bool Complete => lines.Count>0 && lines.All(x=>x.Left==0);
+    internal bool AwaitingRecruitment => hero!=null && Complete;
     internal int Points => office==null ? 0 : GuildOffice.Scale(GuildOffice.Rewards[grade],tier);
-    internal string Action => lines.Count==0 ? "出售商品" : wares.Any(x=>!x.sold) ? "采购兼售货" : "采购";
-    internal static readonly string[] Styles={"弱装","常装","精装"};
+    internal int TurnsLeft(int today) => Math.Max(0,due>0 ? due-today : staysUntil-today+1);
     internal static readonly string[] Titles={"成员","采购员","执事","首席代表"};
     internal string Title => type switch {
-        VisitorType.Soldier=>Styles[style]+" · "+name,
-        VisitorType.Hero=>hero.rank+"阶"+hero.profession+" · "+hero.displayName,
-        _=>office.Name+" · "+name
+        VisitorType.Soldier=>lines.Count==0 ? "随身商品" : "装备委托",
+        VisitorType.Hero=>hero.rank+"阶"+hero.profession,
+        _=>office.Name
     };
 
     // 索引为装备位阶减一。优质、精良等品质均为验收下限。

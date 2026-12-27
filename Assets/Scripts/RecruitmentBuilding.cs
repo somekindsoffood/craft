@@ -140,7 +140,9 @@ public sealed class RecruitmentBuildingSystem
     internal void RestoreConstruction(string id, float finish, float duration, float now)
     {
         var definition = RecruitmentBuildingRegistry.Find(id);
-        if (duration <= 0 || !CanBuild(definition)) return;
+        // 旧档中的工程已经付款。只对新开工的建筑检查前置条件。
+        if (duration <= 0 || Construction != null || definition == null ||
+            definition.race != CityRace || IsBuilt(id)) return;
         Construction = definition;
         FinishDay = finish;
         Duration = duration;
@@ -191,10 +193,29 @@ public sealed class RecruitmentBuildingSystem
         builtBuildings.Add(buildingId);
     }
 
+    public const int RequiredPreviousRank = 2;
+
+    public int BuiltAtRank(int rank)
+    {
+        int count = 0;
+        var definitions = RecruitmentBuildingRegistry.Definitions;
+        for (int i = 0; i < definitions.Count; i++)
+        {
+            var building = definitions[i];
+            if (building.rank == rank && building.race == CityRace && IsBuilt(building.id)) count++;
+        }
+        return count;
+    }
+
+    public bool RankUnlocked(int rank)
+    {
+        return rank == 1 || (rank > 1 && BuiltAtRank(rank - 1) >= RequiredPreviousRank);
+    }
+
     public bool CanBuild(RecruitmentBuildingDefinition definition)
     {
         return definition != null && definition.race == CityRace && !IsBuilt(definition.id)
-            && Construction?.id != definition.id;
+            && Construction?.id != definition.id && RankUnlocked(definition.rank);
     }
 
     public bool CanBuild(RecruitmentBuildingDefinition definition, InventorySystem inventory,

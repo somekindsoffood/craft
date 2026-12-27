@@ -22,9 +22,9 @@ public sealed partial class GamePlaceholder
         nameof(lastSeen), nameof(adventureSites), nameof(siteDrawOrder), nameof(siteCityIndex),
         nameof(decision), nameof(decidingTeam), nameof(deferred), nameof(patrolRandom),
         nameof(gatheringRandom), nameof(siteRandom), nameof(npcLootRandom), nameof(playerLootRandom),
-        nameof(pan), nameof(zoom), nameof(centeredOnPlayer), nameof(quickMaxRank),
+        nameof(pan), nameof(zoom), nameof(centeredOnPlayer), nameof(quickMinArmament),
         nameof(quickHighFirst), nameof(blacksmithMaterialQualityMasks), nameof(blacksmithPreferHighQualityMaterials), nameof(guilds), nameof(activities), nameof(arena), nameof(playerUpkeepHundredths),
-        nameof(favoritePlans), nameof(watchedPlans), nameof(autoSell), nameof(fealty), nameof(pendingPactDay), nameof(industries), nameof(districtEvents), nameof(ledger), nameof(visitors),
+        nameof(favoritePlans), nameof(watchedPlans), nameof(autoSell), nameof(fealty), nameof(pendingPactDay), nameof(industries), nameof(districtEvents), nameof(ledger), nameof(visitors), nameof(quickMaxArmament),
     };
 
     private sealed class SharedState
@@ -119,7 +119,18 @@ public sealed partial class GamePlaceholder
                     values.Add(field.Name,new VisitorBook());
                     continue;
                 }
+                if (field.Name == nameof(quickMaxArmament) && reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name, 200);
+                    continue;
+                }
                 string savedName = reader.ReadString();
+                if (field.Name == nameof(quickMinArmament) && savedName == "quickMaxRank")
+                {
+                    archive.Transfer(typeof(int)); // 旧版的位阶上限无法换算为武装度，默认不限。
+                    values.Add(field.Name, 0);
+                    continue;
+                }
                 if (field.Name == nameof(playerUpkeepHundredths) && savedName == "playerUpkeepFraction")
                 {
                     values.Add(field.Name, GlobalTechnology.LegacyPayrollFraction((int)archive.Transfer(typeof(int))));
@@ -175,12 +186,15 @@ public sealed partial class GamePlaceholder
 
     private void RestoreRuntime(float clockShift)
     {
+        foreach (var id in blacksmithMaterialQualityMasks.Keys.ToArray())
+            blacksmithMaterialQualityMasks[id] = ItemQualityRules.RestoreMask(blacksmithMaterialQualityMasks[id]);
         fealty.RestoreContract();
         if (fealty.realm != null) RefreshPactRelations();
         activities.cooldown.Remove("Gate");
         playerTeams.TechnologyTree.UpgradeGuildCapacity();
         inventory.Blueprints.LearnLegacyCopies();
         world.districts=DistrictMode;
+        districtShowcase=settings.testScenario==DistrictShowcaseId;
         AllocateEstate();
         ProceduralWorldGenerator.RenderSavedWorld(world);
         InitializeExploration();
@@ -192,8 +206,6 @@ public sealed partial class GamePlaceholder
             var site = loc.site;
             site.equipmentProgress = site.IsMerchant ? MerchantProgress : SiteEquipmentProgress;
             if (site.IsYield) site.RefreshYield(SiteTime);
-            if (!siteLayers.ContainsKey(site.kind))
-                siteLayers.Add(site.kind, ProceduralWorldGenerator.CreateSiteLayer(site.kind));
         }
         upperTeam = activeTeam;
         lowerTeam = activeTeam.IsBase ? (playerTeams.TeamCount > 0 ? playerTeams.FirstTeam : null) : playerTeams.Base;
@@ -220,6 +232,9 @@ public sealed partial class GamePlaceholder
         presentTurn=pendingPactDay>0;
         PrepareDistrictEvents();
         inventory.Counter?.RetireListings();
+        visitors.SeatOrders(inventory.Counter?.OpenSlots ?? 0);
+        foreach (var v in visitors.slots)
+            if (v?.type==VisitorType.Soldier && v.lines.Count>0) v.story=PatrolRequest(v.style);
         autoSell=false;
         activities.sales=new SalesPolicy();
         RefreshVisitors();
@@ -229,8 +244,8 @@ public sealed partial class GamePlaceholder
     internal void WriteSlot(int slot)
     {
         if (!readyToSave) throw new InvalidOperationException("世界尚未准备就绪");
-        string mode = "自由世界";
-        string details = $"{mode}   ·   第 {(pendingPactDay>0 ? pendingPactDay+1 : Today)} 天{(pendingPactDay>0 ? "（待交付）" : "")}   ·   {gold:N0} 金币";
+        string mode = districtShowcase ? "领地事件1" : TeamShowcase ? "队伍1" : StarterScenario ? "新手教程" : "自由世界";
+        string details = $"{mode}   ·   第 {Today} 天{(pendingPactDay>0 ? "（待交付）" : "")}   ·   {gold:N0} 金币";
         SaveSlots.Write(slot, playerName, details, writer => Session.Write(writer, this));
     }
 
@@ -249,7 +264,7 @@ public sealed partial class GamePlaceholder
 
     private bool SavePlayerTeams()
     {
-        if (!readyToSave || skipExitSave) return true;
+        if (!readyToSave || skipExitSave || districtShowcase || TeamShowcase) return true;
         try { WriteSlot(0); return true; }
         catch (Exception error)
         {

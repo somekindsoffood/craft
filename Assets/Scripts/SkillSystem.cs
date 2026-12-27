@@ -68,12 +68,11 @@ public sealed class ProductionSkillTreeNode
     public string branchId;
     public int tier;
     public string prerequisiteId;
-    public bool IsSpeed => ArtisanGrowth.IsSpeedBranch(branchId);
     public bool IsBase => branchId is "forging" or "crafting" or "science" or "magic"
         or "craftsmanship" or "gem" or "runes" or "art";
 
     public string TierLabel => branchId == "equipment_specialization"
-        ? "最高10级"
+        ? $"最高{EquipmentSpecializationRules.MaxLevel}级"
         : $"阶位 {tier}";
 
     public ProductionSkillTreeNode(string nodeId, string name, ProductionSkillTreeType treeType,
@@ -104,9 +103,9 @@ public sealed class EquipmentSpecializationDefinition
 
 public static class EquipmentSpecializationRules
 {
-    public const int MaxLevel = 10;
-    public const float ScorePerLevel = 0.25f;
-    public const float MaxScore = 1.5f;
+    public const int MaxLevel = 3;
+    public const float ScorePerLevel = 0.5f;
+    public const float MaxScore = MaxLevel * ScorePerLevel;
     private const string SkillPrefix = "production_forging_equipment_specialization_";
 
     private static readonly EquipmentSpecializationDefinition[] definitions =
@@ -190,28 +189,13 @@ public static class EquipmentSpecializationRules
             level = Mathf.Max(level, worker.GetSkillLevel(
                 $"{SkillPrefix}{legacyIndex}", SkillType.Production));
         }
-        return CalculateScore(level, definition.rank);
+        return CalculateScore(level);
     }
 
-    public static float CalculateScore(int level, int equipmentRank)
-    {
-        level = Mathf.Clamp(level, 0, MaxLevel);
-        int rank = EquipmentQualityRules.ClampRank(equipmentRank);
-        float score = 0f;
-        for (int currentLevel = 1; currentLevel <= level; currentLevel++)
-        {
-            int maximumAffectedRank = currentLevel switch
-            {
-                1 => 2,
-                2 => 4,
-                3 => 5,
-                4 => 6,
-                _ => 7
-            };
-            if (rank <= maximumAffectedRank) score += ScorePerLevel;
-        }
-        return Mathf.Min(MaxScore, score);
-    }
+    public static float CalculateScore(int level) => Mathf.Clamp(level, 0, MaxLevel) * ScorePerLevel;
+
+    // 保留旧调用入口，装备位阶不再影响专精加成。
+    public static float CalculateScore(int level, int equipmentRank) => CalculateScore(level);
 }
 
 [Serializable]
@@ -277,7 +261,7 @@ public static class ProductionSkillTreeRegistry
     public static ProductionSkillTreeNode FindNode(string nodeId) =>
         nodeId != null && nodes.TryGetValue(nodeId, out var node) ? node : null;
 
-    // 只折叠同一工艺链的前置阶位，提速的解锁条件不能隐藏对应工艺。
+    // 只折叠同一工艺链的前置阶位。
     public static void CollectLowerTiers(IReadOnlyList<GameSkill> learned, HashSet<string> lowerTiers)
     {
         lowerTiers.Clear();
@@ -298,28 +282,16 @@ public static class ProductionSkillTreeRegistry
     private static ProductionSkillTreePage CreateForgingPage()
     {
         var page = new ProductionSkillTreePage(ProductionSkillTreeType.Forging, "锻造");
-        void AddCraft(string branchId, string name, string[] tiers, string speedId, string[] speedNames)
-        {
-            var craft = CreateBranch(page.type, branchId, name, tiers, null);
-            page.branches.Add(craft);
-            var speed = new ProductionSkillTreeBranch(speedId, name);
-            for (int i = 0; i < speedNames.Length; i++)
-                speed.nodes.Add(new ProductionSkillTreeNode(ArtisanGrowth.SpeedId(speedId, i + 1),
-                    speedNames[i], page.type, speedId, i + 1, craft.nodes[i].id));
-            page.branches.Add(speed);
-        }
+        void AddCraft(string branchId, string name, string[] tiers) =>
+            page.branches.Add(CreateBranch(page.type, branchId, name, tiers, null));
         AddCraft("forging", "锻造",
-            new[] { "简单锻造", "基础锻造", "熟练锻造", "精品锻造", "大师锻造", "传说锻造", "神明锻造" },
-            ArtisanGrowth.Forging, new[] { "快锤", "连锻", "炉火正盛", "疾风落锤", "雷霆铸造" });
+            new[] { "简单锻造", "基础锻造", "熟练锻造", "精品锻造", "大师锻造", "传说锻造", "神明锻造" });
         AddCraft("crafting", "制作",
-            new[] { "简单制作", "基础制作", "熟练制作", "精品制作", "大师制作", "传说制作", "神明制作" },
-            ArtisanGrowth.Crafting, new[] { "巧手", "飞针", "穿梭引线", "流云织锦", "天衣无缝" });
+            new[] { "简单制作", "基础制作", "熟练制作", "精品制作", "大师制作", "传说制作", "神明制作" });
         AddCraft("science", "科学",
-            new[] { "简单科学", "基础科学", "进阶科学", "深奥科学", "前沿科学", "未来科学", "无尽科学" },
-            ArtisanGrowth.Science, new[] { "校准", "联动", "精密传动", "飞轮增速", "永动机芯" });
+            new[] { "简单科学", "基础科学", "进阶科学", "深奥科学", "前沿科学", "未来科学", "无尽科学" });
         AddCraft("magic", "魔法",
-            new[] { "简单魔法", "基础魔法", "进阶魔法", "资深魔法", "大师魔法", "奥义魔法", "起源魔法" },
-            ArtisanGrowth.Magic, new[] { "凝神", "速咏", "魔力共鸣", "双重咏唱", "时光加速" });
+            new[] { "简单魔法", "基础魔法", "进阶魔法", "资深魔法", "大师魔法", "奥义魔法", "起源魔法" });
         page.branches.Add(CreateEquipmentSpecializationBranch());
         return page;
     }
@@ -424,6 +396,17 @@ public sealed class GameSkill
     public int level = 1;
     // 基础技能、专精和建造可能是旧档中赠送的，只记录实际投入的点数。
     [System.Runtime.Serialization.OptionalField] public int trainingPoints;
+
+    [System.Runtime.Serialization.OnDeserialized]
+    private void OnSkillLoaded(System.Runtime.Serialization.StreamingContext context) => RestoreSpecialization();
+
+    internal void RestoreSpecialization()
+    {
+        if (level <= EquipmentSpecializationRules.MaxLevel || !EquipmentSpecializationRules.IsSpecializationSkill(id)) return;
+        // 剩余点数按实际投入计算，免费赠送的等级不会额外产生可用点数。
+        trainingPoints = Mathf.Max(0, trainingPoints - (level - EquipmentSpecializationRules.MaxLevel));
+        level = EquipmentSpecializationRules.MaxLevel;
+    }
     public BattleSkillTriggerTiming battleTriggerTiming = BattleSkillTriggerTiming.None;
     public bool preventsMoraleLoss;
     public float damageCoefficient = 1f;

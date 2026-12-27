@@ -4,14 +4,6 @@ using E = PartySkin.Emblem;
 
 public sealed partial class GamePlaceholder
 {
-    private static Color TraitColor(int level) => level switch
-    {
-        1 => new Color32(34,117,67,255),
-        2 => new Color32(34,94,159,255),
-        3 => new Color32(125,60,157,255),
-        _ => new Color32(147,91,30,255)
-    };
-
     private void DrawTraitIcon(Rect box, TraitId id, int level)
     {
         E art = id switch
@@ -33,7 +25,6 @@ public sealed partial class GamePlaceholder
             建筑师 => E.Build,
             _ => E.Swords
         };
-        PartySkin.Fill(box, TraitColor(level), 6);
         partySkin.DrawEmblem(PartySkin.Inset(box, 2), art);
     }
 

@@ -36,22 +36,26 @@ public static class QuickEquipChecks
 
         var weapon = hero.equipmentSlots[0];
         var low = Add(weapon, 1, EquipmentQuality.Fine);
-        var high = Add(weapon, 2, EquipmentQuality.Epic);
+        var high = Add(weapon, 2, EquipmentQuality.Excellent);
         var reserve = Add(weapon, 3, EquipmentQuality.Holy);
         var helmet = Add(hero.equipmentSlots[1], 1, EquipmentQuality.Qualified);
-        int Equip(int? index, int cap = 7, bool descending = true) =>
-            teams.QuickEquip(team, member, index, cap, descending);
+        int Equip(int? index, int min = 0, int max = 200, bool descending = true) =>
+            teams.QuickEquip(team, member, index, min, max, descending);
         Check(Equip(null) == 0, "尚未设立基地");
         teams.SetBaseCity(new WorldLocation { type = WorldLocationType.City }, default);
         teams.Base.Bag = warehouse;
         team.isMoving = true;
         Check(Equip(null) == 0, "行军中");
         team.isMoving = false;
-        Check(teams.QuickEquip(teams.Base, member, null, 7, true) == 0, "队伍归属");
-        Check(Equip(0, 7, false) == 1 && weapon.equippedItem == low.equipment && bag.ContainsItem(helmet), "单栏低阶优先");
-        Check(Equip(null, 2) == 2 && weapon.equippedItem == high.equipment &&
+        Check(teams.QuickEquip(teams.Base, member, null, 0, 200, true) == 0, "队伍归属");
+        int floor = (int)weapon.Contribution(low.equipment);
+        int ceiling = (int)weapon.Contribution(high.equipment);
+        Check(floor < ceiling && ceiling < weapon.Contribution(reserve.equipment), "武装度样本区分");
+        Check(Equip(0, 0, floor - 1) == 0 && Equip(0, floor + 1, ceiling - 1) == 0, "范围外不装备");
+        Check(Equip(0, floor, 200, false) == 1 && weapon.equippedItem == low.equipment && bag.ContainsItem(helmet), "单栏低品质优先");
+        Check(Equip(null, 0, ceiling) == 2 && weapon.equippedItem == high.equipment &&
             hero.equipmentSlots[1].equippedItem == helmet.equipment && bag.GetItems().Any(e => e.equipment == low.equipment),
-            "全栏、位阶限制和旧装备归还");
+            "全栏、武装度上限和旧装备归还");
         high.equipment.isBroken = true;
         Check(Equip(null) == 0, "保护损坏装备");
         high.equipment.isBroken = false;
@@ -69,6 +73,24 @@ public static class QuickEquipChecks
 
         bag.DepositAll(warehouse);
         var unit = team.Units.Members[0];
+        // 高阶低品质和低阶高品质贡献相同，验证两种顺序均按品质优先。
+        var soldiers = new TeamMember(unit);
+        unit.formationCount = 1;
+        var slot0 = unit.equipmentSlots[0];
+        var lowerQuality = Add(slot0, slot0.rank+1, EquipmentQuality.Fine);
+        var higherQuality = Add(slot0, slot0.rank, EquipmentQuality.Excellent);
+        int exact = (int)slot0.Contribution(higherQuality.equipment);
+        Check(teams.QuickEquip(team, soldiers, 0, exact, exact, true) == 1 &&
+            bag.ContainsItem(lowerQuality) && !bag.ContainsItem(higherQuality), "相同武装度时高品质优先");
+        unit.formationCount = 2;
+        var second = Add(slot0, slot0.rank, EquipmentQuality.Excellent);
+        Check(teams.QuickEquip(team, soldiers, 0, exact, exact, false) == 1 &&
+            !bag.ContainsItem(lowerQuality) && bag.ContainsItem(second), "相同武装度时低品质优先");
+        Check(bag.SetEquipmentLocked(second, true), "保护额外样本");
+        team.Units.Remove(unit);
+        unit = UnitRegistry.CreateInstance(unit.id);
+        team.Units.AddUnit(unit);
+        soldiers = new TeamMember(unit);
         unit.formationCount = 2;
         foreach (var slot in unit.equipmentSlots.Take(2))
         {
@@ -76,14 +98,14 @@ public static class QuickEquipChecks
             Add(slot, slot.rank, EquipmentQuality.Epic);
             bag.SetEquipmentLocked(Add(slot, slot.rank, EquipmentQuality.Holy), true);
         }
-        var soldiers = new TeamMember(unit);
+        Check(bag.TransferTo(warehouse, second), "额外样本入库");
         int total = bag.Used + warehouse.Used;
-        Check(teams.QuickEquip(team, soldiers, 0, 7, true) == 2 &&
+        Check(teams.QuickEquip(team, soldiers, 0, 0, 200, true) == 2 &&
             unit.equipmentSlots[1].equippedQuantity == 0, "单栏批量配发");
-        Check(teams.QuickEquip(team, soldiers, null, 7, true) == 2 &&
+        Check(teams.QuickEquip(team, soldiers, null, 0, 200, true) == 2 &&
             bag.GetItems().Count(i => i.equipment.isLocked) == 2 &&
             bag.Used + warehouse.Used == total - 4, "全栏补缺");
-        Check(teams.QuickEquip(team, soldiers, null, 7, true) == 0, "不能重复配发");
+        Check(teams.QuickEquip(team, soldiers, null, 0, 200, true) == 0, "不能重复配发");
         // 满载时直接从基地更换，旧装备回到仓库；离开后不能继续使用仓库物品。
         var starter = Add(weapon, 1, EquipmentQuality.Fine);
         Check(bag.TransferTo(warehouse, starter), "预存替换装备");
@@ -111,8 +133,8 @@ public static class QuickEquipChecks
         entry.quantity = 251;
         entry.item.maxStack = 0;
         legacy.UpgradeStorage();
-        Check(legacy.Used == 1 && legacy.GetQuantity(entry.item.definitionId) == 100 &&
-            legacy.Pending.Single().quantity == 151, "旧档材料单格溢出");
+        Check(legacy.Used == 1 && legacy.GetQuantity(entry.item.definitionId) == legacy.StackLimit &&
+            legacy.Pending.Single().quantity == 251 - legacy.StackLimit, "旧档材料单格溢出");
         legacy.StorageLevel = t => t == Technology.MaterialStacks ? 4 : 0;
         legacy.UpgradeStorage();
         Check(legacy.Used == 1 && legacy.GetQuantity(entry.item.definitionId) == 251 &&

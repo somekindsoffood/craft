@@ -33,6 +33,9 @@ internal sealed class GuildOrder
     internal GuildGoal goal;
     internal string title, text;
     internal int grade, tier, fame, target, done, end, minRank;
+    // 只用于读取旧存档中的同名字段，委托金币始终由位阶和难度决定。
+    [NonSerialized] internal int openingGold;
+    internal int RewardGold => GuildOffice.Scale(GuildOffice.GoldByGrade[grade],tier);
     internal bool accepted;
     internal GuildRequirements spec=new();
     internal bool Completed => accepted && (Gear ? done >= target : spec.met || (!Delivery && done>=target));
@@ -40,8 +43,11 @@ internal sealed class GuildOrder
         item.rank >= minRank && Matches(item) && item.quality >= spec.quality &&
         item.socketedGems.Count == 0 && item.socketedRunes.Count == 0 && item.decorationStyleRank == 0;
     internal bool Gear => goal is Arms or FineArms;
-    internal bool Matches(EquipmentItem item) => spec.recipes==null ||
-        Array.IndexOf(spec.recipes,EquipmentRegistry.CanonicalId(item.definitionId))>=0;
+    internal bool RequiresForge => Gear || goal is Variety or Repeat or Crafts or Forged or Precision or Points
+        or Troops or Excellent or Epic or Legendary;
+    internal bool MatchesRecipe(string id) => spec.recipes==null ||
+        Array.IndexOf(spec.recipes,EquipmentRegistry.CanonicalId(id))>=0;
+    internal bool Matches(EquipmentItem item) => MatchesRecipe(item.definitionId);
     internal string TimeLabel(int day) => !accepted ? $"限时 {GuildOffice.Deadlines[grade]} 天" :
         Completed ? (Delivery && !Gear ? "已达标 · 待交货" : "已完成 · 待领奖") : $"剩余 {end-day} 天";
     internal string Requirement => Completed && spec.targetKind!=GuildTarget.None ? $"已击败指定的{GuildHunt.Name(spec.targetKind)}" :
@@ -78,7 +84,7 @@ internal sealed class GuildOrder
     };
     internal ItemQuality Minimum => goal switch {
         PerfectHide or PerfectOre=>ItemQuality.Perfect,
-        PureOre=>ItemQuality.Pure,
+        PureOre=>ItemQuality.Fine,
         _ when tier>=6 && goal!=Masonry && !spec.legacy => ItemQuality.Fine,
         _=>ItemQuality.Normal
     };
@@ -166,15 +172,14 @@ internal sealed partial class GuildLeague
     private static readonly string[] GearTitle={"矿队配装","猎装订制","工坊供货","鉴定师订单","秘法器具","骑士军需","远行装备","领主军备"};
     internal Func<bool> districtRules;
 
-    internal void Fill(GuildOffice g)
+    internal void Fill(GuildOffice g, int limit, int firstSlot=0)
     {
-        int limit=BoardSize;
         int stage=g.boardTier;
         int max=Math.Min(g.Level+1,(stage+1)/2);
         int normal=Math.Min(max,stage/2);
         while (g.issued<limit)
         {
-            int grade=rng.Next(5)==0 ? Math.Min(max,normal+1) : Math.Min(g.issued,normal);
+            int grade=rng.Next(5)==0 ? Math.Min(max,normal+1) : Math.Min(firstSlot+g.issued,normal);
             var all=Catalog[(int)g.kind];
             if (districtRules?.Invoke()==true)
             {
@@ -224,7 +229,12 @@ internal sealed partial class GuildLeague
     {
         var def=Catalog[(int)kind][k];
         var t=NewOrder(def.goal,def.title,k/2,tier);
-        if (t.Gear) SpecifyGear(t,offices.Find(g=>g.kind==kind) ?? new GuildOffice{kind=kind});
+        if(t.goal==Forged && tier==1 && districtRules?.Invoke()==true)
+        {
+            t.target=6;
+            t.text="制造任意装备 6 件，成品无需上交";
+        }
+        else if (t.Gear) SpecifyGear(t,offices.Find(g=>g.kind==kind) ?? new GuildOffice{kind=kind});
         else Configure(t,kind);
         if(districtRules?.Invoke()==true)
         {

@@ -86,17 +86,24 @@ public sealed partial class GamePlaceholder
         SelectSupplier(world.regionCities.Find(c => TradeConvoy.Eligible(c, playerTeams.BaseCity)));
     }
 
+    // 两本账簿的内部坐标保留原有滚动区，居中时只计算移除页头后的实际纸面。
+    private void BeginTownLedger(float scale,float header)
+    {
+        var paper=new Rect(((GameUi.Width+TownRailWidth)/scale-1140)/2,
+            (GameUi.Height/scale-660+header)/2,1140,660-header);
+        partySkin.Panel(paper);
+        RoomPainting(paper, guildHall ? Room.Guild : Room.Market);
+        paper.yMin-=header;
+        GUI.BeginGroup(paper);
+    }
+
     private void DrawTradeHall()
     {
         if (guildHall) { DrawGuildHall(); return; }
         var prev = GUI.matrix;
         float scale = Mathf.Min((GameUi.Width - TownRailWidth) / 1160f, GameUi.Height / 680f);
         GUIUtility.ScaleAroundPivot(Vector2.one * scale, Vector2.zero);
-        var panel = new Rect(((GameUi.Width+TownRailWidth)/scale-1140)/2, (GameUi.Height/scale-660)/2,1140,660);
-        partySkin.Panel(panel);
-        GUI.BeginGroup(panel);
-        GUI.Label(new Rect(26,14,970,36), $"贸易大厅    ·    基地 {playerTeams.BaseCity.name}    ·    {gold:N0} 金币", headingStyle);
-        if (PageCloseButton(new Rect(0,0,1140,660))) tradeHallOpen = false;
+        BeginTownLedger(scale,36);
         GUI.Label(new Rect(26,52,1100,26),$"友善及以上外城可远程采购，每城独立冷却 5 天{(fealty.Tier>0 ? $"，效忠势力 {5-fealty.Tier} 天" : "")}。车队在日结时运输，到达后自动入库。",smallStyle);
         var home = playerTeams.BaseCity;
         if (remoteCity != null && !TradeConvoy.Eligible(remoteCity, home))

@@ -237,7 +237,7 @@ public static class EquipmentRefinementRules
 
 /// <summary>
 /// Runtime equipment rules. Equipment quality is deliberately separate from
-/// ItemQuality, which is the five-level quality system used by raw materials.
+/// ItemQuality, which is the three-level quality system used by raw materials.
 /// </summary>
 public static class EquipmentQualityRules
 {
@@ -512,11 +512,11 @@ public sealed class BlueprintProficiencyTracker
     public float RegisterCraft(string blueprintId, ItemQuality resultQuality)
     {
         if (!IsUnlocked(blueprintId) || GemRegistry.Find(blueprintId) == null) return 0f;
-        // 宝石使用独立的材料品质，纯粹和完美分别对应中、高两档。
+        // 宝石使用独立的材料品质，优质和完美分别对应中、高两档。
         float gained = AddMastery(blueprintId, resultQuality switch
         {
             ItemQuality.Perfect => 3,
-            ItemQuality.Pure => 2,
+            ItemQuality.Fine => 2,
             _ => 1
         });
         Save();
@@ -652,7 +652,7 @@ public static class EquipmentCraftQualityRules
             ItemDefinition definition = ItemRegistry.Find(consumed.item.definitionId);
             int baseValue = Mathf.Max(1, definition?.value ?? consumed.item.value);
             float weight = baseValue * consumed.quantity;
-            weightedScore += weight * (int)consumed.item.quality;
+            weightedScore += weight * ItemQualityRules.Score(consumed.item.quality);
             totalWeight += weight;
         }
 
@@ -673,7 +673,7 @@ public static class EquipmentCraftQualityRules
             upgradeScore = tracker.GetUpgrades(definition.id).ScoreBonus,
             precisionBonus = options.precise ? 1f : 0f,
             blessingBonus = forgeBonus,
-            relicBonus = options.RelicScore,
+            relicBonus = options.RelicScore(definition.rank),
             collectionBonus = tracker.Collection.ForRank(definition.rank).ScoreBonus
         };
         score.totalScore = Mathf.Clamp(materialScore + score.proficiencyScore +
@@ -783,7 +783,7 @@ public static class EquipmentCraftQualityRules
         {
             EquipmentQuality.Legendary => materialScore >= 1f,
             EquipmentQuality.Mythic => materialScore >= 2f,
-            EquipmentQuality.Holy => materialScore >= 2.5f && proficiencyScore >= 1f,
+            EquipmentQuality.Holy => materialScore >= 2f && proficiencyScore >= 1f,
             _ => true
         };
     }
@@ -1315,12 +1315,7 @@ public static class EquipmentRegistry
             value = 80,
             color = new Color(0.60f, 0.55f, 0.50f),
             craftRequirements = new List<EquipmentCraftRequirement>(),
-            materialRequirements = new List<EquipmentMaterialRequirement>
-            {
-                new("iron_ore_001", "铁矿", 6),
-                Material("松木", 1),
-                Material("生鞣兽皮", 1)
-            }
+            materialRequirements = new List<EquipmentMaterialRequirement> { Material("铁矿", 8) }
         };
     }
 
@@ -1337,12 +1332,7 @@ public static class EquipmentRegistry
             value = 70,
             color = new Color(0.68f, 0.70f, 0.66f),
             craftRequirements = new List<EquipmentCraftRequirement>(),
-            materialRequirements = new List<EquipmentMaterialRequirement>
-            {
-                new("iron_ore_001", "铁矿", 5),
-                Material("橡木", 1),
-                Material("生鞣兽皮", 1)
-            }
+            materialRequirements = new List<EquipmentMaterialRequirement> { Material("铁矿", 7) }
         };
     }
 
@@ -1359,12 +1349,7 @@ public static class EquipmentRegistry
             value = 100,
             color = new Color(0.55f, 0.34f, 0.20f),
             craftRequirements = new List<EquipmentCraftRequirement>(),
-            materialRequirements = new List<EquipmentMaterialRequirement>
-            {
-                Material("生鞣兽皮", 8),
-                new("iron_ore_001", "铁矿", 1),
-                Material("铜矿", 1)
-            }
+            materialRequirements = new List<EquipmentMaterialRequirement> { Material("生鞣兽皮", 10) }
         };
     }
 
@@ -1381,12 +1366,7 @@ public static class EquipmentRegistry
             value = 90,
             color = new Color(0.45f, 0.30f, 0.14f),
             craftRequirements = new List<EquipmentCraftRequirement>(),
-            materialRequirements = new List<EquipmentMaterialRequirement>
-            {
-                Material("橡木", 7),
-                Material("野鼬绒", 1),
-                Material("碎兽骨", 1)
-            }
+            materialRequirements = new List<EquipmentMaterialRequirement> { Material("橡木", 8), Material("野鼬绒", 1) }
         };
     }
 
@@ -1424,15 +1404,15 @@ public static class EquipmentRegistry
         Color accessory = new(0.68f, 0.58f, 0.30f);
 
         Register(DocumentedEquipment("doc_dagger_02", "猎鹿匕首", "匕首", EquipmentType.Weapon, 2, 140, weapon,
-            Material("铜矿", 10), Material("松木", 2), Material("碎兽骨", 2)));
+            Material("铜矿", 12), Material("松木", 2)));
         Register(DocumentedEquipment("doc_dagger_01_bone", "兽骨短匕", "匕首", EquipmentType.Weapon, 1, 80, weapon,
-            Material("铜矿", 6), Material("橡木", 1), Material("碎兽骨", 1)));
+            Material("碎兽骨", 7), Material("橡木", 1)));
         Register(DocumentedEquipment("doc_dagger_04_mist", "雾影短匕", "匕首", EquipmentType.Weapon, 2, 200, weapon,
-            Material("铜矿", 5), Material("松木", 2), Material("生鞣兽皮", 13)));
+            Material("铁矿", 10), Material("生鞣兽皮", 10)));
         Register(DocumentedEquipment("doc_dagger_03_crow", "寒鸦之喙", "匕首", EquipmentType.Weapon, 3, 250, weapon,
-            Material("铁矿", 2), Material("橡木", 2), Material("白鹿软革", 4), Material("盘羊角", 1), Material("生鞣兽皮", 1)));
+            Material("白鹿软革", 5), Material("铁矿", 3), Material("橡木", 2)));
         Register(DocumentedEquipment("doc_dagger_03", "蛇牙", "匕首", EquipmentType.Weapon, 3, 380, weapon,
-            Material("秘银矿", 6), Material("白蜡木", 1), Material("白鹿软革", 1), Material("盘羊角", 1), Material("生鞣兽皮", 2)));
+            Material("秘银矿", 8), Material("盘羊角", 1), Material("生鞣兽皮", 2)));
         Register(DocumentedEquipment("doc_dagger_04_throat", "断喉", "匕首", EquipmentType.Weapon, 4, 760, weapon,
             Material("黑铁矿", 2), Material("紫杉木", 2), Material("盘羊角", 12), Material("碎兽骨", 4), Material("白鹿软革", 2)));
         Register(DocumentedEquipment("doc_dagger_04", "影缝", "匕首", EquipmentType.Weapon, 4, 640, weapon,
@@ -1451,15 +1431,15 @@ public static class EquipmentRegistry
             Material("永恒精金", 6), Material("时光古木", 1), Material("芬里尔之皮", 1), Material("贝希摩斯之骨", 1), Material("猛犸巨骨", 4)));
 
         Register(DocumentedEquipment("doc_sword_01_short", "短剑", "剑", EquipmentType.Weapon, 1, 70, weapon,
-            Material("铁矿", 5), Material("橡木", 1), Material("松木", 1)));
+            Material("铜矿", 7)));
         Register(DocumentedEquipment("doc_sword_02", "阔剑", "剑", EquipmentType.Weapon, 2, 160, weapon,
-            Material("铜矿", 12), Material("松木", 2), Material("橡木", 2)));
+            Material("铜矿", 14), Material("橡木", 2)));
         Register(DocumentedEquipment("doc_sword_02_long", "长剑", "剑", EquipmentType.Weapon, 2, 120, weapon,
-            Material("铜矿", 3), Material("橡木", 7), Material("生鞣兽皮", 2)));
+            Material("铁矿", 6), Material("橡木", 6)));
         Register(DocumentedEquipment("doc_sword_03", "霜纹剑", "剑", EquipmentType.Weapon, 3, 320, weapon,
             Material("黑铁矿", 6), Material("紫杉木", 1), Material("白蜡木", 1)));
         Register(DocumentedEquipment("doc_sword_03_saber", "斩马刀", "剑", EquipmentType.Weapon, 3, 280, weapon,
-            Material("铁矿", 2), Material("松木", 2), Material("紫杉木", 5), Material("白鹿软革", 1)));
+            Material("黑铁矿", 6), Material("铁矿", 2), Material("松木", 2)));
         Register(DocumentedEquipment("doc_sword_04", "晨曦之刃", "剑", EquipmentType.Weapon, 4, 800, weapon,
             Material("黑铁矿", 16), Material("白蜡木", 2), Material("紫杉木", 2)));
         Register(DocumentedEquipment("doc_sword_04_dusk", "暮色之剑", "剑", EquipmentType.Weapon, 4, 760, weapon,
@@ -1478,9 +1458,9 @@ public static class EquipmentRegistry
             Material("龙血铁", 2), Material("不朽古木", 5), Material("芬里尔之皮", 1), Material("时光古木", 1)));
 
         Register(DocumentedEquipment("doc_leather_02", "硬皮甲", "皮甲", EquipmentType.Armor, 2, 200, armor,
-            Material("生鞣兽皮", 16), Material("铁矿", 2), Material("铜矿", 2)));
+            Material("生鞣兽皮", 18), Material("铁矿", 2)));
         Register(DocumentedEquipment("doc_leather_03", "游侠轻甲", "皮甲", EquipmentType.Armor, 3, 380, armor,
-            Material("白鹿软革", 7), Material("秘银矿", 1), Material("黑铁矿", 1), Material("铁矿", 2)));
+            Material("白鹿软革", 8), Material("秘银矿", 1), Material("铁矿", 2)));
         Register(DocumentedEquipment("doc_leather_04", "影行甲", "皮甲", EquipmentType.Armor, 4, 640, armor,
             Material("白鹿软革", 12), Material("黑铁矿", 2), Material("秘银矿", 2)));
         Register(DocumentedEquipment("doc_leather_05", "龙皮甲", "皮甲", EquipmentType.Armor, 5, 1120, armor,
@@ -1491,17 +1471,17 @@ public static class EquipmentRegistry
             Material("芬里尔之皮", 3), Material("永恒精金", 1), Material("坍缩之核", 1), Material("贝希摩斯之骨", 1)));
 
         Register(DocumentedEquipment("doc_ring_01", "铜环", "戒指", EquipmentType.Accessory, 1, 100, accessory,
-            Material("铁矿", 8), Material("魔晶碎片", 1), Material("野鼬绒", 1)));
+            Material("铜矿", 10)));
         Register(DocumentedEquipment("doc_accessory_352", "铁指环", "戒指", EquipmentType.Accessory, 1, 90, accessory,
-            Material("铜矿", 7), Material("魔晶碎片", 1), Material("野鼬绒", 1)));
+            Material("铁矿", 9)));
         Register(DocumentedEquipment("doc_ring_02", "银戒", "戒指", EquipmentType.Accessory, 2, 180, accessory,
-            Material("铁矿", 14), Material("魔晶碎片", 2), Material("野鼬绒", 2)));
+            Material("铁矿", 16), Material("魔晶碎片", 2)));
         Register(DocumentedEquipment("doc_accessory_354", "金戒", "戒指", EquipmentType.Accessory, 2, 200, accessory,
-            Material("铜矿", 8), Material("魔晶碎片", 8), Material("野鼬绒", 4)));
+            Material("铜矿", 12), Material("魔晶碎片", 8)));
         Register(DocumentedEquipment("doc_ring_03", "宝石戒", "戒指", EquipmentType.Accessory, 3, 380, accessory,
-            Material("秘银矿", 6), Material("魔力结晶", 1), Material("霜隼羽", 1), Material("幽蓝冷焰", 1), Material("荧火残灵", 2)));
+            Material("秘银矿", 8), Material("魔力结晶", 1), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_accessory_356", "蛇戒", "戒指", EquipmentType.Accessory, 3, 330, accessory,
-            Material("铜矿", 2), Material("魔晶碎片", 1), Material("野鼬绒", 1), Material("幽蓝冷焰", 7), Material("荧火残灵", 1)));
+            Material("幽蓝冷焰", 7), Material("铜矿", 3), Material("魔晶碎片", 2)));
         Register(DocumentedEquipment("doc_ring_04", "月辉戒", "戒指", EquipmentType.Accessory, 4, 780, accessory,
             Material("秘银矿", 11), Material("魔力结晶", 2), Material("霜隼羽", 2), Material("幽蓝冷焰", 4), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_accessory_358", "星痕戒", "戒指", EquipmentType.Accessory, 4, 580, accessory,
@@ -1527,8 +1507,8 @@ public static class EquipmentRegistry
     private static void RegisterDocumentedArmorCoverage()
     {
         Color armor = new(0.48f, 0.34f, 0.22f);
-        Register(DocumentedEquipment("doc_armor_155", "布帽", "帽子", EquipmentType.Helmet, 1, 100, armor, Material("野鼬绒", 8), Material("荧火残灵", 1), Material("生鞣兽皮", 1)));
-        Register(DocumentedEquipment("doc_armor_156", "草帽", "帽子", EquipmentType.Helmet, 1, 70, armor, Material("野鼬绒", 5), Material("荧火残灵", 1), Material("生鞣兽皮", 1)));
+        Register(DocumentedEquipment("doc_armor_155", "布帽", "帽子", EquipmentType.Helmet, 1, 100, armor, Material("野鼬绒", 10)));
+        Register(DocumentedEquipment("doc_armor_156", "草帽", "帽子", EquipmentType.Helmet, 1, 70, armor, Material("野鼬绒", 7)));
         Register(DocumentedEquipment("doc_armor_157", "皮帽", "帽子", EquipmentType.Helmet, 2, 140, armor, Material("野鼬绒", 9), Material("荧火残灵", 5)));
         Register(DocumentedEquipment("doc_armor_158", "风帽", "帽子", EquipmentType.Helmet, 2, 130, armor, Material("野鼬绒", 3), Material("荧火残灵", 10)));
         Register(DocumentedEquipment("doc_armor_159", "旅者兜帽", "帽子", EquipmentType.Helmet, 3, 290, armor, Material("霜隼羽", 5), Material("幽蓝冷焰", 1), Material("荧火残灵", 5)));
@@ -1541,12 +1521,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_armor_166", "鸦羽帽", "帽子", EquipmentType.Helmet, 6, 2400, armor, Material("狮鹫羽", 3), Material("星坠之忆", 11), Material("幽蓝冷焰", 4)));
         Register(DocumentedEquipment("doc_armor_167", "无面兜帽", "帽子", EquipmentType.Helmet, 7, 6080, armor, Material("不死鸟羽", 7), Material("万象回响", 1), Material("星坠之忆", 2), Material("芬里尔之皮", 1)));
         Register(DocumentedEquipment("doc_armor_168", "命运之帽", "帽子", EquipmentType.Helmet, 7, 6400, armor, Material("狮鹫羽", 3), Material("万象回响", 9), Material("星坠之忆", 1)));
-        Register(DocumentedEquipment("doc_armor_169", "皮盔", "头盔", EquipmentType.Helmet, 1, 70, armor, Material("铜矿", 5), Material("碎兽骨", 1), Material("生鞣兽皮", 1)));
-        Register(DocumentedEquipment("doc_armor_170", "铁盔", "头盔", EquipmentType.Helmet, 1, 80, armor, Material("铜矿", 6), Material("碎兽骨", 1), Material("生鞣兽皮", 1)));
-        Register(DocumentedEquipment("doc_armor_171", "锁子盔", "头盔", EquipmentType.Helmet, 2, 180, armor, Material("铜矿", 14), Material("碎兽骨", 2), Material("生鞣兽皮", 2)));
-        Register(DocumentedEquipment("doc_armor_172", "半面盔", "头盔", EquipmentType.Helmet, 2, 180, armor, Material("铁矿", 2), Material("碎兽骨", 2), Material("生鞣兽皮", 14)));
-        Register(DocumentedEquipment("doc_armor_173", "覆面盔", "头盔", EquipmentType.Helmet, 3, 370, armor, Material("黑铁矿", 6), Material("盘羊角", 1), Material("白鹿软革", 1), Material("生鞣兽皮", 5)));
-        Register(DocumentedEquipment("doc_armor_174", "骑士盔", "头盔", EquipmentType.Helmet, 3, 320, armor, Material("铁矿", 2), Material("碎兽骨", 1), Material("白鹿软革", 7), Material("生鞣兽皮", 1)));
+        Register(DocumentedEquipment("doc_armor_169", "皮盔", "头盔", EquipmentType.Helmet, 1, 70, armor, Material("生鞣兽皮", 6), Material("碎兽骨", 1)));
+        Register(DocumentedEquipment("doc_armor_170", "铁盔", "头盔", EquipmentType.Helmet, 1, 80, armor, Material("铁矿", 8)));
+        Register(DocumentedEquipment("doc_armor_171", "锁子盔", "头盔", EquipmentType.Helmet, 2, 180, armor, Material("铜矿", 16), Material("生鞣兽皮", 2)));
+        Register(DocumentedEquipment("doc_armor_172", "半面盔", "头盔", EquipmentType.Helmet, 2, 180, armor, Material("铁矿", 9), Material("生鞣兽皮", 9)));
+        Register(DocumentedEquipment("doc_armor_173", "覆面盔", "头盔", EquipmentType.Helmet, 3, 370, armor, Material("黑铁矿", 7), Material("盘羊角", 1), Material("生鞣兽皮", 5)));
+        Register(DocumentedEquipment("doc_armor_174", "骑士盔", "头盔", EquipmentType.Helmet, 3, 320, armor, Material("白鹿软革", 7), Material("铁矿", 3), Material("碎兽骨", 1)));
         Register(DocumentedEquipment("doc_armor_175", "龙鳞盔", "头盔", EquipmentType.Helmet, 4, 640, armor, Material("秘银矿", 9), Material("盘羊角", 2), Material("白鹿软革", 5)));
         Register(DocumentedEquipment("doc_armor_176", "黑铁盔", "头盔", EquipmentType.Helmet, 4, 640, armor, Material("秘银矿", 3), Material("盘羊角", 2), Material("白鹿软革", 11)));
         Register(DocumentedEquipment("doc_armor_177", "狮鹫盔", "头盔", EquipmentType.Helmet, 5, 1520, armor, Material("星陨铁", 7), Material("猛犸巨骨", 1), Material("翼龙翼膜", 1), Material("白鹿软革", 2)));
@@ -1555,11 +1535,11 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_armor_180", "梦魇盔", "头盔", EquipmentType.Helmet, 6, 3200, armor, Material("龙血铁", 3), Material("猛犸巨骨", 2), Material("翼龙翼膜", 15)));
         Register(DocumentedEquipment("doc_armor_181", "不死者之盔", "头盔", EquipmentType.Helmet, 7, 6080, armor, Material("坍缩之核", 7), Material("贝希摩斯之骨", 1), Material("芬里尔之皮", 1), Material("翼龙翼膜", 2)));
         Register(DocumentedEquipment("doc_armor_182", "皇帝盔", "头盔", EquipmentType.Helmet, 7, 6080, armor, Material("星陨铁", 2), Material("猛犸巨骨", 2), Material("芬里尔之皮", 8), Material("翼龙翼膜", 2)));
-        Register(DocumentedEquipment("doc_armor_183", "学徒袍", "法袍", EquipmentType.Armor, 1, 80, armor, Material("野鼬绒", 6), Material("荧火残灵", 1), Material("魔晶碎片", 1)));
-        Register(DocumentedEquipment("doc_armor_184", "粗布袍", "法袍", EquipmentType.Armor, 1, 70, armor, Material("野鼬绒", 5), Material("荧火残灵", 1), Material("魔晶碎片", 1)));
-        Register(DocumentedEquipment("doc_armor_185", "元素长袍", "法袍", EquipmentType.Armor, 2, 200, armor, Material("野鼬绒", 16), Material("荧火残灵", 2), Material("魔晶碎片", 2)));
+        Register(DocumentedEquipment("doc_armor_183", "学徒袍", "法袍", EquipmentType.Armor, 1, 80, armor, Material("野鼬绒", 7), Material("荧火残灵", 1)));
+        Register(DocumentedEquipment("doc_armor_184", "粗布袍", "法袍", EquipmentType.Armor, 1, 70, armor, Material("野鼬绒", 7)));
+        Register(DocumentedEquipment("doc_armor_185", "元素长袍", "法袍", EquipmentType.Armor, 2, 200, armor, Material("野鼬绒", 18), Material("魔晶碎片", 2)));
         Register(DocumentedEquipment("doc_armor_186", "旅者袍", "法袍", EquipmentType.Armor, 2, 140, armor, Material("野鼬绒", 2), Material("荧火残灵", 12)));
-        Register(DocumentedEquipment("doc_armor_187", "贤者长袍", "法袍", EquipmentType.Armor, 3, 280, armor, Material("霜隼羽", 5), Material("幽蓝冷焰", 1), Material("荧火残灵", 2), Material("魔晶碎片", 2)));
+        Register(DocumentedEquipment("doc_armor_187", "贤者长袍", "法袍", EquipmentType.Armor, 3, 280, armor, Material("霜隼羽", 5), Material("幽蓝冷焰", 1), Material("荧火残灵", 4)));
         Register(DocumentedEquipment("doc_armor_188", "月光袍", "法袍", EquipmentType.Armor, 3, 390, armor, Material("野鼬绒", 4), Material("幽蓝冷焰", 8), Material("荧火残灵", 3)));
         Register(DocumentedEquipment("doc_armor_189", "星辉袍", "法袍", EquipmentType.Armor, 4, 760, armor, Material("霜隼羽", 15), Material("幽蓝冷焰", 4)));
         Register(DocumentedEquipment("doc_armor_190", "暗影袍", "法袍", EquipmentType.Armor, 4, 780, armor, Material("霜隼羽", 2), Material("幽蓝冷焰", 15), Material("荧火残灵", 2), Material("魔力结晶", 2)));
@@ -1569,17 +1549,17 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_armor_194", "深渊袍", "法袍", EquipmentType.Armor, 6, 2240, armor, Material("狮鹫羽", 3), Material("星坠之忆", 9), Material("龙息魔石", 2)));
         Register(DocumentedEquipment("doc_armor_195", "世界织袍", "法袍", EquipmentType.Armor, 7, 5760, armor, Material("不死鸟羽", 7), Material("混沌魔石", 1), Material("万象回响", 1)));
         Register(DocumentedEquipment("doc_armor_196", "寂灭袍", "法袍", EquipmentType.Armor, 7, 5440, armor, Material("狮鹫羽", 2), Material("万象回响", 7), Material("混沌魔石", 1)));
-        Register(DocumentedEquipment("doc_armor_198", "软革甲", "皮甲", EquipmentType.Armor, 1, 70, armor, Material("生鞣兽皮", 5), Material("铁矿", 1), Material("铜矿", 1)));
-        Register(DocumentedEquipment("doc_armor_200", "猎装", "皮甲", EquipmentType.Armor, 2, 140, armor, Material("生鞣兽皮", 3), Material("铁矿", 9), Material("铜矿", 2)));
+        Register(DocumentedEquipment("doc_armor_198", "软革甲", "皮甲", EquipmentType.Armor, 1, 70, armor, Material("生鞣兽皮", 7)));
+        Register(DocumentedEquipment("doc_armor_200", "猎装", "皮甲", EquipmentType.Armor, 2, 140, armor, Material("生鞣兽皮", 12), Material("铜矿", 2)));
         Register(DocumentedEquipment("doc_armor_202", "蛇皮甲", "皮甲", EquipmentType.Armor, 3, 380, armor, Material("生鞣兽皮", 2), Material("黑铁矿", 8), Material("秘银矿", 1)));
         Register(DocumentedEquipment("doc_armor_204", "夜行皮甲", "皮甲", EquipmentType.Armor, 4, 560, armor, Material("白鹿软革", 3), Material("秘银矿", 9), Material("黑铁矿", 2)));
         Register(DocumentedEquipment("doc_armor_206", "梦魇皮甲", "皮甲", EquipmentType.Armor, 5, 1520, armor, Material("白鹿软革", 2), Material("星陨铁", 8), Material("龙血铁", 1)));
         Register(DocumentedEquipment("doc_armor_208", "噬魂皮甲", "皮甲", EquipmentType.Armor, 6, 2560, armor, Material("翼龙翼膜", 2), Material("龙血铁", 11), Material("星陨铁", 2), Material("黑铁矿", 4)));
         Register(DocumentedEquipment("doc_armor_210", "混沌皮甲", "皮甲", EquipmentType.Armor, 7, 5760, armor, Material("翼龙翼膜", 4), Material("永恒精金", 7), Material("坍缩之核", 1)));
-        Register(DocumentedEquipment("doc_armor_211", "铁片甲", "铠甲", EquipmentType.Armor, 1, 70, armor, Material("铁矿", 5), Material("魔晶碎片", 1), Material("碎兽骨", 1)));
-        Register(DocumentedEquipment("doc_armor_212", "链甲", "铠甲", EquipmentType.Armor, 1, 90, armor, Material("铜矿", 7), Material("魔晶碎片", 1), Material("碎兽骨", 1)));
-        Register(DocumentedEquipment("doc_armor_213", "锁子甲", "铠甲", EquipmentType.Armor, 2, 140, armor, Material("铜矿", 10), Material("魔晶碎片", 2), Material("碎兽骨", 2)));
-        Register(DocumentedEquipment("doc_armor_214", "半身板甲", "铠甲", EquipmentType.Armor, 2, 160, armor, Material("铜矿", 3), Material("魔晶碎片", 11), Material("碎兽骨", 2)));
+        Register(DocumentedEquipment("doc_armor_211", "铁片甲", "铠甲", EquipmentType.Armor, 1, 70, armor, Material("铁矿", 7)));
+        Register(DocumentedEquipment("doc_armor_212", "链甲", "铠甲", EquipmentType.Armor, 1, 90, armor, Material("铜矿", 9)));
+        Register(DocumentedEquipment("doc_armor_213", "锁子甲", "铠甲", EquipmentType.Armor, 2, 140, armor, Material("铜矿", 12), Material("碎兽骨", 2)));
+        Register(DocumentedEquipment("doc_armor_214", "半身板甲", "铠甲", EquipmentType.Armor, 2, 160, armor, Material("铁矿", 14), Material("生鞣兽皮", 2)));
         Register(DocumentedEquipment("doc_armor_215", "全身板甲", "铠甲", EquipmentType.Armor, 3, 240, armor, Material("黑铁矿", 4), Material("魔力结晶", 1), Material("盘羊角", 1)));
         Register(DocumentedEquipment("doc_armor_216", "骑士甲", "铠甲", EquipmentType.Armor, 3, 380, armor, Material("铜矿", 4), Material("魔力结晶", 8), Material("魔晶碎片", 2)));
         Register(DocumentedEquipment("doc_armor_217", "龙鳞甲", "铠甲", EquipmentType.Armor, 4, 560, armor, Material("秘银矿", 10), Material("魔力结晶", 2), Material("盘羊角", 2)));
@@ -1590,12 +1570,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_armor_222", "堕落者甲", "铠甲", EquipmentType.Armor, 6, 2080, armor, Material("星陨铁", 3), Material("龙息魔石", 10)));
         Register(DocumentedEquipment("doc_armor_223", "皇帝铠甲", "铠甲", EquipmentType.Armor, 7, 5120, armor, Material("永恒精金", 5), Material("混沌魔石", 1), Material("贝希摩斯之骨", 1), Material("芬里尔之皮", 1)));
         Register(DocumentedEquipment("doc_armor_224", "不死战甲", "铠甲", EquipmentType.Armor, 7, 4160, armor, Material("龙血铁", 2), Material("混沌魔石", 5), Material("贝希摩斯之骨", 1)));
-        Register(DocumentedEquipment("doc_armor_225", "铁板甲", "装甲", EquipmentType.Armor, 1, 90, armor, Material("铁矿", 7), Material("生鞣兽皮", 1), Material("魔晶碎片", 1)));
-        Register(DocumentedEquipment("doc_armor_226", "重装甲", "装甲", EquipmentType.Armor, 1, 60, armor, Material("铜矿", 4), Material("生鞣兽皮", 1), Material("魔晶碎片", 1)));
-        Register(DocumentedEquipment("doc_armor_227", "攻城甲", "装甲", EquipmentType.Armor, 2, 200, armor, Material("铁矿", 16), Material("生鞣兽皮", 2), Material("魔晶碎片", 2)));
-        Register(DocumentedEquipment("doc_armor_228", "堡垒甲", "装甲", EquipmentType.Armor, 2, 170, armor, Material("铁矿", 3), Material("生鞣兽皮", 2), Material("碎兽骨", 12)));
-        Register(DocumentedEquipment("doc_armor_229", "壁垒甲", "装甲", EquipmentType.Armor, 3, 360, armor, Material("黑铁矿", 6), Material("白鹿软革", 1), Material("魔力结晶", 1), Material("盘羊角", 1)));
-        Register(DocumentedEquipment("doc_armor_230", "巨人甲", "装甲", EquipmentType.Armor, 3, 370, armor, Material("铜矿", 2), Material("生鞣兽皮", 1), Material("盘羊角", 8), Material("魔晶碎片", 1), Material("碎兽骨", 1)));
+        Register(DocumentedEquipment("doc_armor_225", "铁板甲", "装甲", EquipmentType.Armor, 1, 90, armor, Material("铁矿", 9)));
+        Register(DocumentedEquipment("doc_armor_226", "重装甲", "装甲", EquipmentType.Armor, 1, 60, armor, Material("铁矿", 5), Material("生鞣兽皮", 1)));
+        Register(DocumentedEquipment("doc_armor_227", "攻城甲", "装甲", EquipmentType.Armor, 2, 200, armor, Material("铁矿", 18), Material("生鞣兽皮", 2)));
+        Register(DocumentedEquipment("doc_armor_228", "堡垒甲", "装甲", EquipmentType.Armor, 2, 170, armor, Material("铁矿", 9), Material("碎兽骨", 8)));
+        Register(DocumentedEquipment("doc_armor_229", "壁垒甲", "装甲", EquipmentType.Armor, 3, 360, armor, Material("黑铁矿", 7), Material("白鹿软革", 1), Material("盘羊角", 1)));
+        Register(DocumentedEquipment("doc_armor_230", "巨人甲", "装甲", EquipmentType.Armor, 3, 370, armor, Material("盘羊角", 8), Material("铜矿", 3), Material("生鞣兽皮", 2)));
         Register(DocumentedEquipment("doc_armor_231", "魔像甲", "装甲", EquipmentType.Armor, 4, 460, armor, Material("黑铁矿", 5), Material("白鹿软革", 2), Material("魔力结晶", 2), Material("盘羊角", 2), Material("魔晶碎片", 2)));
         Register(DocumentedEquipment("doc_armor_232", "黑曜装甲", "装甲", EquipmentType.Armor, 4, 600, armor, Material("秘银矿", 2), Material("白鹿软革", 2), Material("魔力结晶", 10), Material("盘羊角", 1)));
         Register(DocumentedEquipment("doc_armor_233", "龙钢甲", "装甲", EquipmentType.Armor, 5, 1280, armor, Material("星陨铁", 5), Material("翼龙翼膜", 1), Material("猛犸巨骨", 1), Material("龙息魔石", 1)));
@@ -1604,9 +1584,9 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_armor_236", "霜巨人甲", "装甲", EquipmentType.Armor, 6, 3040, armor, Material("龙血铁", 3), Material("翼龙翼膜", 2), Material("龙息魔石", 12), Material("猛犸巨骨", 2)));
         Register(DocumentedEquipment("doc_armor_237", "灭世装甲", "装甲", EquipmentType.Armor, 7, 5440, armor, Material("永恒精金", 5), Material("芬里尔之皮", 1), Material("混沌魔石", 1), Material("贝希摩斯之骨", 1), Material("龙息魔石", 2)));
         Register(DocumentedEquipment("doc_armor_238", "世界之甲", "装甲", EquipmentType.Armor, 7, 5440, armor, Material("龙血铁", 4), Material("翼龙翼膜", 2), Material("混沌魔石", 6), Material("贝希摩斯之骨", 1)));
-        Register(DocumentedEquipment("doc_armor_239", "布鞋", "鞋子", EquipmentType.Armor, 1, 100, armor, Material("生鞣兽皮", 8), Material("野鼬绒", 1), Material("铁矿", 1)));
-        Register(DocumentedEquipment("doc_armor_240", "草鞋", "鞋子", EquipmentType.Armor, 1, 70, armor, Material("生鞣兽皮", 5), Material("野鼬绒", 1), Material("铜矿", 1)));
-        Register(DocumentedEquipment("doc_armor_241", "皮靴", "鞋子", EquipmentType.Armor, 2, 180, armor, Material("生鞣兽皮", 14), Material("野鼬绒", 2), Material("铁矿", 2)));
+        Register(DocumentedEquipment("doc_armor_239", "布鞋", "鞋子", EquipmentType.Armor, 1, 100, armor, Material("野鼬绒", 10)));
+        Register(DocumentedEquipment("doc_armor_240", "草鞋", "鞋子", EquipmentType.Armor, 1, 70, armor, Material("生鞣兽皮", 7)));
+        Register(DocumentedEquipment("doc_armor_241", "皮靴", "鞋子", EquipmentType.Armor, 2, 180, armor, Material("生鞣兽皮", 16), Material("野鼬绒", 2)));
         Register(DocumentedEquipment("doc_armor_242", "旅者靴", "鞋子", EquipmentType.Armor, 2, 130, armor, Material("生鞣兽皮", 3), Material("野鼬绒", 10)));
         Register(DocumentedEquipment("doc_armor_243", "游侠靴", "鞋子", EquipmentType.Armor, 3, 360, armor, Material("白鹿软革", 7), Material("霜隼羽", 1), Material("野鼬绒", 4)));
         Register(DocumentedEquipment("doc_armor_244", "软底靴", "鞋子", EquipmentType.Armor, 3, 360, armor, Material("生鞣兽皮", 2), Material("霜隼羽", 8), Material("野鼬绒", 2)));
@@ -1618,12 +1598,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_armor_250", "逐星靴", "鞋子", EquipmentType.Armor, 6, 3040, armor, Material("翼龙翼膜", 3), Material("狮鹫羽", 16)));
         Register(DocumentedEquipment("doc_armor_251", "瞬息靴", "鞋子", EquipmentType.Armor, 7, 6400, armor, Material("芬里尔之皮", 7), Material("不死鸟羽", 1), Material("坍缩之核", 1), Material("永恒精金", 1)));
         Register(DocumentedEquipment("doc_armor_252", "虚空之靴", "鞋子", EquipmentType.Armor, 7, 5120, armor, Material("翼龙翼膜", 4), Material("不死鸟羽", 5), Material("坍缩之核", 1), Material("永恒精金", 1)));
-        Register(DocumentedEquipment("doc_armor_253", "铁靴", "战靴", EquipmentType.Armor, 1, 80, armor, Material("生鞣兽皮", 6), Material("铜矿", 1), Material("野鼬绒", 1)));
-        Register(DocumentedEquipment("doc_armor_254", "钉靴", "战靴", EquipmentType.Armor, 1, 60, armor, Material("生鞣兽皮", 4), Material("铁矿", 1), Material("野鼬绒", 1)));
-        Register(DocumentedEquipment("doc_armor_255", "重靴", "战靴", EquipmentType.Armor, 2, 180, armor, Material("生鞣兽皮", 14), Material("铜矿", 2), Material("野鼬绒", 2)));
-        Register(DocumentedEquipment("doc_armor_256", "骑士靴", "战靴", EquipmentType.Armor, 2, 120, armor, Material("生鞣兽皮", 2), Material("铜矿", 2), Material("野鼬绒", 8)));
-        Register(DocumentedEquipment("doc_armor_257", "壁垒战靴", "战靴", EquipmentType.Armor, 3, 380, armor, Material("白鹿软革", 7), Material("黑铁矿", 1), Material("霜隼羽", 1), Material("野鼬绒", 2)));
-        Register(DocumentedEquipment("doc_armor_258", "马刺靴", "战靴", EquipmentType.Armor, 3, 280, armor, Material("生鞣兽皮", 1), Material("铁矿", 1), Material("霜隼羽", 6), Material("野鼬绒", 2)));
+        Register(DocumentedEquipment("doc_armor_253", "铁靴", "战靴", EquipmentType.Armor, 1, 80, armor, Material("铁矿", 8)));
+        Register(DocumentedEquipment("doc_armor_254", "钉靴", "战靴", EquipmentType.Armor, 1, 60, armor, Material("生鞣兽皮", 5), Material("铁矿", 1)));
+        Register(DocumentedEquipment("doc_armor_255", "重靴", "战靴", EquipmentType.Armor, 2, 180, armor, Material("生鞣兽皮", 16), Material("铜矿", 2)));
+        Register(DocumentedEquipment("doc_armor_256", "骑士靴", "战靴", EquipmentType.Armor, 2, 120, armor, Material("铁矿", 10), Material("生鞣兽皮", 2)));
+        Register(DocumentedEquipment("doc_armor_257", "壁垒战靴", "战靴", EquipmentType.Armor, 3, 380, armor, Material("白鹿软革", 8), Material("黑铁矿", 1), Material("野鼬绒", 2)));
+        Register(DocumentedEquipment("doc_armor_258", "马刺靴", "战靴", EquipmentType.Armor, 3, 280, armor, Material("霜隼羽", 6), Material("生鞣兽皮", 3), Material("铁矿", 1)));
         Register(DocumentedEquipment("doc_armor_259", "雷音靴", "战靴", EquipmentType.Armor, 4, 520, armor, Material("白鹿软革", 7), Material("秘银矿", 2), Material("霜隼羽", 4)));
         Register(DocumentedEquipment("doc_armor_260", "岩靴", "战靴", EquipmentType.Armor, 4, 480, armor, Material("白鹿软革", 3), Material("秘银矿", 1), Material("霜隼羽", 8)));
         Register(DocumentedEquipment("doc_armor_261", "龙爪靴", "战靴", EquipmentType.Armor, 5, 1200, armor, Material("翼龙翼膜", 5), Material("龙血铁", 1), Material("狮鹫羽", 1), Material("霜隼羽", 2)));
@@ -1632,12 +1612,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_armor_264", "碎地靴", "战靴", EquipmentType.Armor, 6, 2720, armor, Material("翼龙翼膜", 2), Material("星陨铁", 2), Material("狮鹫羽", 13)));
         Register(DocumentedEquipment("doc_armor_265", "泰坦战靴", "战靴", EquipmentType.Armor, 7, 5440, armor, Material("芬里尔之皮", 5), Material("坍缩之核", 1), Material("不死鸟羽", 1), Material("狮鹫羽", 2), Material("贝希摩斯之骨", 1)));
         Register(DocumentedEquipment("doc_armor_266", "灭世之靴", "战靴", EquipmentType.Armor, 7, 5120, armor, Material("翼龙翼膜", 2), Material("星陨铁", 1), Material("不死鸟羽", 7), Material("狮鹫羽", 1)));
-        Register(DocumentedEquipment("doc_armor_267", "布手套", "手套", EquipmentType.Armor, 1, 60, armor, Material("生鞣兽皮", 4), Material("荧火残灵", 1), Material("野鼬绒", 1)));
-        Register(DocumentedEquipment("doc_armor_268", "粗皮手套", "手套", EquipmentType.Armor, 1, 100, armor, Material("生鞣兽皮", 8), Material("荧火残灵", 1), Material("野鼬绒", 1)));
-        Register(DocumentedEquipment("doc_armor_269", "锁子手套", "手套", EquipmentType.Armor, 2, 120, armor, Material("生鞣兽皮", 8), Material("荧火残灵", 2), Material("铁矿", 2)));
-        Register(DocumentedEquipment("doc_armor_270", "猎手套", "手套", EquipmentType.Armor, 2, 130, armor, Material("生鞣兽皮", 3), Material("荧火残灵", 2), Material("铜矿", 8)));
-        Register(DocumentedEquipment("doc_armor_271", "箭手手套", "手套", EquipmentType.Armor, 3, 360, armor, Material("白鹿软革", 6), Material("幽蓝冷焰", 1), Material("黑铁矿", 1), Material("秘银矿", 1)));
-        Register(DocumentedEquipment("doc_armor_272", "精工手套", "手套", EquipmentType.Armor, 3, 380, armor, Material("生鞣兽皮", 4), Material("荧火残灵", 2), Material("黑铁矿", 7), Material("秘银矿", 1)));
+        Register(DocumentedEquipment("doc_armor_267", "布手套", "手套", EquipmentType.Armor, 1, 60, armor, Material("野鼬绒", 6)));
+        Register(DocumentedEquipment("doc_armor_268", "粗皮手套", "手套", EquipmentType.Armor, 1, 100, armor, Material("生鞣兽皮", 10)));
+        Register(DocumentedEquipment("doc_armor_269", "锁子手套", "手套", EquipmentType.Armor, 2, 120, armor, Material("铁矿", 6), Material("生鞣兽皮", 6)));
+        Register(DocumentedEquipment("doc_armor_270", "猎手套", "手套", EquipmentType.Armor, 2, 130, armor, Material("生鞣兽皮", 7), Material("铜矿", 6)));
+        Register(DocumentedEquipment("doc_armor_271", "箭手手套", "手套", EquipmentType.Armor, 3, 360, armor, Material("白鹿软革", 7), Material("幽蓝冷焰", 1), Material("秘银矿", 1)));
+        Register(DocumentedEquipment("doc_armor_272", "精工手套", "手套", EquipmentType.Armor, 3, 380, armor, Material("黑铁矿", 8), Material("生鞣兽皮", 4), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_armor_273", "影织手套", "手套", EquipmentType.Armor, 4, 520, armor, Material("白鹿软革", 6), Material("幽蓝冷焰", 2), Material("黑铁矿", 2), Material("秘银矿", 2), Material("铁矿", 4)));
         Register(DocumentedEquipment("doc_armor_274", "法师手套", "手套", EquipmentType.Armor, 4, 800, armor, Material("白鹿软革", 8), Material("幽蓝冷焰", 8), Material("黑铁矿", 3), Material("秘银矿", 1)));
         Register(DocumentedEquipment("doc_armor_275", "龙鳞手套", "手套", EquipmentType.Armor, 5, 960, armor, Material("翼龙翼膜", 3), Material("星坠之忆", 1), Material("星陨铁", 1), Material("龙血铁", 1)));
@@ -1646,8 +1626,8 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_armor_278", "吸魂手套", "手套", EquipmentType.Armor, 6, 2240, armor, Material("翼龙翼膜", 2), Material("星坠之忆", 2), Material("狮鹫羽", 9), Material("星陨铁", 1)));
         Register(DocumentedEquipment("doc_armor_279", "命运手套", "手套", EquipmentType.Armor, 7, 6400, armor, Material("芬里尔之皮", 6), Material("万象回响", 1), Material("不死鸟羽", 1), Material("永恒精金", 1), Material("坍缩之核", 1)));
         Register(DocumentedEquipment("doc_armor_280", "混沌手套", "手套", EquipmentType.Armor, 7, 4480, armor, Material("翼龙翼膜", 2), Material("星坠之忆", 2), Material("不死鸟羽", 5), Material("永恒精金", 1)));
-        Register(DocumentedEquipment("doc_armor_281", "铁护手", "护手", EquipmentType.Armor, 1, 80, armor, Material("铁矿", 6), Material("碎兽骨", 1), Material("生鞣兽皮", 1)));
-        Register(DocumentedEquipment("doc_armor_282", "链甲护手", "护手", EquipmentType.Armor, 1, 70, armor, Material("铜矿", 5), Material("碎兽骨", 1), Material("生鞣兽皮", 1)));
+        Register(DocumentedEquipment("doc_armor_281", "铁护手", "护手", EquipmentType.Armor, 1, 80, armor, Material("铁矿", 8)));
+        Register(DocumentedEquipment("doc_armor_282", "链甲护手", "护手", EquipmentType.Armor, 1, 70, armor, Material("铜矿", 7)));
         Register(DocumentedEquipment("doc_armor_283", "重护手", "护手", EquipmentType.Armor, 2, 170, armor, Material("铜矿", 13), Material("碎兽骨", 4)));
         Register(DocumentedEquipment("doc_armor_284", "尖刺护手", "护手", EquipmentType.Armor, 2, 180, armor, Material("铜矿", 2), Material("碎兽骨", 16)));
         Register(DocumentedEquipment("doc_armor_285", "壁垒护手", "护手", EquipmentType.Armor, 3, 360, armor, Material("黑铁矿", 7), Material("盘羊角", 1), Material("碎兽骨", 4)));
@@ -1660,10 +1640,10 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_armor_292", "山岳护手", "护手", EquipmentType.Armor, 6, 2560, armor, Material("龙血铁", 2), Material("猛犸巨骨", 14)));
         Register(DocumentedEquipment("doc_armor_293", "泰坦之拳", "护手", EquipmentType.Armor, 7, 5120, armor, Material("坍缩之核", 6), Material("贝希摩斯之骨", 1), Material("芬里尔之皮", 1)));
         Register(DocumentedEquipment("doc_armor_294", "灭世护手", "护手", EquipmentType.Armor, 7, 4480, armor, Material("龙血铁", 4), Material("贝希摩斯之骨", 5), Material("芬里尔之皮", 1)));
-        Register(DocumentedEquipment("doc_armor_295", "兽皮甲", "战兽护甲", EquipmentType.Armor, 1, 70, armor, Material("生鞣兽皮", 5), Material("魔晶碎片", 1), Material("铁矿", 1)));
-        Register(DocumentedEquipment("doc_armor_296", "骨甲", "战兽护甲", EquipmentType.Armor, 1, 90, armor, Material("生鞣兽皮", 7), Material("魔晶碎片", 1), Material("铜矿", 1)));
-        Register(DocumentedEquipment("doc_armor_297", "硬革兽甲", "战兽护甲", EquipmentType.Armor, 2, 180, armor, Material("生鞣兽皮", 14), Material("铜矿", 2), Material("铁矿", 2)));
-        Register(DocumentedEquipment("doc_armor_298", "鳞甲", "战兽护甲", EquipmentType.Armor, 2, 130, armor, Material("生鞣兽皮", 2), Material("铜矿", 9), Material("魔晶碎片", 2)));
+        Register(DocumentedEquipment("doc_armor_295", "兽皮甲", "战兽护甲", EquipmentType.Armor, 1, 70, armor, Material("生鞣兽皮", 7)));
+        Register(DocumentedEquipment("doc_armor_296", "骨甲", "战兽护甲", EquipmentType.Armor, 1, 90, armor, Material("碎兽骨", 9)));
+        Register(DocumentedEquipment("doc_armor_297", "硬革兽甲", "战兽护甲", EquipmentType.Armor, 2, 180, armor, Material("生鞣兽皮", 16), Material("铜矿", 2)));
+        Register(DocumentedEquipment("doc_armor_298", "鳞甲", "战兽护甲", EquipmentType.Armor, 2, 130, armor, Material("铜矿", 11), Material("生鞣兽皮", 2)));
         Register(DocumentedEquipment("doc_armor_299", "合金兽甲", "战兽护甲", EquipmentType.Armor, 3, 320, armor, Material("白鹿软革", 6), Material("秘银矿", 1), Material("黑铁矿", 1)));
         Register(DocumentedEquipment("doc_armor_300", "刺甲", "战兽护甲", EquipmentType.Armor, 3, 260, armor, Material("生鞣兽皮", 2), Material("魔力结晶", 5), Material("秘银矿", 1)));
         Register(DocumentedEquipment("doc_armor_301", "魔鳞甲", "战兽护甲", EquipmentType.Armor, 4, 800, armor, Material("白鹿软革", 14), Material("黑铁矿", 2), Material("秘银矿", 2), Material("魔力结晶", 2)));
@@ -1674,12 +1654,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_armor_306", "芬里尔甲", "战兽护甲", EquipmentType.Armor, 6, 2720, armor, Material("翼龙翼膜", 2), Material("星陨铁", 13), Material("龙息魔石", 2)));
         Register(DocumentedEquipment("doc_armor_307", "巨龙甲", "战兽护甲", EquipmentType.Armor, 7, 4480, armor, Material("芬里尔之皮", 5), Material("永恒精金", 1), Material("坍缩之核", 1)));
         Register(DocumentedEquipment("doc_armor_308", "贝希摩斯甲", "战兽护甲", EquipmentType.Armor, 7, 5120, armor, Material("翼龙翼膜", 4), Material("混沌魔石", 5), Material("坍缩之核", 1), Material("永恒精金", 1)));
-        Register(DocumentedEquipment("doc_armor_309", "木盾", "盾牌", EquipmentType.Shield, 1, 60, armor, Material("松木", 4), Material("铁矿", 1), Material("碎兽骨", 1)));
-        Register(DocumentedEquipment("doc_armor_310", "柳条盾", "盾牌", EquipmentType.Shield, 1, 90, armor, Material("松木", 7), Material("铁矿", 1), Material("碎兽骨", 1)));
-        Register(DocumentedEquipment("doc_armor_311", "圆盾", "盾牌", EquipmentType.Shield, 2, 140, armor, Material("橡木", 10), Material("铜矿", 2), Material("碎兽骨", 2)));
-        Register(DocumentedEquipment("doc_armor_312", "铁盾", "盾牌", EquipmentType.Shield, 2, 180, armor, Material("橡木", 8), Material("铜矿", 8), Material("碎兽骨", 2)));
-        Register(DocumentedEquipment("doc_armor_313", "骑士盾", "盾牌", EquipmentType.Shield, 3, 400, armor, Material("紫杉木", 6), Material("秘银矿", 1), Material("盘羊角", 1), Material("生鞣兽皮", 4), Material("白鹿软革", 1)));
-        Register(DocumentedEquipment("doc_armor_314", "塔盾", "盾牌", EquipmentType.Shield, 3, 240, armor, Material("松木", 1), Material("铁矿", 1), Material("碎兽骨", 1), Material("生鞣兽皮", 1), Material("白鹿软革", 5)));
+        Register(DocumentedEquipment("doc_armor_309", "木盾", "盾牌", EquipmentType.Shield, 1, 60, armor, Material("橡木", 6)));
+        Register(DocumentedEquipment("doc_armor_310", "柳条盾", "盾牌", EquipmentType.Shield, 1, 90, armor, Material("松木", 9)));
+        Register(DocumentedEquipment("doc_armor_311", "圆盾", "盾牌", EquipmentType.Shield, 2, 140, armor, Material("橡木", 12), Material("铜矿", 2)));
+        Register(DocumentedEquipment("doc_armor_312", "铁盾", "盾牌", EquipmentType.Shield, 2, 180, armor, Material("铁矿", 10), Material("橡木", 8)));
+        Register(DocumentedEquipment("doc_armor_313", "骑士盾", "盾牌", EquipmentType.Shield, 3, 400, armor, Material("紫杉木", 8), Material("秘银矿", 1), Material("生鞣兽皮", 4)));
+        Register(DocumentedEquipment("doc_armor_314", "塔盾", "盾牌", EquipmentType.Shield, 3, 240, armor, Material("白鹿软革", 5), Material("松木", 3), Material("铁矿", 1)));
         Register(DocumentedEquipment("doc_armor_315", "龙鳞盾", "盾牌", EquipmentType.Shield, 4, 500, armor, Material("白蜡木", 3), Material("黑铁矿", 2), Material("盘羊角", 2), Material("白鹿软革", 5), Material("生鞣兽皮", 2)));
         Register(DocumentedEquipment("doc_armor_316", "黑铁盾", "盾牌", EquipmentType.Shield, 4, 540, armor, Material("白蜡木", 3), Material("黑铁矿", 2), Material("盘羊角", 1), Material("白鹿软革", 7), Material("生鞣兽皮", 2)));
         Register(DocumentedEquipment("doc_armor_317", "秘银盾", "盾牌", EquipmentType.Shield, 5, 1600, armor, Material("月桂木", 6), Material("龙血铁", 1), Material("猛犸巨骨", 1), Material("翼龙翼膜", 1), Material("白鹿软革", 4)));
@@ -1703,12 +1683,12 @@ public static class EquipmentRegistry
         Color staffColor = new(0.40f, 0.24f, 0.58f);
         Color beastColor = new(0.58f, 0.42f, 0.24f);
 
-        Register(DocumentedEquipment("doc_battleaxe_woodcutter", "伐木斧", "战斧", EquipmentType.Weapon, 1, 100, battleaxeColor, Material("铁矿", 8), Material("橡木", 1), Material("生鞣兽皮", 1)));
-        Register(DocumentedEquipment("doc_battleaxe_hatchet", "单手斧", "战斧", EquipmentType.Weapon, 1, 80, battleaxeColor, Material("铜矿", 6), Material("松木", 1), Material("生鞣兽皮", 1)));
-        Register(DocumentedEquipment("doc_battleaxe_war", "战斧", "战斧", EquipmentType.Weapon, 2, 200, battleaxeColor, Material("铁矿", 16), Material("松木", 2), Material("生鞣兽皮", 2)));
-        Register(DocumentedEquipment("doc_battleaxe_wavebreaker", "断浪斧", "战斧", EquipmentType.Weapon, 2, 160, battleaxeColor, Material("铁矿", 2), Material("橡木", 2), Material("生鞣兽皮", 12)));
-        Register(DocumentedEquipment("doc_battleaxe_rocksplitter", "裂岩斧", "战斧", EquipmentType.Weapon, 3, 400, battleaxeColor, Material("秘银矿", 7), Material("白蜡木", 1), Material("白鹿软革", 1), Material("生鞣兽皮", 4)));
-        Register(DocumentedEquipment("doc_battleaxe_mountain", "劈山斧", "战斧", EquipmentType.Weapon, 3, 380, battleaxeColor, Material("铜矿", 2), Material("橡木", 1), Material("白鹿软革", 8), Material("生鞣兽皮", 3)));
+        Register(DocumentedEquipment("doc_battleaxe_woodcutter", "伐木斧", "战斧", EquipmentType.Weapon, 1, 100, battleaxeColor, Material("铁矿", 9), Material("橡木", 1)));
+        Register(DocumentedEquipment("doc_battleaxe_hatchet", "单手斧", "战斧", EquipmentType.Weapon, 1, 80, battleaxeColor, Material("铜矿", 8)));
+        Register(DocumentedEquipment("doc_battleaxe_war", "战斧", "战斧", EquipmentType.Weapon, 2, 200, battleaxeColor, Material("铁矿", 18), Material("松木", 2)));
+        Register(DocumentedEquipment("doc_battleaxe_wavebreaker", "断浪斧", "战斧", EquipmentType.Weapon, 2, 160, battleaxeColor, Material("铁矿", 14), Material("橡木", 2)));
+        Register(DocumentedEquipment("doc_battleaxe_rocksplitter", "裂岩斧", "战斧", EquipmentType.Weapon, 3, 400, battleaxeColor, Material("秘银矿", 8), Material("白蜡木", 1), Material("生鞣兽皮", 4)));
+        Register(DocumentedEquipment("doc_battleaxe_mountain", "劈山斧", "战斧", EquipmentType.Weapon, 3, 380, battleaxeColor, Material("黑铁矿", 8), Material("橡木", 3), Material("生鞣兽皮", 3)));
         Register(DocumentedEquipment("doc_battleaxe_bloodthirst", "嗜血斧", "战斧", EquipmentType.Weapon, 4, 780, battleaxeColor, Material("黑铁矿", 13), Material("紫杉木", 2), Material("白鹿软革", 4), Material("生鞣兽皮", 2)));
         Register(DocumentedEquipment("doc_battleaxe_fury", "狂怒之斧", "战斧", EquipmentType.Weapon, 4, 520, battleaxeColor, Material("黑铁矿", 2), Material("紫杉木", 1), Material("白鹿软革", 10)));
         Register(DocumentedEquipment("doc_battleaxe_skullcrusher", "碎颅者", "战斧", EquipmentType.Weapon, 5, 1200, battleaxeColor, Material("星陨铁", 5), Material("龙骨木", 1), Material("翼龙翼膜", 1), Material("白鹿软革", 2)));
@@ -1717,12 +1697,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_battleaxe_calamity", "灾厄之斧", "战斧", EquipmentType.Weapon, 6, 2800, battleaxeColor, Material("龙血铁", 2), Material("月桂木", 2), Material("翼龙翼膜", 13), Material("白鹿软革", 2)));
         Register(DocumentedEquipment("doc_battleaxe_skyswallow", "吞天者", "战斧", EquipmentType.Weapon, 7, 4160, battleaxeColor, Material("永恒精金", 4), Material("不朽古木", 1), Material("芬里尔之皮", 1), Material("翼龙翼膜", 2)));
         Register(DocumentedEquipment("doc_battleaxe_worldrend", "裂世者", "战斧", EquipmentType.Weapon, 7, 6560, battleaxeColor, Material("星陨铁", 2), Material("月桂木", 1), Material("芬里尔之皮", 9), Material("翼龙翼膜", 2)));
-        Register(DocumentedEquipment("doc_warhammer_stone", "石槌", "战锤", EquipmentType.Weapon, 1, 60, warhammerColor, Material("铜矿", 4), Material("松木", 1), Material("生鞣兽皮", 1)));
-        Register(DocumentedEquipment("doc_warhammer_mace", "钉头锤", "战锤", EquipmentType.Weapon, 1, 90, warhammerColor, Material("铁矿", 7), Material("橡木", 1), Material("生鞣兽皮", 1)));
-        Register(DocumentedEquipment("doc_warhammer_iron", "铁锤", "战锤", EquipmentType.Weapon, 2, 200, warhammerColor, Material("铁矿", 16), Material("松木", 2), Material("生鞣兽皮", 2)));
-        Register(DocumentedEquipment("doc_warhammer_gatebreaker", "破城锤", "战锤", EquipmentType.Weapon, 2, 120, warhammerColor, Material("铁矿", 8), Material("橡木", 3), Material("生鞣兽皮", 1)));
-        Register(DocumentedEquipment("doc_warhammer_landslide", "山崩", "战锤", EquipmentType.Weapon, 3, 310, warhammerColor, Material("黑铁矿", 4), Material("紫杉木", 1), Material("白鹿软革", 1), Material("碎兽骨", 3), Material("盘羊角", 1)));
-        Register(DocumentedEquipment("doc_warhammer_earthsplitter", "裂地", "战锤", EquipmentType.Weapon, 3, 270, warhammerColor, Material("黑铁矿", 5), Material("铜矿", 3), Material("橡木", 2), Material("生鞣兽皮", 1), Material("碎兽骨", 1)));
+        Register(DocumentedEquipment("doc_warhammer_stone", "石槌", "战锤", EquipmentType.Weapon, 1, 60, warhammerColor, Material("碎兽骨", 6)));
+        Register(DocumentedEquipment("doc_warhammer_mace", "钉头锤", "战锤", EquipmentType.Weapon, 1, 90, warhammerColor, Material("铁矿", 9)));
+        Register(DocumentedEquipment("doc_warhammer_iron", "铁锤", "战锤", EquipmentType.Weapon, 2, 200, warhammerColor, Material("铁矿", 18), Material("松木", 2)));
+        Register(DocumentedEquipment("doc_warhammer_gatebreaker", "破城锤", "战锤", EquipmentType.Weapon, 2, 120, warhammerColor, Material("铁矿", 9), Material("橡木", 3)));
+        Register(DocumentedEquipment("doc_warhammer_landslide", "山崩", "战锤", EquipmentType.Weapon, 3, 310, warhammerColor, Material("黑铁矿", 6), Material("紫杉木", 1), Material("碎兽骨", 3)));
+        Register(DocumentedEquipment("doc_warhammer_earthsplitter", "裂地", "战锤", EquipmentType.Weapon, 3, 270, warhammerColor, Material("黑铁矿", 5), Material("铜矿", 5), Material("橡木", 2)));
         Register(DocumentedEquipment("doc_warhammer_thunder", "雷音", "战锤", EquipmentType.Weapon, 4, 760, warhammerColor, Material("秘银矿", 11), Material("紫杉木", 2), Material("白鹿软革", 2), Material("盘羊角", 4)));
         Register(DocumentedEquipment("doc_warhammer_starbreaker", "碎星", "战锤", EquipmentType.Weapon, 4, 660, warhammerColor, Material("秘银矿", 3), Material("白蜡木", 2), Material("白鹿软革", 2), Material("盘羊角", 9), Material("碎兽骨", 2)));
         Register(DocumentedEquipment("doc_warhammer_mountainshaker", "撼岳", "战锤", EquipmentType.Weapon, 5, 1200, warhammerColor, Material("龙血铁", 4), Material("龙骨木", 1), Material("翼龙翼膜", 1), Material("猛犸巨骨", 1), Material("盘羊角", 2)));
@@ -1731,12 +1711,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_warhammer_heartshatter", "碎心之锤", "战锤", EquipmentType.Weapon, 6, 2240, warhammerColor, Material("星陨铁", 3), Material("月桂木", 2), Material("翼龙翼膜", 1), Material("猛犸巨骨", 7), Material("盘羊角", 4)));
         Register(DocumentedEquipment("doc_warhammer_doomfall", "灭顶之锤", "战锤", EquipmentType.Weapon, 7, 4800, warhammerColor, Material("坍缩之核", 4), Material("不朽古木", 1), Material("芬里尔之皮", 1), Material("贝希摩斯之骨", 1), Material("猛犸巨骨", 2)));
         Register(DocumentedEquipment("doc_warhammer_starfall", "星陨", "战锤", EquipmentType.Weapon, 7, 5280, warhammerColor, Material("龙血铁", 2), Material("龙骨木", 1), Material("翼龙翼膜", 1), Material("贝希摩斯之骨", 7), Material("猛犸巨骨", 1)));
-        Register(DocumentedEquipment("doc_spear_wood", "木矛", "长矛", EquipmentType.Weapon, 1, 100, spearColor, Material("松木", 8), Material("铜矿", 1), Material("碎兽骨", 1)));
-        Register(DocumentedEquipment("doc_spear_harpoon", "鱼叉", "长矛", EquipmentType.Weapon, 1, 70, spearColor, Material("松木", 5), Material("铜矿", 1), Material("碎兽骨", 1)));
-        Register(DocumentedEquipment("doc_spear_hunter", "猎矛", "长矛", EquipmentType.Weapon, 2, 140, spearColor, Material("橡木", 10), Material("铜矿", 2), Material("碎兽骨", 2)));
-        Register(DocumentedEquipment("doc_spear_short", "短枪", "长矛", EquipmentType.Weapon, 2, 160, spearColor, Material("橡木", 8), Material("铁矿", 7), Material("碎兽骨", 1)));
-        Register(DocumentedEquipment("doc_spear_cavalry", "骑枪", "长矛", EquipmentType.Weapon, 3, 260, spearColor, Material("白蜡木", 4), Material("秘银矿", 1), Material("盘羊角", 1), Material("碎兽骨", 2)));
-        Register(DocumentedEquipment("doc_spear_dragontooth", "龙牙枪", "长矛", EquipmentType.Weapon, 3, 290, spearColor, Material("白蜡木", 6), Material("松木", 2), Material("铁矿", 2), Material("碎兽骨", 1)));
+        Register(DocumentedEquipment("doc_spear_wood", "木矛", "长矛", EquipmentType.Weapon, 1, 100, spearColor, Material("松木", 10)));
+        Register(DocumentedEquipment("doc_spear_harpoon", "鱼叉", "长矛", EquipmentType.Weapon, 1, 70, spearColor, Material("橡木", 7)));
+        Register(DocumentedEquipment("doc_spear_hunter", "猎矛", "长矛", EquipmentType.Weapon, 2, 140, spearColor, Material("橡木", 12), Material("铜矿", 2)));
+        Register(DocumentedEquipment("doc_spear_short", "短枪", "长矛", EquipmentType.Weapon, 2, 160, spearColor, Material("橡木", 9), Material("铁矿", 7)));
+        Register(DocumentedEquipment("doc_spear_cavalry", "骑枪", "长矛", EquipmentType.Weapon, 3, 260, spearColor, Material("白蜡木", 5), Material("秘银矿", 1), Material("碎兽骨", 2)));
+        Register(DocumentedEquipment("doc_spear_dragontooth", "龙牙枪", "长矛", EquipmentType.Weapon, 3, 290, spearColor, Material("白蜡木", 6), Material("铁矿", 3), Material("碎兽骨", 2)));
         Register(DocumentedEquipment("doc_spear_skyripper", "裂空", "长矛", EquipmentType.Weapon, 4, 760, spearColor, Material("紫杉木", 13), Material("黑铁矿", 2), Material("盘羊角", 4)));
         Register(DocumentedEquipment("doc_spear_soulseal", "镇魂", "长矛", EquipmentType.Weapon, 4, 820, spearColor, Material("紫杉木", 3), Material("黑铁矿", 2), Material("盘羊角", 15), Material("碎兽骨", 2)));
         Register(DocumentedEquipment("doc_spear_dragonslayer", "屠龙长枪", "长矛", EquipmentType.Weapon, 5, 1600, spearColor, Material("月桂木", 7), Material("龙血铁", 1), Material("猛犸巨骨", 1), Material("盘羊角", 4)));
@@ -1745,7 +1725,7 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_spear_unbreakable", "不毁之枪", "长矛", EquipmentType.Weapon, 6, 3200, spearColor, Material("龙骨木", 3), Material("星陨铁", 2), Material("猛犸巨骨", 15)));
         Register(DocumentedEquipment("doc_spear_gungnir", "冈尼尔", "长矛", EquipmentType.Weapon, 7, 6080, spearColor, Material("时光古木", 7), Material("永恒精金", 1), Material("贝希摩斯之骨", 1), Material("猛犸巨骨", 2)));
         Register(DocumentedEquipment("doc_spear_eternal", "永恒之枪", "长矛", EquipmentType.Weapon, 7, 5280, spearColor, Material("龙骨木", 2), Material("星陨铁", 1), Material("贝希摩斯之骨", 7), Material("猛犸巨骨", 2)));
-        Register(DocumentedEquipment("doc_bow_short", "短弓", "弓", EquipmentType.Weapon, 1, 60, bowColor, Material("松木", 4), Material("野鼬绒", 1), Material("碎兽骨", 1)));
+        Register(DocumentedEquipment("doc_bow_short", "短弓", "弓", EquipmentType.Weapon, 1, 60, bowColor, Material("松木", 6)));
         Register(DocumentedEquipment("doc_bow_long", "长弓", "弓", EquipmentType.Weapon, 2, 140, bowColor, Material("橡木", 9), Material("野鼬绒", 5)));
         Register(DocumentedEquipment("doc_bow_birch", "桦木弓", "弓", EquipmentType.Weapon, 2, 140, bowColor, Material("橡木", 2), Material("野鼬绒", 12)));
         Register(DocumentedEquipment("doc_bow_horn", "角弓", "弓", EquipmentType.Weapon, 3, 280, bowColor, Material("白蜡木", 5), Material("霜隼羽", 1), Material("野鼬绒", 4)));
@@ -1758,12 +1738,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_bow_sunpiercer", "贯日", "弓", EquipmentType.Weapon, 6, 2800, bowColor, Material("月桂木", 3), Material("狮鹫羽", 14), Material("霜隼羽", 2)));
         Register(DocumentedEquipment("doc_bow_elvenking", "精灵王之弓", "弓", EquipmentType.Weapon, 7, 6240, bowColor, Material("时光古木", 7), Material("不死鸟羽", 2), Material("狮鹫羽", 3)));
         Register(DocumentedEquipment("doc_bow_starchaser", "逐星", "弓", EquipmentType.Weapon, 7, 6080, bowColor, Material("月桂木", 4), Material("不死鸟羽", 8), Material("狮鹫羽", 2)));
-        Register(DocumentedEquipment("doc_crossbow_hand", "手弩", "弩", EquipmentType.Weapon, 1, 80, crossbowColor, Material("松木", 6), Material("铁矿", 1), Material("魔晶碎片", 1)));
-        Register(DocumentedEquipment("doc_crossbow_hunter", "猎弩", "弩", EquipmentType.Weapon, 1, 80, crossbowColor, Material("松木", 6), Material("铜矿", 1), Material("魔晶碎片", 1)));
-        Register(DocumentedEquipment("doc_crossbow_repeating", "连弩", "弩", EquipmentType.Weapon, 2, 120, crossbowColor, Material("橡木", 8), Material("铜矿", 2), Material("魔晶碎片", 2)));
-        Register(DocumentedEquipment("doc_crossbow_heavy", "重弩", "弩", EquipmentType.Weapon, 2, 200, crossbowColor, Material("橡木", 8), Material("铁矿", 8), Material("魔晶碎片", 4)));
-        Register(DocumentedEquipment("doc_crossbow_armorpiercer", "破甲弩", "弩", EquipmentType.Weapon, 3, 380, crossbowColor, Material("紫杉木", 5), Material("黑铁矿", 1), Material("魔力结晶", 1), Material("白鹿软革", 1), Material("碎兽骨", 2), Material("盘羊角", 1)));
-        Register(DocumentedEquipment("doc_crossbow_power", "劲弩", "弩", EquipmentType.Weapon, 3, 340, crossbowColor, Material("紫杉木", 7), Material("松木", 2), Material("铁矿", 2), Material("魔晶碎片", 1), Material("碎兽骨", 1)));
+        Register(DocumentedEquipment("doc_crossbow_hand", "手弩", "弩", EquipmentType.Weapon, 1, 80, crossbowColor, Material("松木", 8)));
+        Register(DocumentedEquipment("doc_crossbow_hunter", "猎弩", "弩", EquipmentType.Weapon, 1, 80, crossbowColor, Material("松木", 7), Material("铜矿", 1)));
+        Register(DocumentedEquipment("doc_crossbow_repeating", "连弩", "弩", EquipmentType.Weapon, 2, 120, crossbowColor, Material("橡木", 10), Material("铜矿", 2)));
+        Register(DocumentedEquipment("doc_crossbow_heavy", "重弩", "弩", EquipmentType.Weapon, 2, 200, crossbowColor, Material("铁矿", 12), Material("橡木", 8)));
+        Register(DocumentedEquipment("doc_crossbow_armorpiercer", "破甲弩", "弩", EquipmentType.Weapon, 3, 380, crossbowColor, Material("紫杉木", 8), Material("黑铁矿", 1), Material("碎兽骨", 2)));
+        Register(DocumentedEquipment("doc_crossbow_power", "劲弩", "弩", EquipmentType.Weapon, 3, 340, crossbowColor, Material("紫杉木", 7), Material("松木", 4), Material("铁矿", 2)));
         Register(DocumentedEquipment("doc_crossbow_soulchaser", "追魂", "弩", EquipmentType.Weapon, 4, 820, crossbowColor, Material("白蜡木", 14), Material("黑铁矿", 2), Material("魔力结晶", 2), Material("生鞣兽皮", 2), Material("盘羊角", 2)));
         Register(DocumentedEquipment("doc_crossbow_rainstorm", "暴雨", "弩", EquipmentType.Weapon, 4, 760, crossbowColor, Material("白蜡木", 3), Material("秘银矿", 2), Material("魔力结晶", 2), Material("白鹿软革", 11), Material("盘羊角", 1)));
         Register(DocumentedEquipment("doc_crossbow_citylink", "连城", "弩", EquipmentType.Weapon, 5, 1600, crossbowColor, Material("龙骨木", 6), Material("龙血铁", 1), Material("龙息魔石", 1), Material("翼龙翼膜", 1), Material("白鹿软革", 4)));
@@ -1772,12 +1752,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_crossbow_eagleeye", "鹰眼", "弩", EquipmentType.Weapon, 6, 2080, crossbowColor, Material("月桂木", 2), Material("星陨铁", 2), Material("龙息魔石", 2), Material("翼龙翼膜", 6), Material("猛犸巨骨", 1)));
         Register(DocumentedEquipment("doc_crossbow_dragonslayer", "屠龙弩", "弩", EquipmentType.Weapon, 7, 4480, crossbowColor, Material("不朽古木", 3), Material("坍缩之核", 1), Material("混沌魔石", 1), Material("贝希摩斯之骨", 1), Material("芬里尔之皮", 1)));
         Register(DocumentedEquipment("doc_crossbow_shadow", "暗影弩", "弩", EquipmentType.Weapon, 7, 4480, crossbowColor, Material("龙骨木", 2), Material("龙血铁", 1), Material("龙息魔石", 1), Material("贝希摩斯之骨", 5), Material("芬里尔之皮", 1)));
-        Register(DocumentedEquipment("doc_musket_flint", "燧石短铳", "火枪", EquipmentType.Weapon, 1, 80, musketColor, Material("铜矿", 6), Material("橡木", 1), Material("魔晶碎片", 1)));
-        Register(DocumentedEquipment("doc_musket_bird", "鸟铳", "火枪", EquipmentType.Weapon, 1, 100, musketColor, Material("铜矿", 8), Material("松木", 1), Material("魔晶碎片", 1)));
-        Register(DocumentedEquipment("doc_musket_long", "长火铳", "火枪", EquipmentType.Weapon, 2, 120, musketColor, Material("铜矿", 8), Material("橡木", 2), Material("魔晶碎片", 2)));
-        Register(DocumentedEquipment("doc_musket_double", "双管枪", "火枪", EquipmentType.Weapon, 2, 170, musketColor, Material("铁矿", 3), Material("松木", 2), Material("魔晶碎片", 12)));
-        Register(DocumentedEquipment("doc_musket_demonhunter", "猎魔枪", "火枪", EquipmentType.Weapon, 3, 260, musketColor, Material("黑铁矿", 4), Material("紫杉木", 1), Material("魔力结晶", 1), Material("魔晶碎片", 2)));
-        Register(DocumentedEquipment("doc_musket_repeating", "连珠枪", "火枪", EquipmentType.Weapon, 3, 280, musketColor, Material("铁矿", 2), Material("松木", 1), Material("魔力结晶", 6), Material("魔晶碎片", 1)));
+        Register(DocumentedEquipment("doc_musket_flint", "燧石短铳", "火枪", EquipmentType.Weapon, 1, 80, musketColor, Material("铜矿", 7), Material("橡木", 1)));
+        Register(DocumentedEquipment("doc_musket_bird", "鸟铳", "火枪", EquipmentType.Weapon, 1, 100, musketColor, Material("铁矿", 10)));
+        Register(DocumentedEquipment("doc_musket_long", "长火铳", "火枪", EquipmentType.Weapon, 2, 120, musketColor, Material("铜矿", 10), Material("松木", 2)));
+        Register(DocumentedEquipment("doc_musket_double", "双管枪", "火枪", EquipmentType.Weapon, 2, 170, musketColor, Material("铁矿", 9), Material("魔晶碎片", 8)));
+        Register(DocumentedEquipment("doc_musket_demonhunter", "猎魔枪", "火枪", EquipmentType.Weapon, 3, 260, musketColor, Material("黑铁矿", 5), Material("魔力结晶", 1), Material("魔晶碎片", 2)));
+        Register(DocumentedEquipment("doc_musket_repeating", "连珠枪", "火枪", EquipmentType.Weapon, 3, 280, musketColor, Material("魔力结晶", 6), Material("铁矿", 3), Material("松木", 1)));
         Register(DocumentedEquipment("doc_musket_burst", "爆裂", "火枪", EquipmentType.Weapon, 4, 520, musketColor, Material("黑铁矿", 7), Material("紫杉木", 2), Material("魔力结晶", 4)));
         Register(DocumentedEquipment("doc_musket_thunder", "雷霆", "火枪", EquipmentType.Weapon, 4, 720, musketColor, Material("秘银矿", 3), Material("白蜡木", 2), Material("魔力结晶", 13)));
         Register(DocumentedEquipment("doc_musket_dragonbreath", "龙息", "火枪", EquipmentType.Weapon, 5, 1480, musketColor, Material("星陨铁", 6), Material("龙骨木", 1), Material("龙息魔石", 1), Material("魔力结晶", 5)));
@@ -1786,12 +1766,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_musket_deathwhisper", "死亡低语", "火枪", EquipmentType.Weapon, 6, 2720, musketColor, Material("龙血铁", 2), Material("月桂木", 2), Material("龙息魔石", 13)));
         Register(DocumentedEquipment("doc_musket_endtimes", "终焉", "火枪", EquipmentType.Weapon, 7, 4160, musketColor, Material("坍缩之核", 4), Material("不朽古木", 1), Material("混沌魔石", 1), Material("龙息魔石", 2)));
         Register(DocumentedEquipment("doc_musket_judgment", "审判", "火枪", EquipmentType.Weapon, 7, 5600, musketColor, Material("龙血铁", 2), Material("月桂木", 2), Material("混沌魔石", 7), Material("龙息魔石", 3)));
-        Register(DocumentedEquipment("doc_cannon_mortar", "石臼炮", "大炮", EquipmentType.Weapon, 1, 60, cannonColor, Material("铜矿", 4), Material("橡木", 1), Material("魔晶碎片", 1)));
-        Register(DocumentedEquipment("doc_cannon_swivel", "回旋炮", "大炮", EquipmentType.Weapon, 1, 80, cannonColor, Material("铁矿", 6), Material("松木", 1), Material("魔晶碎片", 1)));
-        Register(DocumentedEquipment("doc_cannon_iron", "铁炮", "大炮", EquipmentType.Weapon, 2, 140, cannonColor, Material("铜矿", 10), Material("橡木", 2), Material("魔晶碎片", 2)));
-        Register(DocumentedEquipment("doc_cannon_long", "长管炮", "大炮", EquipmentType.Weapon, 2, 130, cannonColor, Material("铁矿", 3), Material("橡木", 2), Material("魔晶碎片", 8)));
-        Register(DocumentedEquipment("doc_cannon_siege", "攻城炮", "大炮", EquipmentType.Weapon, 3, 350, cannonColor, Material("黑铁矿", 6), Material("紫杉木", 1), Material("魔晶碎片", 3), Material("魔力结晶", 1)));
-        Register(DocumentedEquipment("doc_cannon_howitzer", "榴弹炮", "大炮", EquipmentType.Weapon, 3, 400, cannonColor, Material("铁矿", 3), Material("松木", 2), Material("魔晶碎片", 3), Material("魔力结晶", 8)));
+        Register(DocumentedEquipment("doc_cannon_mortar", "石臼炮", "大炮", EquipmentType.Weapon, 1, 60, cannonColor, Material("铜矿", 6)));
+        Register(DocumentedEquipment("doc_cannon_swivel", "回旋炮", "大炮", EquipmentType.Weapon, 1, 80, cannonColor, Material("铁矿", 8)));
+        Register(DocumentedEquipment("doc_cannon_iron", "铁炮", "大炮", EquipmentType.Weapon, 2, 140, cannonColor, Material("铁矿", 12), Material("橡木", 2)));
+        Register(DocumentedEquipment("doc_cannon_long", "长管炮", "大炮", EquipmentType.Weapon, 2, 130, cannonColor, Material("铁矿", 7), Material("魔晶碎片", 6)));
+        Register(DocumentedEquipment("doc_cannon_siege", "攻城炮", "大炮", EquipmentType.Weapon, 3, 350, cannonColor, Material("黑铁矿", 7), Material("魔力结晶", 1), Material("魔晶碎片", 3)));
+        Register(DocumentedEquipment("doc_cannon_howitzer", "榴弹炮", "大炮", EquipmentType.Weapon, 3, 400, cannonColor, Material("魔力结晶", 8), Material("铁矿", 5), Material("魔晶碎片", 3)));
         Register(DocumentedEquipment("doc_cannon_thunder", "雷霆", "大炮", EquipmentType.Weapon, 4, 680, cannonColor, Material("黑铁矿", 11), Material("紫杉木", 2), Material("魔力结晶", 4)));
         Register(DocumentedEquipment("doc_cannon_landslide", "山崩", "大炮", EquipmentType.Weapon, 4, 800, cannonColor, Material("秘银矿", 2), Material("白蜡木", 2), Material("魔力结晶", 15), Material("魔晶碎片", 4)));
         Register(DocumentedEquipment("doc_cannon_dragonroar", "龙吼", "大炮", EquipmentType.Weapon, 5, 1120, cannonColor, Material("龙血铁", 4), Material("月桂木", 1), Material("龙息魔石", 1), Material("魔力结晶", 4)));
@@ -1800,12 +1780,12 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_cannon_divinepunishment", "天罚", "大炮", EquipmentType.Weapon, 6, 2160, cannonColor, Material("星陨铁", 3), Material("龙骨木", 2), Material("龙息魔石", 8), Material("魔力结晶", 2)));
         Register(DocumentedEquipment("doc_cannon_doomsbell", "末日钟", "大炮", EquipmentType.Weapon, 7, 4160, cannonColor, Material("永恒精金", 4), Material("时光古木", 1), Material("混沌魔石", 1), Material("龙息魔石", 2)));
         Register(DocumentedEquipment("doc_cannon_requiem", "安魂曲", "大炮", EquipmentType.Weapon, 7, 5760, cannonColor, Material("星陨铁", 2), Material("月桂木", 1), Material("混沌魔石", 8), Material("龙息魔石", 1)));
-        Register(DocumentedEquipment("doc_staff_apprentice", "学徒杖", "法杖", EquipmentType.Weapon, 1, 90, staffColor, Material("松木", 7), Material("魔晶碎片", 1), Material("兽血", 1)));
-        Register(DocumentedEquipment("doc_staff_wood", "木杖", "法杖", EquipmentType.Weapon, 1, 70, staffColor, Material("橡木", 5), Material("魔晶碎片", 1), Material("兽血", 1)));
-        Register(DocumentedEquipment("doc_staff_oak", "橡木法杖", "法杖", EquipmentType.Weapon, 2, 180, staffColor, Material("松木", 14), Material("魔晶碎片", 2), Material("兽血", 2)));
-        Register(DocumentedEquipment("doc_staff_elemental", "元素杖", "法杖", EquipmentType.Weapon, 2, 120, staffColor, Material("橡木", 8), Material("魔晶碎片", 3), Material("兽血", 1)));
-        Register(DocumentedEquipment("doc_staff_crystal", "水晶杖", "法杖", EquipmentType.Weapon, 3, 250, staffColor, Material("紫杉木", 3), Material("魔力结晶", 1), Material("狮王之血", 1), Material("幽蓝冷焰", 1), Material("荧火残灵", 1)));
-        Register(DocumentedEquipment("doc_staff_sage", "贤者杖", "法杖", EquipmentType.Weapon, 3, 310, staffColor, Material("橡木", 3), Material("魔晶碎片", 1), Material("兽血", 1), Material("荧火残灵", 2), Material("幽蓝冷焰", 6)));
+        Register(DocumentedEquipment("doc_staff_apprentice", "学徒杖", "法杖", EquipmentType.Weapon, 1, 90, staffColor, Material("松木", 8), Material("魔晶碎片", 1)));
+        Register(DocumentedEquipment("doc_staff_wood", "木杖", "法杖", EquipmentType.Weapon, 1, 70, staffColor, Material("橡木", 7)));
+        Register(DocumentedEquipment("doc_staff_oak", "橡木法杖", "法杖", EquipmentType.Weapon, 2, 180, staffColor, Material("橡木", 16), Material("魔晶碎片", 2)));
+        Register(DocumentedEquipment("doc_staff_elemental", "元素杖", "法杖", EquipmentType.Weapon, 2, 120, staffColor, Material("魔晶碎片", 6), Material("橡木", 6)));
+        Register(DocumentedEquipment("doc_staff_crystal", "水晶杖", "法杖", EquipmentType.Weapon, 3, 250, staffColor, Material("紫杉木", 5), Material("魔力结晶", 1), Material("荧火残灵", 1)));
+        Register(DocumentedEquipment("doc_staff_sage", "贤者杖", "法杖", EquipmentType.Weapon, 3, 310, staffColor, Material("幽蓝冷焰", 6), Material("橡木", 5), Material("魔晶碎片", 2)));
         Register(DocumentedEquipment("doc_staff_moonlight", "月辉", "法杖", EquipmentType.Weapon, 4, 660, staffColor, Material("紫杉木", 7), Material("魔力结晶", 2), Material("狮王之血", 2), Material("幽蓝冷焰", 5), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_staff_starspeech", "星语", "法杖", EquipmentType.Weapon, 4, 700, staffColor, Material("白蜡木", 2), Material("魔力结晶", 2), Material("狮王之血", 1), Material("幽蓝冷焰", 12), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_staff_voodoo", "巫毒", "法杖", EquipmentType.Weapon, 5, 1160, staffColor, Material("龙骨木", 3), Material("龙息魔石", 1), Material("狮鹫之血", 1), Material("星坠之忆", 1), Material("幽蓝冷焰", 5)));
@@ -1814,10 +1794,10 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_staff_silence", "幽寂", "法杖", EquipmentType.Weapon, 6, 3200, staffColor, Material("月桂木", 2), Material("龙息魔石", 2), Material("狮鹫之血", 1), Material("星坠之忆", 15)));
         Register(DocumentedEquipment("doc_staff_archmage", "大法师之杖", "法杖", EquipmentType.Weapon, 7, 6400, staffColor, Material("不朽古木", 6), Material("混沌魔石", 1), Material("泰坦之血", 1), Material("万象回响", 1), Material("星坠之忆", 4)));
         Register(DocumentedEquipment("doc_staff_world", "世界之杖", "法杖", EquipmentType.Weapon, 7, 6400, staffColor, Material("月桂木", 1), Material("龙息魔石", 1), Material("狮鹫之血", 1), Material("万象回响", 9), Material("星坠之忆", 1)));
-        Register(DocumentedEquipment("doc_beast_boar", "野猪獠牙", "战兽爪牙", EquipmentType.Weapon, 1, 100, beastColor, Material("碎兽骨", 8), Material("荧火残灵", 1), Material("兽血", 1)));
-        Register(DocumentedEquipment("doc_beast_wolf", "狼牙", "战兽爪牙", EquipmentType.Weapon, 1, 90, beastColor, Material("碎兽骨", 7), Material("荧火残灵", 1), Material("兽血", 1)));
-        Register(DocumentedEquipment("doc_beast_bear", "熊爪", "战兽爪牙", EquipmentType.Weapon, 2, 200, beastColor, Material("碎兽骨", 16), Material("兽血", 2), Material("荧火残灵", 2)));
-        Register(DocumentedEquipment("doc_beast_eagle", "鹰喙", "战兽爪牙", EquipmentType.Weapon, 2, 140, beastColor, Material("碎兽骨", 3), Material("兽血", 9), Material("荧火残灵", 2)));
+        Register(DocumentedEquipment("doc_beast_boar", "野猪獠牙", "战兽爪牙", EquipmentType.Weapon, 1, 100, beastColor, Material("碎兽骨", 10)));
+        Register(DocumentedEquipment("doc_beast_wolf", "狼牙", "战兽爪牙", EquipmentType.Weapon, 1, 90, beastColor, Material("碎兽骨", 9)));
+        Register(DocumentedEquipment("doc_beast_bear", "熊爪", "战兽爪牙", EquipmentType.Weapon, 2, 200, beastColor, Material("碎兽骨", 18), Material("兽血", 2)));
+        Register(DocumentedEquipment("doc_beast_eagle", "鹰喙", "战兽爪牙", EquipmentType.Weapon, 2, 140, beastColor, Material("碎兽骨", 12), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_beast_lion", "狮鬃", "战兽爪牙", EquipmentType.Weapon, 3, 380, beastColor, Material("盘羊角", 8), Material("狮王之血", 1), Material("兽血", 2)));
         Register(DocumentedEquipment("doc_beast_python", "蟒牙", "战兽爪牙", EquipmentType.Weapon, 3, 380, beastColor, Material("碎兽骨", 2), Material("狮王之血", 7), Material("幽蓝冷焰", 2)));
         Register(DocumentedEquipment("doc_beast_frostwolf", "霜狼獠牙", "战兽爪牙", EquipmentType.Weapon, 4, 760, beastColor, Material("盘羊角", 13), Material("狮王之血", 6)));
@@ -1833,17 +1813,17 @@ public static class EquipmentRegistry
     private static void RegisterDocumentedAccessories(Color accessory)
     {
         Register(DocumentedEquipment("doc_accessory_323", "粗砾石", "强化石", EquipmentType.Accessory, 1, 90, accessory,
-            Material("魔晶碎片", 7), Material("荧火残灵", 1), Material("铜矿", 1)));
+            Material("魔晶碎片", 9)));
         Register(DocumentedEquipment("doc_accessory_324", "青燧石", "强化石", EquipmentType.Accessory, 1, 90, accessory,
-            Material("魔晶碎片", 7), Material("荧火残灵", 1), Material("铁矿", 1)));
+            Material("魔晶碎片", 9)));
         Register(DocumentedEquipment("doc_accessory_325", "坚硬石", "强化石", EquipmentType.Accessory, 2, 170, accessory,
             Material("魔晶碎片", 13), Material("荧火残灵", 4)));
         Register(DocumentedEquipment("doc_accessory_326", "淬火石", "强化石", EquipmentType.Accessory, 2, 140, accessory,
-            Material("魔晶碎片", 3), Material("荧火残灵", 9), Material("铜矿", 2)));
+            Material("荧火残灵", 11), Material("魔晶碎片", 3)));
         Register(DocumentedEquipment("doc_accessory_327", "精炼石", "强化石", EquipmentType.Accessory, 3, 380, accessory,
             Material("魔力结晶", 8), Material("幽蓝冷焰", 1), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_accessory_328", "磨心石", "强化石", EquipmentType.Accessory, 3, 280, accessory,
-            Material("魔晶碎片", 2), Material("幽蓝冷焰", 6), Material("荧火残灵", 1), Material("铁矿", 1)));
+            Material("幽蓝冷焰", 6), Material("魔晶碎片", 3), Material("铁矿", 1)));
         Register(DocumentedEquipment("doc_accessory_329", "元素结晶", "强化石", EquipmentType.Accessory, 4, 740, accessory,
             Material("魔力结晶", 13), Material("幽蓝冷焰", 5), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_accessory_330", "魔纹石", "强化石", EquipmentType.Accessory, 4, 520, accessory,
@@ -1861,17 +1841,17 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_accessory_336", "混沌核心", "强化石", EquipmentType.Accessory, 7, 6080, accessory,
             Material("龙息魔石", 2), Material("万象回响", 7), Material("永恒精金", 2)));
         Register(DocumentedEquipment("doc_accessory_337", "木符", "护身符", EquipmentType.Accessory, 1, 80, accessory,
-            Material("魔晶碎片", 6), Material("荧火残灵", 1), Material("兽血", 1)));
+            Material("松木", 8)));
         Register(DocumentedEquipment("doc_accessory_338", "骨符", "护身符", EquipmentType.Accessory, 1, 60, accessory,
-            Material("魔晶碎片", 4), Material("荧火残灵", 1), Material("兽血", 1)));
+            Material("碎兽骨", 5), Material("荧火残灵", 1)));
         Register(DocumentedEquipment("doc_accessory_339", "铜符", "护身符", EquipmentType.Accessory, 2, 200, accessory,
-            Material("魔晶碎片", 16), Material("荧火残灵", 2), Material("兽血", 2)));
+            Material("铜矿", 18), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_accessory_340", "护身铜牌", "护身符", EquipmentType.Accessory, 2, 160, accessory,
-            Material("魔晶碎片", 2), Material("荧火残灵", 2), Material("兽血", 12)));
+            Material("铜矿", 8), Material("兽血", 8)));
         Register(DocumentedEquipment("doc_accessory_341", "银符", "护身符", EquipmentType.Accessory, 3, 380, accessory,
-            Material("魔力结晶", 7), Material("幽蓝冷焰", 1), Material("狮王之血", 1), Material("兽血", 2)));
+            Material("魔力结晶", 8), Material("幽蓝冷焰", 1), Material("兽血", 2)));
         Register(DocumentedEquipment("doc_accessory_342", "月长石符", "护身符", EquipmentType.Accessory, 3, 280, accessory,
-            Material("魔晶碎片", 2), Material("荧火残灵", 1), Material("狮王之血", 6), Material("兽血", 1)));
+            Material("狮王之血", 6), Material("魔晶碎片", 3), Material("荧火残灵", 1)));
         Register(DocumentedEquipment("doc_accessory_343", "星辉符", "护身符", EquipmentType.Accessory, 4, 560, accessory,
             Material("魔力结晶", 7), Material("幽蓝冷焰", 2), Material("狮王之血", 4), Material("兽血", 4)));
         Register(DocumentedEquipment("doc_accessory_344", "蛇形符", "护身符", EquipmentType.Accessory, 4, 460, accessory,
@@ -1889,17 +1869,17 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_accessory_350", "世界之符", "护身符", EquipmentType.Accessory, 7, 6080, accessory,
             Material("龙息魔石", 2), Material("星坠之忆", 2), Material("泰坦之血", 7), Material("狮鹫之血", 2), Material("不死鸟羽", 1)));
         Register(DocumentedEquipment("doc_accessory_365", "入门卷", "技能卷轴", EquipmentType.Accessory, 1, 60, accessory,
-            Material("野鼬绒", 4), Material("兽血", 1), Material("荧火残灵", 1)));
+            Material("荧火残灵", 6)));
         Register(DocumentedEquipment("doc_accessory_366", "基础卷", "技能卷轴", EquipmentType.Accessory, 1, 100, accessory,
-            Material("野鼬绒", 8), Material("兽血", 1), Material("荧火残灵", 1)));
+            Material("野鼬绒", 10)));
         Register(DocumentedEquipment("doc_accessory_367", "进阶卷", "技能卷轴", EquipmentType.Accessory, 2, 120, accessory,
-            Material("野鼬绒", 8), Material("兽血", 2), Material("碎兽骨", 2)));
+            Material("野鼬绒", 10), Material("兽血", 2)));
         Register(DocumentedEquipment("doc_accessory_368", "速成卷", "技能卷轴", EquipmentType.Accessory, 2, 200, accessory,
-            Material("野鼬绒", 5), Material("兽血", 2), Material("碎兽骨", 13)));
+            Material("野鼬绒", 10), Material("碎兽骨", 10)));
         Register(DocumentedEquipment("doc_accessory_369", "专家卷", "技能卷轴", EquipmentType.Accessory, 3, 400, accessory,
-            Material("霜隼羽", 7), Material("狮王之血", 1), Material("幽蓝冷焰", 1), Material("魔力结晶", 1)));
+            Material("霜隼羽", 8), Material("狮王之血", 1), Material("幽蓝冷焰", 1)));
         Register(DocumentedEquipment("doc_accessory_370", "秘术卷", "技能卷轴", EquipmentType.Accessory, 3, 300, accessory,
-            Material("野鼬绒", 2), Material("兽血", 2), Material("荧火残灵", 2), Material("幽蓝冷焰", 5), Material("盘羊角", 1)));
+            Material("幽蓝冷焰", 6), Material("野鼬绒", 4), Material("兽血", 2)));
         Register(DocumentedEquipment("doc_accessory_371", "大师卷", "技能卷轴", EquipmentType.Accessory, 4, 760, accessory,
             Material("霜隼羽", 12), Material("狮王之血", 2), Material("幽蓝冷焰", 2), Material("魔晶碎片", 4), Material("魔力结晶", 2)));
         Register(DocumentedEquipment("doc_accessory_372", "禁咒卷", "技能卷轴", EquipmentType.Accessory, 4, 560, accessory,
@@ -1917,11 +1897,11 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_accessory_378", "世界卷轴", "技能卷轴", EquipmentType.Accessory, 7, 5120, accessory,
             Material("狮鹫羽", 2), Material("狮鹫之血", 2), Material("万象回响", 5), Material("混沌魔石", 1), Material("贝希摩斯之骨", 1)));
         Register(DocumentedEquipment("doc_accessory_379", "治疗剂", "药剂", EquipmentType.Accessory, 1, 60, accessory,
-            Material("兽血", 4), Material("野鼬绒", 1), Material("荧火残灵", 1)));
+            Material("兽血", 6)));
         Register(DocumentedEquipment("doc_accessory_380", "提神剂", "药剂", EquipmentType.Accessory, 1, 100, accessory,
-            Material("兽血", 8), Material("野鼬绒", 1), Material("荧火残灵", 1)));
+            Material("兽血", 10)));
         Register(DocumentedEquipment("doc_accessory_381", "强效治疗", "药剂", EquipmentType.Accessory, 2, 200, accessory,
-            Material("兽血", 16), Material("野鼬绒", 2), Material("荧火残灵", 2)));
+            Material("兽血", 18), Material("荧火残灵", 2)));
         Register(DocumentedEquipment("doc_accessory_382", "熊力剂", "药剂", EquipmentType.Accessory, 2, 120, accessory,
             Material("兽血", 2), Material("野鼬绒", 10)));
         Register(DocumentedEquipment("doc_accessory_383", "疾风剂", "药剂", EquipmentType.Accessory, 3, 400, accessory,
@@ -1945,17 +1925,17 @@ public static class EquipmentRegistry
         Register(DocumentedEquipment("doc_accessory_392", "混沌药剂", "药剂", EquipmentType.Accessory, 7, 4480, accessory,
             Material("狮鹫之血", 4), Material("不死鸟羽", 5), Material("万象回响", 1)));
         Register(DocumentedEquipment("doc_accessory_393", "木齿轮", "科学部件", EquipmentType.Accessory, 1, 80, accessory,
-            Material("铁矿", 6), Material("魔晶碎片", 1), Material("荧火残灵", 1)));
+            Material("橡木", 8)));
         Register(DocumentedEquipment("doc_accessory_394", "简易发条", "科学部件", EquipmentType.Accessory, 1, 70, accessory,
-            Material("铁矿", 5), Material("魔晶碎片", 1), Material("荧火残灵", 1)));
+            Material("铁矿", 6), Material("魔晶碎片", 1)));
         Register(DocumentedEquipment("doc_accessory_395", "铜齿轮", "科学部件", EquipmentType.Accessory, 2, 160, accessory,
-            Material("铁矿", 12), Material("魔晶碎片", 2), Material("荧火残灵", 2)));
+            Material("铜矿", 14), Material("魔晶碎片", 2)));
         Register(DocumentedEquipment("doc_accessory_396", "铁连杆", "科学部件", EquipmentType.Accessory, 2, 130, accessory,
-            Material("铜矿", 8), Material("魔晶碎片", 4), Material("荧火残灵", 1)));
+            Material("铁矿", 9), Material("魔晶碎片", 4)));
         Register(DocumentedEquipment("doc_accessory_397", "精钢齿轮", "科学部件", EquipmentType.Accessory, 3, 320, accessory,
-            Material("黑铁矿", 4), Material("魔力结晶", 1), Material("幽蓝冷焰", 1), Material("紫杉木", 1), Material("白蜡木", 1)));
+            Material("黑铁矿", 6), Material("魔力结晶", 1), Material("白蜡木", 1)));
         Register(DocumentedEquipment("doc_accessory_398", "蒸汽阀", "科学部件", EquipmentType.Accessory, 3, 280, accessory,
-            Material("秘银矿", 5), Material("铜矿", 3), Material("魔晶碎片", 2), Material("荧火残灵", 1), Material("橡木", 1), Material("松木", 1)));
+            Material("秘银矿", 5), Material("铜矿", 6), Material("魔晶碎片", 2)));
         Register(DocumentedEquipment("doc_accessory_399", "魔能核心", "科学部件", EquipmentType.Accessory, 4, 640, accessory,
             Material("秘银矿", 8), Material("魔力结晶", 2), Material("幽蓝冷焰", 2), Material("白蜡木", 2), Material("紫杉木", 2)));
         Register(DocumentedEquipment("doc_accessory_400", "差分机", "科学部件", EquipmentType.Accessory, 4, 560, accessory,
@@ -1979,13 +1959,14 @@ public static class EquipmentCraftingSystem
 {
     internal static EquipmentItem CreateOutput(EquipmentDefinition definition,
         BlueprintUpgrades upgrades, float score, float materialScore, float proficiencyScore,
-        out bool doubleOutput, int[] bonusLevels, out string bonusResult)
+        out bool doubleOutput, int[] bonusLevels, out string bonusResult, bool introductoryOrder=false)
     {
         EquipmentItem result = definition.CreateInstance();
         result.playerCrafted = true;
         if (UnityEngine.Random.value < .20f) result.processingPoints++;
         result.SetQuality(EquipmentCraftQualityRules.RollQuality(score, materialScore,
             proficiencyScore, UnityEngine.Random.value, upgrades.PromoteLowGrades));
+        if (introductoryOrder && result.quality<EquipmentQuality.Qualified) result.SetQuality(EquipmentQuality.Qualified);
         upgrades.ApplyTo(result, upgrades.quality >= 1 ? UnityEngine.Random.value : 1f);
         doubleOutput = upgrades.commerce >= 3 && upgrades.DoubleOutput(UnityEngine.Random.value);
         bonusResult = CraftBonusRules.Apply(result, bonusLevels);

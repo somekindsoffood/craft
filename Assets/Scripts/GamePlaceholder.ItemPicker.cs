@@ -8,7 +8,7 @@ public sealed partial class GamePlaceholder
     private GuildOrder guildDelivery;
     private GuildOffice deliveryOffice;
     private EquipmentQuality deliveryLimit;
-    private bool DeliveryOpen => deliveryMission != null || guildDelivery != null;
+    private bool DeliveryOpen => deliveryMission != null || guildDelivery != null || visitorDelivery != null;
     private int NeedDelivery => guildDelivery != null ? guildDelivery.target - guildDelivery.done :
         deliveryMission.requestedQuantity - deliveryMission.submittedQuantity;
     private EquipmentQuality DeliveryMinimum => guildDelivery?.spec.quality ?? deliveryMission.minimumQuality;
@@ -44,6 +44,7 @@ public sealed partial class GamePlaceholder
             GUI.enabled = false;
             DrawGameplay();
             GUI.enabled = enabled;
+            craftTip = null;
             GUI.DrawTexture(screen, settingsOverlayTexture);
         }
 
@@ -76,6 +77,7 @@ public sealed partial class GamePlaceholder
 
     private void CloseDelivery()
     {
+        visitorDelivery = null;
         deliveryMission = null;
         guildDelivery = null;
         deliveryOffice = null;
@@ -93,6 +95,7 @@ public sealed partial class GamePlaceholder
 
     private bool DeliveryCandidate(InventoryItem item)
     {
+        if (visitorDelivery!=null) return VisitLineFor(visitorDelivery,item)!=null;
         if (deliveryMission?.project is not CityProject project)
             return item.equipment != null && item.equipment.quality <= deliveryLimit &&
                 (guildDelivery?.FitsGear(item.equipment) ?? MissionManager.MatchesDelivery(deliveryMission, item.equipment));
@@ -182,7 +185,8 @@ public sealed partial class GamePlaceholder
         var order = deliveryMission;
         var project = order?.project;
         bool selected = deliveryItems.TryGetValue(entry, out int amount);
-        int needed = project == null ? NeedDelivery - SelectedAmount() :
+        int needed = visitorDelivery!=null ? VisitStillNeeded(visitorDelivery,entry) :
+            project == null ? NeedDelivery - SelectedAmount() :
             project.Amount - SelectedAmount(entry.item?.definitionId);
         if (!selected && (needed <= 0 || !DeliveryCandidate(entry)))
         {
@@ -208,6 +212,11 @@ public sealed partial class GamePlaceholder
 
     private void DrawDeliveryPicker(Rect screen)
     {
+        if (visitorDelivery != null)
+        {
+            DrawVisitDeliveryPicker(screen,visitorDelivery);
+            return;
+        }
         if (!DeliveryActive())
         {
             missionNotice = "任务状态已变化，请重新查看。";

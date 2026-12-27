@@ -26,22 +26,35 @@ public static class WorldChecks
         return sword.ToInventoryItem();
     }
 
-    private static void CheckDisplay()
+    internal static void CheckDisplay()
     {
         var sizes=MainMenuController.AvailableSizes(new Vector2Int(3840,2160), new[]{
             new Resolution {width=1920,height=1080},new Resolution {width=9999,height=5000}});
         Check(sizes[0]==Vector2Int.zero && sizes.Distinct().Count()==sizes.Count &&
             sizes.Last()==new Vector2Int(3840,2160),"resolution bounds");
+        sizes.Add(new Vector2Int(2560,1080));
         sizes.Add(new Vector2Int(3440,1440));
         foreach(var size in sizes.Skip(1))
         {
             float scale=GameUi.ScaleFor(size.x,size.y);
             float w=size.x/scale,h=size.y/scale;
             var screen=new Rect(0,0,w,h);
-            var grid=new InventorySystem.SlotGrid(new Rect(32,200,w-64,h-400));
-            Rect first=grid.Cell(0,0),last=grid.Cell(grid.rows-1,grid.columns-1);
-            Check(first.width==120 && first.height==120 && screen.Contains(last.max) &&
-                Mathf.Abs(first.width*scale/Mathf.Min(size.x/16f,size.y/9f)-120f/90f)<.001f,"item proportions "+size);
+            foreach(int filters in new[]{0,36,72})
+            {
+                var box=new Rect(33.5f,197.25f,w-157,h-301-filters);
+                var grid=new InventorySystem.SlotGrid(box);
+                var first=grid.Cell(0,0);
+                var last=grid.Cell(grid.rows-1,grid.columns-1);
+                Check(Mathf.Abs(first.x-box.x-6)<=.51f && Mathf.Abs(first.y-box.y-6)<=.51f &&
+                    Mathf.Abs(last.xMax-box.xMax+6)<=.51f && Mathf.Abs(last.yMax-box.yMax+6)<=.51f,"inventory edges "+size);
+                for(int y=0;y<grid.rows;y++) for(int x=0;x<grid.columns;x++)
+                {
+                    var cell=grid.Cell(y,x);
+                    Check(Mathf.Abs(cell.width-first.width)<=1 && Mathf.Abs(cell.height-first.height)<=1 &&
+                        (x==0 || cell.x-grid.Cell(y,x-1).xMax==4) &&
+                        (y==0 || cell.y-grid.Cell(y-1,x).yMax==4),"inventory spacing "+size);
+                }
+            }
             foreach(var target in new[]{new Rect(0,0,100,48),new Rect(w-90,h-46,90,46),
                 new Rect(w/2-64,h*.72f-32,128,64),new Rect(30,h*.7f,w-60,66),new Rect(w-180,60,150,256)})
             {
@@ -54,6 +67,7 @@ public static class WorldChecks
                     !marker.Overlaps(panel),"tutorial clearance "+size+" "+target);
             }
         }
+        Debug.Log($"PASS inventory grid edges and spacing for {sizes.Count-1} screen sizes x three filter heights");
     }
 
     public static void Run()

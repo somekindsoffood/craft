@@ -37,11 +37,12 @@ public sealed partial class GamePlaceholder
             n.cycleElapsedSeconds+=CityEconomy.NormalModeDayDurationSeconds;
         }
         int received=0;
+        int yieldPercent=player ? DistrictCalendar.MiningYieldPercent(n.richness) : 100;
         while(!n.IsDepleted && n.cycleElapsedSeconds+.001f>=interval && e.Pending==LocationEventKind.None)
         {
             n.cycleElapsedSeconds=Math.Max(0,n.cycleElapsedSeconds-interval);
             var result=GatheringLocationSystem.CompleteGatheringCycle(n,player?gatheringRandom:npcLootRandom,
-                modifier:2,worker:worker,bonusPercent:During(SeasonEvent.Harvest)?30:0);
+                modifier:2,worker:worker,bonusPercent:yieldPercent-100+(During(SeasonEvent.Harvest)?30:0));
             received+=result.totalQuantity;
             if(player)
             {
@@ -52,6 +53,7 @@ public sealed partial class GamePlaceholder
                 {
                     guilds?.Gather(e.resource,result,e.seed.ToString());
                     VisitIncident(e);
+                    AdvanceLordMission(e, MissionType.DistrictHarvest);
                     missionManager?.GuildProgress(MissionType.GuildGather);
                     campaign?.Gather(interval);
                     GrantProductionExperience(worker,e.rank*result.reserveConsumed);

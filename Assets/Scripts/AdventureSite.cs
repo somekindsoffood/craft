@@ -64,13 +64,13 @@ public sealed partial class AdventureSite
         [SiteKind.Watermill] = ("水车", "领取水车积攒的金币", 5, true, Ground.Plains | Ground.Woods | Ground.Wetlands),
         [SiteKind.Windmill] = ("风车", "领取随机材料和基础装备备料", 5, true, Ground.Plains | Ground.HillTypes | Ground.Garden | Ground.Snow),
         [SiteKind.Mine] = ("废弃矿井", "取走随机矿物和基础装备备料", 5, true, Ground.Highlands),
-        [SiteKind.Wanderer] = ("流浪商人", "买卖装备与材料，货物随行程更换", 5, false, Ground.AllLand),
-        [SiteKind.BlackMarket] = ("黑市", "限量出售装备、升星卷轴与装备图纸", 3, false, Ground.Woods | Ground.HillTypes | Ground.Marsh | Ground.Oasis),
-        [SiteKind.Goblin] = ("地精商店", "随机特卖，按标价七折出售", 3, false, Ground.Forest | Ground.Marsh | Ground.HillTypes),
-        [SiteKind.Jeweler] = ("宝石商人", "买卖原石与成品宝石", 5, false, Ground.Plains | Ground.Highlands | Ground.Oasis),
-        [SiteKind.Blueprint] = ("图纸商人", "出售装备图纸和宝石图纸", 6, false, Ground.Plains | Ground.Woods | Ground.HillTypes | Ground.Oasis),
-        [SiteKind.Exchange] = ("材料交易所", "用指定的普通品质材料换取同阶材料", 5, false, Ground.Open | Ground.HillTypes | Ground.Oasis),
-        [SiteKind.Refinery] = ("精炼工坊", "花费金币精炼一支普通编队已配发的装备", 5, false, Ground.Plains | Ground.Highlands),
+        [SiteKind.Wanderer] = ("流浪商人", "装备与材料八五折，按标价的 75% 回收", 3, false, Ground.AllLand),
+        [SiteKind.BlackMarket] = ("黑市", "装备与图纸九折，升星卷轴八折", 2, false, Ground.Woods | Ground.HillTypes | Ground.Marsh | Ground.Oasis),
+        [SiteKind.Goblin] = ("地精商店", "限时特卖，全部商品七折", 2, false, Ground.Forest | Ground.Marsh | Ground.HillTypes),
+        [SiteKind.Jeweler] = ("宝石商人", "原石八折，宝石八五折，按标价的 80% 回收", 3, false, Ground.Plains | Ground.Highlands | Ground.Oasis),
+        [SiteKind.Blueprint] = ("图纸商人", "装备和宝石图纸七五折，优先提供未学图纸", 3, false, Ground.Plains | Ground.Woods | Ground.HillTypes | Ground.Oasis),
+        [SiteKind.Exchange] = ("材料交易所", "用 3 份指定普通材料换取 4 份同阶材料", 3, false, Ground.Open | Ground.HillTypes | Ground.Oasis),
+        [SiteKind.Refinery] = ("精炼工坊", "付编队招募费的 5% 精炼已配发的装备", 3, false, Ground.Plains | Ground.Highlands),
         [SiteKind.Post] = ("驿站", "将当前队伍的物品单向送回基地仓库", 0, true, Ground.Open | Ground.HillTypes | Ground.Oasis),
         [SiteKind.Watchtower] = ("瞭望塔", "开启战争迷雾时，永久揭示周围 5 格", 0, true, Ground.Plains | Ground.Highlands),
         [SiteKind.Survey] = ("地质勘探站", "追踪携带矿物、木材、魔石或灵魂的野兽", 0, true, Ground.Highlands | Ground.Desert),
@@ -78,8 +78,8 @@ public sealed partial class AdventureSite
         [SiteKind.Monastery] = ("修道院", "花费金币治疗当前队伍的负伤英雄与士兵", 0, true, Ground.Plains | Ground.Woods | Ground.Hills | Ground.SnowHills),
         [SiteKind.Observatory] = ("星穹观测台", "观测即将发生的世界事件", 0, true, Ground.Highlands),
         [SiteKind.Gate] = ("永恒之门", "两扇相连的远古传送门，可随时往返", 0, true, Ground.AllLand),
-        [SiteKind.Abyss] = ("深渊裂口", "七层英雄挑战 · 通关额外获得三只七阶超大宝箱和六阶圣遗物 · 冷却 60 天", 0, true, Ground.Highlands | Ground.Marsh | Ground.Desert),
-        [SiteKind.Caravan] = ("收购商队", "按正常售价的 150% 收购指定类别的装备", 4, false, Ground.Open | Ground.HillTypes | Ground.Oasis),
+        [SiteKind.Abyss] = ("深渊裂口", "七层英雄挑战 · 通关额外获得三只七阶超大宝箱和五阶圣遗物 · 冷却 60 天", 0, true, Ground.Highlands | Ground.Marsh | Ground.Desert),
+        [SiteKind.Caravan] = ("收购商队", "按正常售价的 150% 收购指定类别的装备", 3, false, Ground.Open | Ground.HillTypes | Ground.Oasis),
         [SiteKind.Dungeon] = ("地下城", "仅英雄参战。各队共享两次进入机会，离开即结束本次挑战，再入从未通过层继续。", 7, false, Ground.AllLand),
         [SiteKind.DwarfExpedition] = ("矮人远征营", "招募远征途中的矮人编队", 5, false, Ground.Highlands),
         [SiteKind.ElfRetreat] = ("精灵隐居地", "招募林间隐居的精灵编队", 5, false, Ground.Woods),
@@ -88,6 +88,7 @@ public sealed partial class AdventureSite
     };
 
     public static IEnumerable<SiteKind> Kinds => rules.Keys;
+    internal static string DisplayName(SiteKind kind) => rules[kind].name;
     public static bool IsWonder(SiteKind kind) => kind is SiteKind.Observatory or SiteKind.Gate or SiteKind.Abyss;
     public static int WonderCount(SiteKind kind) => !IsWonder(kind) ? 0 : kind == SiteKind.Gate ? 2 : 1;
     public static LocationTerrain TerrainFor(SiteKind kind) => rules[kind].terrain;
@@ -288,25 +289,25 @@ public sealed partial class AdventureSite
                     InventoryItem item = i < 4
                         ? Material(Rank()).CreateInstance().ToInventoryItem(random.Next(3, 9))
                         : Equipment(progress);
-                    Add(item, cheap ? 0.7f : 1.15f);
+                    Add(item, cheap ? 0.7f : 0.85f);
                 }
                 break;
             case SiteKind.BlackMarket:
                 for (int i = 0; i < 4; i++)
-                    Add(Equipment(progress), 1.3f);
-                Add(ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId).ToInventoryItem(10), 1.1f);
+                    Add(Equipment(progress), 0.9f);
+                Add(ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId).ToInventoryItem(10), 0.8f);
                 int blueprintRank = Rank();
                 var advanced = new List<EquipmentDefinition>();
                 foreach (var d in EquipmentRegistry.Definitions) if (d.rank == blueprintRank) advanced.Add(d);
                 var unknown = advanced.FindAll(d => hasPlan?.Invoke(d.id) != true);
-                AddBlueprint(EquipmentBlueprintItemRules.GetItemId(Pick(unknown.Count > 0 ? unknown : advanced).id), 1.3f);
+                AddBlueprint(EquipmentBlueprintItemRules.GetItemId(Pick(unknown.Count > 0 ? unknown : advanced).id), 0.9f);
                 break;
             case SiteKind.Jeweler:
                 for (int i = 0; i < 4; i++)
                 {
                     int rawTier = 1 + (Rank() - 1) / 3;
                     int number = (rawTier - 1) * RawGemRules.SeriesCount + random.Next(1, RawGemRules.SeriesCount + 1);
-                    Add(ItemRegistry.CreateInstance($"raw_gem_{number}").ToInventoryItem(), 1.1f);
+                    Add(ItemRegistry.CreateInstance($"raw_gem_{number}").ToInventoryItem(), 0.8f);
                 }
                 for (int i = 0; i < 2; i++)
                 {
@@ -318,7 +319,7 @@ public sealed partial class AdventureSite
                     {
                         quality = random.Next(60, 301), luster = random.Next(60, 301),
                         pattern = random.Next(60, 301), sourceStoneCount = d.RequiredSocketLevel
-                    }).ToInventoryItem(), 1.2f);
+                    }).ToInventoryItem(), 0.85f);
                 }
                 break;
             case SiteKind.Blueprint:
@@ -341,7 +342,7 @@ public sealed partial class AdventureSite
                     var newPlans = ids.FindAll(listing => hasPlan?.Invoke(BlueprintOffer.Find(listing).id) != true);
                     string id = Pick(newPlans.Count > 0 ? newPlans : ids);
                     used.Add(id);
-                    AddBlueprint(id, 1f);
+                    AddBlueprint(id, 0.75f);
                 }
                 break;
             case SiteKind.Exchange:
@@ -349,7 +350,7 @@ public sealed partial class AdventureSite
                 {
                     int rank = Rank();
                     var pay = Material(rank);
-                    offers.Add(new Offer { payment = pay, item = Material(rank, false, pay.id).CreateInstance().ToInventoryItem(2) });
+                    offers.Add(new Offer { payment = pay, item = Material(rank, false, pay.id).CreateInstance().ToInventoryItem(4) });
                 }
                 break;
             case SiteKind.Caravan:
@@ -401,7 +402,7 @@ public sealed partial class AdventureSite
         if (kind == SiteKind.Jeweler && (item.item?.type is ItemType.RawGem or ItemType.Gem))
             return Mathf.Max(1, Mathf.RoundToInt(Value(item) * 0.8f));
         if (kind == SiteKind.Wanderer && (item.equipment != null || item.item != null))
-            return Mathf.Max(1, Mathf.RoundToInt(Value(item) * 0.55f));
+            return Mathf.Max(1, Mathf.RoundToInt(Value(item) * 0.75f));
         return 0;
     }
 

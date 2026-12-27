@@ -61,10 +61,12 @@ public sealed partial class GamePlaceholder
             foreach (var person in activeTeam.Characters.Members)
                 if (person.Role == CharacterRole.Hero && person.IsInjured) candidates.Add(new TeamMember(person));
         foreach (var unit in activeTeam.Units.Members)
-            if (refine || unit.injuredCount > 0) candidates.Add(new TeamMember(unit));
+            if ((refine || unit.injuredCount > 0) && !(DistrictMode && AssignedUnit(unit)))
+                candidates.Add(new TeamMember(unit));
         if (candidates.Count == 0)
         {
-            GUI.Label(new Rect(32, 221, 720, 60), refine ? "当前队伍没有普通编队。" : "当前队伍没有负伤成员。", tabStyle);
+            HallGlyph(new Rect(351,195,88,88),refine ? Seal.Team : Seal.Wounded);
+            GUI.Label(new Rect(32,293,720,46),refine ? "当前队伍没有普通编队。" : "当前队伍没有负伤成员。", tabStyle);
             return;
         }
         Rect list = new Rect(24, 140, 300, 310);
@@ -72,9 +74,15 @@ public sealed partial class GamePlaceholder
         for (int i = 0; i < candidates.Count; i++)
         {
             var target = candidates[i];
-            string detail = refine ? $"{target.Unit.TotalArmamentPercent:0.#}%" :
-                target.Unit == null ? "负伤" : $"负伤 {target.Unit.injuredCount} 人";
-            if (DrawCatalogSelection(new Rect(0, i * 49, 278, 46), $"{target.Name}  ·  {detail}", siteChoice == i))
+            var row = new Rect(0, i*49, 278, 46);
+            partySkin.Tile(row, siteChoice == i, row.Contains(Event.current.mousePosition));
+            GUI.DrawTexture(new Rect(4,row.y+1,44,44),target.Unit==null ? HeroPortrait(target.Character) :
+                GetUnitPortrait(target.Unit),ScaleMode.ScaleToFit);
+            GUI.Label(new Rect(51,row.y,126,46),target.Name,siteText);
+            CityStat(new Rect(178,row.y+7,96,32),refine?Seal.Equipment:Seal.Wounded,
+                refine?$"{target.Unit.TotalArmamentPercent:0.#}%":$"×{target.Unit?.injuredCount ?? 1}",
+                refine?"武装度":"负伤人数");
+            if (GUI.Button(row,GUIContent.none,GUIStyle.none))
             {
                 siteChoice = i;
                 siteNotice = null;
@@ -88,7 +96,7 @@ public sealed partial class GamePlaceholder
             return;
         }
         var member = candidates[siteChoice];
-        GUI.Label(new Rect(350, 150, 396, 32), member.Name, siteTitle);
+        CityStat(new Rect(350,150,396,32),refine?Seal.Equipment:Seal.Health,member.Name,refine?"精炼编队":"治疗成员");
         int price;
         if (refine)
         {
@@ -116,12 +124,14 @@ public sealed partial class GamePlaceholder
             GUI.Label(new Rect(350, 202, 395, 65), effect, siteText);
         }
         bool enabled = GUI.enabled;
-        GUI.enabled = enabled && price > 0 && price <= gold;
+        GUI.enabled = enabled && CanUseVisit(site) && price > 0 && price <= gold;
         string action = price > gold ? "金币不足" : refine ? "确认精炼" : "确认治疗";
-        if (GUI.Button(new Rect(350, 393, 397, 40), $"{action}  ·  {price:N0} 金币", buttonStyle))
+        CityStat(new Rect(350,393,165,40),Seal.Gold,price.ToString("N0"),"费用");
+        if (partySkin.Button(new Rect(520,393,228,40), action, true))
         {
             bool done = refine ? site.Refine(member.Unit, SiteTime, ref gold) : site.Treat(member, ref gold);
-            if (done) guilds?.Visit(visitedSite);
+            if (done && selectedIncident?.Visit?.site==site) CompleteVisit(selectedIncident);
+            else if (done) guilds?.Visit(visitedSite);
             siteNotice = done ? $"{member.Name}已完成{(refine ? "精炼" : "治疗")}，花费 {price:N0} 金币。" : "当前无法操作。";
             siteChoice = -1;
         }

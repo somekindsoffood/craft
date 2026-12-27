@@ -33,7 +33,7 @@ public sealed partial class GamePlaceholder
             missionPageScroll=Vector2.zero;
         }
         bool building=mission.project?.Building==true;
-        string due=mission==lessonOrder ? "教学委托" : building ? "施工中" : $"截止至第 {mission.expiresDay} 天";
+        string due=mission==lessonOrder ? "教学委托" : building ? "施工中" : mission.IsDistrict ? $"截止至第 {mission.expiresDay+1} 回合" : $"截止至第 {mission.expiresDay} 天";
         string owner=mission.publisher?.name ?? "未知城市";
         string heading=$"{owner}   ·   {mission.TypeLabel}   ·   {mission.rank} 阶   ·   {due}";
         string story=MissionStories.Tell(mission,mission==lessonOrder);
@@ -63,7 +63,7 @@ public sealed partial class GamePlaceholder
         float storyHeight=Height(story,partySkin.body,width-26)+16;
         float targetHeight=Height(target,partySkin.body,width);
         float progressHeight=Height(progress,labelStyle,width);
-        float rewardHeight=Height(reward,partySkin.body,width);
+        float rewardHeight=hall ? 86 : Height(reward,partySkin.body,width);
         float total=headerHeight+storyHeight+targetHeight+progressHeight+rewardHeight+100;
         missionPageScroll=GUI.BeginScrollView(view,missionPageScroll,new Rect(0,0,width+3,total));
         QuestArt.Mission(new Rect(0,1,60,60),mission,mission==lessonOrder);
@@ -71,7 +71,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(72,0,width-75,titleHeight),mission.title,headingStyle);
         GUI.Label(new Rect(72,titleHeight,width-75,headerHeight-titleHeight),heading,smallStyle);
         float y=headerHeight+4;
-        PartySkin.Fill(new Rect(0,y,width,storyHeight),new Color(.79f,.55f,.22f,.13f),5);
+        PartySkin.Fill(new Rect(0,y,width,storyHeight),Color.Lerp(PartySkin.Paper,PartySkin.Wash,.75f),5);
         PartySkin.Fill(new Rect(0,y,3,storyHeight),PartySkin.Rule);
         GUI.Label(new Rect(14,y+8,width-26,storyHeight-16),story,partySkin.body);
         y+=storyHeight+10;
@@ -82,7 +82,8 @@ public sealed partial class GamePlaceholder
         DrawProgressBar(new Rect(0,y+progressHeight+3,width,7),fraction);
         y+=progressHeight+22;
         GUI.Label(new Rect(0,y,width,24),"任务奖励",partySkin.section);
-        GUI.Label(new Rect(0,y+25,width,rewardHeight),reward,partySkin.body);
+        if (hall) DrawHallReward(y+27,width,mission.reward);
+        else GUI.Label(new Rect(0,y+25,width,rewardHeight),reward,partySkin.body);
         GUI.EndScrollView();
     }
 }
@@ -99,6 +100,9 @@ internal static class MissionStories
             "一名民兵把豁了口的剑交给军需官，腰间只剩下空鞘。边境告急，领主已拨下材料，请你照着图纸打出一把铁剑，赶上下一班换岗。";
         return m.type switch
         {
+            MissionType.DistrictAid=>"驻军已经整装待发。请在出发前为他们提供资金、军备或人手，等行动顺利结束再来复命。",
+            MissionType.DistrictVictory=>"城外的哨兵送来急报，商路附近出现了敌踪。领主请你带队消除这处威胁。",
+            MissionType.DistrictHarvest=>"库房的储备还差一批。请按标记找到资源点，派人采回第一批物资，采得的材料归工坊所有。",
             MissionType.ClearCamp=>$"驿夫把一支折断的车轴扛进了{city}。他绕开{m.targetName}时翻了车，后面的粮车还堵在山道上。守备官请你清掉这座营地，让车队平安通过。",
             MissionType.ClearTeam=>$"几名商旅各自画下了袭击者的旗号，拼起来都指向{m.targetName}。守备官请你找到这支四处转移的战队，趁他们再次下手前击败他们。",
             MissionType.GarrisonEquipment=>$"换防时，{m.targetName}的士兵把同一件{item}传给了下一班。守备官翻了翻名册，决定补齐编队的缺额，让出城的人都能带上自己的装备。",

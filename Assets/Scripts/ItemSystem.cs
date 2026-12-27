@@ -20,51 +20,53 @@ public enum ToolCapability
 public enum ItemQuality
 {
     None = -2, // 原石和特殊道具不参加通用品质判定。
-    Impure = -1,
     Normal = 0,
     Fine = 1,
-    Pure = 2,
-    Perfect = 3
+    Perfect = 3 // 保留旧存档编号，品质评分由 Score 计算。
 }
 
 public static class ItemQualityRules
 {
-    private static readonly ItemQuality[] qualities =
-    {
-        ItemQuality.Impure,
-        ItemQuality.Normal,
-        ItemQuality.Fine,
-        ItemQuality.Pure,
-        ItemQuality.Perfect
-    };
-
-    public const int AllMask = (1 << 5) - 1;
+    private static readonly ItemQuality[] qualities = { ItemQuality.Normal, ItemQuality.Fine, ItemQuality.Perfect };
     public static IReadOnlyList<ItemQuality> Qualities => qualities;
 
-    public static int Bit(ItemQuality quality)
+    // 存档中的材质编号和筛选位不重新编号。旧档 -1 并入普通，2 并入优质。
+    public static ItemQuality Normalize(ItemQuality quality) => (int)quality switch
     {
-        int index = (int)quality - (int)ItemQuality.Impure;
-        return index >= 0 && index < qualities.Length ? 1 << index : 0;
-    }
+        -1 => ItemQuality.Normal,
+        2 => ItemQuality.Fine,
+        _ => quality
+    };
 
-    public static bool Includes(int mask, ItemQuality quality)
+    public static int Score(ItemQuality quality) => Normalize(quality) switch
     {
-        return (mask & Bit(quality)) != 0;
-    }
+        ItemQuality.Fine => 1,
+        ItemQuality.Perfect => 2,
+        _ => 0
+    };
 
-    public static string Label(ItemQuality quality)
+    private const int NormalBit = 1 << 1, FineBit = 1 << 2, PerfectBit = 1 << 4;
+    public const int AllMask = NormalBit | FineBit | PerfectBit;
+    public static int Bit(ItemQuality quality) => Normalize(quality) switch
     {
-        return quality switch
-        {
-            ItemQuality.None => string.Empty,
-            ItemQuality.Impure => "杂质",
-            ItemQuality.Normal => "普通",
-            ItemQuality.Fine => "优良",
-            ItemQuality.Pure => "纯粹",
-            ItemQuality.Perfect => "完美",
-            _ => quality.ToString()
-        };
-    }
+        ItemQuality.Normal => NormalBit,
+        ItemQuality.Fine => FineBit,
+        ItemQuality.Perfect => PerfectBit,
+        _ => 0
+    };
+
+    internal static int RestoreMask(int mask) =>
+        (mask & AllMask) | ((mask & 1) != 0 ? NormalBit : 0) | ((mask & 8) != 0 ? FineBit : 0);
+
+    public static bool Includes(int mask, ItemQuality quality) => (mask & Bit(quality)) != 0;
+
+    public static string Label(ItemQuality quality) => Normalize(quality) switch
+    {
+        ItemQuality.Normal => "普通",
+        ItemQuality.Fine => "优质",
+        ItemQuality.Perfect => "完美",
+        _ => string.Empty
+    };
 }
 
 public enum ItemType
@@ -760,15 +762,7 @@ public sealed class ItemDefinition
         _ => type.ToString()
     };
 
-    public string QualityLabel => type is ItemType.RawGem or ItemType.Special ? string.Empty : quality switch
-    {
-        ItemQuality.Impure => "杂质",
-        ItemQuality.Normal => "普通",
-        ItemQuality.Fine => "优良",
-        ItemQuality.Pure => "纯粹",
-        ItemQuality.Perfect => "完美",
-        _ => quality.ToString()
-    };
+    public string QualityLabel => type is ItemType.RawGem or ItemType.Special ? string.Empty : ItemQualityRules.Label(quality);
 
     public GameItem CreateInstance()
     {
@@ -826,15 +820,7 @@ public sealed class GameItem
     public bool IsConsumableItem => !IsTool && isConsumable;
     public bool IsStackable => IsConsumableItem && canStack;
 
-    public string QualityLabel => type is ItemType.RawGem or ItemType.Special ? string.Empty : quality switch
-    {
-        ItemQuality.Impure => "杂质",
-        ItemQuality.Normal => "普通",
-        ItemQuality.Fine => "优良",
-        ItemQuality.Pure => "纯粹",
-        ItemQuality.Perfect => "完美",
-        _ => quality.ToString()
-    };
+    public string QualityLabel => type is ItemType.RawGem or ItemType.Special ? string.Empty : ItemQualityRules.Label(quality);
 
     public GameItem(ItemDefinition definition)
     {
@@ -863,6 +849,7 @@ public sealed class GameItem
     [System.Runtime.Serialization.OnDeserialized]
     private void RestoreItemDefinition(System.Runtime.Serialization.StreamingContext context)
     {
+        RestoreItemData();
         if (definitionId == EquipmentBlueprintItemRules.ItemIdPrefix + EquipmentRegistry.LegacyHunterBowId)
             definitionId = EquipmentBlueprintItemRules.GetItemId(EquipmentRegistry.HunterBowId);
         if (CitySupply.Basic(type) && ItemRegistry.Find(definitionId) is ItemDefinition material)
@@ -876,14 +863,6 @@ public sealed class GameItem
         {
             type = ItemType.Special;
             quality = ItemQuality.None;
-        }
-        else if (CraftRelic.Find(definitionId) is CraftRelic relic)
-        {
-            displayName = relic.displayName;
-            type = ItemType.Special;
-            rank = relic.tier;
-            quality = ItemQuality.None;
-            value = relic.Value;
         }
         else if (runeAttributes is RuneDefinition rune)
         {
@@ -929,22 +908,34 @@ public sealed class GameItem
         canStack = false;
     }
 
+    internal void RestoreItemData()
+    {
+        if (CraftRelic.Find(definitionId) is CraftRelic relic)
+        {
+            definitionId = relic.id;
+            displayName = relic.displayName;
+            type = ItemType.Special;
+            rank = relic.tier;
+            quality = ItemQuality.None;
+            value = relic.Value;
+        }
+        else if (quality != ItemQualityRules.Normalize(quality)) SetQuality(quality);
+    }
+
     public void SetQuality(ItemQuality itemQuality)
     {
         if (type is ItemType.RawGem or ItemType.Special) return;
-        quality = itemQuality;
+        quality = ItemQualityRules.Normalize(itemQuality);
         int baseValue = ItemRegistry.Find(definitionId)?.value ?? value;
         value = Mathf.Max(1, Mathf.RoundToInt(baseValue * QualityValueMultiplier(itemQuality)));
     }
 
     public static float QualityValueMultiplier(ItemQuality itemQuality)
     {
-        return itemQuality switch
+        return ItemQualityRules.Normalize(itemQuality) switch
         {
-            ItemQuality.Impure => 0.8f,
             ItemQuality.Normal => 1f,
             ItemQuality.Fine => 1.3f,
-            ItemQuality.Pure => 1.6f,
             ItemQuality.Perfect => 2f,
             _ => 1f
         };
@@ -1246,6 +1237,7 @@ public static class ItemRegistry
 
     public static ItemDefinition Find(string itemId)
     {
+        itemId = CraftRelic.CanonicalId(itemId);
         if (itemId != null && legacyMaterials.TryGetValue(itemId, out var current)) itemId = current;
         foreach (ItemDefinition definition in definitions)
         {

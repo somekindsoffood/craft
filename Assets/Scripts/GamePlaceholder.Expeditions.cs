@@ -4,9 +4,10 @@ public sealed partial class GamePlaceholder
 {
     private void DrawSiteRecruits(AdventureSite site)
     {
+        bool local=selectedIncident?.Visit?.site==site && activeTeam==playerTeams.Base;
         int slots = activeTeam.CombatCapacity - activeTeam.CombatCount;
-        GUI.Label(new Rect(320, 95, 440, 32),
-            $"{activeTeam.Name}  ·  可用战斗名额  {slots} / {activeTeam.CombatCapacity}", sitePrice);
+        CityStat(new Rect(359,95,405,32),Seal.Team,local?"加入基地驻军":
+            $"{activeTeam.Name}   {slots} / {activeTeam.CombatCapacity}","可用战斗名额");
         float start = (790 - site.recruits.Count * 250 + 12) * 0.5f;
         for (int i = 0; i < site.recruits.Count; i++)
         {
@@ -15,20 +16,32 @@ public sealed partial class GamePlaceholder
             var unit = offer.unit;
             partySkin.Panel(new Rect(x, 138, 238, 316), true);
             GUI.Label(new Rect(x + 15, 148, 208, 35), unit.displayName, siteTitle);
-            GUI.Label(new Rect(x + 16, 183, 210, 24),
-                $"{unit.RaceLabel}  ·  {unit.rank} 阶  ·  {unit.formationCount} / {unit.maxFormationCount} 人", siteCaption);
+            CityStat(new Rect(x+15,183,114,28),Seal.Rank,$"{unit.RaceLabel} {unit.rank}阶","兵种");
+            CityStat(new Rect(x+130,183,102,28),Seal.Troops,$"{unit.formationCount}/{unit.maxFormationCount}","人数");
             GUI.DrawTexture(new Rect(x + 42, 211, 154, 136), GetUnitPortrait(unit), ScaleMode.ScaleToFit, true);
-            GUI.Label(new Rect(x + 14, 352, 208, 30),
-                $"{unit.RecruitmentCost:N0} × {unit.formationCount} 人  ·  {offer.Price:N0} 金币", siteCaption);
+            CityStat(new Rect(x+36,349,185,32),Seal.Gold,offer.Price.ToString("N0"),$"单价 {unit.RecruitmentCost:N0} × {unit.formationCount} 人");
             bool enabled = GUI.enabled;
             int room = PlayerTeamSystem.RecruitRoom(activeTeam,unit);
-            bool fits = slots > 0 || room >= unit.TotalUnitCount;
-            GUI.enabled = enabled && !offer.hired && fits && gold >= offer.Price;
+            bool fits = local || slots > 0 || room >= unit.TotalUnitCount;
+            GUI.enabled = enabled && CanUseVisit(site) && !offer.hired && fits && gold >= offer.Price;
             string action = offer.hired ? "已招募" : !fits ? "战斗名额已满" :
                 gold < offer.Price ? "金币不足" : room > 0 ? "招募并补员" : "招募整队";
             if (GUI.Button(new Rect(x + 14, 393, 210, 44), action, buttonStyle))
-                if (site.Hire(offer, SiteTime, activeTeam, ref gold, out siteNotice))
+            {
+                if(local)
+                {
+                    if(!offer.hired && gold>=offer.Price && SiteTime<site.ReadyAt &&
+                        playerTeams.Recruit(activeTeam,unit.Copy())!=null)
+                    {
+                        offer.hired=true;
+                        gold-=offer.Price;
+                        siteNotice=$"{unit.displayName} ×{unit.formationCount} 已加入基地驻军。";
+                        OnGuildSiteAction(site);
+                    }
+                }
+                else if (site.Hire(offer, SiteTime, activeTeam, ref gold, out siteNotice))
                     OnGuildSiteAction(site);
+            }
             GUI.enabled = enabled;
         }
     }

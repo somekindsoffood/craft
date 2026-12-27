@@ -104,7 +104,7 @@ public sealed partial class GamePlaceholder
         GUI.enabled = enabled;
         if (string.IsNullOrEmpty(serviceNotice) && arena != null)
             GUI.Label(new Rect(26, height-72, w, 36),
-                $"五胜奖品    {tier} 阶超大宝箱 ×1    {tier} 阶大型宝箱 ×1    {Mathf.Min(6, tier)} 阶圣遗物 ×1", partySkin.caption);
+                $"五胜奖品    {tier} 阶超大宝箱 ×1    {tier} 阶大型宝箱 ×1    {Mathf.Min(CraftRelic.MaxTier, tier)} 阶圣遗物 ×1", partySkin.caption);
         if (start)
         {
             var encounter = BeginArenaMatch(arenaLineup);

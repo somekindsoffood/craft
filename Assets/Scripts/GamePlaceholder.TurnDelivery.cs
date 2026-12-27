@@ -3,7 +3,7 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    // 交接日只能处理本次到期条款，直接从基地仓库交付。平日仍走领主大厅。
+    // 仅用于旧版已经进入交付阶段的存档，避免加载后直接扣款。
     private bool CanSupplyAtHandoff(Fealty.Contract contract,ShortContract job) =>
         pendingPactDay>0 && fealty.Lord?.ActiveCity==true &&
         (job!=null ? job.Deadline : contract.deadline)<=pendingPactDay;
@@ -14,8 +14,8 @@ public sealed partial class GamePlaceholder
         var panel=new Rect((GameUi.Width-1020)*.5f,(GameUi.Height-690)*.5f,1020,690);
         partySkin.Panel(panel);
         GUI.BeginGroup(panel);
-        GUI.Label(new Rect(26,16,600,40),$"第 {pendingPactDay+1} 天   ·   契约交付",partySkin.heading);
-        GUI.Label(new Rect(26,60,620,28),"昨日生产已结束。可交付基地材料及未锁定的完好自制装备。",partySkin.body);
+        GUI.Label(new Rect(26,16,600,40),$"第 {pendingPactDay} 回合末   ·   契约交付",partySkin.heading);
+        GUI.Label(new Rect(26,60,620,28),"旧存档本回合生产已结束。可交付基地材料及未锁定的完好自制装备。",partySkin.body);
         if (PactButton(new Rect(674,47,42,38),"−",supplyCap>EquipmentQuality.Damaged)) supplyCap--;
         GUI.Label(new Rect(720,47,220,38),"品质上限 · "+EquipmentQualityRules.Label(supplyCap),partySkin.strong);
         if (PactButton(new Rect(946,47,42,38),"+",supplyCap<EquipmentQuality.Holy)) supplyCap++;
@@ -46,6 +46,7 @@ public sealed partial class GamePlaceholder
                 int sent=levy?job.submitted[i]:part.delivered;
                 int stock=levy?inventory.GetItems().Where(e=>e.item?.definitionId==id && e.item.quality>=ItemQuality.Normal)
                     .Sum(e=>e.quantity):SupplyCount(part,supplyCap);
+                if(sent+stock>=total) RequirementCheck(new Rect(10,y+3,46,46));
                 int n=Mathf.Min(total-sent,stock);
                 GUI.Label(new Rect(66,y,530,52),label,partySkin.strong);
                 GUI.Label(new Rect(604,y,138,52),$"{sent} / {total}",partySkin.body);

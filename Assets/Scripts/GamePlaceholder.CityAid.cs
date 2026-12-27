@@ -38,9 +38,9 @@ public sealed partial class GamePlaceholder
     private bool CanSend(CityAid a)
     {
         var o=a.order;
+        if(MissingPoint(o.goal)!=null) return false;
         if(a.kind==AidKind.Arms) return a.equipment!=null && inventory.ContainsItem(a.equipment) && AidWeapon(a.equipment,o);
         if(a.kind==AidKind.Funds) return gold>=AidCost(o);
-        if(districtEvents.military<1) return false;
         var city=CityGuard(playerTeams.BaseCity);
         int count=a.defense ? city.CombatCount : o.units.Count+o.heroes.Count;
         if(count>=WarbandLimits.Combat) return false;
@@ -67,7 +67,7 @@ public sealed partial class GamePlaceholder
             if(!inventory.TryRemoveItemQuantity(a.equipment,1)) return false;
             a.equipment.quantity=1;
         }
-        else districtEvents.military--;
+        SpendPoint(a.order.goal);
         a.pledgedDay=Today;
         ledger.aid.Add(a);
         aidChoice=null;
@@ -79,8 +79,7 @@ public sealed partial class GamePlaceholder
         if(!ledger.aid.Remove(a)) return;
         if(a.kind==AidKind.Funds) gold+=a.price;
         else if(a.kind==AidKind.Arms) inventory.Receive(a.equipment);
-        else if(a.pledgedDay==0 || a.pledgedDay==Today)
-            districtEvents.military=Math.Min(3,districtEvents.military+1);
+        if(a.pledgedDay==Today) RefundPoint(a.order.goal);
     }
 
     private CityAid DeployAid(DistrictOrder o,GameWarband side)
@@ -111,7 +110,11 @@ public sealed partial class GamePlaceholder
         if(a==null || !ledger.aid.Remove(a)) return;
         var e=a.order.goal;
         var board=districtEvents.At(playerTeams.BaseCity);
-        if(victory) guilds.Record(GuildGoal.Journey);
+        if(victory)
+        {
+            guilds.Record(GuildGoal.Journey);
+            AdvanceLordMission(e, MissionType.DistrictAid);
+        }
         int coins=victory?AidGold(a):0;
         int fame=LocationFaction(board.city).GainReputation(victory?AidFame(a.kind):1);
         if(coins>0) EarnGold(coins);

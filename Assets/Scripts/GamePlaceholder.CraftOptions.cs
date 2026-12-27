@@ -8,39 +8,40 @@ public sealed partial class GamePlaceholder
     private void DrawCraftOptions(Rect area, string blueprintId)
     {
         var options = blacksmithWorkshop.OptionsFor(blueprintId);
-        bool precise = GUI.Toggle(new Rect(area.x, area.y, area.width, 22),
-            options.precise, "精密制造 +1  ·  用料 ×1.5  产能消耗 ×2", settingsToggleStyle);
-        if (precise != options.precise)
-            blacksmithWorkshop.SetOptions(blueprintId, new CraftOptions(precise, options.relic));
+        var preciseArea=new Rect(area.x,area.y,area.width,24);
+        if(IconToggle(new Rect(area.x,area.y,24,24),options.precise,"精密制造",r=>BenchGlyph(r,6),preciseArea))
+            blacksmithWorkshop.SetOptions(blueprintId, new CraftOptions(!options.precise, options.relic));
+        GUI.Label(new Rect(area.x+30,area.y,area.width-30,24),"精密制造 +1  ·  用料 ×1.5  产能消耗 ×2",smallStyle);
 
         var relic = options.relic;
         var slot = new Rect(area.x, area.y + 28, 48, 48);
         var row = new Rect(slot.x, slot.y, area.width, slot.height);
-        partySkin.Tile(slot, relic != null, GUI.enabled && row.Contains(Event.current.mousePosition));
-        if (relic == null) GUI.Label(slot, "＋", partySkin.strong);
-        else partySkin.Relic(PartySkin.Inset(slot, 2), relic);
+        if(IconToggle(slot,relic!=null,relic?.displayName??"添加圣遗物",r=>{
+            if(relic==null) BenchGlyph(r,7);
+            else partySkin.Relic(r,relic);
+        },row)) relicPickerRecipe=blueprintId;
         GUI.Label(new Rect(slot.xMax + 9, slot.y + 2, area.width - 57, 22),
             relic == null ? "圣遗物" : relic.displayName, labelStyle);
         GUI.Label(new Rect(slot.xMax + 9, slot.y + 24, area.width - 57, 21),
-            relic == null ? "点击选择 · 可不使用" : $"{relic.Label}   +{options.RelicScore:0.##}", smallStyle);
-        if (GUI.Button(row, GUIContent.none, GUIStyle.none)) relicPickerRecipe = blueprintId;
+            relic == null ? "点击选择 · 可不使用" : $"{relic.Label}   +{options.RelicScore(EquipmentRegistry.Find(blueprintId).rank):0.##}", smallStyle);
     }
 
     private void DrawRelicPicker(Rect panel)
     {
         var options = blacksmithWorkshop.OptionsFor(relicPickerRecipe);
+        int rank = EquipmentRegistry.Find(relicPickerRecipe).rank;
         void Select(CraftRelic relic)
         {
             blacksmithWorkshop.SetOptions(relicPickerRecipe, new CraftOptions(options.precise, relic));
             relicPickerRecipe = null;
         }
-        GUI.Label(new Rect(panel.x+22, panel.y+14, panel.width-140, 32), "选择圣遗物", partySkin.heading);
+        GUI.Label(new Rect(panel.x+22, panel.y+14, panel.width-140, 32), $"选择圣遗物  ·  {rank} 阶装备", partySkin.heading);
         if (partySkin.Button(new Rect(panel.xMax-100, panel.y+14, 78, 32), "关闭"))
         {
             relicPickerRecipe = null;
             return;
         }
-        GUI.Label(new Rect(panel.x+22, panel.y+49, panel.width-44, 24), "选择后将在加入队列时消耗一件。", partySkin.hint);
+        GUI.Label(new Rect(panel.x+22, panel.y+49, panel.width-44, 24), "每件消耗 1 个。基础 +1，遗物每升一阶 +0.5，装备每升一阶 −0.25，最终加分 0～1.5。", partySkin.hint);
         int shown = 0;
         float w = (panel.width - 56) / 3;
         for (int tier = 1; tier <= CraftRelic.MaxTier; tier++)
@@ -48,13 +49,13 @@ public sealed partial class GamePlaceholder
         {
             var choice = CraftRelic.Get(tier, i);
             int count = inventory.GetConsumableQuantity(choice.id);
-            if (count <= 0) continue;
+            if (count <= 0 || CraftRelic.Score(tier,rank) <= 0) continue;
             var cell = new Rect(panel.x+22 + shown%3 * (w+6), panel.y+82 + shown/3 * 62, w, 56);
             shown++;
             partySkin.Tile(cell, choice == options.relic, cell.Contains(Event.current.mousePosition));
             partySkin.Relic(new Rect(cell.x+4, cell.y+4, 48, 48), choice);
             GUI.Label(new Rect(cell.x+56, cell.y+5, w-58, 22), $"{choice.displayName} ×{count}", partySkin.body);
-            GUI.Label(new Rect(cell.x+56, cell.y+28, w-58, 22), $"{tier}阶 {choice.RaceLabel}   +{CraftRelic.Score(tier):0.##}", partySkin.hint);
+            GUI.Label(new Rect(cell.x+56, cell.y+28, w-58, 22), $"{tier}阶 {choice.RaceLabel}   +{CraftRelic.Score(tier,rank):0.##}", partySkin.hint);
             if (GUI.Button(cell, GUIContent.none, GUIStyle.none)) { Select(choice); return; }
         }
         if (shown == 0) GUI.Label(panel, "仓库中暂无可用的圣遗物", partySkin.strong);
@@ -68,19 +69,25 @@ public sealed partial class GamePlaceholder
             ? blacksmithWorkshop.StationSkills(function) : null;
     }
 
-    private int DrawBatchButtons(Rect single, string label, bool canMake, int available)
+    private static Rect BatchCell(Rect area,int index)
     {
-        bool enabled = GUI.enabled;
-        GUI.enabled = enabled && canMake && available > 0;
-        int quantity = GUI.Button(single, canMake ? "+1" : label, buttonStyle) ? 1 : 0;
-        if (canMake)
+        float width=(area.width-12)/3;
+        return new Rect(area.x+index*(width+6),area.y,width,area.height);
+    }
+
+    private int DrawBatchButtons(Rect area,string label,bool canMake,int available)
+    {
+        bool enabled=GUI.enabled;
+        GUI.enabled=enabled && canMake && available>0;
+        int quantity=0;
+        if(!canMake && label!="+1") partySkin.Button(area,label);
+        else
         {
-            var ten = new Rect(single.x - 62, single.y, 56, single.height);
-            var five = new Rect(single.x - 124, single.y, 56, single.height);
-            if (partySkin.Button(five, "+5")) quantity = Mathf.Min(5, available);
-            if (partySkin.Button(ten, "+10")) quantity = Mathf.Min(10, available);
+            if(partySkin.Button(BatchCell(area,0),"+1",true,true)) quantity=1;
+            if(partySkin.Button(BatchCell(area,1),"+5",true,true)) quantity=Mathf.Min(5,available);
+            if(partySkin.Button(BatchCell(area,2),"+10",true,true)) quantity=Mathf.Min(10,available);
         }
-        GUI.enabled = enabled;
+        GUI.enabled=enabled;
         return quantity;
     }
 
@@ -89,7 +96,7 @@ public sealed partial class GamePlaceholder
         var options = blacksmithWorkshop.OptionsFor(definition.id);
         int available = BlacksmithWorkshopSystem.GetMaterialCraftableCount(definition, inventory,
             ItemQualityRules.AllMask, blacksmithWorkshop.BlueprintProficiency.GetUpgrades(definition.id), options);
-        var button = new Rect(row.x + 124, row.y, Mathf.Min(row.width - 124, 130), row.height);
+        var button = new Rect(row.x, row.y, Mathf.Min(row.width, 260), row.height);
         int quantity = DrawBatchButtons(button, learned ? "打造装备" : "未获得图纸",
             learned && skills?.CanWork == true, available);
         if (quantity > 0) CraftFromBlueprint(definition, quantity);

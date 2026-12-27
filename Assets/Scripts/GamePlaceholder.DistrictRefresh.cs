@@ -29,19 +29,34 @@ public sealed partial class GamePlaceholder
     private void PrepareDistrictEvents()
     {
         if (!DistrictMode) return;
+        // 研究当回合只发放新增加的一点，已消耗的点数留到下回合恢复。
+        playerTeams.TechnologyTree.PointResearched=tech=>
+        {
+            if(tech==Technology.MilitaryPoints) districtEvents.military++;
+            if(tech==Technology.ArtisanPoints) districtEvents.artisan++;
+        };
         if (districtEvents.day!=0)
         {
+            districtEvents.military=Math.Min(districtEvents.military,playerTeams.TechnologyTree.MilitaryLimit);
+            districtEvents.artisan=Math.Min(districtEvents.artisan,playerTeams.TechnologyTree.ArtisanLimit);
             // 旧档已派遣的地下城队伍也按出发后一天就绪，保留已经加速到期的日期。
             foreach(var board in districtEvents.cities)
                 foreach(var e in board.entries)
-                    if(e.kind==D.Dungeon && e.dispatch is DistrictOrder job)
+                    if(e.Visit?.site is AdventureSite site)
+                        site.equipmentProgress=site.IsMerchant ? MerchantProgress : SiteEquipmentProgress;
+                    else if(e.kind==D.Dungeon && e.dispatch is DistrictOrder job)
                         job.executeDay=Math.Min(job.executeDay,job.started+e.PreparationTurns);
+            SyncLordMissions(districtEvents.At(playerTeams.BaseCity));
             return;
         }
         inventory.Receive(ItemRegistry.CreateInstance(ItemRegistry.EventPriorityScroll).ToInventoryItem(2));
         foreach (var c in world.regionCities) districtEvents.cities.Add(new CityAgenda{city=c});
         PublishDistrictEvents(true);
     }
+
+    // 第 1～5 天采用开局权重，第 6～15 天线性回归常规。全程只按游戏日计算，读档不重置。
+    internal static int DistrictOdds(int day,int opening,int normal) =>
+        opening+Mathf.RoundToInt((normal-opening)*Mathf.Clamp(day-5,0,10)/10f);
 
     private void PublishDistrictEvents(bool first)
     {
@@ -74,15 +89,15 @@ public sealed partial class GamePlaceholder
 
             int outpost=EventLevel(city,CityBuildingKind.BorderPost);
             int fort=EventLevel(city,CityBuildingKind.FrontierFort);
-            int patrols=1+(rng.Next(100)<(50+10*outpost)?1:0);
+            int patrols=1+(rng.Next(100)<SecondPatrolChance(outpost)?1:0);
             for(int i=0;i<patrols;i++) AddRoamer(board,D.Patrol,Math.Max(1,tier-1),false,rng);
             bool surge=During(SeasonEvent.Beasts);
             int beasts=(surge?2:1)+(rng.Next(100)<100-city.stability?1:0);
             for(int i=0;i<beasts;i++) AddRoamer(board,D.Beast,tier,false,rng);
-            if(rng.Next(100)<(15+5*outpost)) AddRoamer(board,D.Patrol,tier,true,rng);
-            if(board.entries.Count(e=>e.kind==D.Camp && !e.elite)<(surge?4:3) && rng.Next(100)<(surge?55:25)+5*fort)
+            if(rng.Next(100)<ElitePatrolChance(outpost)) AddRoamer(board,D.Patrol,tier,true,rng);
+            if(board.entries.Count(e=>e.kind==D.Camp && !e.elite)<(surge?4:3) && rng.Next(100)<(surge?55:DistrictOdds(Today,20,25))+5*fort)
                 AddRoamer(board,D.Camp,tier,false,rng);
-            if(!board.entries.Exists(e=>e.kind==D.Camp && e.elite) && rng.Next(100)<(5+2*fort))
+            if(!board.entries.Exists(e=>e.kind==D.Camp && e.elite) && rng.Next(100)<(DistrictOdds(Today,0,5)+2*fort))
                 AddRoamer(board,D.Camp,tier,true,rng);
             if(During(SeasonEvent.Invasion) && (BuildingDay-activities.ends)%5==0 && board.entries.Count<50)
             {
@@ -104,10 +119,18 @@ public sealed partial class GamePlaceholder
                 board.Add(e,rng);
             }
             if(!defenders.Contains(city)) PlanDistrictOrders(board,rng);
+            if(city==playerTeams.BaseCity)
+            {
+                RefreshDistrictVisits(board);
+                SyncLordMissions(board);
+            }
         }
     }
 
-    private int DungeonOdds(WorldLocation city) => 15+10*EventLevel(city,CityBuildingKind.Guild);
+    private int SecondPatrolChance(int level) => Math.Min(100,DistrictOdds(Today,70,50)+10*level);
+    private int ElitePatrolChance(int level) => DistrictOdds(Today,5,15)+5*level;
+    private int DungeonChance(int level) => DistrictOdds(Today,5,15)+10*level;
+    private int DungeonOdds(WorldLocation city) => DungeonChance(EventLevel(city,CityBuildingKind.Guild));
 
     private DistrictIncident NewDistrictIncident(D kind,int seed,int rank,int duration) =>
         new(){kind=kind,rank=rank,created=Today,until=Today+duration,seed=seed};
@@ -115,7 +138,9 @@ public sealed partial class GamePlaceholder
     private void AddDistrictResource(CityAgenda board,List<Vector2Int> plots,int tier,Rng rng)
     {
         var c=board.city;
-        int rank=DrawDistrictRank(rng,nodeRankOdds,tier)+1;
+        // 首个资源点总能直接采集，其他点继续按地形、位阶和丰度抽守军。
+        bool starter=Today==1 && board.Count(D.Resource)==0;
+        int rank=starter ? 1 : DrawDistrictRank(rng,nodeRankOdds,tier)+1;
         var choices=new List<(GatheringLocationDefinition def,int weight)>();
         int total=0;
         // 只在此地形没有对应阶位时降阶，保留低阶资源。
@@ -145,7 +170,7 @@ public sealed partial class GamePlaceholder
         var node=NewDistrictIncident(D.Resource,rng.Next(),pick.EncounterRank,3+rich);
         node.resource=new WorldLocation{type=WorldLocationType.Gathering,gathering=state,name=pick.displayName};
         node.name=pick.displayName;
-        node.guarded=rng.Next(100)<guardOdds[pick.rank-1,rich];
+        node.guarded=!starter && rng.Next(100)<guardOdds[pick.rank-1,rich];
         if(node.guarded) node.guards=BuildDistrictGuards(node,c,rng);
         board.Add(node,rng);
         node.resource.tile=new Vector2Int(node.column,node.row);

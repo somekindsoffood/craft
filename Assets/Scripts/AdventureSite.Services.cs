@@ -3,7 +3,7 @@ using UnityEngine;
 public sealed partial class AdventureSite
 {
     public const float TreatmentRate = 0.25f;
-    public const float RefiningRate = 0.10f;
+    public const float RefiningRate = 0.05f;
     public const int HuntMaterialCount = 5;
     public MapWarband Target { get; private set; }
     public GatheringResourceType HuntMaterial { get; private set; }
