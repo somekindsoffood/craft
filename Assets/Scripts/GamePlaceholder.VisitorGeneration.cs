@@ -44,32 +44,44 @@ public sealed partial class GamePlaceholder
             }
         }
         visitors.lastDay=Today;
-        visitors.board.notices.RemoveAll(x=>x.last<Today);
+        visitors.board.RestoreNotices(Today);
         visitors.samples.RemoveAll(x=>Today-x.day>=30);
         foreach(var v in visitors.slots.Concat(visitors.accepted).Where(v=>v?.deal!=null).Distinct().ToArray())
             ExpireDemands(v);
         foreach(var v in visitors.accepted.Where(v=>v.deal==null && !v.Complete && Today>v.due).ToArray())
             CancelVisit(v,true);
+        int open=inventory.Counter.OpenSlots;
+        for(int i=0;i<open;i++)
+        {
+            var guest=visitors.slots[i];
+            if(guest==null || guest.AwaitingRecruitment || visitors.accepted.Contains(guest)) continue;
+            if(Today>guest.staysUntil || guest.office?.lord!=null && !Welcomes(guest.office))
+                visitors.slots[i]=null;
+        }
+        visitors.SeatOrders(open);
+    }
+
+    private bool CanRingBell => visitors.lastBellDay!=Today && playerTeams.BaseCity!=null &&
+        Array.IndexOf(visitors.slots,null,0,inventory.Counter.OpenSlots)>=0;
+
+    private int RingVisitorBell()
+    {
+        if(!CanRingBell) return 0;
+        SettleNotices();
         var state=UnityEngine.Random.state;
+        int count=0;
         try
         {
-            var rng=new Random(unchecked(settings.seed ^ Today*413711));
+            var rng=new Random(unchecked(visitors.arrivalSeed ^ settings.seed ^ Today*413711));
             int open=inventory.Counter.OpenSlots;
             for(int i=0;i<open;i++)
             {
-                var guest=visitors.slots[i];
-                if(guest==null || guest.AwaitingRecruitment || visitors.accepted.Contains(guest)) continue;
-                if(Today>guest.staysUntil || guest.office?.lord!=null && !Welcomes(guest.office))
-                    visitors.slots[i]=null;
-            }
-            visitors.SeatOrders(open);
-            for(int i=0;i<open;i++)
-            {
                 if(visitors.slots[i]!=null) continue;
-                // 保留首个新柜位给简单采购。英雄保底仍可在另一柜位触发。
-                bool simple=Today<=10 && !visitors.slots.Any(x=>x?.deal?.arrival==Today && x.type==VisitorType.Soldier)
+                // 保底只决定来访身份，需求沿用常规抽取。英雄保底优先使用空位。
+                bool guaranteeSoldier=Today<=10 && !visitors.slots.Any(x=>x?.deal?.arrival==Today && x.type==VisitorType.Soldier)
                     && !(visitors.lastHero==0 ? Today>=3 : Today-visitors.lastHero>=8);
-                var v=visitors.slots[i]=NewVisit(rng,simple ? VisitorType.Soldier : null);
+                var v=visitors.slots[i]=NewVisit(rng,guaranteeSoldier ? VisitorType.Soldier : null);
+                count++;
                 if(v.hero!=null && (v.lines.Count>0 || v.deal!=null)) visitors.lastHero=Today;
                 else if(i==0)
                 {
@@ -79,6 +91,8 @@ public sealed partial class GamePlaceholder
             }
         }
         finally { UnityEngine.Random.state=state; }
+        if(count>0) visitors.lastBellDay=Today;
+        return count;
     }
 
     private static bool Welcomes(GuildOffice g) => g.closed<0 &&
@@ -99,7 +113,7 @@ public sealed partial class GamePlaceholder
         return options[0];
     }
 
-    // 预览和实际到访共用权重。首日引导及英雄保底另行判断。
+    // 士兵和英雄的来访保底另行判断。
     private int[] VisitorWeights(ShopOffer offer,out int fine,out int prestige,out List<GuildOffice> lords,
         out List<GuildOffice> unions,out Func<GuildOffice,int> officeWeight)
     {
@@ -122,11 +136,13 @@ public sealed partial class GamePlaceholder
             return n*offer.OfficeRate(g.kind)/100;
         }
         officeWeight=Weight;
-        int a=(65-20*(stage-1)/6)*(war?130:100);
-        int b=unions.Count==0?0:(22+8*(stage-1)/6)*unions.Sum(Weight)/unions.Count;
-        int c=(10+5*(stage-1)/6)*(100+fine*5)*(festival?2:1);
-        int lordWeight=lords.Count==0?0:(3+7*(stage-1)/6)*lords.Sum(Weight)/lords.Count*(20+bulk)/20*(war?2:1);
-        var weights=new[]{a,b,c,lordWeight};
+        // 随机访客的初始权重为 60 / 25 / 10 / 5，七阶仍为 45 / 30 / 15 / 10。
+        int growth=5*(stage-1)/6;
+        int soldierWeight=(60-15*(stage-1)/6)*(war?130:100);
+        int guildWeight=unions.Count==0?0:(25+growth)*unions.Sum(Weight)/unions.Count;
+        int heroWeight=(10+growth)*(100+fine*5)*(festival?2:1);
+        int lordWeight=lords.Count==0?0:(5+growth)*lords.Sum(Weight)/lords.Count*(20+bulk)/20*(war?2:1);
+        var weights=new[]{soldierWeight,guildWeight,heroWeight,lordWeight};
         for(int i=0;i<weights.Length;i++) weights[i]=weights[i]*offer.TypeRate((VisitorType)i)/100;
         return weights;
     }
@@ -140,8 +156,7 @@ public sealed partial class GamePlaceholder
         int roll=DemandRoll(rng,weights);
         bool first=visitors.lastHero==0;
         bool guarantee=first ? Today>=3 : Today-visitors.lastHero>=8;
-        bool opening=DistrictMode && Today==1 && stage==1 && (force==null || force==VisitorType.Soldier);
-        var type=force ?? (opening ? VisitorType.Soldier : guarantee ? VisitorType.Hero : (VisitorType)roll);
+        var type=force ?? (guarantee ? VisitorType.Hero : (VisitorType)roll);
         int shift=rng.Next(100);
         int tier=Mathf.Clamp(stage+(shift<10?-2:shift<35?-1:shift<90?0:1),1,7);
         var collection=blacksmithWorkshop.BlueprintProficiency.Collection;
@@ -174,7 +189,6 @@ public sealed partial class GamePlaceholder
         {
             int rollStyle=rng.Next(100)+4*(stage-1)+fine;
             v.style=rollStyle<52?0:rollStyle<89?1:2;
-            if(opening || Today<=5) v.style=0;
             v.rate=v.style==0 ? 100 : v.style==1?rng.Next(105,116):rng.Next(115,131);
             v.story=PatrolRequest(v.style);
         }
@@ -183,7 +197,7 @@ public sealed partial class GamePlaceholder
         if(d.Has(GuestNature.吝啬)) v.rate=VisitUnit.Round(v.rate*.9);
         d.firstBonus=(offer.sign==ShopSign.老铁匠铺?7:0)+(d.Has(GuestNature.豪爽)?25:0)+10*Math.Max(0,(v.office?.Level??0)-1);
         v.rate=VisitUnit.Round(v.rate*offer.OrderRate/100d);
-        if(soldier || hero) RequestEquipment(v,rng,stage,first && hero,prestige,festival);
+        if(soldier || hero) RequestEquipment(v,rng,stage,prestige,festival);
         bool senior=hero ? v.hero.rank>=3 : v.style>=2;
         int stay=soldier?rng.Next(v.style==0?1:2,3+v.style):type==VisitorType.Lord?rng.Next(3,6):
             senior?(hero?rng.Next(5,8):rng.Next(4,7)):rng.Next(3,6);
@@ -191,7 +205,7 @@ public sealed partial class GamePlaceholder
         if(d.Has(GuestNature.耐心)) stay++;
         if(hero && offer.sign==ShopSign.英雄工坊) stay++;
         v.staysUntil=Today+stay-1;
-        BuildDemands(v,rng,stage,first && hero,opening || soldier && Today<=10);
+        BuildDemands(v,rng,stage);
         return v;
     }
 
@@ -236,13 +250,17 @@ public sealed partial class GamePlaceholder
 
     // 原来宝石协会有 65% × 1/2 的成品宝石订单，法师议会有 55% × 1/3 的符文订单。
     // 原材料订单改选装备，保留两类成品订单的原有占比。
-    private static bool RequestFinishedGoods(Visitor v,Random rng,InventorySystem bag)
+    private bool RequestFinishedGoods(Visitor v,Random rng,InventorySystem bag,int stage)
     {
         GuildProduct product;
         if(v.office?.kind==Guild.Jewel && rng.Next(200)<65) product=Stone;
         else if(v.office?.kind==Guild.Magic && rng.Next(300)<55) product=Rune;
         else return false;
-        var item=GuildSupply.Roll(v.office,0,bag,rng,true,-1,product,v.tier).goods[0].item;
+        var preference=visitors.board.Preference;
+        int tier=v.tier;
+        if(tier<stage && ShopBoard.DisplayPreference.Roll(product==Stone?preference.gem:preference.rune,rng))
+            tier++;
+        var item=GuildSupply.Roll(v.office,0,bag,rng,true,-1,product,tier).goods[0].item;
         v.lines.Add(new VisitorLine{id=item.definitionId,requestedName=item.displayName,itemValue=Math.Max(2,item.value),
             amount=1,materialQuality=ItemQuality.None});
         return true;
@@ -252,7 +270,16 @@ public sealed partial class GamePlaceholder
         d.type==slot.type && d.rank>=slot.minRank && d.rank<=slot.maxRank &&
         (slot.allowedNames==null || slot.allowedNames.Count==0 || slot.allowedNames.Contains(d.category));
 
-    private void RequestEquipment(Visitor v,Random rng,int stage,bool starter,int prestige,bool festival)
+    private enum PlanSource { Stock, Recent, Learned, Expanded }
+    private static PlanSource SelectPlanSource(bool soldier,int roll)
+    {
+        // 士兵 35 / 30 / 30 / 5，英雄 10 / 50 / 35 / 5。缺少对应候选时再回退。
+        if(roll<(soldier?35:10)) return PlanSource.Stock;
+        if(roll<(soldier?65:60)) return PlanSource.Recent;
+        return roll<95?PlanSource.Learned:PlanSource.Expanded;
+    }
+
+    private void RequestEquipment(Visitor v,Random rng,int stage,int prestige,bool festival)
     {
         var all=EquipmentRegistry.Definitions;
         bool Known(EquipmentDefinition d)=>inventory.Blueprints.HasBlueprint(d.id);
@@ -260,46 +287,16 @@ public sealed partial class GamePlaceholder
             x.equipment.decorationStyleRank==0 && x.equipment.socketedGems.Count==0 && x.equipment.socketedRunes.Count==0)
             .GroupBy(x=>x.equipment.definitionId).ToDictionary(g=>g.Key,g=>g.ToArray());
         var recent=visitors.samples.Select(x=>x.category).ToHashSet();
-        int roll=rng.Next(100);
         bool soldier=v.type==VisitorType.Soldier;
-        bool match=roll<(soldier?40:10);
-        var options=all.Where(x=>Known(x) || !starter && (stock.ContainsKey(x.id) ||
-            stage>=3 && roll>=95 && x.rank<=stage+1)).ToList();
+        var source=SelectPlanSource(soldier,rng.Next(100));
+        bool match=source==PlanSource.Stock;
+        var options=all.Where(x=>Known(x) || stock.ContainsKey(x.id) ||
+            stage>=3 && source==PlanSource.Expanded && x.rank<=stage+1).ToList();
         if(options.Count==0) options=all.Where(x=>x.rank==1).ToList();
-        bool smallOrder=DistrictMode && (stage==1 || Today<=10) && soldier;
-        int batch=Today==1 ? 3 : 3+v.style;
-        if(starter || smallOrder)
-        {
-            v.tier=1;
-            var learned=options.Where(d=>d.rank==1 && Known(d) &&
-                BlacksmithWorkshopSystem.WorkerMeetsRequirements(BlueprintSkills(d),d)).ToList();
-            if(learned.Count>0) options=learned;
-            if(smallOrder && Today==1 && options.Count>0)
-            {
-                var supply=industries.SelectMany(a=>a.stock).GroupBy(x=>x.item.definitionId)
-                    .ToDictionary(g=>g.Key,g=>g.Sum(x=>x.quantity));
-                int Possible(EquipmentDefinition d)=>d.materialRequirements.GroupBy(m=>m.id)
-                    .Select(g=>supply.TryGetValue(g.Key,out int n) ? n/g.Sum(m=>m.amount) : 0).DefaultIfEmpty().Min();
-                int best=options.Max(Possible);
-                options=options.Where(d=>Possible(d)>=Math.Min(6,best)).ToList();
-            }
-        }
-        // 低阶订单优先要库存里已有、或现有材料能生产一小批的装备。
-        if(smallOrder && Today>1 && options.Count>0)
-        {
-            // 零分时劣质及以上基础概率为 40%，仍保守预留四次制造机会。
-            int Readiness(EquipmentDefinition d)
-            {
-                int ready=stock.TryGetValue(d.id,out var items) ? items.Count(x=>x.equipment.quality>=EquipmentQuality.Poor) : 0;
-                return ready*4+BlacksmithWorkshopSystem.GetMaterialCraftableCount(d,inventory,ItemQualityRules.AllMask,
-                    blacksmithWorkshop.BlueprintProficiency.GetUpgrades(d.id),blacksmithWorkshop.OptionsFor(d.id));
-            }
-            int best=options.Max(Readiness);
-            options=options.Where(d=>Readiness(d)>=Math.Min(batch*4,best)).ToList();
-        }
         if(v.type==VisitorType.Hero)
         {
-            int limit=starter?0:Math.Min(39,(stage-1)*5+rng.Next(6)+Math.Min(4,prestige));
+            // 首位英雄仍以 1 阶 1 级出现，装备需求不使用新手规则。
+            int limit=visitors.lastHero==0?0:Math.Min(39,(stage-1)*5+rng.Next(6)+Math.Min(4,prestige));
             int progress=Math.Max(0,limit-rng.Next(3));
             int rank=1+progress/HeroGrowth.MaxLevel;
             // 英雄职业、技能和等级不按订单装备筛选。
@@ -313,8 +310,8 @@ public sealed partial class GamePlaceholder
         while(options.Count>0)
         {
             var preferred=match ? options.Where(x=>stock.ContainsKey(x.id)).ToList() :
-                roll< (soldier?76:60) ? options.Where(x=>recent.Contains(x.category) && Known(x)).ToList():new();
-            if(preferred.Count==0 && roll<95) preferred=options.Where(Known).ToList();
+                source==PlanSource.Recent ? options.Where(x=>recent.Contains(x.category) && Known(x)).ToList():new();
+            if(preferred.Count==0 && source!=PlanSource.Expanded) preferred=options.Where(Known).ToList();
             var pool=preferred.Count==0?options:preferred;
             int distance=pool.Min(x=>Math.Abs(x.rank-v.tier));
             var plan=ShopPlan(v,pool.Where(x=>Math.Abs(x.rank-v.tier)==distance).ToList(),
@@ -322,22 +319,24 @@ public sealed partial class GamePlaceholder
             var line=new VisitorLine{id=plan.id,amount=1};
             if(soldier)
             {
+                // 同批优先不同的士兵，并保证每位来客都能穿戴自己要的装备。
                 var troops=UnitRegistry.Units.Where(u=>u.equipmentSlots.Any(s=>FitsPlan(s,plan)))
-                    .OrderBy(u=>Math.Abs(u.rank-plan.rank)).ThenBy(_=>rng.Next()).ToList();
+                    .OrderBy(u=>visitors.slots.Any(x=>x?.soldierId==u.id))
+                    .ThenBy(u=>Math.Abs(u.rank-plan.rank)).ThenBy(_=>rng.Next()).ToList();
                 if(troops.Count==0) { options.Remove(plan); continue; }
                 v.soldierId=troops[0].id;
                 v.name=troops[0].displayName;
-                line.amount=smallOrder && Today==1 ? batch : Visitor.Quantity(plan.rank,rng);
-                line.quality=smallOrder && Today==1 ? EquipmentQuality.Poor : Visitor.Minimum(v.style,rng.Next(100));
+                line.amount=Visitor.Quantity(plan.rank,rng);
+                line.quality=Visitor.Minimum(v.style,rng.Next(100));
                 if(match && stock.TryGetValue(plan.id,out var goods))
                     line.quality=(EquipmentQuality)Math.Min((int)line.quality,Math.Max((int)EquipmentQuality.Poor,goods.Max(x=>(int)x.equipment.quality)));
             }
             else
             {
-                line.quality=starter ? EquipmentQuality.Fine : Visitor.HeroQuality(v.hero.rank,rng.Next(10000));
+                line.quality=Visitor.HeroQuality(v.hero.rank,rng.Next(10000));
                 if(stage<6 && line.quality>EquipmentQuality.Legendary) line.quality=EquipmentQuality.Legendary;
                 if(Today<450 && line.quality==EquipmentQuality.Holy) line.quality=EquipmentQuality.Legendary;
-                if(!starter) AddFinish(line,v,stage,festival,rng,v.deal.offer);
+                AddFinish(line,v,stage,festival,rng,v.deal.offer);
             }
             line.itemValue=EquipmentQualityRules.Price(plan.value,line.quality,0);
             v.tier=plan.rank;
@@ -350,17 +349,42 @@ public sealed partial class GamePlaceholder
     {
         int chance=new[]{2,5,12,20,30,42,55}[stage-1];
         if(stage>=3) chance+=v.style*3+(festival?10:0)+Math.Min(10,visitors.samples.Where(s=>s.category=="Processing").Sum(s=>s.count));
-        if(rng.Next(100)>=chance) return;
+        bool usual=rng.Next(100)<chance;
+        var preference=visitors.board.Preference;
+        if(!usual && preference.gem+preference.rune+preference.decor==0) return;
         var pool=new List<FinishRequest>();
         if(VisitSkill("gem",line.Gear.rank)) pool.Add(FinishRequest.Gem);
         if(VisitSkill("runes",line.Gear.rank)) pool.Add(FinishRequest.Rune);
         if(VisitSkill("art",line.Gear.rank)) pool.Add(FinishRequest.Decoration);
         if(pool.Count==0) return;
-        line.finish=WeightedVisit(pool,f=>f switch {
+        // 额外触发只从展示过且工匠已解锁的类别中抽取。
+        if(!usual)
+        {
+            int points=pool.Sum(f=>preference.For(f));
+            if(points==0 || rng.Next(100*ShopBoard.Columns*ShopBoard.Rows)>=points) return;
+            pool.RemoveAll(f=>preference.For(f)==0);
+        }
+        line.finish=WeightedVisit(pool,f=>preference.For(f)+(f switch {
             FinishRequest.Gem when offer.sign==ShopSign.七曜珠宝=>170,
             FinishRequest.Rune when offer.sign==ShopSign.星环秘坊=>170,
-            FinishRequest.Decoration when offer.sign==ShopSign.金丝华庭=>205,_=>100},rng);
+            FinishRequest.Decoration when offer.sign==ShopSign.金丝华庭=>205,_=>100}),rng);
         line.level=line.finish==FinishRequest.Gem?Math.Min(3,1+(stage-1)/3):1;
+        if(ShopBoard.DisplayPreference.Roll(preference.For(line.finish),rng))
+        {
+            // 加工要求仍受当前进度约束。符文用单枚魔力衡量，原有枚数要求不变。
+            switch(line.finish)
+            {
+                case FinishRequest.Gem:
+                    if(line.level<1+stage/2 && VisitSkill("gem",line.level+1)) line.level++;
+                    break;
+                case FinishRequest.Rune:
+                    if(stage>=2) line.target=rng.Next(2,Math.Min(4,1+stage/2)+1);
+                    break;
+                case FinishRequest.Decoration:
+                    if(blacksmithWorkshop.Ingenuity>0) line.level=rng.Next(2,blacksmithWorkshop.Ingenuity+2);
+                    break;
+            }
+        }
         line.amount=Math.Min(2,line.amount);
     }
 }

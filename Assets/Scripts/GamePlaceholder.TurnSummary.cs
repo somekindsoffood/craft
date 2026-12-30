@@ -5,7 +5,7 @@ using UnityEngine;
 
 internal sealed class TurnLedger
 {
-    internal int openingGold, sales, maintenance, products, stock, soldiers, healing, lastDay;
+    internal int openingGold, sales, noticeFees, maintenance, products, stock, soldiers, healing, lastDay;
     internal bool initialized;
     internal long income;
     internal TurnReceipt previous;
@@ -35,6 +35,16 @@ public sealed partial class GamePlaceholder
     private int ShopRent => Today<=3 ? 0 : 50;
     private int CounterFee => new[]{0,0,0,30,80,160,300}[inventory.Counter.OpenSlots];
     private int ShopTax => Today<=3 ? 0 : Math.Min(new[]{100,250,500,1000,2000}[blacksmithWorkshop.ForgeLevel/10],(int)(ledger.sales*.08));
+    // 摇铃前锁定本回合公告效果和费用。未摇铃时在回合结束补结，摇铃后换帖留到下回合。
+    private void SettleNotices()
+    {
+        if(visitors.lastBellDay==Today) return;
+        var board=visitors.board;
+        ledger.noticeFees+=board.PayNotices(Today,ref gold);
+        foreach(var n in board.notices)
+            if(n.Due(Today)) progression.log.Add($"金币不足，公告「{n.kind}」本回合暂停，未扣费。");
+    }
+
     private void SettleShop()
     {
         int Pay(int cost)
@@ -46,6 +56,7 @@ public sealed partial class GamePlaceholder
         shopRentPaid=Pay(ShopRent);
         shopTaxPaid=Pay(ShopTax);
         counterPaid=Pay(CounterFee);
+        SettleNotices();
     }
 
     private static int HealFormation(GameUnit u,int hospice=0)
@@ -97,16 +108,16 @@ public sealed partial class GamePlaceholder
         l.previous=new TurnReceipt
         {
             opening=l.openingGold, closing=gold, sales=l.sales, maintenance=l.maintenance,
-            rent=shopRentPaid, tax=shopTaxPaid, counters=counterPaid,
+            rent=shopRentPaid, tax=shopTaxPaid, counters=counterPaid, notices=l.noticeFees,
             // 旧档的当期账本只记了访客收入，按实际余额补齐可确认的最低收入。
-            income=Math.Max(Math.Max(l.income,l.sales),(long)gold-l.openingGold+l.maintenance+shopRentPaid+shopTaxPaid+counterPaid)
+            income=Math.Max(Math.Max(l.income,l.sales),(long)gold-l.openingGold+l.maintenance+shopRentPaid+shopTaxPaid+counterPaid+l.noticeFees)
         };
         l.income=0;
         l.summary.Clear();
         void Line(string row)=>l.summary.Add(row);
         Line($"金币净变动    {gold-l.openingGold:+#,0;-#,0;0}       期初 {l.openingGold:N0}    →    结余 {gold:N0}");
-        Line($"访客收入   +{l.sales:N0}         军队及工具维护   −{l.maintenance:N0}         其他收支   {gold-l.openingGold-l.sales+l.maintenance+shopRentPaid+shopTaxPaid+counterPaid:+#,0;-#,0;0}");
-        Line($"店租与炉火   −{shopRentPaid}     商业税   −{shopTaxPaid}     柜台维护   −{counterPaid}");
+        Line($"访客收入   +{l.sales:N0}         军队及工具维护   −{l.maintenance:N0}         其他收支   {gold-l.openingGold-l.sales+l.maintenance+shopRentPaid+shopTaxPaid+counterPaid+l.noticeFees:+#,0;-#,0;0}");
+        Line($"店租与炉火   −{shopRentPaid}     商业税   −{shopTaxPaid}     柜台维护   −{counterPaid}     公告费   −{l.noticeFees}");
         foreach(string reward in progression.log) Line(reward);
         progression.log.Clear();
         if(fealty.Lord!=null) Line($"效忠势力    {fealty.Lord.displayName}          贡献点结余    {fealty.Credit:N0}");
@@ -134,7 +145,7 @@ public sealed partial class GamePlaceholder
                 Line($"柜台委托    {v.Title} · {u.Line.ItemName} ×{u.Line.Left} · 第 {u.order.due} 回合截止");
         if(inventory.Pending.Count>0) Line($"仓库待领取    {inventory.Pending.Count} 组");
         l.openingGold=gold;
-        l.products=l.sales=0;
+        l.products=l.sales=l.noticeFees=0;
         reportOpen=presentTurn;
         presentTurn=false;
         summaryScroll=Vector2.zero;

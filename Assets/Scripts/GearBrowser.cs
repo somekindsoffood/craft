@@ -35,6 +35,14 @@ internal sealed class GearBrowser
 
     private static bool Test(int value, bool yes) => value == 0 || (value == 1) == yes;
 
+    // 图鉴仅在涉及成品属性时要求仓库有匹配的实物。位阶、交货目标和栏位能直接按图纸判断。
+    internal bool RequiresStock => quality + points + arms + gem + rune + decor + set > 0;
+
+    internal bool MatchesPlan(int tier, bool requested, Func<UnitEquipmentSlot,bool> accepts) =>
+        (rank==0 || rank==tier) && Test(task,requested) &&
+        (unit==null || unit.equipmentSlots.Exists(s=>s.Remaining(unit.formationCount)>0 && accepts(s))) &&
+        (hero==null || hero.equipmentSlots.Exists(s=>accepts(s)));
+
     internal bool Matches(EquipmentItem item)
     {
         if (!Filtering) return true;
@@ -56,7 +64,7 @@ internal sealed class GearBrowser
         return arms == 0 || value >= (arms-1)*20;
     }
 
-    internal void Draw(Rect panel, PartySkin skin, GUIStyle button)
+    internal void Draw(Rect panel, PartySkin skin, GUIStyle button, bool catalog=false)
     {
         float x = panel.x+20, w = panel.width-40;
         GUI.Label(new Rect(x, panel.y+12,w-210,32),"装备筛选",skin.heading);
@@ -102,7 +110,9 @@ internal sealed class GearBrowser
         int current = actors.FindIndex(a=>a.u == unit && a.h == hero);
         int next = Field(5,0,"可装备给",Math.Max(0,current),actors.Count,v=>actors[v].name,true);
         (_,unit,hero) = actors[next];
-        GUI.Label(new Rect(0,226,width,30),"类别在装备页用图标选择。普通编队按空缺装备栏计算武装度，其他情况按同阶优质折算。",skin.caption);
+        GUI.Label(new Rect(0,226,width,30),catalog
+            ? "位阶、交货单和部队可直接筛选图纸。选择品质、强化点、武装度、镶嵌或装饰条件后，仅显示基地仓库中有符合条件成品的图纸。"
+            : "类别在装备页用图标选择。普通编队按空缺装备栏计算武装度，其他情况按同阶优质折算。",skin.caption);
         GUI.EndScrollView();
     }
 }

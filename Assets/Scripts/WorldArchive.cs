@@ -70,10 +70,14 @@ internal sealed class WorldArchive
             {
                 // 仅接受明确支持的上一版字段布局。
                 if (t == typeof(Visitor) || t == typeof(VisitorLine) || t == typeof(VisitorBook))
-                    fields=fields.Where(f=>f.Name is not ("deal" or "service" or "target" or "serviceDebt" or "charge" or "board") ||
+                    fields=fields.Where(f=>f.Name is not ("deal" or "service" or "target" or "serviceDebt" or "charge" or "board" or "arrivalSeed" or "lastBellDay") ||
                         saved.Contains("|"+f.Name+":")).ToArray();
+                else if (t == typeof(ShopBoard))
+                    fields=fields.Where(f=>f.Name!="positions" || saved.Contains("|positions:")).ToArray();
                 else if (t == typeof(TurnLedger))
-                    fields=fields.Where(f=>f.Name is not ("income" or "previous") || saved.Contains("|"+f.Name+":")).ToArray();
+                    fields=fields.Where(f=>f.Name is not ("income" or "previous" or "noticeFees") || saved.Contains("|"+f.Name+":")).ToArray();
+                else if (t == typeof(TurnReceipt))
+                    fields=fields.Where(f=>f.Name!="notices" || saved.Contains("|notices:")).ToArray();
                 else if (t == typeof(VisitDeal))
                     fields=fields.Where(f=>f.Name is not ("lockedGift" or "charge" or "firstNature" or "secondNature" or "firstBonus" or "bargainDiscount" or "offer")
                         || saved.Contains("|"+f.Name+":")).ToArray();
@@ -288,6 +292,9 @@ internal sealed class WorldArchive
             if (value is MarketGood listing) listing.RestoreListingData();
             if (value is MissionInstance mission && mission.IsDistrict && mission.reward!=null)
                 mission.reward.gold=DistrictCalendar.LordGold(mission.type,mission.rank);
+            // 保留已结算的连单记录。旧单未完成的两类附加条件在读档时移除。
+            if(value is VisitUnit unitOrder && unitOrder.Open)
+                unitOrder.extras.RemoveAll(x=>x.kind is ExtraKind.图纸特性 or ExtraKind.贡献);
             if(value is VisitDeal terms) terms.offer??=new ShopOffer();
             if (value is VisitDeal deal && deal.firstNature==GuestNature.无)
             {
@@ -304,6 +311,10 @@ internal sealed class WorldArchive
                 // 已经谈好的旧单不追加性格溢价，也不改动已抽定的谢礼。
                 deal.firstNature=GuestNature.务实;
             }
+            if(value is ShopBoard board) board.RestorePositions();
+            // 旧版当天已经自动到店，即使交完了全部订单也不能再补一批。
+            if(value is VisitorBook oldBook && !fields.Any(f=>f.Name=="lastBellDay"))
+                oldBook.lastBellDay=oldBook.lastDay;
             if(value is VisitorBook guests && !fields.Any(f=>f.Name=="charge"))
             {
                 guests.board=new ShopBoard();

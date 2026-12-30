@@ -70,7 +70,7 @@ public sealed partial class GamePlaceholder
         },rng);
     }
 
-    private void ShopQuote(Visitor v,VisitUnit u,Random rng,int stage,bool guaranteed)
+    private void ShopQuote(Visitor v,VisitUnit u,Random rng,int stage)
     {
         var o=u.order;
         var offer=v.deal.offer;
@@ -82,16 +82,18 @@ public sealed partial class GamePlaceholder
         }
         o.rate=VisitUnit.Round(o.rate*(100+(sign==S.珍品阁?14:0)+3*offer[N.精品专售])/100d);
         var l=u.Line;
-        if(guaranteed || l.Gear==null) return;
+        if(l.Gear==null) return;
         int quality=20*offer[N.精品专售]+(sign==S.珍品阁?55:sign==S.皇家御造 && v.type==VisitorType.Lord?35:0);
-        if(sign==S.平价铁铺 || quality>0 && rng.Next(100)<quality)
+        void Reroll(bool lower)
         {
             var roll=o.hero!=null?Visitor.HeroQuality(o.hero.rank,rng.Next(10000)):o.office!=null?
                 guilds.OrderQuality(o.office,o.tier,rng.Next(10000)):Visitor.Minimum(o.style,rng.Next(100));
             if(stage<6 && roll>Q.Legendary || Today<450 && roll==Q.Holy) roll=Q.Legendary;
-            if(sign==S.平价铁铺?roll<l.quality:roll>l.quality) l.quality=roll;
+            if(lower?roll<l.quality:roll>l.quality) l.quality=roll;
             l.itemValue=EquipmentQualityRules.Price(l.Gear.value,l.quality,0);
         }
+        if(ShopBoard.DisplayPreference.Roll(visitors.board.Preference.gear,rng)) Reroll(false);
+        if(sign==S.平价铁铺 || quality>0 && rng.Next(100)<quality) Reroll(sign==S.平价铁铺);
         if(o.hero!=null) return;
         if(o.office!=null && l.quality>=Q.Epic) {l.amount=1;return;}
         int quantity=100+15*offer[N.大宗订单]+(sign==S.平价铁铺?35:sign==S.珍品阁?-20:
@@ -100,7 +102,7 @@ public sealed partial class GamePlaceholder
         if(l.finish!=FinishRequest.Plain) l.amount=Math.Min(2,l.amount);
     }
 
-    private void BuildDemands(Visitor v,Random rng,int stage,bool first,bool opening)
+    private void BuildDemands(Visitor v,Random rng,int stage)
     {
         var d=v.deal;
         int n=UnitCount(v,rng);
@@ -117,8 +119,7 @@ public sealed partial class GamePlaceholder
         for(int i=0;i<n;i++)
         {
             int extras=ExtraCount(v,rng);
-            if(Today<=10 && v.hero==null && extras>0 && rng.Next(2)==0) extras--;
-            var kind=i==0 && (first || opening || v.hero!=null || v.type==VisitorType.Lord) ? DemandKind.采购:DemandType(v,rng);
+            var kind=i==0 && (v.hero!=null || v.type==VisitorType.Lord) ? DemandKind.采购:DemandType(v,rng);
             var u=MakeUnit(v,kind,rng,stage,extras,i==0?template:null);
             if(i>0 && spent+ExpectedCost(u)>d.budget && rng.Next(100)<65)
             {
@@ -171,7 +172,7 @@ public sealed partial class GamePlaceholder
         else
         {
             if(first!=null) o.lines.Add(first);
-            else if(kind!=DemandKind.采购 || !RequestFinishedGoods(o,rng,inventory))
+            else if(kind!=DemandKind.采购 || !RequestFinishedGoods(o,rng,inventory,stage))
             {
                 var slots=UnitRegistry.Units.FirstOrDefault(x=>x.id==v.soldierId)?.equipmentSlots;
                 var used=v.deal.units.Select(x=>x.Line?.id).ToHashSet();
@@ -205,14 +206,7 @@ public sealed partial class GamePlaceholder
             if(u.kind==DemandKind.采购 && v.deal.Has(GuestNature.虚荣) &&
                 (traits.Level(BlueprintTrait.时尚)>=0 || traits.Level(BlueprintTrait.奢华)>=0))
                 o.rate=VisitUnit.Round(o.rate*1.2);
-            ShopQuote(v,u,rng,stage,first!=null && (Today==1 || v.hero!=null && visitors.lastHero==0));
-            if(Today<=10 && u.kind==DemandKind.采购 && line.Gear!=null && v.hero==null)
-            {
-                line.amount=Math.Min(line.amount,Today<=5 ? 4 : 6);
-                line.quality=(Q)Math.Min((int)line.quality,(int)(Today<=5 ? Q.Qualified : Q.Fine));
-                line.finish=FinishRequest.Plain;
-                line.itemValue=EquipmentQualityRules.Price(line.Gear.value,line.quality,0);
-            }
+            ShopQuote(v,u,rng,stage);
             int sum=line.itemValue*line.amount;
             if(u.kind==DemandKind.加工)
                 sum=Math.Max(GuildOffice.Scale(35,o.tier),sum-u.supplied.Sum(x=>GuildBranch.Value(x)*x.quantity)
@@ -227,7 +221,7 @@ public sealed partial class GamePlaceholder
                 +Math.Max(0,(int)line.quality-(int)Q.Fine)+(line.finish!=FinishRequest.Plain || u.kind==DemandKind.加工?1:0);
             o.grade=Math.Min(4,Math.Max(o.style,grade));
             o.duration=Math.Min(5,1+grade+(count==2?1:0));
-            if(Today<=10 || u.kind==DemandKind.加工) o.duration=Math.Max(2,o.duration);
+            if(u.kind==DemandKind.加工) o.duration=Math.Max(2,o.duration);
             if(v.deal.Has(GuestNature.耐心)) o.duration=Math.Min(5,o.duration+1);
             o.fame=new[]{3,6,10,16,25}[o.grade];
             VisitorRewards(o,rng,v.deal.offer);
@@ -272,6 +266,11 @@ public sealed partial class GamePlaceholder
         if(l.service==ServiceKind.宝石加工)
         {
             var gem=gems[rng.Next(gems.Length)];
+            if(ShopBoard.DisplayPreference.Roll(visitors.board.Preference.gem,rng))
+            {
+                var other=gems[rng.Next(gems.Length)];
+                if(other.rank>gem.rank) gem=other;
+            }
             l.id=gem.id;l.itemValue=gem.value;l.requestedName=gem.displayName;l.materialQuality=ItemQuality.None;
             foreach(var m in gem.materialRequirements)
             for(int i=0;i<m.amount;i++) u.supplied.Add((GemRegistry.Find(m.definitionId)!=null?

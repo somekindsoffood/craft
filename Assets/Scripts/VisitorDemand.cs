@@ -133,7 +133,8 @@ internal sealed partial class VisitDeal
     internal int Combo=>Bases+Extras;
     internal bool Perfect=>units.All(u=>u.Perfect);
     internal const int GiftMinimum=6;
-    internal bool HasGiftTier=>Total>=GiftMinimum;
+    // 旧单移除过时条件后，已承诺的谢礼仍可领取。
+    internal bool HasGiftTier=>Total>=GiftMinimum || lockedGift!=null;
     internal GuestGift lockedGift;
     internal bool GiftEligible=>HasGiftTier && Perfect;
     internal bool ShowGift(int today)

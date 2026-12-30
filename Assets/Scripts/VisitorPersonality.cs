@@ -49,8 +49,8 @@ internal sealed partial class VisitDeal
         return Math.Clamp(chance+(Has(P.慷慨)?10:0)-(Has(P.吝啬)?i>=2?20:10:0),5,100);
     }
     internal static string Effect(P p)=>p switch {
-        P.慷慨=>"采购与加工报价 +15%，讲价成功率 +10 个百分点",
-        P.吝啬=>"报价 −10%，前两档讲价 −10、后两档 −20 个百分点",
+        P.慷慨=>"采购与加工报价 +15%，更愿意接受讲价",
+        P.吝啬=>"报价 −10%，尤其不愿接受大幅讲价",
         P.急躁=>"停留少 1 回合，加急报酬翻倍",
         P.耐心=>"停留与执行各多 1 回合，执行仍最多 5 回合",
         P.豪爽=>"本访客首项成交时全局充能 +25",
@@ -58,7 +58,7 @@ internal sealed partial class VisitDeal
         P.善变=>"每项多一次推荐机会",
         P.务实=>"偏爱简易、制式、实用装备",
         P.虚荣=>"偏爱奢华、时尚装备，相关采购报价 +20%",
-        P.收藏家=>"偏爱双特性装备，更看重图纸特性",
+        P.收藏家=>"偏爱双特性装备",
         P.挑剔=>"更看重品质，提质额外报酬 +50%",
         P.节俭=>"倾向低一阶，偏爱简易装备和追加采购",
         P.富有=>"总预算 +60%",
@@ -107,7 +107,6 @@ internal sealed partial class VisitDeal
     internal int ExtraWeight(ExtraKind kind)=>kind switch {
         ExtraKind.提质 when Has(P.挑剔)=>3,
         ExtraKind.追加 when Has(P.节俭)=>3,
-        ExtraKind.图纸特性 when Has(P.收藏家)=>3,
         _=>ExtraRate(kind)>100?2:1
     };
 }

@@ -3,16 +3,17 @@ using UnityEngine;
 
 internal sealed class TurnReceipt
 {
-    internal int opening,closing,sales,maintenance,rent,tax,counters;
+    internal int opening,closing,sales,maintenance,rent,tax,counters,notices;
     internal long income;
     internal long Spending=>opening+income-closing;
-    internal long OtherCosts=>Spending-maintenance-rent-tax-counters;
+    internal long OtherCosts=>Spending-maintenance-rent-tax-counters-notices;
 }
 
 public sealed partial class GamePlaceholder
 {
     private GUIStyle walletValue, budgetNumber;
-    private long ExpectedSpending=>PlayerUpkeep()+ShopRent+ShopTax+CounterFee;
+    private int NoticeFeesDue=>visitors.lastBellDay==Today?0:visitors.board.Due(Today);
+    private long ExpectedSpending=>PlayerUpkeep()+ShopRent+ShopTax+CounterFee+NoticeFeesDue;
 
     private void BudgetShortcut(Rect r)
     {
@@ -51,7 +52,7 @@ public sealed partial class GamePlaceholder
         }
         void Row(float x,int i,string label,string value,bool bold=false)
         {
-            float y=119+36*i;
+            float y=116+34*i;
             if(bold) PartySkin.Fill(new Rect(x+13,y,w-26,35),new Color32(157,112,52,34),4);
             GUI.Label(new Rect(x+25,y,220,35),label,bold?partySkin.section:partySkin.body);
             GUI.Label(new Rect(x+216,y,w-242,35),value,budgetNumber);
@@ -69,8 +70,9 @@ public sealed partial class GamePlaceholder
             Row(left,5,"店租与炉火",Coins(p.rent));
             Row(left,6,"商业税",Coins(p.tax));
             Row(left,7,"柜台维护",Coins(p.counters));
-            Row(left,8,"采购与其他支出",Coins(p.OtherCosts));
-            Row(left,9,"净收支",((long)p.closing-p.opening).ToString("+#,0;-#,0;0"),true);
+            Row(left,8,"店铺公告",Coins(p.notices));
+            Row(left,9,"采购与其他支出",Coins(p.OtherCosts));
+            Row(left,10,"净收支",((long)p.closing-p.opening).ToString("+#,0;-#,0;0"),true);
         }
         else if(ledger.lastDay>0)
         {
@@ -86,8 +88,9 @@ public sealed partial class GamePlaceholder
         Row(right,3,"店租与炉火",Coins(ShopRent));
         Row(right,4,"商业税",Coins(ShopTax));
         Row(right,5,"柜台维护",Coins(CounterFee));
-        GUI.Label(new Rect(right+25,346,w-50,76),"按当前驻军、工具、柜台和已完成的访客交易估算。已付费用不再扣除，后续交易和违约金未计入。",partySkin.hint);
-        Row(right,9,gold>=expected?"预计结余":"预计缺口",Coins(Math.Abs(gold-expected)),true);
+        Row(right,6,"店铺公告",Coins(NoticeFeesDue));
+        GUI.Label(new Rect(right+25,365,w-50,76),"按当前驻军、工具、柜台、公告和已完成的访客交易估算。已付费用不再扣除，后续交易和违约金未计入。",partySkin.hint);
+        Row(right,10,gold>=expected?"预计结余":"预计缺口",Coins(Math.Abs(gold-expected)),true);
         GUI.EndGroup();
     }
 }

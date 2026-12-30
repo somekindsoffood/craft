@@ -410,7 +410,7 @@ public sealed partial class GamePlaceholder
         Lesson.Stock => "为铁匠铺打造三把铁剑，准备出售。",
         Lesson.List => "准备三把铁剑，在柜台洽谈订单。",
         Lesson.Sell when !NeedsListing && visitors.slots.All(x=>x==null) =>
-            $"铁剑已上架，请留在柜台等待顾客来访。肖像出现后点击查看出价，再确认出售。已售 {LessonState.count}/3。",
+            $"铁剑已上架，请点击柜台旁的铃铛迎客。肖像出现后点击查看出价，再确认出售。已售 {LessonState.count}/3。",
         Lesson.Sell => "与柜台前的顾客交易，售出三把铁剑。",
         Lesson.Counter => "解锁第二个柜台，同时接待更多顾客。",
         Lesson.Market => "从交易区购买基础材料，补充库存。",
@@ -593,7 +593,7 @@ public sealed partial class GamePlaceholder
 
     private void GuideInventory(Rect r, string control, InventoryItem item)
     {
-        if (control == "关闭" && Step == Lesson.Sell && !NeedsListing) Guide(r,"返回柜台，等顾客挑好商品。",10);
+        if (control == "关闭" && Step == Lesson.Sell && !NeedsListing) Guide(r,"返回柜台，点击铃铛迎客。",10);
 
     }
 

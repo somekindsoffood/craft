@@ -255,9 +255,9 @@ public sealed partial class GamePlaceholder
         PartySkin.Fill(new Rect(r.x+2,r.yMax-5,r.width-4,4),color,2);
         if(chosen)
         {
-            var tag=new Rect(r.x+3,r.yMax-25,20,20);
-            PartySkin.Fill(tag,PartySkin.Teal,5);
-            GUI.Label(tag,"✓",partySkin.level);
+            // 留出顶部报价和底部数量、装备名称的位置。
+            float side=Mathf.Min(46,Mathf.Min(r.width,r.height)*.46f);
+            DrawGreenCheck(new Rect(r.x+1,r.yMax-side-22,side,side));
         }
     }
 }

@@ -44,7 +44,7 @@ public sealed partial class GamePlaceholder
     private void ResetEncyclopedia()
     {
         catalogQuery="";
-        catalogPage=-1;
+        ResetCatalogEquipment();
         encyclopediaConcept=0;
         catalogDetailScroll=Vector2.zero;
     }
@@ -222,6 +222,7 @@ public sealed partial class GamePlaceholder
             else if(forgeToolsOpen) forgeToolsOpen=false;
             else if(blueprintUpgradeOpen) blueprintUpgradeOpen=false;
             else if(selectedRequest!=null) BackFromVisit();
+            else if(shopOverlay==ShopOverlay.Board && boardPicker!=BoardPicker.None) CloseBoardPicker();
             else if(shopOverlay!=ShopOverlay.None) shopOverlay=ShopOverlay.None;
             else if(selectedBlacksmithFunction>=0) selectedBlacksmithFunction=-1;
             else return false;

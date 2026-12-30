@@ -54,6 +54,7 @@ public sealed partial class GamePlaceholder
         var workshop = blacksmithWorkshop;
         var forge = BlacksmithFunction.Forging;
         Check(settings.seed==317021 && StarterScenario && Today==1 && exploration!=null,"scenario, day, fog");
+        if(!loading) RingVisitorBell();
         var guest=visitors.slots[0];
         Check(guest?.deal!=null && guest.hero==null && guest.lines.Count>0,"first visitor");
         var city=districtEvents.At(playerTeams.BaseCity);

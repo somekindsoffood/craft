@@ -510,7 +510,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
     {
         bag.Workshop=()=>blacksmithWorkshop;
         bag.StorageLevel = tech => playerTeams.TechnologyTree[tech];
-        if (TeamShowcase && bag==inventory) bag.WarehouseSize = () => InventorySystem.SampleSlots;
+        if ((TeamShowcase || VisitorShowcase) && bag==inventory) bag.WarehouseSize = () => InventorySystem.SampleSlots;
         bag.ResourceMarker = DemandMark;
         bag.CategoryButton = BagCategoryButton;
         bag.EquipmentTypeButton = EquipmentTypeButton;
@@ -643,6 +643,8 @@ public sealed partial class GamePlaceholder : MonoBehaviour
     {
         if (relicPickerRecipe != null) relicPickerRecipe = null;
         else if (DeliveryOpen) CloseDelivery();
+        else if (catalogEquipmentFilter.open && encyclopediaConcept==1 &&
+                 (cityTool==CityTool.Encyclopedia || activeBottomTab==3)) catalogEquipmentFilter.open=false;
         else if (battleViewOpen) battleScreen?.ExitBattle();
         else if (decision != null) DeferDecision();
         else if (visitedSite != null) CloseSite();
@@ -3343,7 +3345,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             blueprintCollectionOpen = true;
         Rect filterRect = new Rect(panel.x, panel.y, panel.width, 34f);
         float top = filterRect.yMax + 10f;
-        float galleryWidth = Mathf.Max(200f, Mathf.Min(panel.width * .51f, panel.width - 490f));
+        float galleryWidth = BlueprintGalleryWidth(panel.width);
         Rect galleryRect = new Rect(panel.x, top, galleryWidth, panel.yMax - top);
         Rect inspectorRect = Rect.MinMaxRect(galleryRect.xMax + 12f, top, panel.xMax, panel.yMax);
         DrawRecipeCards(galleryRect, visibleBlueprints, gemPage ? gems : null);
@@ -3361,18 +3363,16 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             if (!blacksmithWorkshop.BlueprintProficiency.HasBlueprint(definition.id)) continue;
             result.Add(definition);
         }
-        result.Sort((left, right) =>
-        {
-            int rankCompare = left.rank.CompareTo(right.rank);
-            if (rankCompare != 0) return rankCompare;
-            int categoryCompare = string.Compare(left.category, right.category,
-                System.StringComparison.Ordinal);
-            return categoryCompare != 0
-                ? categoryCompare
-                : string.Compare(left.displayName, right.displayName,
-                    System.StringComparison.Ordinal);
-        });
+        result.Sort(CompareBlueprints);
         return result;
+    }
+
+    private static int CompareBlueprints(EquipmentDefinition left,EquipmentDefinition right)
+    {
+        int rank = left.rank.CompareTo(right.rank);
+        if (rank != 0) return rank;
+        int category = string.CompareOrdinal(left.category, right.category);
+        return category != 0 ? category : string.CompareOrdinal(left.displayName, right.displayName);
     }
 
     private List<GemDefinition> GetFilteredGemBlueprints()
@@ -3401,39 +3401,58 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                definition.category==types[selectedBlueprintTypeFilter-1].category;
     }
 
-    private void DrawRecipeCards(Rect rect, List<EquipmentDefinition> gear, List<GemDefinition> gems)
+    private static float BlueprintGalleryWidth(float width) => Mathf.Max(200f, Mathf.Min(width * .51f, width - 490f));
+
+    private void DrawRecipeCards(Rect rect, List<EquipmentDefinition> gear, List<GemDefinition> gems, bool catalog=false)
     {
-        partySkin.Panel(rect);
+        ref Vector2 scroll = ref (catalog ? ref catalogScroll : ref blueprintGalleryScroll);
         bool gemPage = gems != null;
         int count = gemPage ? gems.Count : gear.Count;
-        if (count == 0)
+        if (!catalog)
         {
-            partySkin.Empty(rect, "当前分类暂无图纸");
-            return;
+            partySkin.Panel(rect);
+            if (count == 0)
+            {
+                partySkin.Empty(rect, "当前分类暂无图纸");
+                return;
+            }
+            GUI.Label(new Rect(rect.x + 16, rect.y + 9, rect.width - 32, 24),
+                (gemPage ? "宝石图纸" : "装备图纸") + "    ·    双击查看详情", partySkin.section);
         }
-        GUI.Label(new Rect(rect.x + 16, rect.y + 9, rect.width - 32, 24),
-            (gemPage ? "宝石图纸" : "装备图纸") + "    ·    双击查看详情", partySkin.section);
         Rect view = PartySkin.Inset(rect, 10);
         view.yMin += 30;
         int columns = Mathf.Max(1, Mathf.FloorToInt((view.width - 18) / 172f));
         float width = (view.width - 18) / columns;
-        const float height = 186;
+        float height = gemPage ? 186 : 204;
         Rect content = new Rect(0, 0, view.width - 18, Mathf.CeilToInt(count / (float)columns) * height);
         bool hoverGallery=GUI.enabled && view.Contains(Event.current.mousePosition);
-        blueprintGalleryScroll = GUI.BeginScrollView(view, blueprintGalleryScroll, content);
+        scroll = GUI.BeginScrollView(view, scroll, content);
         for (int i = 0; i < count; i++)
         {
             Rect card = new Rect(i % columns * width + 3, i / columns * height, width - 6, height - 7);
-            if (card.yMax < blueprintGalleryScroll.y || card.y > blueprintGalleryScroll.y + view.height) continue;
+            if (card.yMax < scroll.y || card.y > scroll.y + view.height) continue;
             string id = gemPage ? gems[i].id : gear[i].id;
-            partySkin.Tile(card, selectedBlueprintId == id, card.Contains(Event.current.mousePosition));
+            partySkin.Tile(card, catalog ? catalogGear==gear[i] : selectedBlueprintId == id, card.Contains(Event.current.mousePosition));
             if(!gemPage && hoverGallery && card.Contains(Event.current.mousePosition))
             {
                 var traits=KnownTraits(id);
                 if(traits.Count>0) craftTip=traits.Label;
             }
-            DrawPlanArt(new Rect(card.x+4,card.y+14,card.width-8,124),
+            DrawPlanArt(new Rect(card.x+4,card.y+(gemPage?14:17),card.width-8,124),
                 gemPage ? GetItemIcon(id) : GetEquipmentIcon(gear[i]),id);
+            GUI.Label(new Rect(card.x+3,card.yMax-41,card.width-6,23),
+                gemPage ? gems[i].displayName : gear[i].displayName, partySkin.strong);
+            if (catalog)
+            {
+                GUI.Label(new Rect(card.x+3,card.yMax-21,card.width-6,20),
+                    $"{gear[i].rank} 阶 · {gear[i].TypeLabel}", partySkin.center);
+                if (GUI.Button(card, GUIContent.none, GUIStyle.none) && catalogGear!=gear[i])
+                {
+                    catalogGear=gear[i];
+                    catalogGearScroll=Vector2.zero;
+                }
+                continue;
+            }
             RecipeMarks(card,id);
             Event input = Event.current;
             bool doubleClick = GUI.enabled && input.type == EventType.MouseDown &&
@@ -3451,8 +3470,6 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 blueprintDetailScroll = Vector2.zero;
                 craftNotice = null;
             }
-            GUI.Label(new Rect(card.x+3,card.yMax-41,card.width-6,23),
-                gemPage ? gems[i].displayName : gear[i].displayName, partySkin.strong);
             float target = gemPage ? BlueprintProficiencyTracker.GetGemMasteryPointTarget(gems[i])
                 : EquipmentCraftQualityRules.GetMasteryPointTarget(gear[i]);
             float points = Mathf.Min(target, blacksmithWorkshop.GetBlueprintMasteryPoints(id));
@@ -3680,6 +3697,10 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         {
             DrawUnitCatalogContent(contentRect);
         }
+        else if (encyclopediaConcept == 1)
+        {
+            DrawEquipmentCatalog(contentRect);
+        }
         else
         {
             DrawCatalogCards(contentRect);
@@ -3698,6 +3719,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                 buttonWidth, rect.height);
             if (partySkin.Button(buttonRect, EncyclopediaConcepts[index], false, selected) && !selected)
             {
+                ResetCatalogEquipment();
                 encyclopediaConcept = index;
                 catalogQuery = "";
                 GUI.FocusControl(null);
@@ -6211,10 +6233,11 @@ public sealed partial class GamePlaceholder : MonoBehaviour
         float cardWidth = (availableWidth - gap * (columns - 1)) / columns;
         // 给图纸接近正方形的展示空间，优先保留一张完整配方卡。
         float blueprintCardHeight = Mathf.Clamp(cardWidth*.90f+152f,330f,Mathf.Clamp(viewport.height-20,330f,412f));
-        float cardHeight = blueprintMode ? blueprintCardHeight : equipmentCardHeight;
+        float rimSpace=blueprintMode && !gemBlueprintMode ? RecipeRingPadding : 0;
+        float cardHeight = blueprintMode ? blueprintCardHeight + 2*rimSpace : equipmentCardHeight;
         int rows = Mathf.Max(1, Mathf.CeilToInt(itemCount / (float)columns));
         float contentHeight = itemCount == 0 ? viewport.height - 8f :
-            10f + rows * cardHeight + Mathf.Max(0, rows - 1) * gap + 10f;
+            2*(10f-rimSpace) + rows * cardHeight + Mathf.Max(0, rows - 1) * gap;
         Rect content = new Rect(0f, 0f, availableWidth, Mathf.Max(viewport.height - 8f, contentHeight));
         if (Teaching && function == LessonStation && (Recipe != null || Step == Lesson.Polish && equipmentProcessingMode))
         {
@@ -6264,7 +6287,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
                     int column = index % columns;
                     int row = index / columns;
                     Rect card = new Rect(column * (cardWidth + gap),
-                        10f + row * (cardHeight + gap), cardWidth, cardHeight);
+                        10f - rimSpace + row * (cardHeight + gap), cardWidth, cardHeight);
                     int qualityMask = GetBlacksmithMaterialQualityMask(definition.id);
                     bool canEnqueue = blacksmithWorkshop.CanEnqueueBlueprint(
                         function, definition, inventory, qualityMask,
@@ -6367,7 +6390,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             craftTip+="\n右键打开图纸升级";
         }
         var recipeHeader=RecipeImage(card,GetEquipmentIcon(definition),definition.id,
-            canEnqueue ? craftableCount : 0,hovered);
+            canEnqueue ? craftableCount : 0,hovered,RecipeRingPadding);
         RecipeMarks(card,definition.id);
         recipeHeader.yMin+=34;
         if (Recipe==definition.id && inspectedRecipe!=Step) Guide(recipeHeader,RecipeHint(definition.displayName),9);
@@ -7007,12 +7030,13 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             Rect cell = grid.Cell(slot / grid.columns, slot % grid.columns);
             var item = TradeItem(slot);
             bool hover = cell.Contains(current.mousePosition);
-            partySkin.Tile(cell, item!=null && tradeSales.chosen.Contains(item), hover);
+            bool selected = item!=null && tradeSales.chosen.Contains(item);
+            partySkin.Tile(cell, selected, hover);
             if (item != null)
             {
                 MarketBag.DrawStockItem(partySkin, cell, item,false);
                 if(item.quantity>1 || item.item?.IsStackable==true) StackBadge(cell,item.quantity);
-                TradeQuality(cell,item.equipment?.quality ?? PartySkin.ItemBackground(item.item),tradeSales.chosen.Contains(item),
+                TradeQuality(cell,item.equipment?.quality ?? PartySkin.ItemBackground(item.item),selected,
                     item.item != null && InventorySystem.IsMaterial(item.item.type) ? item.item.quality : null);
                 if (hover) preview = item.equipment;
             }
@@ -7229,7 +7253,7 @@ public sealed partial class GamePlaceholder : MonoBehaviour
             var relic = CraftRelic.Find(selectedGood.definitionId);
             float lineTop = bottomTop + 2f;
             GUI.Label(new Rect(rect.x + 12f, lineTop, rect.width - 24f, 22f),
-                (marketLots[selectedGood].Count>1 ? $"【合并 {marketLots[selectedGood].Count} 批】" : selectedGood.isRelief ? "【战后补给】" : selectedGood.fromBattle ? "【战利品】" :
+                (marketLots[selectedGood].Count>1 ? "" : selectedGood.isRelief ? "【战后补给】" : selectedGood.fromBattle ? "【战利品】" :
                  selectedGood.fromMine ? "【采集物资】" : selectedGood.BatchMaterial ? $"【{selectedGood.materialSource}】" : "") +
                 (selectedGood.soldEquipment?.DecoratedName ?? selectedGood.displayName), labelStyle);
             lineTop += 26f;

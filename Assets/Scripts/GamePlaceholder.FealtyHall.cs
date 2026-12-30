@@ -79,13 +79,18 @@ public sealed partial class GamePlaceholder
     private static void RequirementCheck(Rect item)
     {
         if(Event.current.type!=EventType.Repaint) return;
-        float side=Mathf.Clamp(item.width*.37f,19,39);
-        var center=new Vector2(item.xMax-side*.37f,item.height<32 ? item.center.y : item.y+side*.41f);
-        if(!requirementBadge) requirementBadge=MakeRequirementBadge();
-        GUI.DrawTexture(AtCenter(center,side,side),requirementBadge);
+        float side=Mathf.Clamp(item.width*.56f,22,50);
+        var center=new Vector2(item.xMax-side*.4f,item.height<32 ? item.center.y : item.y+side*.52f);
+        DrawGreenCheck(AtCenter(center,side,side));
     }
 
-    // 徽章在局部坐标内一次绘好，滚动、缩放和嵌套窗口共用同一张透明图。
+    private static void DrawGreenCheck(Rect rect)
+    {
+        if(!requirementBadge) requirementBadge=MakeRequirementBadge();
+        GUI.DrawTexture(rect,requirementBadge);
+    }
+
+    // 交易勾选和委托达标共用透明勾，浅色纸张和深色物品上都保留清晰轮廓。
     private static Texture2D MakeRequirementBadge()
     {
         const int size=64;
@@ -97,17 +102,15 @@ public sealed partial class GamePlaceholder
             Vector2 v=b-a;
             return Vector2.Distance(p,a+v*Mathf.Clamp01(Vector2.Dot(p-a,v)/v.sqrMagnitude));
         }
-        var joint=new Vector2(27,21);
+        var joint=new Vector2(25,16);
         for(int y=0;y<size;y++) for(int x=0;x<size;x++)
         {
             Vector2 p=new(x+.5f,y+.5f);
-            float d=Vector2.Distance(p,new Vector2(32,32));
-            Color color=Color.Lerp(new Color32(12,113,65,255),new Color32(44,174,93,255),y/64f);
-            float stroke=Mathf.Min(Stroke(p,new Vector2(15,33),joint),Stroke(p,joint,new Vector2(49,44)));
-            color=Color.Lerp(color,Color.white,4.2f-stroke);
-            color=Color.Lerp(color,new Color32(255,237,174,255),d-25);
-            color=Color.Lerp(color,new Color32(37,74,43,255),d-28);
-            color.a=Mathf.Clamp01(32-d);
+            float stroke=Mathf.Min(Stroke(p,new Vector2(10,32),joint),Stroke(p,joint,new Vector2(54,50)));
+            Color color=Color.Lerp(new Color32(18,183,66,255),new Color32(140,255,89,255),y/60f);
+            color=Color.Lerp(color,new Color32(225,255,174,255),stroke-4.6f);
+            color=Color.Lerp(color,new Color32(12,72,32,255),stroke-6.2f);
+            color.a=Mathf.Clamp01(9.4f-stroke);
             icon.SetPixel(x,y,color);
         }
         icon.Apply(true,true);

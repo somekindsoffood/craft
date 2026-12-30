@@ -139,7 +139,7 @@ public sealed partial class GamePlaceholder
             DrawBaseChoice(view);
             return;
         }
-        if (Step == Lesson.Sell && !NeedsListing) Guide(default,"请在柜台等待顾客到访，肖像出现后点击查看出价。",2);
+        if (Step == Lesson.Sell && !NeedsListing) Guide(default,"点击柜台旁的铃铛迎客，再点击肖像查看出价。",2);
 
         DrawSalesCounter(view);
     }
@@ -183,9 +183,9 @@ public sealed partial class GamePlaceholder
         string name=BlacksmithFunctionRules.StationTitle(function);
         float size=Mathf.Min(view.height*height,view.width*.239f);
         var hit=new Rect(view.x+view.width*x-size*.5f,view.y+view.height*floor-size,size,size);
-        var plaque=AtCenter(new Vector2(hit.center.x,hit.y-49),190,42);
+        var plaque=AtCenter(new Vector2(hit.center.x,hit.yMax-64),190,42);
         var badge=AtCenter(new Vector2(hit.center.x,plaque.yMax+14),124,28);
-        var button=Rect.MinMaxRect(hit.x,plaque.y,hit.xMax,hit.yMax);
+        var button=Rect.MinMaxRect(Mathf.Min(hit.x,plaque.x),hit.y,Mathf.Max(hit.xMax,plaque.xMax),hit.yMax);
         // 两行分别为普通和升级工位，避开相邻格的火星及烛光。
         var source=new Rect(512*column+3,level>=2?507:2,506,level>=2?509:495);
         Vector2 mouse=Event.current.mousePosition;
@@ -274,14 +274,10 @@ public sealed partial class GamePlaceholder
         float center = view.width * .657f;
         float top = desk.y + 6;
         DrawShopShortcuts(view);
-        var boardButton=new Rect(view.xMax-240,61,221,40);
-        if(partySkin.Button(boardButton,"经营看板  ·  "+visitors.board.sign,true))
-        {
-            shopOverlay=ShopOverlay.Board;
-            boardScroll=Vector2.zero;
-            boardHint="";
-        }
-        var rewards=new Rect(TownRailWidth+17,view.yMax-135,236,36);
+        DrawHangingSign(view);
+        bool fullRow=counter.OpenSlots==6;
+        DrawVisitorBell(new Vector2(center-counter.OpenSlots*.5f*step-60,top+(fullRow?23:44)));
+        var rewards=new Rect(TownRailWidth+17,view.yMax-135,fullRow?200:236,36);
         if(progression.choices.Count>0)
         {
             if(partySkin.Button(rewards,$"领取成长奖励  ×{progression.choices.Count}",true)) shopOverlay=ShopOverlay.Rewards;
@@ -301,6 +297,38 @@ public sealed partial class GamePlaceholder
         }
     }
 
+    private void DrawVisitorBell(Vector2 center)
+    {
+        bellArt ??= Resources.Load<Texture2D>("UI/Town/Bells");
+        bool ready=CanRingBell;
+        var bell=AtCenter(center,92,84);
+        var label=AtCenter(center+Vector2.up*52,101,26);
+        var hit=Rect.MinMaxRect(label.x,bell.y,label.xMax,label.yMax);
+        bool hover=GUI.enabled && hit.Contains(Event.current.mousePosition);
+        DrawBellShadow(bell);
+        var color=GUI.color;
+        if(!ready) GUI.color*=new Color(.60f,.60f,.58f,.86f);
+        else if(hover) partySkin.Glow(center,145,PartySkin.Gold);
+        GUI.DrawTexture(bell,bellArt,ScaleMode.ScaleToFit);
+        GUI.color=color;
+        bool rang=visitors.lastBellDay==Today;
+        ScenePlaque(label,ready?"摇铃迎客":rang?"今日已迎客":"柜台已满",ready && hover);
+        if(hover) craftTip=ready?"每天可摇铃一次，只为当前空柜台迎接新访客。":
+            rang?"下一回合可以再次摇铃。":"腾出柜台后可迎接新访客。";
+        if(hover && ready && NoticeFeesDue>0)
+            craftTip+=$"\n公告费 {NoticeFeesDue} 金币。金币不足的公告本回合暂停。";
+        if(ready && GUI.Button(hit,GUIContent.none,GUIStyle.none) && RingVisitorBell()>0)
+        {
+            CraftAudio.Play(Cue.Customer);
+            bool paused=visitors.board.Due(Today)>0;
+            if(ledger.noticeFees>0 || paused)
+            {
+                shopNotice=$"公告费 {ledger.noticeFees} 金币"+(paused?"，金币不足的公告本回合已暂停。":"");
+                shopNoticeUntil=Time.unscaledTime+4f;
+            }
+        }
+    }
+
     private void DrawSalesSlot(Rect slot, Visitor request, int index)
     {
         var portrait = CustomerPortrait(slot);
@@ -311,10 +339,6 @@ public sealed partial class GamePlaceholder
         if (request == null)
         {
             ScenePlaque(new Rect(slot.center.x - 56, slot.yMax - 8, 112, 28),$"柜台 {index + 1}",false);
-            bellArt ??= Resources.Load<Texture2D>("UI/Town/Bells");
-            Rect bell = new Rect(slot.center.x - 48, slot.y - 26, 96, 96);
-            DrawBellShadow(bell);
-            GUI.DrawTexture(bell, bellArt, ScaleMode.ScaleToFit);
             return;
         }
         if (hover) GUI.DrawTexture(ShopInset(slot, -30), navigationGlowTexture);

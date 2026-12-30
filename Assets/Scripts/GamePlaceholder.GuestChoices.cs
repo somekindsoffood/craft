@@ -34,7 +34,7 @@ public sealed partial class GamePlaceholder
     {
         var choices=GuestChoices(v,u);
         bool group=demandMode=="交付" && !u.closed && u.Line?.Gear!=null;
-        Rect menu=layout.Choices(demandIndex,choices.Count,group);
+        Rect menu=layout.Choices(demandIndex,choices.Count,group,visitScroll.y);
         choiceLabel??=PartySkin.Label(17,PaperInk,true,true);
         choiceLight??=PartySkin.Label(17,PartySkin.Cream,true,true);
         if(group)
@@ -128,11 +128,11 @@ public sealed partial class GamePlaceholder
         {
             for(int i=0;i<4;i++)
             {
-                int k=i,rate=BargainRate(u.Selling,k),chance=d.BargainChance(u.Selling,k);
+                int k=i,rate=BargainRate(u.Selling,k);
                 string offer=(u.Selling?"降":"涨")+rate+"%";
-                string risk=k<2?"失败时价格不变":$"失败时有 {(k==2?30:50)}% 概率被反价 {(k==2?5:10)}%";
-                Add(offer+" · "+chance+"%",Seal.Gold,()=>Report(Bargain(v,u,k)),
-                    $"基础货款{offer} · 成功率 {chance}%\n{risk}",d.BargainCost(u,k));
+                string risk=k<2?"失败时价格不变":$"失败时可能被反价 {(k==2?5:10)}%";
+                Add(offer,Seal.Gold,()=>Report(Bargain(v,u,k)),
+                    $"基础货款{offer}\n{risk}",d.BargainCost(u,k));
             }
             Back();
             return choices;
@@ -234,7 +234,7 @@ public sealed partial class GamePlaceholder
         }
         if(u.Editable)
         {
-            if(!u.haggled) Add("讲价",Seal.Gold,()=>Go("讲价"),"选择调整幅度，查看成功率和充能消耗。");
+            if(!u.haggled) Add("讲价",Seal.Gold,()=>Go("讲价"),"选择讲价幅度，查看充能消耗和失败风险。");
             if(u.extras.Exists(x=>!x.changed)) Add("协商",Seal.Contract,()=>Go("协商"),"选择一项附加需求进行更换。");
             if(d.CanRefresh(u))
                 Add("推荐商品",Seal.Loot,()=>Report(Recommend(v,u)),"刷新本项及附加需求。",d.RefreshCost(u));

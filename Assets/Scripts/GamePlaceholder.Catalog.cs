@@ -25,10 +25,6 @@ public sealed partial class GamePlaceholder
 
         switch (catalogPage)
         {
-            case 1:
-                foreach (var item in EquipmentRegistry.Definitions)
-                    Add(item.displayName, $"{item.TypeLabel}   ·   {item.rank} 阶   ·   价值 {item.value:N0}\n基础产能消耗  {FormatCraftDuration(item.craftTimeSeconds)}", item);
-                break;
             case 2:
                 foreach (var skill in SkillRegistry.Definitions)
                 {
@@ -71,13 +67,117 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private void DrawCatalogCards(Rect rect)
+    private readonly GearBrowser catalogEquipmentFilter = new();
+    private readonly List<EquipmentDefinition> catalogPlans = new();
+    private string catalogEquipmentType;
+    private EquipmentDefinition catalogGear;
+    private Vector2 catalogGearScroll;
+
+    private void ResetCatalogEquipment()
     {
-        partySkin.Panel(rect);
-        Rect search = new Rect(rect.xMax - 292, rect.y + 12, 216, 32);
+        catalogEquipmentFilter.Reset();
+        catalogEquipmentType = null;
+        catalogGear = null;
+        catalogGearScroll = catalogScroll = Vector2.zero;
+        catalogPage = -1;
+    }
+
+    private void FilterCatalogEquipment()
+    {
+        catalogPage = encyclopediaConcept;
+        filteredQuery = catalogQuery;
+        catalogScroll = Vector2.zero;
+        catalogPlans.Clear();
+        string query = catalogQuery.Trim();
+        // 成品条件须由同一件库存装备满足，不能拼合多件同款的品质、强化点和镶嵌状态。
+        HashSet<string> matchingStock = null;
+        if (catalogEquipmentFilter.RequiresStock)
+        {
+            matchingStock = new HashSet<string>();
+            foreach (var stack in inventory.GetItems())
+                if (stack.equipment is EquipmentItem item && catalogEquipmentFilter.Matches(item))
+                    matchingStock.Add(item.definitionId);
+        }
+        foreach (var plan in EquipmentRegistry.Definitions)
+        {
+            if (catalogEquipmentType != null && plan.category != catalogEquipmentType) continue;
+            if (matchingStock != null)
+            {
+                if (!matchingStock.Contains(plan.id)) continue;
+            }
+            else if (catalogEquipmentFilter.Filtering && !catalogEquipmentFilter.MatchesPlan(
+                plan.rank, taskPlans.ContainsKey(plan.id), slot=>FitsPlan(slot,plan))) continue;
+            if (query.Length > 0 && !plan.displayName.Contains(query) && !plan.TypeLabel.Contains(query) &&
+                !$"{plan.rank} 阶   ·   价值 {plan.value:N0}   ·   基础产能消耗 {FormatCraftDuration(plan.craftTimeSeconds)}".Contains(query) &&
+                !KnownTraits(plan.id).Label.Contains(query)) continue;
+            catalogPlans.Add(plan);
+        }
+        catalogPlans.Sort(CompareBlueprints);
+        if (catalogGear==null || !catalogPlans.Contains(catalogGear))
+        {
+            catalogGear=catalogPlans.Count==0 ? null : catalogPlans[0];
+            catalogGearScroll=Vector2.zero;
+        }
+    }
+
+    private string CatalogSearch(Rect search)
+    {
+        GUI.Label(new Rect(search.x - 94, search.y, 94, 32), "关键词搜索", partySkin.center);
         partySkin.Panel(search, true);
         string query = GUI.TextField(PartySkin.Inset(search, 6), catalogQuery, 36, partySkin.search);
         if (partySkin.Button(new Rect(search.xMax + 6, search.y, 54, 32), "清空")) query = "";
+        return query;
+    }
+
+    private void DrawEquipmentCatalog(Rect rect)
+    {
+        var filter = catalogEquipmentFilter;
+        if (filter.open)
+        {
+            partySkin.Panel(rect);
+            filter.Draw(rect, partySkin, partySkin.control, catalog:true);
+            return;
+        }
+        string previous = catalogEquipmentType;
+        float width = rect.width - 126;
+        float height = InventorySystem.EquipmentFilterRows(width)*36+8;
+        partySkin.Panel(new Rect(rect.x,rect.y,rect.width,height));
+        InventorySystem.DrawEquipmentFilters(rect.x+10,rect.y+4,width,
+            ref catalogEquipmentType,EquipmentTypeButton,partySkin);
+        if (GUI.Button(new Rect(rect.xMax-112,rect.y+6,102,32),filter.Filtering ? "筛选中 · 规则" : "筛选与规则",partySkin.control))
+        {
+            GUI.FocusControl(null);
+            filter.rosters=playerTeams;
+            filter.needed=NeededGear;
+            filter.open=true;
+            catalogPage=-1;
+            return;
+        }
+        rect.yMin+=height+6;
+        var gallery=new Rect(rect.x,rect.y,BlueprintGalleryWidth(rect.width),rect.height);
+        partySkin.Panel(gallery);
+        catalogQuery=CatalogSearch(new Rect(gallery.xMax-292,gallery.y+5,216,32));
+        if (previous!=catalogEquipmentType || catalogPage!=encyclopediaConcept || catalogQuery!=filteredQuery)
+            FilterCatalogEquipment();
+        string title = filter.RequiresStock ? "匹配库存" : "装备图纸";
+        GUI.Label(new Rect(gallery.x+16,gallery.y+9,gallery.width-410,24),
+            $"{title}    ·    {catalogPlans.Count} 项",partySkin.section);
+        var detail=Rect.MinMaxRect(gallery.xMax+12,rect.y,rect.xMax,rect.yMax);
+        partySkin.Panel(detail);
+        if (catalogGear==null)
+        {
+            GUI.Label(gallery,"没有符合条件的装备",partySkin.center);
+            partySkin.Empty(PartySkin.Inset(detail,8),"请调整筛选条件或搜索关键词");
+            return;
+        }
+        DrawRecipeCards(gallery,catalogPlans,null,catalog:true);
+        DrawEquipmentBlueprintPreview(detail,catalogGear,catalog:true);
+    }
+
+    private void DrawCatalogCards(Rect rect)
+    {
+        partySkin.Panel(rect);
+        string query = CatalogSearch(new Rect(rect.xMax - 292, rect.y + 12, 216, 32));
         if (catalogPage != encyclopediaConcept || query != filteredQuery)
         {
             catalogQuery = query;
@@ -85,7 +185,6 @@ public sealed partial class GamePlaceholder
         }
         GUI.Label(new Rect(rect.x + 18, rect.y + 12, rect.width - 404, 32),
             $"{EncyclopediaConcepts[catalogPage]}目录    {catalogEntries.Count} 项", partySkin.section);
-        GUI.Label(new Rect(search.x - 94, search.y, 94, 32), "关键词搜索", partySkin.center);
 
         Rect viewport = PartySkin.Inset(rect, 12);
         viewport.yMin += 42;
@@ -111,9 +210,6 @@ public sealed partial class GamePlaceholder
             {
                 case TraitId trait:
                     DrawTraitIcon(PartySkin.Inset(art, 5), trait, trait >= TraitId.炉火纯青 ? 0 : 1);
-                    break;
-                case EquipmentDefinition gear:
-                    GUI.DrawTexture(art, GetEquipmentIcon(gear), ScaleMode.ScaleToFit);
                     break;
                 case CityBuilding building:
                     RegisterArt(art, building);

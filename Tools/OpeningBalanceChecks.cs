@@ -53,6 +53,7 @@ public sealed partial class GamePlaceholder
                     var g=go.AddComponent<GamePlaceholder>();
                     g.savedBlueprintProgress="";
                     g.CreateWorld(lesson:tutorial);
+                    g.visitors.arrivalSeed=0; // 可复现实验，访客仍随地图种子变动。
                     if(g.StarterScenario!=tutorial) throw new Exception("Wrong scenario");
                     if(days==0) g.StudyCity(output);
                     else g.StudyDays(output,days,trade,dailyLimit,garrison,commissions,repeatHarvest);
@@ -72,6 +73,7 @@ public sealed partial class GamePlaceholder
     {
         var home=districtEvents.At(playerTeams.BaseCity);
         int Count(D kind,bool elite=false)=>home.entries.Count(e=>e.kind==kind && e.elite==elite);
+        RingVisitorBell();
         var v=visitors.slots[0];
         output.WriteLine(string.Join(",",settings.seed,industries.Count,industries.Sum(a=>a.stock.Sum(s=>s.quantity)),
             home.Count(D.Resource),home.entries.Count(e=>e.Node!=null && !e.guarded),
@@ -119,6 +121,7 @@ public sealed partial class GamePlaceholder
         for(int turn=1;turn<=days;turn++)
         {
             if(Today!=turn) throw new Exception("Turn mismatch");
+            RingVisitorBell();
             int harvest=HarvestIndustries();
             reportOpen=false;
             RefreshCityMarket(home);

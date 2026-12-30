@@ -105,16 +105,22 @@ public sealed partial class GamePlaceholder
         craftNotice = null;
     }
 
-    private void DrawEquipmentBlueprintPreview(Rect rect, EquipmentDefinition gear)
+    private void DrawEquipmentBlueprintPreview(Rect rect, EquipmentDefinition gear, bool catalog=false)
     {
         Rect inner = PartySkin.Inset(rect, 16f);
         Rect icon = new Rect(inner.x, inner.y, 72, 72);
         partySkin.Panel(icon, true);
-        BlueprintArt.Draw(PartySkin.Inset(icon,3),GetEquipmentIcon(gear));
+        DrawPlanArt(PartySkin.Inset(icon,3),GetEquipmentIcon(gear),gear.id,icon);
         float x = icon.xMax + 14;
-        float textWidth = inner.xMax - x - 174f;
+        float textWidth = inner.xMax - x - (catalog ? 0 : 174f);
         GUI.Label(new Rect(x, inner.y + 6, textWidth, 30), gear.displayName, partySkin.heading);
         GUI.Label(new Rect(x, inner.y + 39, textWidth, 24), $"{gear.rank} 阶 · {gear.TypeLabel} · {blacksmithWorkshop.BlueprintProficiency.GetUpgrades(gear.id).traits.Label}", labelStyle);
+        if (catalog)
+        {
+            inner.yMin=icon.yMax+12;
+            DrawBlueprintRequirements(inner,gear,default,gear.craftTimeSeconds,ref catalogGearScroll,true);
+            return;
+        }
         if (partySkin.Button(new Rect(inner.xMax - 168, inner.y + 17, 80, 36),
             blueprintCraftOpen ? "返回配方" : "制造"))
             ToggleBlueprintCraft();
@@ -140,12 +146,18 @@ public sealed partial class GamePlaceholder
             return;
         }
 
+        DrawBlueprintRequirements(inner,gear,upgrades,duration,ref blueprintDetailScroll,false);
+    }
+
+    private void DrawBlueprintRequirements(Rect inner, EquipmentDefinition gear, BlueprintUpgrades upgrades,
+        float duration, ref Vector2 scroll, bool catalog)
+    {
         // 用普通品质预览固定属性，不创建会随机开启凹槽的装备实例。
         const EquipmentQuality quality = EquipmentQualityRules.DefaultQuality;
-        int value = EquipmentQualityRules.Price(gear.value, quality, upgrades.SaleBonus + upgrades.traits.LuxuryBase / 100f);
+        int value = catalog ? gear.value : EquipmentQualityRules.Price(gear.value, quality, upgrades.SaleBonus + upgrades.traits.LuxuryBase / 100f);
         float multiplier = (EquipmentQualityRules.AttributeMultiplier(quality) + upgrades.AttributeBonus) * (1f + upgrades.traits.Practical / 100f);
         string attributes = gear.baseCombatStats.Scaled(multiplier).Format();
-        var options = blacksmithWorkshop.OptionsFor(gear.id);
+        var options = catalog ? default : blacksmithWorkshop.OptionsFor(gear.id);
         int skills = 0;
         foreach (var requirement in gear.craftRequirements)
             if (!requirement.isTool) skills++;
@@ -162,10 +174,10 @@ public sealed partial class GamePlaceholder
         float statsHeight = Mathf.Max(compact ? 22 : 28, partySkin.body.CalcHeight(new GUIContent(attributes), width - 24));
         float skillsY = statsY + (compact ? 34 : 48) + statsHeight;
         float height = skillsY + 30 + Mathf.Max(1, Mathf.CeilToInt(skills / (float)columns)) * row;
-        blueprintDetailScroll = GUI.BeginScrollView(inner, blueprintDetailScroll, new Rect(0, 0, width, height));
+        scroll = GUI.BeginScrollView(inner, scroll, new Rect(0, 0, width, height));
 
         PartySkin.Fill(new Rect(0, 0, width, 44), new Color32(225, 201, 148, 105), 6);
-        GUI.Label(new Rect(12, 0, 93, 44), "价值（普通）", labelStyle);
+        GUI.Label(new Rect(12, 0, 93, 44), catalog ? "基础价值" : "价值（普通）", labelStyle);
         GUI.Label(new Rect(105, 0, width * .5f - 108, 44), $"{value:N0} 金币", partySkin.section);
         PartySkin.Fill(new Rect(width * .5f, 8, 1, 28), PartySkin.Rule);
         CapacityCost(new Rect(width*.5f+14,0,width*.5f-16,44),duration,partySkin.section);
@@ -187,7 +199,7 @@ public sealed partial class GamePlaceholder
         int i = 0;
         foreach (var material in gear.materialRequirements)
         {
-            int amount = options.RequiredAmount(upgrades, material.amount);
+            int amount = catalog ? material.amount : options.RequiredAmount(upgrades, material.amount);
             Rect tile = Requirement(materialsY, i++);
             SourceHint(tile, material.id);
             Rect badge = new Rect(tile.xMax - 50, tile.center.y - 12, 43, 24);
@@ -337,7 +349,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(28, 98, 210, 20), $"{definition.TypeLabel}  /  {definition.rank}阶", upgradeTextStyle);
         Rect art = new Rect(45, 128, 176, 176);
         partySkin.Panel(art);
-        BlueprintArt.Draw(new Rect(53,136,160,160),GetEquipmentIcon(definition));
+        DrawPlanArt(new Rect(53,136,160,160),GetEquipmentIcon(definition),definition.id);
         GUI.Label(new Rect(26, 313, 214, 24),
             $"升级进度 {upgrades.Progress} / {upgrades.TrackCount * 3}", upgradeTextStyle);
         FantasyUITheme.DrawDivider(new Rect(42, 343, 182, 2));

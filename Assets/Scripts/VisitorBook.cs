@@ -7,6 +7,8 @@ using Random = System.Random;
 internal sealed class VisitorBook
 {
     internal int lastDay, lastHero, serviceDebt;
+    // 同地图的不同新局也有不同客源。读取存档后，同日摇铃沿用原有序列。
+    internal int arrivalSeed=Guid.NewGuid().GetHashCode(), lastBellDay;
     internal ShopBoard board=new();
     internal int Capacity=>100+25*(board.level-1);
     internal int charge=60;
@@ -65,13 +67,18 @@ internal sealed class VisitorLine
     internal string requestedName;
     internal ServiceKind service;
     internal int target;
+    // 采购符文装备时 target 表示至少一枚符文的最低魔力。旧档及普通附魔为零。
+    internal int MinRuneMagic=>finish==FinishRequest.Rune && service==ServiceKind.无?target:0;
     internal int Left => amount-delivered;
     internal EquipmentDefinition Gear => EquipmentRegistry.Find(id);
     internal string ItemName => Gear is EquipmentDefinition d ? $"{d.rank}阶 {d.displayName}" :
         requestedName ?? ItemRegistry.Find(id)?.displayName;
     internal string Requirement => Gear!=null ?
         $"≥ {EquipmentQualityRules.Label(quality)}" + (finish switch {
-            FinishRequest.Gem=>$" · 已镶 ≥{level}阶宝石", FinishRequest.Rune=>$" · 已镶 ≥{level}枚符文",
+            FinishRequest.Gem=>$" · 已镶 ≥{level}阶宝石",
+            FinishRequest.Rune when MinRuneMagic>0=>$" · 镶嵌单枚魔力 ≥{MinRuneMagic} 的符文",
+            FinishRequest.Rune=>$" · 已镶 ≥{level}枚符文",
+            FinishRequest.Decoration when level>1=>$" · 装饰 ≥{level}阶",
             FinishRequest.Decoration=>" · 已完成装饰", _=>"" }) + (service switch {
             ServiceKind.凹槽=>$" · 凹槽≥{target}级", ServiceKind.刻印=>$" · 魔力≥{target}",
             ServiceKind.扩槽=>$" · 符文槽≥{target}",ServiceKind.精锻=>" · 精锻",_=>""}) :
@@ -89,8 +96,9 @@ internal sealed class VisitorLine
                            decor && finish!=FinishRequest.Decoration)) return false;
         return finish switch {
             FinishRequest.Gem=>e.socketedGems.Any(x=>x.rank>=level),
-            FinishRequest.Rune=>e.socketedRunes.Count>=level,
-            FinishRequest.Decoration=>decor, _=>true
+            FinishRequest.Rune=>e.socketedRunes.Count>=level &&
+                (MinRuneMagic==0 || e.socketedRunes.Any(r=>r?.runeAttributes?.magic>=MinRuneMagic)),
+            FinishRequest.Decoration=>decor && e.decorationStyleRank>=level, _=>true
         };
     }
     internal bool Matches(InventoryItem x,EquipmentQuality cap,bool extras) => x.equipment!=null

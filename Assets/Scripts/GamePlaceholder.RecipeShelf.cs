@@ -377,40 +377,23 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private static readonly Color32[] PlanColors={
-        default,new(104,178,113,255),new(83,137,197,255),new(189,114,62,255),
-        new(46,182,168,255),new(205,72,62,255),new(144,94,208,255),
-        new(97,188,235,255),new(216,112,164,255),new(231,175,47,255)
-    };
-
-    private void DrawPlanArt(Rect area,Texture2D icon,string id)
+    private void DrawPlanArt(Rect area,Texture2D icon,string id,Rect? limits=null)
     {
         float size=Mathf.Min(area.width,area.height);
-        var traits=KnownTraits(id);
-        for(int i=0;i<traits.Count;i++)
-        {
-            var trait=traits.At(i);
-            var color=PlanColors[(int)trait];
-            float diameter=size-i*11;
-            var circle=AtCenter(area.center,diameter,diameter);
-            GUI.DrawTexture(circle,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,color,2.5f,diameter/2);
-            // 每种特性在专属方位加一枚小圆钉，即使颜色接近也可辨认。
-            float angle=((int)trait-1)*Mathf.PI*2/9;
-            Vector2 pos=area.center+new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle))*(diameter/2-1);
-            PartySkin.Fill(AtCenter(pos,5,5),color,3);
-        }
-        BlueprintArt.Draw(PartySkin.Inset(area,Mathf.Max(0,(size-165)*.12f)),icon);
+        BlueprintArt.Draw(PartySkin.Inset(area,Mathf.Max(0,(size-165)*.12f)),icon,KnownTraits(id),limits);
     }
 
-    private Rect RecipeImage(Rect card,Texture2D icon,string id,int available,bool hover)
+    // 从列表上下留白中各借出 7 像素给环饰，保持原图绘制尺寸和整行可见性。
+    private const float RecipeRingPadding=7;
+    private Rect RecipeImage(Rect card,Texture2D icon,string id,int available,bool hover,float rimSpace=0)
     {
         recipeStock.TryGetValue(id,out int held);
         if(!taskPlans.TryGetValue(id,out int need)) gemRequests.TryGetValue(id,out need);
         float Width(string value)=>Mathf.Ceil(partySkin.strong.CalcSize(new GUIContent(value)).x)+3;
         float a=Width(held.ToString())+26,b=Width(need.ToString())+26,c=Width(available.ToString())+26;
         float y=card.yMax-141;
-        var area=Rect.MinMaxRect(card.x+6,card.y+5,card.xMax-6,y-6);
-        DrawPlanArt(area,icon,id);
+        var area=Rect.MinMaxRect(card.x+6,card.y+5+rimSpace,card.xMax-6,y-6-rimSpace);
+        DrawPlanArt(area,icon,id,Rect.MinMaxRect(card.x,card.y,card.xMax,y-4));
         PartySkin.Fill(new Rect(card.x+8,y-4,card.width-16,1),PartySkin.Teal);
         float x=card.center.x-(a+b+c+10)*.5f;
         void Amount(float width,int number,string hint,Action<Rect> draw)

@@ -251,6 +251,8 @@ public sealed partial class GamePlaceholder
         }
         autoSell=false;
         activities.sales=new SalesPolicy();
+        visitors.board.RestoreExhibits(inventory);
+        visitors.board.RestoreNotices(Today);
         RefreshVisitors();
         OpenBooks();
     }

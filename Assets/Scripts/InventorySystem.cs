@@ -1059,7 +1059,14 @@ public sealed partial class InventorySystem
                 categoryAnchor = 0;
                 browser.open = true;
             }
-            gridTop += DrawEquipmentFilters(left, gridTop, right - left - space);
+            string before = equipmentFilter;
+            gridTop += DrawEquipmentFilters(left, gridTop, right - left - space, ref equipmentFilter, EquipmentTypeButton, skin);
+            if (equipmentFilter != before)
+            {
+                CloseDrag();
+                ClearSaleSelection();
+                categoryAnchor = 0;
+            }
         }
 
         float footer = panel.yMax - 48f;
@@ -1322,8 +1329,9 @@ public sealed partial class InventorySystem
             var art=plan.gem ? ItemIconProvider?.Invoke(plan.id) :
                 EquipmentIconProvider?.Invoke(EquipmentRegistry.Find(plan.id));
             if(!art) return false;
-            BlueprintArt.Draw(area,art);
-            if(markPlan) BlueprintArt.Badge(area);
+            var traits=plan.gem?default:Blueprints.GetUpgrades(plan.id).traits;
+            BlueprintArt.Draw(area,art,traits,PartySkin.Inset(area,-2));
+            if(markPlan) BlueprintArt.Badge(area,traits);
             return true;
         }
         var icon=ItemIconProvider?.Invoke(itemId);
@@ -1501,28 +1509,29 @@ public sealed partial class InventorySystem
         };
     }
 
+    internal static int EquipmentFilterRows(float width)
+    {
+        int count = EquipmentSpecializationRules.Definitions.Count + 1;
+        int columns = Mathf.Clamp(Mathf.FloorToInt(width / 32f), 1, count);
+        return (count + columns - 1) / columns;
+    }
+
     // 图标顺序与专精表一致。第一格恢复全部，类型名仅在悬停时贴着图标显示。
-    private float DrawEquipmentFilters(float left, float top, float width)
+    internal static float DrawEquipmentFilters(float left, float top, float width, ref string selected,
+        System.Func<Rect, int, bool, bool> typeButton, PartySkin skin)
     {
         var types = EquipmentSpecializationRules.Definitions;
         int count = types.Count + 1;
-        int columns = Mathf.Clamp(Mathf.FloorToInt(width / 32f), 1, count);
-        int rows = (count + columns - 1) / columns;
-        columns = (count + rows - 1) / rows;
+        int rows = EquipmentFilterRows(width);
+        int columns = (count + rows - 1) / rows;
         float pitch = width / columns;
         for (int i = 0; i < count; i++)
         {
             string category = i == 0 ? null : types[i - 1].category;
             Rect cell = new Rect(left + i % columns * pitch, top + i / columns * 36, pitch, 36);
-            bool clicked = EquipmentTypeButton?.Invoke(cell, i, category == equipmentFilter) ??
-                skin.Button(cell, category ?? "全部", false, category == equipmentFilter);
-            if (clicked && category != equipmentFilter)
-            {
-                CloseDrag();
-                ClearSaleSelection();
-                equipmentFilter = category;
-                categoryAnchor = 0;
-            }
+            bool clicked = typeButton?.Invoke(cell, i, category == selected) ??
+                skin.Button(cell, category ?? "全部", false, category == selected);
+            if (clicked) selected = category;
         }
         return rows * 36;
     }

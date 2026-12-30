@@ -28,6 +28,7 @@ public sealed partial class GamePlaceholder
         var l=u.Line;
         var pool=new List<(VisitExtra term,int weight)>();
         var board=visitors.board;
+        var preference=board.Preference;
         bool display=board.exhibits.Count>0 && rng.Next(100)>=40;
         bool Has(ExtraKind a,ExtraKind b)=>u.extras.Any(x=>x!=replace && x.kind>=a && x.kind<=b);
         void Add(ExtraKind k,int w,int percent,string text,int target=0,string id=null,int cost=0)
@@ -39,12 +40,17 @@ public sealed partial class GamePlaceholder
             if((k>=镶宝石 && k<=宝石成色 && pair.Level(BlueprintTrait.闪耀)>=0) ||
                 (k>=镶符文 && k<=特殊共鸣 && pair.Level(BlueprintTrait.魔法)>=0) ||
                 (k>=装饰 && k<=指定风格 && pair.Level(BlueprintTrait.时尚)>=0)) w*=2;
-            pool.Add((x,w*v.deal.ExtraWeight(k)*v.deal.offer.TermRate(k)));
+            pool.Add((x,w*v.deal.ExtraWeight(k)*(v.deal.offer.TermRate(k)+preference.For(k))));
         }
         T Pick<T>(IEnumerable<T> source) {var a=source.ToArray();return a[rng.Next(a.Length)];}
-        T Featured<T>(IEnumerable<T> candidates,Func<T,EquipmentItem,int> match)
+        T Featured<T>(IEnumerable<T> candidates,Func<T,EquipmentItem,int> match,int points,Func<T,int> strength)
         {
-            return display?WeightedVisit(candidates.ToList(),item=>100+board.Appeal(e=>match(item,e)),rng):Pick(candidates);
+            var choices=candidates.ToList();
+            T Draw()=>display?WeightedVisit(choices,item=>100+board.Appeal(e=>match(item,e)),rng):choices[rng.Next(choices.Count)];
+            var first=Draw();
+            if(choices.Count<2 || !ShopBoard.DisplayPreference.Roll(points,rng)) return first;
+            var second=Draw();
+            return strength(second)>strength(first)?second:first;
         }
         if(u.Selling)
         {
@@ -53,7 +59,6 @@ public sealed partial class GamePlaceholder
             if(u.drawing==null && u.Sale.product is not (GuildProduct.Plan or GuildProduct.Chest))
                 Add(加购,30,10,"再买一份同款 · 九折");
             Add(搭售,25,20,"搭配商品 · 八折");
-            if(o.office!=null) Add(贡献,15,5,"成交获额外贡献");
         }
         else
         {
@@ -78,49 +83,45 @@ public sealed partial class GamePlaceholder
             }
             if(equipment && o.type!=VisitorType.Soldier)
             {
-                var traits=KnownTraits(l.id);
-                if(traits.Count>0 && u.kind==DemandKind.采购)
-                {
-                    var trait=traits.Count==1 ? traits.first : WeightedVisit(
-                        traits.Count==2 ? new[]{traits.first,traits.second} : new[]{traits.first,traits.second,traits.third},
-                        t=>1+v.deal.Affinity(v,t),rng);
-                    Add(图纸特性,5+5*v.deal.Affinity(v,trait),10,"成品特性 · "+trait,(int)trait);
-                }
                 bool finish=stage>=3 || rng.Next(100)<stage*4;
                 if(finish && !Has(镶宝石,宝石成色) && VisitSkill("gem",o.tier))
                 {
                     int min=l.finish==FinishRequest.Gem?l.level:1;
                     int level=Math.Max(min,Math.Min(5,1+stage/2));
                     var gem=Featured(GemRegistry.Definitions.Where(g=>g.rank>=min && g.rank<=level),
-                        (g,e)=>ShopBoard.GemSeries(e.SocketedGem?.definitionId)==ShopBoard.GemSeries(g.id)?10:0);
+                        (g,e)=>ShopBoard.GemSeries(e.SocketedGem?.definitionId)==ShopBoard.GemSeries(g.id)?10:0,preference.gem,g=>g.rank);
                     int b=o.office?.kind==Guild.Jewel?3:1;
                     if(l.finish!=FinishRequest.Gem || level>min) Add(镶宝石,12*b,15,$"宝石 ≥{level} 阶",level,cost:gem.value*l.amount);
                     Add(指定宝石,8*b,30,"镶嵌 "+gem.displayName,id:gem.id,cost:gem.value*l.amount);
-                    int axis=rng.Next(3),stat=70+20*stage+rng.Next(1,5)*10;
+                    int axis=rng.Next(3),rollColor=rng.Next(1,5);
+                    if(ShopBoard.DisplayPreference.Roll(preference.gem,rng)) rollColor=Math.Max(rollColor,rng.Next(1,5));
+                    int stat=70+20*stage+rollColor*10;
                     Add(宝石成色,6*b,35,"宝石"+new[]{"质量","光泽","花纹"}[axis]+" ≥"+stat,stat,cost:gem.value*l.amount);
                     pool.Last().term.axis=axis;
                 }
                 if(finish && !Has(镶符文,特殊共鸣) && VisitSkill("runes",o.tier))
                 {
-                    int n=Math.Min(4,1+stage/2), b=o.office?.kind==Guild.Magic?3:1;
-                    var rune=Featured(RuneRegistry.Definitions.Where(r=>r.magic<=n),
-                        (r,e)=>e.socketedRunes.Any(t=>RuneRegistry.Find(t.definitionId)?.runeType==r.runeType)?10:0);
+                    int n=Math.Max(l.MinRuneMagic,Math.Min(4,1+stage/2)), b=o.office?.kind==Guild.Magic?3:1;
+                    var rune=Featured(RuneRegistry.Definitions.Where(r=>r.magic>=l.MinRuneMagic && r.magic<=n),
+                        (r,e)=>e.socketedRunes.Any(t=>RuneRegistry.Find(t.definitionId)?.runeType==r.runeType)?10:0,preference.rune,r=>r.magic);
                     if(l.finish!=FinishRequest.Rune || n>l.level) Add(镶符文,12*b,15,$"镶嵌符文 ≥{n} 枚",n,cost:40*n*l.amount);
                     Add(指定符文,8*b,25,"符文 · "+rune.displayName,id:rune.id,cost:rune.value*l.amount);
                     foreach(var group in RuneResonanceRules.Levels.Where(r=>r.requiredCount<=stage && (!r.Special || stage>=5))
                         .GroupBy(r=>r.Special?特殊共鸣:r.Origin?起源共鸣:类型共鸣))
                     {
-                        var r=Featured(group,(res,e)=>e.ActiveResonances.Any(a=>a.GroupLabel==res.GroupLabel)?18:0);
+                        var r=Featured(group,(res,e)=>e.ActiveResonances.Any(a=>a.GroupLabel==res.GroupLabel)?18:0,preference.rune,res=>res.requiredCount);
                         Add(group.Key,(r.Special?2:6)*b,r.Special?80:40,group.Key+" · "+r.Condition,r.requiredCount,r.GroupLabel,80*r.requiredCount*l.amount);
                     }
                 }
                 if(finish && !Has(装饰,指定风格) && VisitSkill("art",o.tier))
                 {
-                    var style=Featured(DecorationRegistry.Styles.Where(s=>s.rank<=blacksmithWorkshop.Ingenuity+1),
-                        (s,e)=>e.decorationStyleId==s.id?15:0);
+                    int min=l.finish==FinishRequest.Decoration?l.level:1;
+                    int max=Math.Max(min,blacksmithWorkshop.Ingenuity+1);
+                    var style=Featured(DecorationRegistry.Styles.Where(s=>s.rank>=min && s.rank<=max),
+                        (s,e)=>e.decorationStyleId==s.id?15:0,preference.decor,s=>s.rank);
                     if(l.finish!=FinishRequest.Decoration) Add(装饰,12,15,"任意装饰");
                     Add(种族,8,20,DecorationRegistry.RaceLabel(style.race)+"装饰",(int)style.race);
-                    if(blacksmithWorkshop.Ingenuity>0) Add(高阶风格,5,40,"装饰 ≥"+(blacksmithWorkshop.Ingenuity+1)+" 阶",blacksmithWorkshop.Ingenuity+1);
+                    if(max>min) Add(高阶风格,5,40,"装饰 ≥"+max+" 阶",max);
                     Add(指定风格,3,65,"风格 · "+style.displayName,id:style.id);
                 }
             }
@@ -144,7 +145,6 @@ public sealed partial class GamePlaceholder
         if(x.kind==追加) x.amount=x.target;
         if(u.Selling)
         {
-            if(x.kind==贡献) x.credit=Math.Max(1,o.Points/3);
             if(x.kind==加购 || x.kind==搭售)
             {
                 x.offer=x.kind==加购?RepeatLot(u.Sale):VisitorLot(o,
@@ -177,7 +177,7 @@ public sealed partial class GamePlaceholder
         return rng;
     }
     private bool CanInteract(Visitor v,VisitUnit u,int cost)=>Present(v,u) && u.Editable && visitors.charge>=cost;
-    private static int BargainRate(bool sale,int i)=>(sale?new[]{5,10,15,20}:new[]{5,10,15,25})[i];
+    private static int BargainRate(bool sale,int i)=>i==3 && !sale?50:10*(i+1);
     private string Bargain(Visitor v,VisitUnit u,int i)
     {
         if(u.haggled || i<0 || i>3 || !CanInteract(v,u,v.deal.BargainCost(u,i))) return "无法再讲价";

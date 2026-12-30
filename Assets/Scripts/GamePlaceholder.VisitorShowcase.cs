@@ -22,7 +22,7 @@ public sealed partial class GamePlaceholder
             .Where(b=>b.id is "craftsmanship" or "runes" or "gem" or "art"))
             if(!VisitSkill(branch.id,1)) ArtisanGrowth.Train(worker,branch.nodes[0].id);
         ledger.openingGold=gold=50000;
-        visitors=new VisitorBook{lastDay=Today,lastHero=Today,charge=100};
+        visitors=new VisitorBook{lastDay=Today,lastBellDay=Today,lastHero=Today,charge=100};
         var rng=new System.Random(7311);
         void Seat(int seat,VisitorType type,int style,params DemandKind[] kinds)
         {

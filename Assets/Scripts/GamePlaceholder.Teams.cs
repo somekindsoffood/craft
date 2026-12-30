@@ -1073,7 +1073,7 @@ public sealed partial class GamePlaceholder
                 ? $"基地与全队维护费每级降低 {GlobalTechnology.LogisticsStep}%，最高 25%，当前减免 {GlobalTechnology.PayrollScale - tree.PayrollFactor}%。"
                 : technologyGroup == 0 ? technologyDetails[index] : stations
                 ?  $"当前 {blacksmithWorkshop.DailyCapacity(function)} 产能 / 天。每级增加 120，只影响该工艺。"
-                : "增加一个柜台并扩充委托簿。下回合接待新访客。";
+                : "增加一个柜台并扩充委托簿。下次摇铃时接待新访客。";
             if (technologyGroup==0 && DistrictMode && index>0)
             {
                 bool combat=index==1;
