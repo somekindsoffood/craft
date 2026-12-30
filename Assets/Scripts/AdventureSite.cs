@@ -272,7 +272,7 @@ public sealed partial class AdventureSite
             int roll = random.Next(100);
             int delta = kind switch
             {
-                SiteKind.Blueprint => roll < 25 ? -1 : roll < 85 ? 0 : 1,
+                SiteKind.Blueprint => roll < 15 ? -1 : roll < 80 ? 0 : 1,
                 SiteKind.Exchange => roll < 10 ? -2 : roll < 35 ? -1 : roll < 90 ? 0 : 1,
                 _ => roll < 25 ? -1 : roll < 90 ? 0 : 1
             };
@@ -324,11 +324,12 @@ public sealed partial class AdventureSite
                 break;
             case SiteKind.Blueprint:
                 var used = new HashSet<string>();
-                for (int i = 0; i < 6; i++)
+                int equipmentPlans=random.Next(4,8);
+                for (int i = 0; i < equipmentPlans+2; i++)
                 {
                     int tier = Rank();
                     var ids = new List<string>();
-                    if (i < 4)
+                    if (i < equipmentPlans)
                     {
                         foreach (var d in EquipmentRegistry.Definitions)
                             if (d.rank == tier) ids.Add(EquipmentBlueprintItemRules.GetItemId(d.id));

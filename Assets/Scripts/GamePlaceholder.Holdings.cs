@@ -73,7 +73,8 @@ public sealed partial class GamePlaceholder
         var bar=new Rect(rect.x,rect.yMax-54,rect.width,54);
         ShopFill(bar,Walnut,7);
         TownBagShortcut(new Rect(bar.x+6,bar.y+2,50,50));
-        float x=bar.x+62,y=bar.y+7;
+        BudgetShortcut(new Rect(bar.x+62,bar.y+4,164,46));
+        float x=bar.x+231,y=bar.y+7;
         if(partySkin.Button(new Rect(x,y,100,40),"地图",!holdingSummary && !estateConstruction))
         {
             holdingSummary=estateConstruction=false;
@@ -113,7 +114,6 @@ public sealed partial class GamePlaceholder
             }
         }
         if(partySkin.Button(new Rect(x+598,y,120,40),"世界地图")) CloseCityInterface();
-        GUI.Label(new Rect(bar.xMax-390,y,176,40),$"金币   {gold:N0}",partySkin.onJade);
         int ready=industries.Sum(a=>a.stock.Sum(s=>s.quantity));
         bool enabled=GUI.enabled;
         GUI.enabled=enabled && ready>0;

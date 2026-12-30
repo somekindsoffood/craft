@@ -38,6 +38,7 @@ public sealed partial class GamePlaceholder
     {
         if (lastTradeBag!=MarketBag || lastMarket!=cityInterfaceLocation)
         {
+            quantityFocus=null;
             tradeMenuSide=0;
             openTradeFilter=null;
             lastTradeBag=MarketBag; lastMarket=cityInterfaceLocation;
@@ -64,12 +65,12 @@ public sealed partial class GamePlaceholder
         bool sell=tradeMenuSide==1;
         int n=sell ? tradeSales.chosen.Count : tradeBuys.chosen.Count;
         if(n==0) {tradeMenuSide=0;return;}
-        int price=sell?tradeSales.chosen.Sum(CalculateSellPrice):tradeBuys.chosen.Sum(MarketPrice);
+        int price=sell?tradeSales.chosen.Sum(CalculateSellPrice):tradeBuys.chosen.Sum(BuyQuote);
         tradePopup.x=Mathf.Clamp(tradePopup.x,panel.x,panel.xMax-tradePopup.width);
         tradePopup.y=Mathf.Clamp(tradePopup.y,panel.y,panel.yMax-tradePopup.height);
         partySkin.Panel(tradePopup);
         var row=new Rect(tradePopup.x+6,tradePopup.y+6,tradePopup.width-12,36);
-        GUI.Label(row,$"{(sell?"出售":"购买")} {n} 组 · {price:N0} 金币",partySkin.strong);
+        TradeAmount(row,price,$"{(sell?"出售":"购买")} {n} 组");
         row.y+=39;
         GUI.Label(row,"清空选择",partySkin.small);
     }
@@ -92,26 +93,147 @@ public sealed partial class GamePlaceholder
             if(sell) SellBatch(); else BuyBatch();
         }
     }
-    private int MarketPrice(MarketGood good) => CitySupply.PurchasePrice(cityInterfaceLocation,good,fealty.realm,fealty.Tier);
+    // 一个货格可由多次补货组成。保留原批次的售价、来源和下架日期。
+    private readonly Dictionary<MarketGood,List<MarketGood>> marketLots=new();
+    private MarketGood quantityFocus;
+    private int buyAmount=1;
+
+    private IEnumerable<MarketGood> StockRows()
+    {
+        marketLots.Clear();
+        var groups=new Dictionary<(string,int),MarketGood>();
+        foreach(var g in cityInterfaceLocation.marketGoods)
+        {
+            if(!g.Tradable) continue;
+            var key=(g.definitionId,g.quality);
+            if(!g.isEquipment && g.soldGem==null && ItemRegistry.Find(g.definitionId)?.IsStackable==true)
+            {
+                if(groups.TryGetValue(key,out var first)) {marketLots[first].Add(g);continue;}
+                groups.Add(key,g);
+            }
+            marketLots[g]=new List<MarketGood>{g};
+        }
+        return marketLots.Keys;
+    }
+    private int StockCount(MarketGood g)=>marketLots[g].Sum(x=>x.quantity);
+    private int MarketPrice(MarketGood g)=>CitySupply.PurchasePrice(cityInterfaceLocation,g,fealty.realm,fealty.Tier);
+    private static int Portion(int price,int take,int count) => take==count ? price :
+        (int)(((long)price*take+count-1)/count);
+    private int StockCost(MarketGood row,int amount)
+    {
+        int total=0;
+        foreach(var g in marketLots[row])
+        {
+            int take=Math.Min(amount,g.quantity);
+            // 对选中的份额应用契约折扣，整批不变，避免按总价打折后切分产生取整偏差。
+            total+=CitySupply.PurchasePrice(cityInterfaceLocation,g,fealty.realm,fealty.Tier,Portion(g.price,take,g.quantity));
+            if((amount-=take)==0) break;
+        }
+        return total;
+    }
+    private int StockMax(MarketGood row)
+    {
+        int high=StockCount(row),low=0;
+        if(high==1) return 1;
+        var item=row.Purchase();
+        if(item==null || MarketBag==null) return 0;
+        while(low<high)
+        {
+            int mid=high-(high-low)/2;
+            item.quantity=mid;
+            if(StockCost(row,mid)<=gold && MarketBag.CanStoreBatch(new[]{item})) low=mid;
+            else high=mid-1;
+        }
+        return low;
+    }
+    private int BuyCount(MarketGood row) => tradeBuys.chosen.Count==1 && quantityFocus==row
+        ? Mathf.Clamp(buyAmount,1,StockCount(row)) : StockMax(row);
+    private int BuyQuote(MarketGood row)=>StockCost(row,BuyCount(row));
+
+    private void ChooseAmount(Rect area,MarketGood g)
+    {
+        if(StockCount(g)<=1) return;
+        int previous=buyAmount;
+        float w=Math.Min(54,area.width/7);
+        if(partySkin.Button(new Rect(area.x,area.y,w,34),"−10")) buyAmount-=10;
+        if(partySkin.Button(new Rect(area.x+w,area.y,w,34),"−")) buyAmount--;
+        GUI.Label(new Rect(area.x+2*w,area.y,w*1.5f,34),buyAmount.ToString(),partySkin.strong);
+        if(partySkin.Button(new Rect(area.x+3.5f*w,area.y,w,34),"+")) buyAmount++;
+        if(partySkin.Button(new Rect(area.x+4.5f*w,area.y,w,34),"+10")) buyAmount+=10;
+        if(partySkin.Button(new Rect(area.x+5.5f*w,area.y,w*1.5f,34),"最大")) buyAmount=StockCount(g);
+        if(previous!=buyAmount)
+        {
+            int max=StockMax(g);
+            buyAmount=Mathf.Clamp(buyAmount,1,Math.Max(1,max));
+            tradingNotice=max==0?"金币或储物空间不足。":null;
+        }
+    }
 
     private void BuyBatch()
     {
         var visible=OrderedGoods();
         var rows=visible.Where(tradeBuys.chosen.Contains).ToList();
-        int before=gold;
-        var last=rows.LastOrDefault();
-        int next=visible.IndexOf(last)+1;
-        foreach(var good in rows) BuyMarketGood(good);
-        int count=rows.Count(g=>!cityInterfaceLocation.marketGoods.Contains(g));
+        int before=gold,count=0;
+        bool single=rows.Count==1;
+        int next=visible.IndexOf(rows.LastOrDefault())+1;
+        MarketGood remainder=null;
+        foreach(var row in rows)
+        {
+            int amount=single?BuyCount(row):StockMax(row);
+            if(amount<=0) {tradingNotice="金币或储物空间不足。";continue;}
+            var lots=marketLots[row];
+            int price=StockCost(row,amount);
+            if(!PayForGoods(row,amount,price)) continue;
+            count++;
+            foreach(var g in lots)
+            {
+                int take=Math.Min(amount,g.quantity);
+                g.price-=Portion(g.price,take,g.quantity);
+                g.quantity-=take;
+                if(g.quantity==0) cityInterfaceLocation.marketGoods.Remove(g);
+                if((amount-=take)==0) break;
+            }
+            if(rows.Count==1) remainder=lots.FirstOrDefault(g=>g.quantity>0);
+            tradeBuys.chosen.Remove(row);
+        }
         var left=OrderedGoods();
         tradeBuys.Trim(left);
-        var focus=visible.FirstOrDefault(tradeBuys.chosen.Contains) ??
-            visible.Skip(next).FirstOrDefault(left.Contains) ?? visible.LastOrDefault(left.Contains);
+        var focus=left.FirstOrDefault(tradeBuys.chosen.Contains) ??
+            (left.Contains(remainder)?remainder:null) ?? visible.Skip(next).FirstOrDefault(left.Contains) ?? left.LastOrDefault();
         if(tradeBuys.chosen.Count==0 && focus!=null) tradeBuys.chosen.Add(focus);
         tradeBuys.current=selectedTradingGood=focus;
+        quantityFocus=null;
         if(focus!=null) marketPage=Mathf.Max(0,left.IndexOf(focus))/Mathf.Max(1,marketSlots);
         if(rows.Count>1) tradingNotice=$"买入 {count}/{rows.Count} 组，花费 {before-gold} 金币"+(count<rows.Count?"，余下未成交":"");
     }
+    private void StackBadge(Rect r,int count)=>partySkin.StackCount(r,count);
+
+    private void TradeAmount(Rect rect,int price,string label="")
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        var text=price.ToString("N0");
+        float title=label.Length==0 ? 0 : partySkin.strong.CalcSize(new GUIContent(label)).x+6;
+        float side=Mathf.Min(rect.height,26);
+        float size=Mathf.Min(24,side);
+        float width=partySkin.NumberWidth(text,size);
+        if(width+side+title+3>rect.width)
+        {
+            size=Mathf.Max(14,size*(rect.width-side-title-3)/width);
+            width=partySkin.NumberWidth(text,size);
+        }
+        float x=rect.center.x-(title+side+width+2)/2;
+        if(title>0) GUI.Label(new Rect(x,rect.y,title,rect.height),label,partySkin.strong);
+        HallGlyph(new Rect(x+title,rect.center.y-side/2,side,side),Seal.Gold);
+        partySkin.OutlinedValue(new Vector2(x+title+side+2+width/2,rect.center.y),size,text,CountdownInk);
+    }
+
+    private bool TradeButton(Rect rect,string label,int price)
+    {
+        bool clicked=partySkin.Button(rect,"");
+        TradeAmount(PartySkin.Inset(rect,3),price,label);
+        return clicked;
+    }
+
     private void SellBatch()
     {
         int before=gold;

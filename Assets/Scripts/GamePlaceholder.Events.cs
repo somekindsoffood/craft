@@ -64,8 +64,7 @@ public sealed partial class GamePlaceholder
             else if (field.ExpansionCost > 0)
             {
                 GUI.enabled = enabled && gold >= field.ExpansionCost;
-                if (partySkin.Button(new Rect(x+184,top,194,32),
-                    $"扩容 +{InventorySystem.ExpansionSlots} 格  {field.ExpansionCost} 金币"))
+                if (TradeButton(new Rect(x+184,top,200,32),$"扩容 +{InventorySystem.ExpansionSlots} 格",field.ExpansionCost))
                     field.Expand(ref gold);
                 GUI.enabled = enabled;
             }
@@ -100,7 +99,7 @@ public sealed class LocationEventState
     public string SeamName(GatheringLocationState state) => seamNames[(int)state.Definition.resourceType];
 
     private readonly int wealth = -1;
-    public LocationEventState(int seed, GatheringLocationState gathering, int rank, bool tutorial = false, GameCharacter worker = null)
+    public LocationEventState(int seed, GatheringLocationState gathering, int rank, bool tutorial = false, GameCharacter worker = null, int guardGrade=0)
     {
         rng = new System.Random(seed);
         Rank = Mathf.Clamp(rank, 1, 7);
@@ -127,7 +126,7 @@ public sealed class LocationEventState
         int discovery = TraitPool.WorkBonus(worker, TraitId.寻矿者);
         seamAt = discovery == 0 ? Point(1, 40, 69) :
             rng.Next(10000) < odds[r,1] * (100 + discovery) ? rng.Next(40,70) / 100f : 2f;
-        cacheAt = Point(2, 70, 95);
+        cacheAt = guardGrade>0 ? (rng.Next(100)<5+15*guardGrade ? rng.Next(70,96)/100f : 2f) : Point(2, 70, 95);
     }
 
     public void Check(GatheringLocationState state, float speed=1f)
@@ -342,7 +341,7 @@ public sealed partial class GamePlaceholder
         if (!seam) DrawGoodsIcon(new Rect(x,y+88,32,32),ev.Prize);
         GUI.Label(new Rect(seam ? x : x+39,y+92,width-(seam ? 44 : 83),25), seam ?
             $"额外储量 +{ev.ExtraPercent}% ，原有储量采完后继续开采。" :
-            $"{ev.Prize.displayName}    装备钥匙  {ev.Prize.key.Label}", labelStyle);
+            $"{ev.Prize.displayName}    领取后存入背包", labelStyle);
         GUI.Label(new Rect(x,y+124,width-44,25), challenge ? "选择挑战后立即开战，胜利获得宝箱。" :
             "关闭可稍后处理。放弃后无法再次获得。", smallStyle);
         float buttonWidth = (width - 68f) / 3;

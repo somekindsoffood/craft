@@ -248,7 +248,7 @@ public static class HeroChecks
             foreach (var slot in hero.equipmentSlots)
             {
                 slot.SetHeroItem(rankSeven.Select(d => d.CreateInstance()).First(slot.Accepts));
-                slot.equippedCombatStatTotal = new EquipmentCombatStats
+                slot.equippedItem.baseCombatStats = new EquipmentCombatStats
                     { health = 10, attackPower = 2, magicPower = 2, physicalDefense = 2, magicDefense = 2 };
             }
         }
@@ -256,7 +256,7 @@ public static class HeroChecks
         foreach (int count in new[] { 2, 4, 6 })
         {
             float previous = 0;
-            for (int tier = 1; tier <= 7; tier++)
+            for (int tier = 1; tier <= 4; tier++)
             {
                 var deltas = new List<float>();
                 foreach (var style in DecorationRegistry.Styles.Where(s => s.rank == tier))
@@ -565,7 +565,7 @@ public static class HeroChecks
     static void DecorationChecks()
     {
         var styles = DecorationRegistry.Styles;
-        Check(styles.Count == 21 && styles.Select(x => x.id).Distinct().Count() == 21, "decoration catalog");
+        Check(styles.Count == 27 && styles.Select(x => x.id).Distinct().Count() == 27, "decoration catalog");
         foreach (var style in styles)
         {
             Check(style.ResonanceFor(1) == null && style.ResonanceFor(2) == style.ResonanceFor(3) &&
@@ -576,7 +576,7 @@ public static class HeroChecks
             foreach (int count in new[] { 2, 4, 6 })
             {
                 var b = style.ResonanceFor(count);
-                bool rare = style.rank == 7 && count == 6;
+                bool rare = style.id.EndsWith("_7") && count == 6;
                 Check(b.stats.health == 0 && b.attackCount == (rare && style.race == DecorationRace.Dwarf ? 1 : 0) &&
                     b.skillChance == (rare && style.race == DecorationRace.Human ? 8 : 0) &&
                     b.cooldownReduction == (rare && style.race == DecorationRace.Elf ? 1 : 0), style.id + " rare bonus");
@@ -589,7 +589,7 @@ public static class HeroChecks
         {
             slot.SetHeroItem(EquipmentRegistry.Definitions.Where(x => x.rank == 7)
                 .Select(x => x.CreateInstance()).First(slot.Accepts));
-            slot.equippedCombatStatTotal = new EquipmentCombatStats
+            slot.equippedItem.baseCombatStats = new EquipmentCombatStats
                 { health = 100, attackPower = 40, magicPower = 40, physicalDefense = 20, magicDefense = 20 };
         }
         BattleActor Wear(string id, int pieces = 6, string other = null)
@@ -599,22 +599,22 @@ public static class HeroChecks
             return BattleActor.FromCharacter(h, BattleTeam.Left, 0);
         }
         var plain = Wear(null);
-        Check(plain.maxHealth == h.maxHealth + 750 && Wear("deco_human_7", 1).maxHealth == plain.maxHealth, "single piece");
+        Check(plain.maxHealth == h.maxHealth + h.GetEquipmentCombatStats().health && Wear("deco_human_7", 1).maxHealth == plain.maxHealth, "single piece");
         var mixed = Wear("deco_elf_6", 4, "deco_human_7");
-        Check(mixed.maxHealth == plain.maxHealth + Mathf.RoundToInt(h.maxHealth * .21f) &&
-            mixed.shield == plain.shield + Mathf.RoundToInt(mixed.maxHealth * .05f) && mixed.skillChanceBonus == 0, "4+2 mixed");
+        Check(mixed.maxHealth == plain.maxHealth + Mathf.RoundToInt(h.maxHealth * .23f) &&
+            mixed.shield == plain.shield + Mathf.RoundToInt(mixed.maxHealth * .06f) && mixed.skillChanceBonus == 0, "4+2 mixed");
         var dual = Wear("deco_human_5");
-        Check(dual.attackPower == plain.attackPower + Mathf.RoundToInt(h.attackPower * .10f) &&
-            dual.magicPower == plain.magicPower + Mathf.RoundToInt(h.magicPower * .10f) &&
-            dual.physicalDefense == plain.physicalDefense + Mathf.RoundToInt(h.physicalDefense * .14f) &&
-            dual.magicDefense == plain.magicDefense + Mathf.RoundToInt(h.magicDefense * .14f), "naked offense and defense");
+        Check(dual.attackPower == plain.attackPower + Mathf.RoundToInt(h.attackPower * .12f) &&
+            dual.magicPower == plain.magicPower + Mathf.RoundToInt(h.magicPower * .12f) &&
+            dual.physicalDefense == plain.physicalDefense + Mathf.RoundToInt(h.physicalDefense * .16f) &&
+            dual.magicDefense == plain.magicDefense + Mathf.RoundToInt(h.magicDefense * .16f), "naked offense and defense");
         var crit = Wear("deco_dwarf_6");
-        Check(crit.criticalChance == plain.criticalChance + 10 && crit.criticalDamage == plain.criticalDamage + 30, "critical stats");
+        Check(crit.criticalChance == plain.criticalChance + 12 && crit.criticalDamage == plain.criticalDamage + 35, "critical stats");
         Check(Wear("deco_elf_5").rangedCounterRemaining == plain.rangedCounterRemaining + 1 &&
             Wear("deco_dwarf_5").meleeCounterRemaining == plain.meleeCounterRemaining + 1, "counters");
         h.skills.Add(HeroSkills.Get(安康).Create(4));
         var guard = Wear("deco_human_6");
-        Check(guard.shield == plain.shield + 40 + Mathf.RoundToInt(guard.maxHealth * .12f) &&
+        Check(guard.shield == plain.shield + 50 + Mathf.RoundToInt(guard.maxHealth * .12f) &&
             guard.UnitShield == guard.TotalShield, "two shields with passive HP");
         Check(Wear("deco_dwarf_7").attackCount == plain.attackCount + 1 &&
             Wear("deco_dwarf_7", 5).attackCount == plain.attackCount, "extra attack only at six pieces");

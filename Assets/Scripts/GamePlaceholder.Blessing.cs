@@ -87,8 +87,9 @@ public sealed partial class GamePlaceholder
             }
 
             var b = craftBlessing;
+            double forgeCharge=b.ChargeRate(BlessingKind.Forge)*(blacksmithWorkshop?.Forge.Incense==true ? 1.5 : 1);
             if (Row(74, BlessingKind.Forge, $"接下来 {b.ForgeUses} 件装备的品质评分 +{b.ForgeBonus:0.##}",
-                $"精良及以上每件 +{b.ChargeRate(BlessingKind.Forge):0.##} 点   ·   可用 {b.Available} 次，预留 {b.Reserved} 次",
+                $"精良及以上每件 +{forgeCharge:0.###} 点   ·   可用 {b.Available} 次，预留 {b.Reserved} 次",
                 b.Remaining > 0 ? "生效中" : null) && b.TryActivate())
                 notice = $"锻造之神已赐福，接下来 {b.ForgeUses} 件装备品质评分 +{b.ForgeBonus:0.##}。";
 

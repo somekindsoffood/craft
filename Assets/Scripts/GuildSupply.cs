@@ -95,7 +95,7 @@ internal static class GuildSupply
         bool focus=g.focus>0 && g.Level>=FocusRank(kind) && !gold;
         if (!gold)
         {
-            if (kind==Lord && index==1) return Plan;
+            if (kind==Lord && index==1 || kind==Forge && index is 1 or 2) return Plan;
             if (index==7) return kind switch { Mine=>Ore,Forest=>Hide,Forge=>Plan,Jewel=>Raw,Magic=>Rune,
                 Knight=>Gear,Explorer=>Chest,_=>Gear };
             if (index==11) return kind switch {Mine=>Crystal,Forest=>Fur,Forge=>Plan,Jewel=>GemPlan,
@@ -142,6 +142,14 @@ internal static class GuildSupply
                 if (p==Plan)
                 {
                     var missing=all.FindAll(d=>!bag.Blueprints.HasBlueprint(d.id));
+                    if(!gold && g.kind==Forge && index==2 && g.lots.Count>=2 && g.lots[1].product==Plan)
+                    {
+                        string prior=g.lots[1].goods[0].item.definitionId;
+                        missing.RemoveAll(d=>EquipmentBlueprintItemRules.GetItemId(d.id)==prior);
+                        if(missing.Count==0) missing=EquipmentRegistry.Definitions.Where(d=>d.rank<=Math.Min(7,tier+1) &&
+                            !bag.Blueprints.HasBlueprint(d.id) && EquipmentBlueprintItemRules.GetItemId(d.id)!=prior)
+                            .OrderBy(d=>Math.Abs(d.rank-tier)).Take(10).ToList();
+                    }
                     if (missing.Count==0 && g.kind==Forge && (index==7 || index==11))
                     {
                         var lower=EquipmentRegistry.Definitions.Where(d=>d.rank<tier && !bag.Blueprints.HasBlueprint(d.id))

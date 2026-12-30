@@ -76,7 +76,7 @@ public sealed partial class GamePlaceholder
     {
         bool Visible(MarketGood g)
         {
-            if ((goodsFilter.basic && !g.IsBasicMaterial) || (goodsFilter.available && MarketPrice(g) > gold)) return false;
+            if ((goodsFilter.basic && !g.IsBasicMaterial) || (goodsFilter.available && StockCost(g,1) > gold)) return false;
             if (g.isEquipment)
                 return goodsFilter.Accepts(InventoryCategory.Equipment, g.rank, g.quality, g.displayName,
                     g.soldEquipment?.category ?? EquipmentRegistry.Find(g.definitionId)?.category);
@@ -85,7 +85,7 @@ public sealed partial class GamePlaceholder
             return goodsFilter.Accepts(InventorySystem.CategoryOf(type, g.definitionId), g.rank, g.quality,
                 g.displayName, g.soldGem?.TypeLabel ?? def?.TypeLabel);
         }
-        return goodsFilter.Order(cityInterfaceLocation.marketGoods.Where(Visible), g=>g.displayName, g=>g.quality, g=>g.rank, MarketPrice);
+        return goodsFilter.Order(StockRows().Where(Visible), g=>g.displayName, g=>g.quality, g=>g.rank, g=>StockCost(g,StockCount(g)));
     }
 
     private void OnTradeFilterChange(TradeFilter filter)

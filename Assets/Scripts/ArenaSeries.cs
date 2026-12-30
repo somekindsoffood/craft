@@ -67,7 +67,8 @@ internal sealed class ArenaSeries
         UnitRace race = (UnitRace)rng.Next(3);
         var hero = CharacterRegistry.CreateRandomProfessionInstance(race, HeroRank, rng, $"arena-{Match}-{index}");
         HeroGrowth.Gain(hero, Enumerable.Range(1, HeroLevel - 1).Sum(level => HeroGrowth.Required(hero.rank, level)));
-        var set = DecorationRegistry.Styles.First(s => s.rank == tier && s.race == (DecorationRace)race);
+        var sets = DecorationRegistry.StylesFor((DecorationRace)race).FindAll(s => s.rank == (tier+1)/2);
+        var set = sets[rng.Next(sets.Count)];
         var kit = Kit;
         var gems = GemRegistry.Definitions.Where(g => g.rank == kit.baseRank ||
             (kit.advanced > 0 && g.rank == kit.baseRank + 1)).GroupBy(g => g.rank)

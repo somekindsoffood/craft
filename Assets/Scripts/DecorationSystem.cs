@@ -17,6 +17,24 @@ public sealed class DecorationBonus
     public int attackCount, meleeCounterCount, rangedCounterCount;
     public int skillChance, cooldownReduction;
 
+    internal DecorationBonus Boosted(float factor)
+    {
+        if (factor == 1f) return this;
+        // 件数、次数和四阶六件套特殊能力均不参与倍率。不可写回共享套装定义。
+        var result = new DecorationBonus
+        {
+            healthPercent = Mathf.RoundToInt(healthPercent * factor),
+            attackPercent = Mathf.RoundToInt(attackPercent * factor),
+            defensePercent = Mathf.RoundToInt(defensePercent * factor),
+            shieldPercent = Mathf.RoundToInt(shieldPercent * factor),
+            attackCount = attackCount, meleeCounterCount = meleeCounterCount,
+            rangedCounterCount = rangedCounterCount, skillChance = skillChance,
+            cooldownReduction = cooldownReduction
+        };
+        result.stats.Add(stats.Scaled(factor));
+        return result;
+    }
+
     public void Add(DecorationBonus other)
     {
         if (other == null) return;
@@ -67,6 +85,8 @@ public sealed class DecorationStyle
     public int rank;
     public string displayName;
     public string motif;
+    internal int crest;
+    internal string[] designTitles;
     public DecorationBonus resonance2;
     public DecorationBonus resonance4;
     public DecorationBonus resonance6;
@@ -93,110 +113,167 @@ public static class DecorationRegistry
 
     static DecorationRegistry()
     {
-        AddStyle("deco_human_1", DecorationRace.Human, 1, "守望者的誓约", "守望者、钢铁与朴素誓言",
-            new() { stats = { physicalDefense = 2 } },
-            new() { stats = { physicalDefense = 4, shield = 12 } },
-            new() { stats = { physicalDefense = 6, shield = 24, meleeDamageReduction = 3 } });
+        AddStyle("deco_human_1", DecorationRace.Human, 1, "守望者的誓约", "物理防御", 0,
+            "城垛银线|誓约纹章|长夜守望|铁卫盾谱",
+            new() { stats = { physicalDefense = 3 } },
+            new() { stats = { physicalDefense = 5, shield = 15 } },
+            new() { stats = { physicalDefense = 8, shield = 30, meleeDamageReduction = 4 } });
 
-        AddStyle("deco_human_2", DecorationRace.Human, 2, "狮鹫的凯旋", "狮鹫纹章、冲锋与凯旋",
+        AddStyle("deco_human_2", DecorationRace.Human, 1, "狮鹫的凯旋", "速度与突破", 1,
+            "金翼冲阵|狮鹫扬旗|破云长翎|凯旋行列",
             new() { stats = { speed = 1 } },
-            new() { stats = { speed = 2, attackEfficiency = 6 } },
-            new() { stats = { speed = 3, attackEfficiency = 12, breakthroughEfficiency = 25, criticalChance = 3 } });
+            new() { stats = { speed = 2, breakthroughEfficiency = 20 } },
+            new() { stats = { speed = 3, breakthroughEfficiency = 40, criticalChance = 4 } });
 
-        AddStyle("deco_human_3", DecorationRace.Human, 3, "银锤的审判", "银锤、异端审判与神圣誓约",
-            new() { stats = { morale = 4 }, healthPercent = 4 },
-            new() { stats = { morale = 7, guardEfficiency = 25 }, healthPercent = 5 },
-            new() { stats = { morale = 12, guardEfficiency = 45, physicalDamageReduction = 6 }, healthPercent = 6 });
+        AddStyle("deco_human_8", DecorationRace.Human, 1, "远征者的勋章", "攻击效率", 2,
+            "远征绶带|长路铜章|万里征尘|边塞军徽",
+            new() { stats = { attackEfficiency = 6 } },
+            new() { stats = { attackEfficiency = 12, attackPower = 3 } },
+            new() { stats = { attackEfficiency = 20, attackPower = 6, morale = 6 } });
 
-        AddStyle("deco_human_4", DecorationRace.Human, 4, "王冠的遗产", "王冠、军功与统率",
-            new() { stats = { morale = 5, attackPower = 2 } },
-            new() { stats = { morale = 9, attackPower = 5, enemyMorale = -3 } },
-            new() { stats = { morale = 15, attackPower = 8, enemyMorale = -6, criticalChance = 5 } });
+        AddStyle("deco_human_3", DecorationRace.Human, 2, "银锤的审判", "守护与物理减伤", 2,
+            "银锤判词|法槌刻印|白银律令|裁决天平",
+            new() { stats = { guardEfficiency = 25 }, healthPercent = 3 },
+            new() { stats = { guardEfficiency = 45, physicalDamageReduction = 3 }, healthPercent = 6 },
+            new() { stats = { guardEfficiency = 75, physicalDamageReduction = 7 }, healthPercent = 10 });
 
-        AddStyle("deco_human_5", DecorationRace.Human, 5, "帝国的壁垒", "帝国军阵、攻防壁垒",
+        AddStyle("deco_human_4", DecorationRace.Human, 2, "王冠的遗产", "士气压制", 3,
+            "传世金冠|王庭礼制|紫绶王印|加冕长卷",
+            new() { stats = { morale = 5, attackPower = 3 } },
+            new() { stats = { morale = 10, attackPower = 6, enemyMorale = -4 } },
+            new() { stats = { morale = 16, attackPower = 10, enemyMorale = -8, criticalChance = 5 } });
+
+        AddStyle("deco_human_5", DecorationRace.Human, 3, "帝国的壁垒", "综合攻防", 4,
+            "盾墙列阵|帝国方阵|铁壁连城|不落雄关",
             new() { defensePercent = 7 },
-            new() { defensePercent = 10, attackPercent = 6 },
-            new() { stats = { attackEfficiency = 15 }, defensePercent = 14, attackPercent = 10, shieldPercent = 6 });
+            new() { defensePercent = 11, attackPercent = 7 },
+            new() { stats = { attackEfficiency = 18 }, defensePercent = 16, attackPercent = 12, shieldPercent = 8 });
 
-        AddStyle("deco_human_6", DecorationRace.Human, 6, "圣堂的荣光", "圣堂、圣火与神性荣光",
-            new() { stats = { magicPower = 6, shield = 18 } },
-            new() { stats = { magicPower = 10, shield = 30 }, shieldPercent = 6 },
-            new() { stats = { magicPower = 16, shield = 40, magicDamageReduction = 8, criticalChance = 6 }, shieldPercent = 12 });
+        AddStyle("deco_human_6", DecorationRace.Human, 3, "圣堂的荣光", "魔攻与护盾", 5,
+            "彩窗流光|圣堂穹顶|晨钟金缕|白焰圣坛",
+            new() { stats = { magicPower = 7, shield = 20 } },
+            new() { stats = { magicPower = 12, shield = 35 }, shieldPercent = 6 },
+            new() { stats = { magicPower = 18, shield = 50, magicDamageReduction = 8 }, shieldPercent = 12 });
 
-        AddStyle("deco_human_7", DecorationRace.Human, 7, "神选的降临", "神选者、至高降临",
+        AddStyle("deco_human_7", DecorationRace.Human, 4, "神选的降临", "技能触发", 6,
+            "天启金箔|神选印记|光临圣座|垂天羽冠",
             new() { stats = { morale = 5 }, healthPercent = 9 },
-            new() { stats = { morale = 10, guardEfficiency = 50 }, healthPercent = 15, attackPercent = 4 },
-            new() { stats = { morale = 15, guardEfficiency = 70, enemyMorale = -6 }, healthPercent = 20, attackPercent = 8, skillChance = 8 });
+            new() { stats = { morale = 10, guardEfficiency = 50 }, healthPercent = 15, attackPercent = 5 },
+            new() { stats = { morale = 15, guardEfficiency = 80 }, healthPercent = 20, attackPercent = 10, skillChance = 8 });
 
-        AddStyle("deco_elf_1", DecorationRace.Elf, 1, "初叶的呢喃", "初春新叶、生机",
-            new() { healthPercent = 3 },
-            new() { stats = { morale = 4 }, healthPercent = 5 },
-            new() { stats = { morale = 7, maxRecoveryRate = 6 }, healthPercent = 8 });
+        AddStyle("deco_human_9", DecorationRace.Human, 4, "征服者的桂冠", "突破与持续输出", 4,
+            "黄金月桂|万邦来朝|征服者战歌|常胜冠冕",
+            new() { stats = { breakthroughEfficiency = 30 }, attackPercent = 8 },
+            new() { stats = { breakthroughEfficiency = 60, attackEfficiency = 20 }, attackPercent = 14 },
+            new() { stats = { breakthroughEfficiency = 100, attackEfficiency = 35, criticalChance = 12, criticalDamage = 25 }, attackPercent = 22 });
 
-        AddStyle("deco_elf_2", DecorationRace.Elf, 2, "藤蔓的拥抱", "缠绕藤棘、拥抱守护",
-            new() { stats = { guardEfficiency = 15, physicalDefense = 2 } },
-            new() { stats = { guardEfficiency = 25, physicalDefense = 4 } },
-            new() { stats = { guardEfficiency = 40, physicalDefense = 7, meleeCounterEfficiency = 12, shield = 18 } });
+        AddStyle("deco_elf_1", DecorationRace.Elf, 1, "初叶的呢喃", "生命回复", 0,
+            "新芽小调|春枝细语|薄绿初绽|嫩叶脉络",
+            new() { healthPercent = 4 },
+            new() { stats = { morale = 4 }, healthPercent = 7 },
+            new() { stats = { morale = 8, maxRecoveryRate = 8 }, healthPercent = 10 });
 
-        AddStyle("deco_elf_3", DecorationRace.Elf, 3, "林歌的旋律", "林间低语、旋律与士气",
-            new() { stats = { magicPower = 4 } },
-            new() { stats = { magicPower = 7, morale = 6 } },
-            new() { stats = { magicPower = 10, morale = 10, magicDamageReduction = 5, criticalChance = 4 } });
+        AddStyle("deco_elf_2", DecorationRace.Elf, 1, "藤蔓的拥抱", "守护", 1,
+            "青藤绕盾|荆棘结环|缠枝花纹|蔓生之庭",
+            new() { stats = { guardEfficiency = 20 } },
+            new() { stats = { guardEfficiency = 35, physicalDefense = 4 } },
+            new() { stats = { guardEfficiency = 55, physicalDefense = 7, meleeCounterEfficiency = 15 } });
 
-        AddStyle("deco_elf_4", DecorationRace.Elf, 4, "月华的洗礼", "月光洗礼、魔法防御",
-            new() { stats = { magicDefense = 4, speed = 1 } },
-            new() { stats = { magicDefense = 8, speed = 2 }, shieldPercent = 4 },
-            new() { stats = { magicDefense = 12, speed = 3, magicDamageReduction = 6 }, shieldPercent = 8 });
+        AddStyle("deco_elf_8", DecorationRace.Elf, 1, "晨露的微光", "速度与魔攻", 2,
+            "晨露凝珠|曦光折影|薄雾微明|朝露银丝",
+            new() { stats = { speed = 1, magicPower = 2 } },
+            new() { stats = { speed = 2, magicPower = 5 } },
+            new() { stats = { speed = 3, magicPower = 8, attackEfficiency = 10 } });
 
-        AddStyle("deco_elf_5", DecorationRace.Elf, 5, "星辉的凝视", "群星凝视、远程",
+        AddStyle("deco_elf_3", DecorationRace.Elf, 2, "林歌的旋律", "魔攻与士气", 2,
+            "林间和声|风过琴弦|青荫长歌|鸣泉谱",
+            new() { stats = { magicPower = 5, morale = 3 } },
+            new() { stats = { magicPower = 9, morale = 7, criticalChance = 3 } },
+            new() { stats = { magicPower = 14, morale = 12, criticalChance = 6, magicDamageReduction = 5 } });
+
+        AddStyle("deco_elf_4", DecorationRace.Elf, 2, "月华的洗礼", "魔法防御", 3,
+            "月轮银辉|弦月清泉|满月湖心|月白涟漪",
+            new() { stats = { magicDefense = 5, speed = 1 } },
+            new() { stats = { magicDefense = 9, speed = 2 }, shieldPercent = 5 },
+            new() { stats = { magicDefense = 14, speed = 3, magicDamageReduction = 7 }, shieldPercent = 10 });
+
+        AddStyle("deco_elf_5", DecorationRace.Elf, 3, "星辉的凝视", "远程反击", 4,
+            "猎星长弓|流矢星图|星眸夜巡|天弦一线",
             new() { stats = { criticalChance = 5, rangedDamageReduction = 3 } },
-            new() { stats = { criticalChance = 8, rangedCounterEfficiency = 14, rangedDamageReduction = 5 } },
-            new() { stats = { criticalChance = 10, rangedCounterEfficiency = 24, rangedDamageReduction = 6 }, rangedCounterCount = 1 });
+            new() { stats = { criticalChance = 8, rangedCounterEfficiency = 20, rangedDamageReduction = 5 } },
+            new() { stats = { criticalChance = 12, rangedCounterEfficiency = 35, rangedDamageReduction = 8 }, rangedCounterCount = 1 });
 
-        AddStyle("deco_elf_6", DecorationRace.Elf, 6, "古树的记忆", "千年古树、坚韧记忆",
-            new() { healthPercent = 7, defensePercent = 4 },
-            new() { healthPercent = 12, defensePercent = 8, shieldPercent = 5 },
-            new() { stats = { physicalDamageReduction = 6 }, healthPercent = 18, defensePercent = 14, shieldPercent = 10 });
+        AddStyle("deco_elf_6", DecorationRace.Elf, 3, "古树的记忆", "生命与防御", 5,
+            "千年轮纹|年轮秘藏|深根盘石|古木回忆",
+            new() { healthPercent = 8, defensePercent = 4 },
+            new() { healthPercent = 14, defensePercent = 9, shieldPercent = 6 },
+            new() { stats = { physicalDamageReduction = 6 }, healthPercent = 22, defensePercent = 15, shieldPercent = 12 });
 
-        AddStyle("deco_elf_7", DecorationRace.Elf, 7, "世界树的冠冕", "世界树脉络、万象冠冕",
-            new() { stats = { magicPower = 4 }, healthPercent = 9 },
-            new() { stats = { magicPower = 10, maxRecoveryRate = 8 }, healthPercent = 15 },
-            new() { stats = { magicPower = 16, maxRecoveryRate = 12, magicDamageReduction = 6 }, healthPercent = 20, cooldownReduction = 1 });
+        AddStyle("deco_elf_7", DecorationRace.Elf, 4, "世界树的冠冕", "技能冷却", 6,
+            "万枝同辉|翠冠擎天|世界树颂|常青天穹",
+            new() { stats = { magicPower = 6 }, healthPercent = 9 },
+            new() { stats = { magicPower = 12, maxRecoveryRate = 10 }, healthPercent = 15 },
+            new() { stats = { magicPower = 20, maxRecoveryRate = 15, magicDamageReduction = 8 }, healthPercent = 20, cooldownReduction = 1 });
 
-        AddStyle("deco_dwarf_1", DecorationRace.Dwarf, 1, "矿脉的呼唤", "深岩矿层、耐久",
-            new() { healthPercent = 3 },
-            new() { stats = { physicalDefense = 3 }, healthPercent = 5 },
-            new() { stats = { physicalDefense = 5, meleeDamageReduction = 3 }, healthPercent = 8 });
+        AddStyle("deco_elf_9", DecorationRace.Elf, 4, "永夜的星轨", "先手与暴击", 4,
+            "永夜星盘|群星巡天|极夜流光|银河长弧",
+            new() { stats = { speed = 3, criticalChance = 5 } },
+            new() { stats = { speed = 5, criticalChance = 10, breakthroughEfficiency = 55, criticalDamage = 15 } },
+            new() { stats = { speed = 8, criticalChance = 18, breakthroughEfficiency = 95, criticalDamage = 45, attackEfficiency = 25 } });
 
-        AddStyle("deco_dwarf_2", DecorationRace.Dwarf, 2, "熔炉的余烬", "铁砧火星、攻击",
+        AddStyle("deco_dwarf_1", DecorationRace.Dwarf, 1, "矿脉的呼唤", "生命与物防", 0,
+            "岩层剖纹|深井回音|石心矿脉|赤铜断面",
+            new() { healthPercent = 4 },
+            new() { stats = { physicalDefense = 3 }, healthPercent = 7 },
+            new() { stats = { physicalDefense = 6, meleeDamageReduction = 3 }, healthPercent = 11 });
+
+        AddStyle("deco_dwarf_2", DecorationRace.Dwarf, 1, "熔炉的余烬", "攻击与暴伤", 1,
+            "炉火余辉|炭星飞溅|余烬烙印|赤焰淬锋",
             new() { stats = { attackPower = 3 } },
-            new() { stats = { attackPower = 5, criticalDamage = 8 } },
-            new() { stats = { attackPower = 8, criticalDamage = 15, criticalChance = 4 } });
+            new() { stats = { attackPower = 6, criticalDamage = 10 } },
+            new() { stats = { attackPower = 9, criticalDamage = 20, criticalChance = 4 } });
 
-        AddStyle("deco_dwarf_3", DecorationRace.Dwarf, 3, "山岳的壁垒", "群山石门、坚韧",
-            new() { stats = { physicalDefense = 5 } },
-            new() { stats = { physicalDefense = 8, shield = 20 } },
-            new() { stats = { physicalDefense = 10, shield = 30, meleeDamageReduction = 5 }, shieldPercent = 4 });
+        AddStyle("deco_dwarf_8", DecorationRace.Dwarf, 1, "铁砧的回声", "近战反击", 2,
+            "铁砧三响|锤痕交叠|钢铁回声|百锻重纹",
+            new() { stats = { meleeCounterEfficiency = 10 } },
+            new() { stats = { meleeCounterEfficiency = 18, physicalDefense = 3 } },
+            new() { stats = { meleeCounterEfficiency = 28, physicalDefense = 6, guardEfficiency = 30 } });
 
-        AddStyle("deco_dwarf_4", DecorationRace.Dwarf, 4, "符文的回响", "符文刻痕、魔法",
-            new() { stats = { magicPower = 4, magicDefense = 2 } },
-            new() { stats = { magicPower = 7, magicDefense = 5, criticalDamage = 10 } },
-            new() { stats = { magicPower = 12, magicDefense = 8, criticalDamage = 20, magicDamageReduction = 5 } });
+        AddStyle("deco_dwarf_3", DecorationRace.Dwarf, 2, "山岳的壁垒", "护盾与近战减伤", 2,
+            "群山石门|重岩巨垒|断崖高墙|磐石封关",
+            new() { stats = { physicalDefense = 5, shield = 10 } },
+            new() { stats = { physicalDefense = 9, shield = 25 }, shieldPercent = 4 },
+            new() { stats = { physicalDefense = 13, shield = 40, meleeDamageReduction = 6 }, shieldPercent = 8 });
 
-        AddStyle("deco_dwarf_5", DecorationRace.Dwarf, 5, "雷鸣的裁决", "雷暴铁砧、速度与反击",
-            new() { stats = { speed = 2, attackEfficiency = 5 } },
-            new() { stats = { speed = 3, meleeCounterEfficiency = 15, attackEfficiency = 8 } },
-            new() { stats = { speed = 4, meleeCounterEfficiency = 25, attackEfficiency = 12 }, meleeCounterCount = 1 });
+        AddStyle("deco_dwarf_4", DecorationRace.Dwarf, 2, "符文的回响", "魔法攻防", 3,
+            "秘银铭辞|符石环刻|古语刻痕|回音碑拓",
+            new() { stats = { magicPower = 5, magicDefense = 3 } },
+            new() { stats = { magicPower = 9, magicDefense = 6, criticalDamage = 12 } },
+            new() { stats = { magicPower = 14, magicDefense = 10, criticalDamage = 22, magicDamageReduction = 6 } });
 
-        AddStyle("deco_dwarf_6", DecorationRace.Dwarf, 6, "龙火的誓言", "熔岩龙火、爆发",
-            new() { stats = { criticalDamage = 8 }, attackPercent = 6 },
-            new() { stats = { criticalDamage = 18, criticalChance = 5 }, attackPercent = 10 },
-            new() { stats = { criticalDamage = 30, criticalChance = 10, breakthroughEfficiency = 45 }, attackPercent = 15 });
+        AddStyle("deco_dwarf_5", DecorationRace.Dwarf, 3, "雷鸣的裁决", "近战反击次数", 4,
+            "霹雳战锤|雷霆裂痕|风暴铜鼓|奔雷回击",
+            new() { stats = { speed = 2, attackEfficiency = 8 } },
+            new() { stats = { speed = 3, attackEfficiency = 15, meleeCounterEfficiency = 20 } },
+            new() { stats = { speed = 4, attackEfficiency = 22, meleeCounterEfficiency = 35 }, meleeCounterCount = 1 });
 
-        AddStyle("deco_dwarf_7", DecorationRace.Dwarf, 7, "始祖的权柄", "创世熔炉、至高防御",
+        AddStyle("deco_dwarf_6", DecorationRace.Dwarf, 3, "龙火的誓言", "暴击爆发", 5,
+            "龙息赤金|熔岩鳞片|火龙盟誓|焚山烈焰",
+            new() { stats = { criticalDamage = 10 }, attackPercent = 7 },
+            new() { stats = { criticalDamage = 22, criticalChance = 6 }, attackPercent = 12 },
+            new() { stats = { criticalDamage = 35, criticalChance = 12, breakthroughEfficiency = 50 }, attackPercent = 18 });
+
+        AddStyle("deco_dwarf_7", DecorationRace.Dwarf, 4, "始祖的权柄", "普通攻击次数", 6,
+            "先祖王印|初代神锤|开山大典|众王石刻",
             new() { defensePercent = 7, healthPercent = 5 },
             new() { defensePercent = 12, healthPercent = 10, shieldPercent = 6 },
             new() { defensePercent = 16, healthPercent = 14, shieldPercent = 8, attackCount = 1 });
+
+        AddStyle("deco_dwarf_9", DecorationRace.Dwarf, 4, "永铸的王座", "极限防御", 4,
+            "黑钢王座|永铸金身|不朽山王|铁王厅堂",
+            new() { stats = { guardEfficiency = 35 }, defensePercent = 9 },
+            new() { stats = { guardEfficiency = 75 }, defensePercent = 16, shieldPercent = 10 },
+            new() { stats = { guardEfficiency = 130, physicalDamageReduction = 10, magicDamageReduction = 10 }, defensePercent = 25, shieldPercent = 20 });
     }
 
     public static IReadOnlyList<DecorationStyle> Styles => styles;
@@ -232,33 +309,13 @@ public static class DecorationRegistry
         return null;
     }
 
-    /// <summary>
-    /// 以装备当前位阶为上限，向下最多 3 阶，从目标种族中随机抽取一种风格。
-    /// 例如 5 阶装备抽取 2-5 阶，2 阶装备抽取 1-2 阶，1 阶装备固定 1 阶。
-    /// </summary>
-    public static DecorationStyle Roll(DecorationRace race, int equipmentRank)
-    {
-        int maxRank = Mathf.Clamp(equipmentRank,
-            EquipmentQualityRules.MinRank, EquipmentQualityRules.MaxRank);
-        int minRank = Mathf.Max(EquipmentQualityRules.MinRank, maxRank - 3);
-        var candidates = new List<DecorationStyle>();
-        foreach (DecorationStyle style in styles)
-        {
-            if (style.race == race && style.rank >= minRank && style.rank <= maxRank)
-            {
-                candidates.Add(style);
-            }
-        }
-        if (candidates.Count == 0) return null;
-        return candidates[UnityEngine.Random.Range(0, candidates.Count)];
-    }
-
-    private static void AddStyle(string id, DecorationRace race, int rank, string name, string motif,
+    private static void AddStyle(string id, DecorationRace race, int rank, string name, string motif, int crest, string titles,
         DecorationBonus two, DecorationBonus four, DecorationBonus six)
     {
         styles.Add(new DecorationStyle
         {
             id = id, race = race, rank = rank, displayName = name, motif = motif,
+            crest = crest, designTitles = titles.Split('|'),
             resonance2 = two, resonance4 = four, resonance6 = six
         });
     }
@@ -269,21 +326,22 @@ public static class DecorationRegistry
     {
         var result = new DecorationBonus();
         if (slots == null) return result;
-        var counts = new Dictionary<DecorationStyle, int>();
+        var counts = new Dictionary<DecorationStyle, (int pieces, int boost)>();
         foreach (var slot in slots)
         {
             var style = slot?.ActiveItem?.DecorationStyle;
             if (style == null) continue;
-            counts.TryGetValue(style, out int count);
-            counts[style] = count + 1;
+            counts.TryGetValue(style, out var group);
+            counts[style] = (group.pieces + 1, group.boost + slot.ActiveItem.DecorationBoost);
         }
 
         foreach (var pair in counts)
         {
-            var bonus = pair.Key.ResonanceFor(pair.Value);
+            int count = pair.Value.pieces;
+            var bonus = pair.Key.ResonanceFor(count)?.Boosted(1f + pair.Value.boost / (100f * count));
             result.Add(bonus);
-            summary?.Add($"{pair.Key.displayName} · {pair.Value}/6 件  " +
-                (bonus == null ? "未激活" : $"{pair.Value / 2 * 2}件共鸣  {bonus.Describe()}"));
+            summary?.Add($"{pair.Key.displayName} · {count}/6 件  " +
+                (bonus == null ? "未激活" : $"{count / 2 * 2}件共鸣  {bonus.Describe()}"));
         }
         return result;
     }

@@ -13,6 +13,10 @@ public sealed partial class BlacksmithWorkshopSystem
         return 1f;
     }
 
+    // 各项均按同一基础值加算，去除浮点误差，避免进位时多扣产能。
+    private static float CapacityFactor(float a,float b,float c=1f,float d=1f,float e=1f) =>
+        Mathf.Max(.2f,Mathf.Round((a+b+c+d+e-4f)*10000f)/10000f);
+
     internal float ManufactureTraits(BlacksmithFunction station, bool precise)
     {
         TraitId specialty = station switch
@@ -23,8 +27,8 @@ public sealed partial class BlacksmithWorkshopSystem
             BlacksmithFunction.Enchanting => 魔力共鸣,
             _ => None
         };
-        return TimeFactor(station, specialty) * TimeFactor(station, 勤勉) *
-            (precise ? TimeFactor(station, 精益求精) : 1);
+        return CapacityFactor(TimeFactor(station, specialty),TimeFactor(station, 勤勉),
+            precise ? TimeFactor(station, 精益求精) : 1);
     }
 
     internal float ProcessingTraits(BlacksmithFunction station, EquipmentProcessingOption option)
@@ -33,9 +37,9 @@ public sealed partial class BlacksmithWorkshopSystem
             return TimeFactor(station, 宝石巧匠);
         float factor = 1;
         if (option is EquipmentProcessingOption.Polish or EquipmentProcessingOption.Socket or EquipmentProcessingOption.Engrave)
-            factor *= TimeFactor(station, 精雕细琢);
+            factor += TimeFactor(station, 精雕细琢)-1;
         if (option is EquipmentProcessingOption.Engrave or EquipmentProcessingOption.Enchant)
-            factor *= TimeFactor(station, 符文通晓);
+            factor += TimeFactor(station, 符文通晓)-1;
         return factor;
     }
 

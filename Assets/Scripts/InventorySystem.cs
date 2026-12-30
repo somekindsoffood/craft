@@ -99,7 +99,6 @@ public sealed partial class InventorySystem
 
     private GUIStyle slotStyle;
     private GUIStyle itemStyle;
-    private GUIStyle quantityStyle;
     private GUIStyle pageStyle;
     private GUIStyle tooltipStyle;
     private GUIStyle tooltipTitleStyle;
@@ -262,7 +261,6 @@ public sealed partial class InventorySystem
     public bool AddItem(InventoryItem item)
     {
         if (item == null || item.quantity <= 0 || item.item?.IsTool == true) return false;
-        TreasureChest.EnsureKey(item);
         int requiredSlots = GetAdditionalSlotsRequired(item);
         if (CountFreeSlots() < requiredSlots) return false;
 
@@ -319,7 +317,6 @@ public sealed partial class InventorySystem
             }
         }
 
-        TreasureChest.EnsureKey(item);
         int requiredSlots = GetAdditionalSlotsRequired(item);
         if (Capacity - lastIndex - 1 < requiredSlots) return false;
 
@@ -450,7 +447,6 @@ public sealed partial class InventorySystem
         itemCopy.instanceId = Guid.NewGuid().ToString("N");
         var split = new InventoryItem($"item_{itemCopy.instanceId}", source.displayName, quantity,
             source.color, itemCopy);
-        TreasureChest.EnsureKey(split);
         return split;
     }
 
@@ -684,34 +680,49 @@ public sealed partial class InventorySystem
         return quantity;
     }
 
-    // 宝石与原石按独立实例取出。全配方校验通过后再统一扣除，避免缺料时丢失实例。
-    public bool TryTakeGemMaterials(GemDefinition recipe, out List<InventoryItem> consumed)
+    // 手选必须精确匹配整张配方。预览不取随机数，也不改动库存或排列。
+    internal bool SelectGemMaterials(GemDefinition recipe,GemPick mode,IReadOnlyList<InventoryItem> manual,
+        out List<InventoryItem> selected)
     {
-        consumed = new List<InventoryItem>();
-        if (recipe == null || recipe.materialRequirements.Count == 0) return false;
-        var selected = new List<(int page, int slot)>();
-        foreach (var part in recipe.materialRequirements)
+        selected=new();
+        if(recipe==null || recipe.materialRequirements.Count==0) return false;
+        var stock=GetItems();
+        int Key(InventoryItem x)
         {
-            int remaining = part.amount;
-            for (int p = 0; p < pages.Length && remaining > 0; p++)
-            for (int i = 0; i < SlotsPerPage && remaining > 0; i++)
+            int Attr(int i)=>GemMix.Value(x.item,i);
+            return mode switch {
+                GemPick.质量=>-Attr(0),GemPick.光泽=>-Attr(1),GemPick.花纹=>-Attr(2),
+                GemPick.综合最低=>Attr(0)+Attr(1)+Attr(2),GemPick.综合最高=>-Attr(0)-Attr(1)-Attr(2),_=>0
+            };
+        }
+        var used=new HashSet<string>();
+        foreach(var part in recipe.materialRequirements)
+        for(int n=0;n<part.amount;n++)
+        {
+            InventoryItem best=null;
+            foreach(var entry in stock)
             {
-                var entry = pages[p][i];
-                var item = entry?.item;
-                if (item == null || entry.quantity != 1 || item.definitionId != part.definitionId) continue;
-                if (!(item.type == ItemType.RawGem && item.rawGemAttributes != null ||
-                    item.type == ItemType.Gem && item.gemAttributes != null)) continue;
-                selected.Add((p, i));
-                remaining--;
+                var item=entry?.item;
+                if(item==null || entry.quantity!=1 || item.definitionId!=part.definitionId ||
+                    !GemMix.Valid(item) || used.Contains(item.instanceId)) continue;
+                if(manual!=null && (selected.Count>=manual.Count || manual[selected.Count]!=entry)) continue;
+                if(best==null || Key(entry)<Key(best)) best=entry;
             }
-            if (remaining != 0) return false;
+            if(best==null) return false;
+            selected.Add(best);
+            used.Add(best.item.instanceId);
         }
+        return manual==null || selected.Count==manual.Count;
+    }
+
+    public bool TryTakeGemMaterials(GemDefinition recipe, out List<InventoryItem> consumed,
+        GemPick mode=GemPick.仓库顺序,IReadOnlyList<InventoryItem> manual=null)
+    {
+        if(!SelectGemMaterials(recipe,mode,manual,out consumed)) {consumed.Clear();return false;}
         CloseDrag();
-        foreach (var (page, slot) in selected)
-        {
-            consumed.Add(pages[page][slot]);
-            ClearOccupiedSlot(page, slot);
-        }
+        for(int p=0;p<pages.Length;p++)
+        for(int i=0;i<SlotsPerPage;i++)
+            if(pages[p][i]!=null && consumed.Contains(pages[p][i])) ClearOccupiedSlot(p,i);
         SortItems();
         return true;
     }
@@ -1070,7 +1081,7 @@ public sealed partial class InventorySystem
             (pending.Count > 0 ? $"待领取 {pending.Count} 组，清出空间后自动领取   " : "") +
             "Shift 连选 · Ctrl / Cmd 多选 · 右键丢弃    " +
             (activeCategory == InventoryCategory.Equipment ? "选中后悬停对比 · 右键上锁" :
-                activeCategory == InventoryCategory.Chests ? "双击查看钥匙 / 开箱" :
+                activeCategory == InventoryCategory.Chests ? "双击预览 / 开箱" :
                 activeCategory == InventoryCategory.Special && UseArtisanScroll!=null ? "双击使用工匠技能卷轴" : ""), tooltipStyle);
 
         Rect grid = Rect.MinMaxRect(panel.x + 16f, gridTop + 6f, panel.xMax - 16f, footer - 14);
@@ -1267,13 +1278,6 @@ public sealed partial class InventorySystem
             alignment = TextAnchor.MiddleCenter,
             normal = { textColor = Color.white }
         };
-        quantityStyle ??= new GUIStyle(GUI.skin.label)
-        {
-            fontSize = 11,
-            fontStyle = FontStyle.Bold,
-            alignment = TextAnchor.MiddleCenter,
-            normal = { textColor = Color.white }
-        };
         slotStyle ??= new GUIStyle(GUI.skin.label)
         {
             fontSize = 15,
@@ -1308,33 +1312,31 @@ public sealed partial class InventorySystem
         }
     }
 
-    public bool TryDrawItemIcon(Rect area, string itemId)
+    public bool TryDrawItemIcon(Rect area, string itemId,bool markPlan=true)
     {
         if (string.IsNullOrEmpty(itemId)) return false;
         if (ItemIconAtlas.TryDraw(area, itemId)) return true;
-        if (ItemIconProvider == null) return false;
-
-        bool blueprint = GemBlueprintItemRules.TryGetGemDefinitionId(itemId, out string gemId);
-        bool equipmentPaper = EquipmentBlueprintItemRules.TryGetEquipmentDefinitionId(itemId, out string gearId);
-        Texture2D icon = equipmentPaper ? EquipmentIconProvider?.Invoke(EquipmentRegistry.Find(gearId))
-            : ItemIconProvider(blueprint ? gemId : itemId);
-        if (icon == null) return false;
-        GUI.DrawTexture(area, icon, ScaleMode.ScaleToFit, true);
-        if (blueprint || equipmentPaper)
+        var plan=BlueprintOffer.Find(itemId);
+        if(plan!=null)
         {
-            if (itemStyle == null) EnsureStyles();
-            Rect badge = new Rect(area.x, area.y, 18f, 17f);
-            GUI.DrawTexture(badge, itemTexture, ScaleMode.StretchToFill, true, 0f,
-                new Color32(120, 77, 28, 250), 0f, 3f);
-            GUI.Label(badge, "图", itemStyle);
+            var art=plan.gem ? ItemIconProvider?.Invoke(plan.id) :
+                EquipmentIconProvider?.Invoke(EquipmentRegistry.Find(plan.id));
+            if(!art) return false;
+            BlueprintArt.Draw(area,art);
+            if(markPlan) BlueprintArt.Badge(area);
+            return true;
         }
+        var icon=ItemIconProvider?.Invoke(itemId);
+        if(!icon) return false;
+        GUI.DrawTexture(area,icon,ScaleMode.ScaleToFit,true);
         return true;
     }
 
-    internal void DrawEquipmentSlot(PartySkin theme, Rect rect, EquipmentItem gear, Texture2D customIcon = null)
+    internal void DrawEquipmentSlot(PartySkin theme, Rect rect, EquipmentItem gear, Texture2D customIcon = null,float header=0)
     {
         if (Event.current.type != EventType.Repaint) return;
         theme.DrawQuality(rect, gear);
+        rect.yMin+=header;
         Texture2D icon = customIcon ?? EquipmentIconProvider?.Invoke(EquipmentRegistry.Find(gear.definitionId));
         // 图片按格子中心定位，点数、镶嵌和装饰均为独立覆盖层。
         Rect picture = PartySkin.Inset(rect, PartySkin.EquipmentPadding(rect) + 2);
@@ -1342,21 +1344,21 @@ public sealed partial class InventorySystem
         theme.DrawEquipmentOverlay(rect, gear, false, ItemIconProvider);
     }
 
-    internal void DrawStockItem(PartySkin theme, Rect rect, InventoryItem item)
+    internal void DrawStockItem(PartySkin theme, Rect rect, InventoryItem item,bool showAmount=true)
     {
         skin = theme;
         EnsureStyles();
-        DrawItem(rect, item);
+        DrawItem(rect, item,showAmount);
     }
 
-    private void DrawItem(Rect rect, InventoryItem item)
+    private void DrawItem(Rect rect, InventoryItem item,bool showAmount=true)
     {
         if (Event.current.type != EventType.Repaint) return;
         if (item.equipment != null)
             DrawEquipmentSlot(skin, rect, item.equipment);
         else
             skin.DrawItemQuality(rect, item.item);
-        bool showCaption = rect.height >= 60f;
+        bool showCaption = rect.height >= 60f && (showAmount || item.quantity<=1);
         float iconHeight = rect.height - (showCaption ? 21f : 6f);
         float iconSize = Mathf.Max(1f, Mathf.Min(rect.width - 6f, iconHeight));
         Rect iconRect = new Rect(rect.center.x - iconSize * 0.5f, rect.y + 2f + (iconHeight - iconSize) * 0.5f,
@@ -1391,13 +1393,10 @@ public sealed partial class InventorySystem
         ResourceMarker?.Invoke(rect,item.item?.definitionId);
         if (showCaption && item.equipment == null)
             GUI.Label(new Rect(rect.x + 5, rect.yMax - 21, rect.width - 10, 18), item.displayName, skin.caption);
-        if (item.quantity > 1)
+        if(showAmount && (item.quantity>1 || item.item?.IsStackable==true))
         {
-            string quantity = item.quantity.ToString();
-            float w = quantityStyle.CalcSize(new GUIContent(quantity)).x + 10;
-            var badge = new Rect(rect.xMax - w - 4, rect.y + 4, w, 18);
-            PartySkin.Fill(badge, PartySkin.Teal, 5);
-            GUI.Label(badge, quantity, quantityStyle);
+            if(showCaption) rect.yMax-=19;
+            skin.StackCount(rect,item.quantity);
         }
     }
 
@@ -1713,8 +1712,22 @@ public sealed partial class InventorySystem
     internal static string EquipmentBasics(EquipmentItem gear, bool details)
     {
         string text = $"{gear.QualityLabel}    {gear.rank} 阶    价值 {gear.value:N0} 金币    破损率 {gear.BreakageRate:0.##%}";
+        if (gear.traits.Count > 0)
+        {
+            text += $"\n图纸    {gear.traits.Levels}";
+            if (gear.traits.Level(BlueprintTrait.英雄) >= 0)
+                text += $"    英雄穿戴本体 +{gear.traits.Hero(gear.quality)}%";
+            if (details)
+            {
+                text += "\n" + BlueprintTraits.Describe(gear.traits.first, gear.traits.firstLevel, true,gear.traits.armyMaster);
+                if (gear.traits.Count > 1)
+                    text += "\n" + BlueprintTraits.Describe(gear.traits.second, gear.traits.secondLevel, true,gear.traits.armyMaster);
+                if (gear.traits.Count > 2)
+                    text += "\n" + BlueprintTraits.Describe(gear.traits.third, gear.traits.thirdLevel, true,gear.traits.armyMaster);
+            }
+        }
         if (gear.isLocked) text += "\n已上锁 · 不参与一键装备和出售";
-        if (gear.isBroken) text += $"\n已损坏 · 加成停用　基地修复 {gear.SalePrice:N0} 金币";
+        if (gear.isBroken) text += $"\n已损坏 · 加成停用　基地修复 {gear.RepairCost:N0} 金币";
         if (details)
             text += $"\n{GetEquipmentTypeLabel(gear.type)} · {gear.category}    售价 {gear.SalePrice:N0} 金币    属性倍率 {gear.AttributeMultiplier:0.##%}";
         if (gear.processingPoints > 0) text += $"\n剩余加工次数 {gear.processingPoints}";

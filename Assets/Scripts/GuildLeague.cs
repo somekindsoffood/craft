@@ -69,6 +69,7 @@ internal sealed class GuildOffice
         return $"{Name}贡献 +{points}" + (bonus>0 ? $"，{SealName} ×{bonus}" : "");
     }
 
+    internal int ModuleChance(int index) => Quality(index) switch { 2=>25,1=>10,_=>0 };
     internal string Exchange(GuildLot lot, int day, InventorySystem bag, CraftBlessing blessing, Random rng)
     {
         int i = lots.IndexOf(lot);
@@ -84,11 +85,14 @@ internal sealed class GuildOffice
         foreach (var x in lot.goods)
         {
             string label = $"{x.displayName} ×{x.quantity}";
-            if (x.key != null) label = TreasureChest.Award(bag,x,blessing,rng);
+            if (TreasureChest.IsChest(x.item?.definitionId)) label = TreasureChest.Award(bag,x,blessing,rng);
             else if (BlueprintOffer.Find(x.item?.definitionId) is BlueprintOffer plan) bag.Blueprints.Grant(plan.id,x.quantity);
             else bag.Receive(x);
             labels.Add(label);
         }
+        int chance=ModuleChance(i);
+        if(chance>0 && rng.Next(100)<chance)
+            labels.Add(WorkshopLoot.Grant(bag,false,lot.tier,GamePlaceholder.GuildBias(kind),rng));
         return "已领取 " + string.Join("、",labels);
     }
 
@@ -208,7 +212,7 @@ internal sealed partial class GuildLeague
         foreach(var t in g.board.ToArray())
             if(!t.accepted || !t.Completed) Remove(g,t);
     }
-    internal void Tick(int now, InventorySystem bag, List<WorldLocation> cities)
+    internal void Tick(int now, InventorySystem bag, List<WorldLocation> cities, string localLord=null)
     {
         if (day == now) return;
         ObserveDeliveries(bag);
@@ -236,11 +240,11 @@ internal sealed partial class GuildLeague
                 g.Supply(bag,rng);
             }
         }
-        if (last<0 || last/Period!=now/Period) PublishBoard();
+        if (last<0 || last/Period!=now/Period) PublishBoard(localLord);
     }
 
     // 一期共用一张榜。每个行业占一个候选名额，所有领主府合计一个，避免大地图挤掉行业委托。
-    private void PublishBoard()
+    private void PublishBoard(string localLord=null)
     {
         var issuers = new List<GuildOffice>();
         var lords = new List<GuildOffice>();
@@ -249,7 +253,8 @@ internal sealed partial class GuildLeague
             g.board.RemoveAll(t=>!t.accepted);
             g.issued=0;
             g.boardTier=g.supplyTier;
-            if (g.closed<0) (g.lord==null ? issuers : lords).Add(g);
+            if (g.closed<0 && (localLord==null || g.lord==null || g.lord.id==localLord))
+                (g.lord==null ? issuers : lords).Add(g);
         }
         if (lords.Count>0) issuers.Add(lords[rng.Next(lords.Count)]);
         int slots=BoardSize, remaining=slots;

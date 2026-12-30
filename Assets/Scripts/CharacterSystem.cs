@@ -26,6 +26,7 @@ public sealed class GameCharacter
     public int productionExperience;
     [System.Runtime.Serialization.OptionalField] public int scrollSkillPoints;
     [System.Runtime.Serialization.OptionalField] public CharacterTrait trait;
+    [System.Runtime.Serialization.OptionalField] internal ArtisanMaster master;
 
     public int health;
     public int maxHealth;
@@ -164,7 +165,7 @@ public sealed class GameCharacter
         var result = new EquipmentCombatStats();
         if (equipmentSlots == null) return result;
         foreach (var slot in equipmentSlots)
-            if (slot != null) result.Add(slot.GetWeightedCombatStats(1));
+            if (slot?.ActiveItem != null) result.Add(slot.ActiveItem.HeroStats);
         result.Add(EquipmentMasteryBonus());
         resonance.ApplyTo(result, this);
         foreach (var skill in gems)
@@ -523,10 +524,10 @@ public sealed class GameCharacter
     }
 
 #endif
-    public bool AddProductionExperience(int amount)
+    public bool AddProductionExperience(int amount,bool bonusesApplied=false)
     {
         if (!HasProductionProfession || amount <= 0) return false;
-        amount = trait.Experience(amount);
+        if(!bonusesApplied) amount = trait.Experience(amount);
         int previous = level;
         productionExperience = (int)Math.Min(int.MaxValue, (long)productionExperience + amount);
         level = ArtisanGrowth.Level(productionExperience);

@@ -139,7 +139,7 @@ public sealed partial class InventorySystem
         if (item == null || item.quantity <= 0 || item.item?.IsTool == true) return;
         if (TreasureChest.IsChest(item.item?.definitionId) && item.quantity > 1)
         {
-            // 旧存档中同种宝箱可以堆叠。逐个分配钥匙。
+            // 旧存档中同种宝箱可以堆叠。拆为单箱独立入库。
             int count = item.quantity;
             item.quantity = 1;
             Receive(item);
@@ -151,7 +151,6 @@ public sealed partial class InventorySystem
             }
             return;
         }
-        TreasureChest.EnsureKey(item);
         if (!Limited) EnsureCapacityFor(item);
         if (!StoreAvailable(item)) pending.Add(item);
     }
@@ -208,16 +207,7 @@ public sealed partial class InventorySystem
 
     internal System.Action ChestOpened;
 
-    internal bool ConsumeChestAndKey(InventoryItem chest, InventoryItem key)
-    {
-        if (!IsWarehouse || chest == key || !ContainsItem(chest) || !ContainsItem(key) ||
-            chest.quantity != 1 || key.quantity != 1 || chest.key?.Matches(key.equipment) != true ||
-            key.equipment.isLocked) return false;
-        RemoveItem(key);
-        RemoveItem(chest);
-        ChestOpened?.Invoke();
-        return true;
-    }
+    internal Func<BlacksmithWorkshopSystem> Workshop;
 
     private void ShowChest(InventoryItem entry)
     {
@@ -242,7 +232,7 @@ public sealed partial class InventorySystem
         }
         if (showingRewards)
         {
-            GUI.Label(new Rect(x, y, w, 32f), pending.Count > 0 ? "已开箱 · 仓库或材料已满，超出的奖励待领取" : "已开箱 · 图纸已计入图纸页，其余奖励已入库", slotStyle);
+            GUI.Label(new Rect(x, y, w, 32f), pending.Count > 0 ? "已开箱 · 仓库或材料已满，超出的奖励待领取" : "已开箱 · 图纸自动学习，工具和模块直接解锁，其余奖励已入库", slotStyle);
             Rect viewport = new Rect(x, y + 40f, w, panel.height - 130f);
             var rows = chestReceipt ?? new List<(string text, List<string> icons)> { (chestResult,new()) };
             float contentWidth = w - 26;
@@ -273,50 +263,30 @@ public sealed partial class InventorySystem
         }
         var chest = openingChest;
         if (!ContainsItem(chest)) { openingChest = null; return false; }
-        string title = chest.displayName + "    钥匙要求  " + chest.key.Label;
-        float span = Mathf.Min(w - 55, slotStyle.CalcSize(new GUIContent(title)).x);
-        float iconX = x + (w - span - 55) * .5f;
-        float inset = TryDrawItemIcon(new Rect(iconX, y - 7, 46, 46), chest.item.definitionId) ? 55 : 0;
-        GUI.Label(new Rect(x + inset, y, w - inset, 32f), title, slotStyle);
-        y += 42f;
-        var matches = GetItems().FindAll(e => chest.key.Matches(e.equipment) && !e.equipment.isLocked);
-        // 优先展示售价低的候选，避免误耗允许替代的高阶装备。
-        matches.Sort((a, b) => a.equipment.SalePrice.CompareTo(b.equipment.SalePrice));
-        string hint = !IsWarehouse ? "回到基地，将宝箱和钥匙装备存入仓库后开启。" :
-            matches.Count == 0 ? "仓库中没有可用的钥匙装备。请检查类别、最低位阶、最低品质和锁定状态。" :
-            "选择一件装备作为钥匙。开启后将永久消耗选中的装备及其加工、镶嵌和装饰。";
-        GUI.Label(new Rect(x, y, w, 40f), chestResult ?? hint, tooltipStyle);
-        if (!IsWarehouse || matches.Count == 0) return false;
-        y += 50f;
-        int n = Mathf.Max(1, (int)((panel.yMax - y - 64f) / 54f));
-        int count = (matches.Count + n - 1) / n;
-        keyPage = Mathf.Clamp(keyPage, 0, count - 1);
-        for (int i = keyPage * n; i < Mathf.Min(matches.Count, (keyPage + 1) * n); i++, y += 54f)
+        var same=GetItems().FindAll(e=>e.item?.definitionId==chest.item.definitionId);
+        TryDrawItemIcon(new Rect(x,y,52,52),chest.item.definitionId);
+        GUI.Label(new Rect(x+64,y,w-64,44),chest.displayName+"  ×"+same.Count,slotStyle);
+        var preview=new List<string>();
+        TreasureChest.Describe(chest,preview);
+        GUI.Label(new Rect(x,y+58,w,panel.height-210),string.Join("\n",preview),tooltipStyle);
+        float bottom=panel.yMax-70;
+        if(!IsWarehouse)
         {
-            InventoryItem key = matches[i];
-            var gear = key.equipment;
-            var icon = EquipmentIconProvider?.Invoke(EquipmentRegistry.Find(gear.definitionId));
-            if (icon != null) GUI.DrawTexture(new Rect(x, y, 46f, 46f), icon, ScaleMode.ScaleToFit);
-            Rect line = new Rect(x + 55f, y, w - 224f, 46f);
-            GUI.Label(line, $"{gear.DecoratedName}    {gear.rank}阶 {gear.QualityLabel}    售价 {gear.SalePrice}", tooltipStyle);
-            if (line.Contains(Event.current.mousePosition)) hoveredItem = key;
-            if (GUI.Button(new Rect(x + w - 158f, y + 4f, 158f, 38f), "消耗此装备开箱", pageStyle))
-            {
-                chestReceipt = new();
-                if (TreasureChest.Open(this, chest, key, chestRandom, out chestResult, chestReceipt))
-                {
-                    openingChest = null;
-                    showingRewards = true;
-                }
-                return false;
-            }
+            GUI.Label(new Rect(x,bottom,w,42),"请先将宝箱存入基地仓库。",tooltipStyle);
+            return false;
         }
-        if (count > 1)
+        bool one=GUI.Button(new Rect(x,bottom,174,42),"开启一个",pageStyle);
+        bool batch=same.Count>1 && GUI.Button(new Rect(x+192,bottom,264,42),$"开启全部同类宝箱 ×{same.Count}",pageStyle);
+        if(one||batch)
         {
-            if (GUI.Button(new Rect(x, panel.yMax - 54f, 110f, 34f), "上一页", pageStyle))
-                keyPage = (keyPage + count - 1) % count;
-            if (GUI.Button(new Rect(x + 120f, panel.yMax - 54f, 110f, 34f), "下一页", pageStyle))
-                keyPage = (keyPage + 1) % count;
+            chestReceipt=new();
+            foreach(var entry in batch?same:new List<InventoryItem>{chest})
+            {
+                if(batch) chestReceipt.Add((entry.displayName,new(){entry.item.definitionId}));
+                if(!TreasureChest.Open(this,entry,chestRandom,out chestResult,chestReceipt)) break;
+                showingRewards=true;
+            }
+            openingChest=null;
         }
         return false;
     }

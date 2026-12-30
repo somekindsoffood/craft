@@ -62,6 +62,7 @@ public sealed class RuneDefinition
     public int value => magic * 40;
     public int rank => 1;
     private readonly EquipmentCombatStats bonuses;
+    internal EquipmentCombatStats Bonuses => bonuses;
     public string BonusText { get; }
     public string TypeThresholds { get; }
     public string OriginThresholds { get; }
@@ -229,10 +230,14 @@ public sealed class RuneResonanceLevel
     public string EffectText { get; }
     public string DisplayText => $"{Condition}  {EffectText}";
     private readonly EquipmentCombatStats bonuses;
+    internal EquipmentCombatStats Bonuses => bonuses;
 
+    internal bool Special { get; }
+    internal bool Origin { get; set; }
     internal RuneResonanceLevel(string group, int count, EquipmentCombatStats stats, bool special = false)
     {
         GroupLabel = group;
+        Special = special;
         requiredCount = count;
         Condition = special ? group : $"{group}（{count}）";
         bonuses = stats;
@@ -319,8 +324,12 @@ public static class RuneResonanceRules
     private static void AddType(RuneType type, params (int count, EquipmentCombatStats stats)[] tiers) =>
         typeGroups.Add(type, BuildGroup(RuneRules.TypeLabel(type), tiers));
 
-    private static void AddOrigin(RuneOrigin origin, params (int count, EquipmentCombatStats stats)[] tiers) =>
-        originGroups.Add(origin, BuildGroup(RuneRules.OriginLabel(origin), tiers));
+    private static void AddOrigin(RuneOrigin origin, params (int count, EquipmentCombatStats stats)[] tiers)
+    {
+        var group=BuildGroup(RuneRules.OriginLabel(origin),tiers);
+        foreach(var level in group) level.Origin=true;
+        originGroups.Add(origin,group);
+    }
 
     public static string Thresholds(RuneType type) => Thresholds(typeGroups[type]);
     public static string Thresholds(RuneOrigin origin) => Thresholds(originGroups[origin]);
@@ -424,7 +433,7 @@ public static class RuneSocketSystem
             message = $"符文槽不足：{equipment.runeSlotUsed}/{equipment.runeSlotCount}。";
             return false;
         }
-        int cost = Mathf.Max(1, rune.runeAttributes.magic);
+        int cost = MagicAfter(equipment,new[]{rune},equipment.runeTools)-equipment.magicValue;
         if (equipment.magicValue + cost > equipment.magicCapacity)
         {
             message = $"可用魔力不足：需要{cost}点，剩余" +
@@ -456,7 +465,28 @@ public static class RuneSocketSystem
 
     /// <summary>批量校验：符文非空、符文槽够用、可使用魔力够用。</summary>
     public static bool CanSocketRunes(EquipmentItem equipment, IReadOnlyList<GameItem> runes,
-        out string message)
+        out string message) => CanSocketRunes(equipment,runes,out message,equipment?.runeTools);
+
+    internal static int MagicAfter(EquipmentItem gear,IReadOnlyList<GameItem> pending,MagicPlan plan)
+    {
+        int total=0, discounts=plan?.Has(ForgeId.虚空容器)==true?2:0;
+        void Count(IReadOnlyList<GameItem> items)
+        {
+            if(items==null) return;
+            for(int i=0;i<items.Count;i++)
+            {
+                int magic=Math.Max(1,items[i]?.runeAttributes?.magic??1);
+                if(magic==4 && discounts>0){discounts--;magic--;}
+                total+=magic;
+            }
+        }
+        Count(gear?.socketedRunes);
+        Count(pending);
+        return total;
+    }
+
+    internal static bool CanSocketRunes(EquipmentItem equipment, IReadOnlyList<GameItem> runes,
+        out string message,MagicPlan plan)
     {
         message = string.Empty;
         if (equipment == null)
@@ -465,7 +495,7 @@ public static class RuneSocketSystem
             return false;
         }
         int count = 0;
-        int totalMagic = 0;
+
         if (runes != null)
         {
             foreach (GameItem rune in runes)
@@ -476,7 +506,6 @@ public static class RuneSocketSystem
                     return false;
                 }
                 count++;
-                totalMagic += rune.runeAttributes.magic;
             }
         }
         if (count == 0)
@@ -490,9 +519,10 @@ public static class RuneSocketSystem
                 $"{Mathf.Max(0, equipment.runeSlotCount - equipment.runeSlotUsed)}个。";
             return false;
         }
-        if (equipment.FreeMagicCapacity < totalMagic)
+        int totalMagic=MagicAfter(equipment,runes,plan);
+        if (equipment.magicCapacity < totalMagic)
         {
-            message = $"可用魔力不足：需要{totalMagic}点，剩余{equipment.FreeMagicCapacity}点。";
+            message = $"可用魔力不足：整件需要{totalMagic}点，上限{equipment.magicCapacity}点。";
             return false;
         }
         return true;
@@ -502,7 +532,14 @@ public static class RuneSocketSystem
     public static bool TrySocketRunesDirect(EquipmentItem equipment, IReadOnlyList<GameItem> runes,
         out string message)
     {
-        if (!CanSocketRunes(equipment, runes, out message)) return false;
+        return TrySocketRunesDirect(equipment,runes,out message,equipment?.runeTools);
+    }
+
+    internal static bool TrySocketRunesDirect(EquipmentItem equipment,IReadOnlyList<GameItem> runes,
+        out string message,MagicPlan plan)
+    {
+        if (!CanSocketRunes(equipment, runes, out message,plan)) return false;
+        equipment.runeTools=plan;
         foreach (GameItem rune in runes) AddRune(equipment, rune);
         return true;
     }
@@ -520,7 +557,7 @@ public static class RuneSocketSystem
         equipment.socketedRunes ??= new List<GameItem>();
         equipment.socketedRunes.Add(rune.Copy());
         equipment.runeSlotUsed = equipment.socketedRunes.Count;
-        equipment.magicValue += rune.runeAttributes.magic;
+        equipment.magicValue = equipment.RuneMagicCost;
     }
 
     public static bool TryUnsocketRune(EquipmentItem equipment, GameItem rune, out string message)
@@ -541,9 +578,8 @@ public static class RuneSocketSystem
         equipment.socketedRunes.RemoveAt(index);
         equipment.runeSlotUsed = Mathf.Clamp(equipment.socketedRunes.Count, 0,
             equipment.runeSlotCount);
-        equipment.magicValue = Mathf.Clamp(
-            equipment.magicValue - Mathf.Max(1, rune.runeAttributes?.magic ?? 1), 0,
-            equipment.magicCapacity);
+        if(equipment.runeSlotUsed==0) equipment.runeTools=null;
+        equipment.magicValue = equipment.RuneMagicCost;
         message = $"已从{equipment.DecoratedName}拆除{rune.displayName}。";
         return true;
     }

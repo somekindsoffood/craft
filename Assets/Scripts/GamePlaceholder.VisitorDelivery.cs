@@ -30,8 +30,10 @@ public sealed partial class GamePlaceholder
 
     private void DrawVisitDeliveryPicker(Rect screen,Visitor v)
     {
-        if (!blacksmithInterfaceOpen || selectedRequest!=v || deliveryBag!=inventory ||
-            !visitors.Waiting(v) && !visitors.accepted.Contains(v))
+        var guest=selectedRequest;
+        var unit=guest?.deal?.units.Find(u=>u.order==v);
+        if (!blacksmithInterfaceOpen || deliveryBag!=inventory || guest==null ||
+            (unit!=null ? !Present(guest,unit) : guest!=v || !visitors.Waiting(v) && !visitors.accepted.Contains(v)))
         {
             CloseDelivery();
             return;
@@ -47,7 +49,7 @@ public sealed partial class GamePlaceholder
         }
         var batch=PreviewVisit(v,EquipmentQuality.Holy,true,deliveryItems);
         int count=SelectedAmount();
-        bool partial=visitors.accepted.Contains(v);
+        bool partial=unit!=null?unit.Active && !unit.done:visitors.accepted.Contains(v);
         bool ready=count>0 && (batch.Ready || partial) && batch.picks.Sum(p=>p.count)==count;
         float left=panel.x+22,top=panel.yMax-87;
         VisitProgress(new Rect(left,top,panel.width-242,30),v,batch);
@@ -55,21 +57,27 @@ public sealed partial class GamePlaceholder
         if(deliveryError!=null) GUI.Label(info,deliveryError,partySkin.hint);
         else if(batch.Ready)
         {
+            if(unit!=null) batch.quote=UnitQuote(guest,unit,Earnable(unit,batch));
             DrawPlotMark(new Rect(left,info.y,34,34),PlotMark.Coins);
             GUI.Label(new Rect(left+39,info.y,190,32),$"× {batch.quote:N0}",partySkin.heading);
-            if(v.hero!=null) GUI.Label(new Rect(left+216,info.y,430,32),"交齐后可选择是否招募，均付全款",partySkin.body);
+            if(unit!=null) GUI.Label(new Rect(left+216,info.y,690,32),DemandSummary(unit,batch),partySkin.body);
+            else if(v.hero!=null) GUI.Label(new Rect(left+216,info.y,430,32),"交齐后可选择是否招募，均付全款",partySkin.body);
         }
         else GUI.Label(info,partial ? "本次所选将暂存给访客，放弃或逾期后退还。" :
             "请选齐所需物品。接单后可分批交付。",partySkin.hint);
         var confirm=new Rect(panel.xMax-201,panel.yMax-68,178,44);
         bool enabled=GUI.enabled;
         GUI.enabled=enabled && ready;
-        bool deliver=partySkin.Button(confirm,$"确认交付 {count} 件",true);
+        bool miss=unit!=null && guest.hero!=null && !unit.done && batch.Ready &&
+            Earnable(unit,batch).Count()<unit.extras.Count(x=>x.kind!=ExtraKind.追加);
+        bool deliver=partySkin.Button(confirm,miss?"放弃招募并交付":$"确认交付 {count} 件",true);
         GUI.enabled=enabled;
         if(deliver)
         {
-            var message=DeliverVisit(v,EquipmentQuality.Holy,true,selected:deliveryItems);
+            var message=unit==null?DeliverVisit(v,EquipmentQuality.Holy,true,selected:deliveryItems):
+                SubmitUnit(guest,unit,EquipmentQuality.Holy,true,deliveryItems);
             CloseDelivery();
+            if(unit?.closed==true) demandPopup=false;
             VisitFeedback(message);
             return;
         }

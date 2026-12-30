@@ -80,7 +80,9 @@ public sealed partial class GamePlaceholder
                 return;
             }
             int tier = node.id == ArtisanGrowth.Precision ? IconRank(level, ArtisanGrowth.SkillCap(node.id)) : node.tier;
-            partySkin.ProcessingIcon(rect, node.branchId, tier, learned);
+            if (node.id == ArtisanGrowth.Ingenuity)
+                partySkin.ProcessingIcon(rect, "art", 1+2*level, learned);
+            else partySkin.ProcessingIcon(rect, node.branchId, tier, learned);
             return;
         }
         if (node.tree == ProductionSkillTreeType.Construction) index = node.tier - 1;

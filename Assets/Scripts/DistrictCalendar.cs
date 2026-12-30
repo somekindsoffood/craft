@@ -12,6 +12,7 @@ internal sealed class DistrictIncident
     public int seed,rank,created,until,column,row;
     public bool elite,guarded,done;
     public bool commissionIssued;
+    public int guardGrade;
     public string CommissionKey => $"district-{created}-{seed}-{(int)kind}";
     public string name;
     public Claim owner;

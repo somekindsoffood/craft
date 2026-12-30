@@ -140,9 +140,6 @@ public sealed partial class GamePlaceholder
             GUI.color*=ready ? Color.white : new Color(.68f,.68f,.68f,.52f);
             GUI.DrawTexture(PartySkin.Inset(button,hover && ready ? 0 : 2),executeIcon);
             GUI.color=tint;
-            if(TutorialGuide.Enabled && ready && station==BlacksmithFunction.Forging && StarterGuest is Visitor guest &&
-                StarterQueued(guest) && !StarterReady(guest))
-                StarterHint(button,"点击执行，使用本回合产能锻造。结束回合时也会自动执行。");
         }
         bool enabled=GUI.enabled;
         GUI.enabled=enabled && ready;
@@ -246,7 +243,7 @@ public sealed partial class GamePlaceholder
     private void DrawQueueIcon(Rect icon,BlacksmithJob job,int count)
     {
         GUI.DrawTexture(icon,QueueProgressRing(job.Progress));
-        string id=job.IsGemBlueprintJob ? job.gemBlueprintId : job.IsBlueprintJob ? job.blueprintId : job.equipment?.definitionId;
+        string id=job.designOrder ? $"deco_item_{(int)job.decorationRace}_4" : job.IsGemBlueprintJob ? job.gemBlueprintId : job.IsBlueprintJob ? job.blueprintId : job.equipment?.definitionId;
         if(!string.IsNullOrEmpty(id)) DrawResource(PartySkin.Inset(icon,icon.width*(job.IsGemBlueprintJob ? .12f : .02f)),id);
         else DrawBenchIcon(PartySkin.Inset(icon,icon.width*.16f),job.function);
         float badge=icon.width*.34f;
@@ -279,8 +276,15 @@ public sealed partial class GamePlaceholder
         var job=stack.first;
         string text=job.DisplayName+(stack.count>1 ? $"  ×{stack.count}" : "");
         text+=$"\n队列第 {stack.position} 件    {job.ProgressLabel}    产能 {job.elapsedSeconds:0.#}/{job.durationSeconds:0.#}";
+        if(job.processingPlan!=null) text+="\n"+job.processingPlan.main;
+        if(job.IsGemBlueprintJob && job.gem!=null)
+            text+=$"\n{job.gem.gemAttributes?.Format()}\n产出 ×{job.OutputCount}   ·   入库需要 {job.OutputCount} 个空位";
         if(job.IsBlueprintJob && !job.IsGemBlueprintJob)
         {
+            if(job.options.plan!=null)
+                text+=$"\n{job.options.plan.main}   ·   {(stack.count>1?"首单":"本单")}评分 {job.qualityScore:0.###}";
+            if(job.Progress>=1 && job.equipment!=null)
+                text+=$"\n{job.equipment.QualityLabel} ×{job.OutputCount}   ·   入库需要 {job.OutputCount} 个空位";
             if(job.materialQualityMask!=0)
             {
                 string grades=string.Join("、",ItemQualityRules.Qualities.Where(q=>ItemQualityRules.Includes(job.materialQualityMask,q)).Select(ItemQualityRules.Label));
@@ -289,6 +293,12 @@ public sealed partial class GamePlaceholder
             if(job.options.precise) text+="\n精密制造";
             if(job.blessed) text+="\n锻造赐福";
             if(job.options.relic!=null) text+="\n"+job.options.relic.displayName;
+        }
+        else if(job.function==BlacksmithFunction.Decoration)
+        {
+            if (job.designOrder) text+="\n完工后收入设计图收藏";
+            else text+="\n"+DecorationRegistry.RaceLabel(job.decorationRace)+" · "+
+                (job.design==null ? "不使用设计图" : $"《{job.design.title}》 · 已预留 1 次");
         }
         else if(!job.IsBlueprintJob)
         {

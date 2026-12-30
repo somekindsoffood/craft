@@ -26,7 +26,14 @@ public sealed partial class GamePlaceholder
         return lot;
     }
 
-    private void StockVisitor(Visitor v,Random rng)
+    // 宝箱和部分特殊物品的交易区标价为零。按位阶设置底价。
+    private static int VisitorPriceFloor(GuildLot lot)=>lot.product switch {
+        Chest=>GuildOffice.Scale(TreasureChest.SizeLabel(lot.goods[0].item.definitionId)=="小型"?350:650,lot.tier),
+        Relic=>GuildOffice.Scale(600,lot.tier), Plan=>GuildOffice.Scale(100,lot.tier),
+        Star=>GuildOffice.Scale(80,lot.tier), _=>1
+    };
+
+    private void StockVisitor(Visitor v,Random rng,ShopOffer offer)
     {
         var pool=v.office!=null ? tradeGoods[(int)v.office.kind] :
             v.hero!=null ? new[]{Raw,Stone,Rune,Gear,Chest} :
@@ -36,25 +43,24 @@ public sealed partial class GamePlaceholder
         if(During(SeasonEvent.Trade)) n++;
         for(int i=0;i<n;i++)
         {
-            var p=pool[rng.Next(pool.Length)];
-            if(rng.Next(100)<(During(SeasonEvent.Trade)?12:5)) p=v.hero!=null || v.style>=2?Relic:Plan;
+            int raw=offer[ShopNotice.收购原料],rare=offer[ShopNotice.收购珍品];
+            var p=WeightedVisit(pool,x=>100+(x<GuildProduct.Building?50*raw:x is Raw or Stone or Chest?40*rare:0),rng);
+            bool relic=v.hero!=null || v.style>=2;
+            int special=During(SeasonEvent.Trade)?12:5;
+            if(relic && rare>0) special=VisitUnit.Round(special*(1+.4*rare));
+            if(rng.Next(100)<special) p=relic?Relic:Plan;
             var lot=VisitorLot(v,p,rng,true);
             if(lot.product==Plan && v.wares.Any(x=>x.product==Plan && x.goods[0].item.definitionId==lot.goods[0].item.definitionId)) continue;
             int rate=v.office!=null?rng.Next(85,111):v.hero!=null?rng.Next(90,131):
                 v.style==0?rng.Next(70,96):v.style==1?rng.Next(80,111):rng.Next(95,121);
             if(lot.product is Relic or Chest or Plan) rate=Math.Max(100,rate);
-            // 宝箱和部分特殊物品的交易区标价为零。按位阶设置底价。
-            int floor=lot.product switch {
-                Chest=>GuildOffice.Scale(TreasureChest.SizeLabel(lot.goods[0].item.definitionId)=="小型"?350:650,lot.tier),
-                Relic=>GuildOffice.Scale(600,lot.tier), Plan=>GuildOffice.Scale(100,lot.tier),
-                Star=>GuildOffice.Scale(80,lot.tier), _=>1
-            };
+            int floor=VisitorPriceFloor(lot);
             lot.price=Math.Max(floor,lot.price*rate/100);
             v.wares.Add(lot);
         }
     }
 
-    private void VisitorRewards(Visitor v,Random rng)
+    private void VisitorRewards(Visitor v,Random rng,ShopOffer offer)
     {
         int chance=v.office!=null ? new[]{15,30,50,75,100}[v.grade] :
             v.hero!=null ? v.hero.rank*10+5 : new[]{10,25,45}[v.style];
@@ -79,6 +85,7 @@ public sealed partial class GamePlaceholder
         else if(v.hero!=null) p=roll<30?Ore:roll<50?GuildProduct.Kit:roll<65?Stone:roll<80?Rune:roll<90?Chest:roll<95?Plan:Relic;
         else p=roll<35?(GuildProduct)rng.Next(8):roll<55?GuildProduct.Kit:roll<70?Decor:roll<80?Raw:
                 roll<88?Star:roll<93?Rune:roll<97?Chest:roll<99?Plan:v.style==0?Ore:Relic;
+        if(offer.sign==ShopSign.冒险者之家 && rng.Next(100)<14) p=Chest;
         var prize=VisitorLot(v,p,rng,false);
         foreach(var x in prize.goods)
         {
@@ -114,7 +121,7 @@ public sealed partial class GamePlaceholder
 
     private bool AcceptVisit(Visitor v)
     {
-        if(!visitors.Waiting(v) || v.lines.Count==0 || VisitCount(v.type)>=VisitLimit(v.type)) return false;
+        if(v.deal!=null || !visitors.Waiting(v) || v.lines.Count==0 || VisitCount(v.type)>=VisitLimit(v.type)) return false;
         v.due=Today+v.duration;
         visitors.accepted.Add(v);
         return true;
@@ -122,7 +129,7 @@ public sealed partial class GamePlaceholder
     private static int VisitPenalty(Visitor v) => v.office==null?0:v.type==VisitorType.Lord?Math.Min(10,3+v.grade*2):Math.Min(8,2+v.grade*2);
     private void CancelVisit(Visitor v,bool expired=false)
     {
-        if(v.Complete || !visitors.Remove(v) || v.due==0) return;
+        if(v.deal!=null || v.Complete || !visitors.Remove(v) || v.due==0) return;
         foreach(var x in v.held) inventory.Receive(x);
         v.held.Clear();
         int penalty=VisitPenalty(v);
@@ -154,7 +161,9 @@ public sealed partial class GamePlaceholder
         return false;
     }
 
-    private bool VisitReady(Visitor v) => v.lines.Count>0 && v.lines.TrueForAll(VisitLineReady);
+    private bool VisitReady(Visitor v) => v.deal==null?v.lines.Count>0 && v.lines.TrueForAll(VisitLineReady):
+        v.AwaitingRecruitment || v.deal.units.Any(u=>!u.closed && !u.Selling &&
+            (u.Design?MatchingDesign(u)!=null:VisitLineReady(u.Line)));
     private List<InventoryItem> visitorStock;
     private DeliveryBatch PreviewVisit(Visitor v,EquipmentQuality cap=EquipmentQuality.Holy,bool extras=false,
         Dictionary<InventoryItem,int> selected=null)
@@ -200,9 +209,9 @@ public sealed partial class GamePlaceholder
         return (int)Math.Min(int.MaxValue,(original*6+2)/5);
     }
 
-    private void AwardVisitorPrize(InventoryItem x)
+    private void AwardVisitorPrize(InventoryItem x,double? multiplier=null)
     {
-        int count=craftBlessing.VisitorReward(x.quantity);
+        int count=VisitUnit.Round((multiplier??craftBlessing.VisitorMultiplier)*x.quantity);
         if(BlueprintOffer.Find(x.item?.definitionId) is BlueprintOffer plan)
         {
             if(!inventory.Blueprints.HasBlueprint(plan.id))
@@ -216,7 +225,7 @@ public sealed partial class GamePlaceholder
         {
             for(int i=0;i<count;i++) inventory.Receive(i==0?x:x.equipment.Duplicate().ToInventoryItem());
         }
-        else if(x.key!=null)
+        else if(TreasureChest.IsChest(x.item?.definitionId))
         {
             for(int i=0;i<count;i++)
                 TreasureChest.Award(inventory,i==0?x:ItemRegistry.CreateInstance(x.item.definitionId).ToInventoryItem(),craftBlessing);
@@ -237,7 +246,7 @@ public sealed partial class GamePlaceholder
         Dictionary<InventoryItem,int> selected=null)
     {
         bool accepted=visitors.accepted.Contains(v);
-        if((!accepted && !visitors.Waiting(v)) || v.lines.Count==0) return "订单已失效";
+        if(v.deal!=null || (!accepted && !visitors.Waiting(v)) || v.lines.Count==0) return "订单已失效";
         var batch=PreviewVisit(v,cap,extras,selected);
         // 必须逐件验证手选数量，不能用另一件同款自动补足。
         if(selected!=null && (selected.Count==0 || selected.Values.Any(n=>n<=0) ||
@@ -266,11 +275,9 @@ public sealed partial class GamePlaceholder
         if(!v.Complete || (!visitors.accepted.Contains(v) && !visitors.Waiting(v))) return "订单已失效";
         if(recruit)
         {
-            if(v.hero==null || v.lines.Any(l=>l.heroSlot<0 || l.heroSlot>=v.hero.equipmentSlots.Count ||
-                !v.held.Any(x=>x.equipment?.definitionId==l.id))) return "无法招募，请检查交付装备";
+            if(v.hero==null) return "无法招募";
             if(playerTeams.Recruit(playerTeams.Base,v.hero)==null) return "无法招募，请检查基地";
-            foreach(var line in v.lines)
-                v.hero.equipmentSlots[line.heroSlot].SetHeroItem(v.held.First(x=>x.equipment?.definitionId==line.id).equipment);
+
         }
         visitors.Remove(v);
         int amount=batch.quote;
@@ -294,7 +301,7 @@ public sealed partial class GamePlaceholder
             v.office.Promote(inventory);
             result+=$"  贡献点 +{credit}  声望 +{fame}";
         }
-        if(!recruit) foreach(var x in v.prize) AwardVisitorPrize(x);
+        foreach(var x in v.prize) AwardVisitorPrize(x);
         int before=craftBlessing.ChargeFor(BlessingKind.Abundance);
         craftBlessing.CompleteVisitor(batch.orderValue);
         int charge=craftBlessing.ChargeFor(BlessingKind.Abundance)-before;

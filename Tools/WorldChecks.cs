@@ -358,7 +358,7 @@ public sealed partial class GamePlaceholder
         while(activeTeam.Characters.HeroCount<3)
             activeTeam.Characters.Add(CharacterRegistry.CreateRandomProfessionInstance(UnitRace.Human,1,rng));
         var heroes=activeTeam.Characters.Members.Where(h=>h.CanFight).Take(3).ToArray();
-        int Boxes() => TeamBag.GetItems().Concat(TeamBag.Pending).Count(x=>x.key!=null);
+        int Boxes() => TeamBag.GetItems().Concat(TeamBag.Pending).Count(x=>TreasureChest.IsChest(x.item?.definitionId));
         void Resolve(BattleEncounter battle,bool win)
         {
             // 只控制测试输赢，正常走战斗结束、战报、背包和赛事结算。
@@ -440,7 +440,7 @@ public sealed partial class GamePlaceholder
             WorldChecks.Check(arena==null && activities.ReadyIn("Arena",BuildingDay)==45 &&
                 heroes.All(h=>h.CanFight && h.health==h.maxHealth) && Boxes()==count+(wins==0?0:1),"loss payout and reset");
             if(wins==0) continue;
-            var won=TeamBag.GetItems().Concat(TeamBag.Pending).Last(x=>x.key!=null);
+            var won=TeamBag.GetItems().Concat(TeamBag.Pending).Last(x=>TreasureChest.IsChest(x.item?.definitionId));
             WorldChecks.Check(won.item.rank==4 && TreasureChest.SizeLabel(won.item.definitionId)==
                 new[]{"小型","中型","大型","超大型"}[wins-1],"only previous tier on defeat");
             activities.cooldown.Remove("Arena");

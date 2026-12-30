@@ -205,9 +205,9 @@ public sealed class CraftBlessing
         _ => throw new ArgumentOutOfRangeException(nameof(size))
     };
 
-    public void RecordCraft(EquipmentQuality quality, int count)
+    public void RecordCraft(EquipmentQuality quality, int count, bool incense = false)
     {
-        if (quality >= EquipmentQuality.Excellent) AddCharge(BlessingKind.Forge, count);
+        if (quality >= EquipmentQuality.Excellent) Accumulate(BlessingKind.Forge, count * (ChargeRate(BlessingKind.Forge)+(incense ? .5 : 0)));
     }
 
     // 按未赐福、未折算招募的整单金额计价，避免高阶订单一次充满。
@@ -332,6 +332,13 @@ public readonly struct CraftOptions
 {
     public readonly bool precise;
     public readonly CraftRelic relic;
+    internal readonly ForgePlan plan;
+    internal CraftOptions(CraftOptions raw, ForgePlan plan)
+    {
+        precise=raw.precise;
+        relic=raw.relic;
+        this.plan=plan;
+    }
     public int relicTier => relic?.tier ?? 0;
 
     public CraftOptions(bool precise, int relicTier) : this(precise, CraftRelic.Get(relicTier)) { }
@@ -340,15 +347,15 @@ public readonly struct CraftOptions
     {
         this.precise = precise;
         this.relic = relic;
+        plan = null;
     }
 
     public float RelicScore(int equipmentRank) => CraftRelic.Score(relicTier, equipmentRank);
-    public float DurationFactor => precise ? 2f : 1f;
+    public float DurationFactor => precise ? (plan?.Moon == true ? 1.4f : 2f) : 1f;
 
     public int RequiredAmount(BlueprintUpgrades upgrades, int amount)
     {
-        int normal = upgrades.RequiredAmount(amount);
-        return precise ? Mathf.CeilToInt(normal * 1.5f) : normal;
+        return upgrades.RequiredAmount(amount,plan?.MaterialExtra(precise) ?? (precise ? 50 : 0));
     }
 
     public int RelicStock(InventorySystem inventory) => relicTier == 0

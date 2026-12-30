@@ -20,7 +20,7 @@ public sealed partial class GamePlaceholder
     {
         var home = playerTeams.BaseCity;
         var rng = new System.Random(settings.seed);
-        gold = 1000000;
+        ledger.openingGold = gold = 1000000;
         var school = GetOrCreateCityBuildingSystem(home);
         foreach (var plan in RecruitmentBuildingRegistry.FindByRace(home.race).OrderBy(d => d.rank))
             school.ForceBuild(plan.id);

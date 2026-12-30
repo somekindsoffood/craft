@@ -50,7 +50,7 @@ public sealed partial class GamePlaceholder
         if(e.Pending!=LocationEventKind.None) return "处理发现";
         if(e.owner!=Claim.Free) return (e.owner==Claim.City?"城市":"我的")+" · "+MiningTurns(e)+" 回合";
         if(e.kind==D.Dungeon) return $"{e.floors} 层 · 地下城";
-        if(e.Node!=null) return (e.guarded?"守卫 · ":"")+e.Node.RichnessLabel;
+        if(e.Node!=null) return (e.guarded?"守卫 · ":"")+e.Node.RichnessLabel+(e.guardGrade>0?$" · 优质率 +{10*e.guardGrade}%":"");
         return e.kind==D.War?"边境战事":$"{e.rank} 阶 · "+(e.kind==D.Camp?"营地":e.kind==D.Patrol?"巡逻队":"野兽");
     }
 

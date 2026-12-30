@@ -5,7 +5,6 @@ public sealed partial class GamePlaceholder
 {
     private enum PlotMark { Coins, Sandglass, Shard }
     private Texture2D plotMarks;
-    private GUIStyle mapCountStyle;
 
     // 用同一个槽位对齐地块角标的视觉中心。
     private void DrawPlotMark(Rect slot, PlotMark mark)
@@ -114,19 +113,6 @@ public sealed partial class GamePlaceholder
             urgent ? new Color32(255,152,98,255) : CountdownInk);
     }
 
-    private void DrawMapCount(Vector2 center,float size,int count,Color ink,string prefix="")
-    {
-        mapCountStyle??=new GUIStyle(partySkin.level){fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter};
-        mapCountStyle.fontSize=Mathf.Max(10,Mathf.RoundToInt(size*.69f));
-        string value=prefix+count;
-        mapCountStyle.normal.textColor=PartySkin.Ink;
-        float stroke=Mathf.Min(1.65f,size*.085f);
-        for (int i=0;i<8;i++)
-        {
-            float a=Mathf.PI*i*.25f;
-            GUI.Label(AtCenter(center+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*stroke,2*size,size+4),value,mapCountStyle);
-        }
-        mapCountStyle.normal.textColor=ink;
-        GUI.Label(AtCenter(center,2*size,size+4),value,mapCountStyle);
-    }
+    private void DrawMapCount(Vector2 center,float size,int count,Color ink,string prefix="") =>
+        partySkin.OutlinedValue(center,size,prefix+count,ink);
 }

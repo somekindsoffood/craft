@@ -14,7 +14,7 @@ public sealed partial class GamePlaceholder
 
     private void DrawContribution(float w,float h)
     {
-        var reps=guilds.offices.Where(g=>g.CanExchange(BuildingDay)).ToList();
+        var reps=LocalOffices.Where(g=>g.CanExchange(BuildingDay)).ToList();
         if(!reps.Contains(office)) SelectOffice(reps[0],1);
         const float left=343, stride=105;
         RoomPanel(new Rect(0,0,left,h));
@@ -88,7 +88,7 @@ public sealed partial class GamePlaceholder
         var cabinet=DrawShelves(area,kind);
         for (int i=0;i<12;i++)
         {
-            var rect=GuildCell(cabinet,kind,i);
+            var rect=GuildCell(cabinet,i);
             bool over=GUI.enabled && rect.Contains(Event.current.mousePosition);
             var plaque=AtCenter(new Vector2(rect.center.x,rect.yMax-25),99,29);
             if (i>=office.Slots)
@@ -105,16 +105,18 @@ public sealed partial class GamePlaceholder
 
             var lot=office.lots[i];
             bool known=lot.OwnedPlan(inventory);
+            int chance=office.ModuleChance(i);
+            string module=chance>0?$"\n额外获得工艺模块的概率 {chance}%":"";
             if(over)
             {
                 string grade=GuildOffice.Quality(i) switch {1=>"稀有",2=>"特供",_=>"常规"};
                 guildTip=grade+(lot.secondary ? " · 次供" : " · 主供")+
-                    (lot.sold ? " · 已兑换" : known ? " · 已获得" : $" · {lot.price:N0} 贡献")+"\n"+Bundle(lot);
+                    (lot.sold ? " · 已兑换" : known ? " · 已获得" : $" · {lot.price:N0} 贡献")+"\n"+Bundle(lot)+module;
             }
             if(!lot.sold && !known && GUI.Button(rect,GUIContent.none,GUIStyle.none))
             {
                 var issuer=office;
-                AskGuild($"消耗 {lot.price:N0} 贡献，领取以下物品\n"+Bundle(lot),
+                AskGuild($"消耗 {lot.price:N0} 贡献，领取以下物品\n"+Bundle(lot)+module,
                     ()=>
                     {
                         bool wasAvailable = !lot.sold;
@@ -157,7 +159,11 @@ public sealed partial class GamePlaceholder
         for(int j=0;j<visible;j++)
         {
             float dx=(j-(visible-1)*.5f)*27*scale;
-            GuildIcon(new Rect(center.x+dx-size/2,center.y-size/2+Mathf.Abs(dx)*.17f,size,size),lot.goods[j]);
+            var icon=new Rect(center.x+dx-size/2,center.y-size/2+Mathf.Abs(dx)*.17f,size,size);
+            var goods=lot.goods[j];
+            if(lot.product is GuildProduct.Plan or GuildProduct.GemPlan &&
+                inventory.TryDrawItemIcon(icon,goods.item?.definitionId,false)) continue;
+            GuildIcon(icon,goods);
         }
 
         // 多件套装的物品会相互遮挡，整组另标出所需材料。

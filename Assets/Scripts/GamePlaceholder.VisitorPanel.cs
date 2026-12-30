@@ -13,7 +13,10 @@ public sealed partial class GamePlaceholder
     private static readonly string[] visitTabs={"全部","普通","行会","英雄","领主府","可交付","即将到期"};
     private void InspectVisit(Visitor v)
     {
+        demandPopup=false;
         selectedRequest=v;
+        demandIndex=Math.Max(0,v.deal?.units.FindIndex(x=>!x.closed)??0);
+        demandMode="";
         visitCap=EquipmentQuality.Excellent;
         allowFinished=showVisitCap=showVisitorWares=visitHeroDetails=false;
         visitorHeroScroll=visitScroll=Vector2.zero;
@@ -31,21 +34,32 @@ public sealed partial class GamePlaceholder
     }
     private void VisitorSign(Rect box,Visitor v)
     {
-        var (symbol,color,label)=v.type switch
+        var (symbol,label)=v.type switch
         {
-            VisitorType.Hero => (Seal.Allegiance,new Color32(255,193,62,255),"英雄"),
-            VisitorType.Guild => (Seal.Contract,new Color32(63,222,179,255),"行会"),
-            VisitorType.Lord => (Seal.Crown,new Color32(206,137,255,255),"领主府"),
-            _ => (Seal.Militia,new Color32(114,198,255,255),"士兵")
+            VisitorType.Hero => (Seal.Allegiance,"英雄"),
+            VisitorType.Guild => (Seal.Contract,"行会"),
+            VisitorType.Lord => (Seal.Crown,"领主府"),
+            _ => (Seal.Militia,"士兵")
         };
-        if(Event.current.type==EventType.Repaint)
-        {
-            partySkin.Glow(box.center,box.width*1.8f,color);
-            PartySkin.Fill(box,new Color32(37,31,27,204),box.width/2);
-            GUI.DrawTexture(box,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,color,2,box.width/2);
-            HallGlyph(PartySkin.Inset(box,box.width*.07f),symbol);
-        }
+        HallGlyph(PartySkin.Inset(box,box.width*.035f),symbol);
         if(GUI.enabled && box.Contains(Event.current.mousePosition)) craftTip=label+"来访";
+    }
+
+    private static string VisitFeedbackCaption(string message) =>
+        message?.StartsWith("金币 +",StringComparison.Ordinal)==true ? message.Substring(3) : message;
+
+    private void DrawVisitFeedback(Rect rect,string message,GUIStyle style)
+    {
+        string text=VisitFeedbackCaption(message);
+        if(text!=message)
+        {
+            float width=Mathf.Min(rect.width-28,style.CalcSize(new GUIContent(text)).x+4);
+            float left=rect.center.x-(width+28)/2;
+            HallGlyph(new Rect(left,rect.center.y-12,24,24),Seal.Gold);
+            rect.x=left+28;
+            rect.width=width;
+        }
+        GUI.Label(rect,text,style);
     }
 
     private void VisitFeedback(string message)
@@ -88,7 +102,7 @@ public sealed partial class GamePlaceholder
             if(GUI.Button(row,GUIContent.none,GUIStyle.none)) InspectVisit(v);
         }
         GUI.EndScrollView();
-        GUI.Label(new Rect(24,551,910,34),string.IsNullOrEmpty(shopNotice)||Time.unscaledTime>=shopNoticeUntil?
+        DrawVisitFeedback(new Rect(24,551,910,34),string.IsNullOrEmpty(shopNotice)||Time.unscaledTime>=shopNoticeUntil?
             "点击订单查看交付清单。限期含截止回合，放弃或逾期将退回暂存物品。":shopNotice,partySkin.hint);
         GUI.EndGroup();
     }
@@ -122,6 +136,7 @@ public sealed partial class GamePlaceholder
 
     private void DrawVisit(Rect view,Visitor v)
     {
+        if(v.deal!=null) {DrawDeal(view,v);return;}
         var box=AtCenter(view.center,988,572);
         partySkin.Panel(box);
         if(PageCloseButton(box)) {BackFromVisit();return;}
@@ -166,7 +181,7 @@ public sealed partial class GamePlaceholder
             DrawVisitRequests(v);
             DrawVisitRewards(new Rect(312,348,656,127),v,batch);
         }
-        GUI.Label(new Rect(26,478,927,31),visitMessage,partySkin.hint);
+        DrawVisitFeedback(new Rect(26,478,927,31),visitMessage,partySkin.hint);
         if(partySkin.Button(new Rect(20,510,126,42),waiting?"谢绝访客":"放弃委托"))
         {
             if(!waiting && !visitMessage.StartsWith("再次点击确认放弃")) visitMessage="再次点击确认放弃"+(v.office==null?"":$"，声望 −{VisitPenalty(v)}");
@@ -179,6 +194,8 @@ public sealed partial class GamePlaceholder
     private void BackFromVisit()
     {
         if(visitHeroDetails) visitHeroDetails=false;
+        else if(demandPopup && demandMode!="") PreviousGuestChoices();
+        else if(demandPopup) demandPopup=false;
         else if(showVisitCap) showVisitCap=false;
         else if(showVisitorWares && selectedRequest.lines.Count>0) showVisitorWares=false;
         else selectedRequest=null;
@@ -252,15 +269,29 @@ public sealed partial class GamePlaceholder
     private void DrawRecruitChoice(Visitor v,DeliveryBatch batch)
     {
         GUI.Label(new Rect(320,60,640,36),$"{v.hero.displayName} 已收到全部装备，是否邀请加入驻军？",partySkin.heading);
-        DrawVisitRewards(new Rect(312,108,656,132),v,batch,true,"招募英雄");
+        DrawVisitRewards(new Rect(312,108,656,132),v,batch,false,"招募英雄");
         DrawVisitRewards(new Rect(312,312,656,132),v,batch,false,"不招募");
-        GUI.Label(new Rect(330,246,425,41),"领取全额货款，英雄携带所交装备加入基地。",partySkin.body);
+        GUI.Label(new Rect(330,246,425,41),"领取全部奖励，英雄空装加入基地。",partySkin.body);
         GUI.Label(new Rect(330,450,425,41),"领取全额货款及所示谢礼，英雄离开。",partySkin.body);
         if(partySkin.Button(new Rect(786,245,174,43),"招募英雄",true,true))
             VisitFeedback(SettleVisit(v,batch,true));
         else if(partySkin.Button(new Rect(786,449,174,43),"不招募"))
             VisitFeedback(SettleVisit(v,batch,false));
         GUI.Label(new Rect(320,509,640,36),string.IsNullOrEmpty(visitMessage)?"关闭后可回到柜台继续选择。":visitMessage,partySkin.hint);
+    }
+
+    private void OpenGuestRecipe(VisitorLine line,BlacksmithFunction station,EquipmentDefinition gear)
+    {
+        visitorRecipe=line.id;
+        taskFilter=taskPlans.ContainsKey(line.id) ? null : false;
+        selectedBlacksmithFunction=(int)station;
+        selectedBlacksmithProcessingOption=EquipmentProcessingOption.None;
+        lastWorkshop=(int)station;
+        workshopCategory=gear.category;
+        favoritesOnly=suppliesOnly=sortByStock=false;
+        blacksmithOperationScroll=Vector2.zero;
+        selectedRequest=null;
+        shopOverlay=ShopOverlay.None;
     }
 
     private void DrawVisitRequests(Visitor v)
@@ -286,22 +317,12 @@ public sealed partial class GamePlaceholder
             GUI.Label(new Rect(textX,cy-(single?69:50),w,single?43:31),$"{line.ItemName}   {number}",label);
             GUI.Label(new Rect(textX,cy-(single?28:20),w,31),line.Requirement,partySkin.center);
             var action=AtCenter(new Vector2(textX+w*.5f,cy+(single?42:31)),single?158:115,single?40:30);
-            if(TutorialGuide.Enabled && v==StarterGuest && !visitors.Waiting(v) && !VisitReady(v)) StarterHint(action,"打开这件装备的锻造图纸。");
             if(line.Left==0) GUI.Label(action,"已交齐",partySkin.strong);
             else if(line.Gear is EquipmentDefinition gear && inventory.Blueprints.HasBlueprint(line.id) &&
                 BlacksmithFunctionRules.TryGetBlueprintFunction(gear,out var station) &&
                 partySkin.Button(action,"去制造"))
             {
-                visitorRecipe=line.id;
-                taskFilter=taskPlans.ContainsKey(line.id) ? null : false;
-                selectedBlacksmithFunction=(int)station;
-                selectedBlacksmithProcessingOption=EquipmentProcessingOption.None;
-                lastWorkshop=(int)station;
-                workshopCategory=gear.category;
-                favoritesOnly=suppliesOnly=sortByStock=false;
-                blacksmithOperationScroll=Vector2.zero;
-                selectedRequest=null;
-                shopOverlay=ShopOverlay.None;
+                OpenGuestRecipe(line,station,gear);
             }
         }
     }
@@ -389,12 +410,11 @@ public sealed partial class GamePlaceholder
         }
         if(v.hero!=null) GUI.Label(new Rect(298,510,267,42),"交齐后可选择是否招募",partySkin.center);
         if(partySkin.Button(new Rect(570,510,132,42),"交付",true)) OpenVisitDelivery(v);
-        if(partySkin.Button(new Rect(711,510,144,42),"一键交付",true,true))
-        {
-            if(!batch.Ready && (waiting || batch.picks.Count==0))
-                visitMessage=VisitReady(v)?"一键交付受品质上限或加工保护限制，可手动选择。":"符合要求的物品不足。";
-            else VisitFeedback(DeliverVisit(v,visitCap,allowFinished));
-        }
+        bool enabled=GUI.enabled;
+        GUI.enabled=enabled && batch.Ready;
+        bool deliver=partySkin.Button(new Rect(711,510,144,42),"一键交付",true,true);
+        GUI.enabled=enabled;
+        if(deliver) VisitFeedback(DeliverVisit(v,visitCap,allowFinished));
         if(!v.lines.Any(l=>l.Gear!=null)) return;
         var protect=new Rect(918,510,46,42);
         if(Mini(limit,"",showVisitCap,"一键交付最高品质 · "+EquipmentQualityRules.Label(visitCap)))

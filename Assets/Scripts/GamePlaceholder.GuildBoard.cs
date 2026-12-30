@@ -35,11 +35,11 @@ public sealed partial class GamePlaceholder
 
     private void DrawGuildOrders(float w,float h)
     {
-        var all=guilds.offices.Where(g=>g.Visible(BuildingDay))
+        var all=LocalOffices.Where(g=>g.Visible(BuildingDay))
             .SelectMany(g=>g.board.Select(t=>(issuer:g,order:t))).ToList();
         var active=all.Where(x=>x.order.accepted).ToList();
         var offers=all.Where(x=>!x.order.accepted).ToList();
-        var guests=visitors.accepted.Where(v=>v.office!=null).ToList();
+        var guests=visitors.accepted.Where(v=>LocalOffice(v.office)).OrderByDescending(v=>v.office.lord!=null).ToList();
         if(guildVisit!=null && !guests.Contains(guildVisit)) guildVisit=null;
         if(guildVisit==null && !all.Any(x=>x.order==selectedOrder))
         {
@@ -213,7 +213,8 @@ public sealed partial class GamePlaceholder
             GUI.Label(new Rect(x+89,y,(w-48)/2-100,50),line.Label,partySkin.body);
             GUI.Label(new Rect(x+89,y+51,142,27),$"{line.delivered} / {line.amount}",partySkin.section);
         }
-        DrawVisitRewards(new Rect(24,h-235,w-48,127),v,PreviewVisit(v));
+        if(v.deal==null) DrawVisitRewards(new Rect(24,h-235,w-48,127),v,PreviewVisit(v));
+        else GUI.Label(new Rect(30,h-166,w-56,82),$"Combo {v.deal.Combo}/{v.deal.Total} · 每项独立截止\n在铁匠铺查看各项条款、奖励和进度。",partySkin.body);
         bool home=cityInterfaceLocation==playerTeams.BaseCity;
         if(PactButton(new Rect(w-224,h-76,194,48),home ? "前往铁匠铺交付" : "需返回基地交付",home))
         {
@@ -233,6 +234,9 @@ public sealed partial class GamePlaceholder
                 EarnGold(order.RewardGold);
                 result+=$" 金币 +{order.RewardGold:N0}。";
             }
+            bool festival=During(SeasonEvent.Festival);
+            if(festival || order.grade>=3)
+                result+=ExtraLoot(issuer.Name,order.tier,0,festival?10:3,festival?35:15,GuildBias(issuer.kind));
             PracticeAction(PracticeEvent.Commission);
         }
         return result;

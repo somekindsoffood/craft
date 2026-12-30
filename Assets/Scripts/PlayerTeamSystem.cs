@@ -490,8 +490,8 @@ public sealed partial class PlayerTeamSystem
             index < 0 || index >= hero.EquipmentSlotCount) return false;
         var slot = hero.equipmentSlots[index];
         var item = slot.equippedItem;
-        if (item == null || !item.isBroken || gold < item.SalePrice) return false;
-        gold -= item.SalePrice;
+        if (item == null || !item.isBroken || gold < item.RepairCost) return false;
+        gold -= item.RepairCost;
         item.isBroken = false;
         slot.SetHeroItem(item);
         return true;

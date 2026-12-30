@@ -45,7 +45,7 @@ internal sealed class GearBrowser
             !Test(decor, item.decorationStyleRank > 0) || task > 0 && !Test(task, needed(item))) return false;
         if (set == 1 && item.DecorationStyle == null || set >= 2 &&
             item.decorationStyleId != DecorationRegistry.Styles[set - 2].id) return false;
-        float value = EquipmentQualityRules.CalculateArmamentPercent(item.rank, item.quality, item.rank, EquipmentQuality.Fine);
+        float value = EquipmentQualityRules.CalculateArmamentPercent(item.rank, item.quality, item.rank, EquipmentQuality.Fine) + item.traits.Armament;
         if (unit != null)
         {
             var slot = unit.equipmentSlots.Find(s => s.Remaining(unit.formationCount) > 0 && s.Accepts(item));

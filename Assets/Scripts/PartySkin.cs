@@ -105,6 +105,50 @@ internal sealed partial class PartySkin
         return style;
     }
 
+    private GUIStyle outlinedNumber;
+
+    // 工艺材料、仓库、交易区和委托统一使用描边数字。按实际字宽定位，长堆叠也能完整显示。
+    internal float NumberWidth(string text,float size)
+    {
+        outlinedNumber??=Label(16,Cream,true,true);
+        outlinedNumber.fontSize=Mathf.Max(10,Mathf.RoundToInt(size*.69f));
+        return Mathf.Ceil(outlinedNumber.CalcSize(new GUIContent(text)).x);
+    }
+
+    internal void OutlinedValue(Vector2 center,float size,string text,Color ink)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        float w=NumberWidth(text,size)+6;
+        var rect=new Rect(center.x-w/2,center.y-size/2-2,w,size+4);
+        float stroke=Mathf.Min(1.65f,size*.085f);
+        Tint(outlinedNumber,Ink);
+        for(int i=0;i<8;i++)
+        {
+            float a=i*Mathf.PI*.25f;
+            GUI.Label(new Rect(rect.position+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*stroke,rect.size),text,outlinedNumber);
+        }
+        Tint(outlinedNumber,ink);
+        GUI.Label(rect,text,outlinedNumber);
+    }
+
+    internal void StackCount(Rect rect,int count)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        string text="*"+count;
+        float size=Mathf.Min(24.44f,rect.width*.56f);
+        float width=NumberWidth(text,size);
+        if(width>rect.width-8)
+        {
+            size=Mathf.Max(14,size*(rect.width-8)/width);
+            width=NumberWidth(text,size);
+        }
+        OutlinedValue(new Vector2(rect.xMax-width/2-4,rect.yMax-size*.45f-4),size,text,new Color32(255,247,203,255));
+    }
+
+    Texture2D diamondMask;
+    internal Texture2D DiamondMask => diamondMask ??= Texture(64, 64, (u, v) =>
+        new Color(1, 1, 1, Mathf.Clamp01(.5f + 64 * (.5f - Mathf.Abs(u - .5f) - Mathf.Abs(v - .5f)))), true);
+
     Texture2D Texture(int w, int h, System.Func<float, float, Color> sample, bool mipmaps = false)
     {
         var t = new Texture2D(w, h, TextureFormat.RGBA32, mipmaps)

@@ -50,7 +50,7 @@ public sealed partial class GamePlaceholder
         if (!job.IsBlueprintJob || job.IsGemBlueprintJob || job.equipment==null || craftThreshold<0 ||
             (int)job.equipment.quality<craftThreshold) return;
         AlertPlayer($"制造完成   {job.equipment.QualityLabel} · {job.equipment.displayName}",
-            new(){(job.equipment.definitionId,job.doubleOutput?2:1)});
+            new(){(job.equipment.definitionId,job.OutputCount)});
     }
 
     private void RewardWindow(string label, string text, List<(string,int)> icons)

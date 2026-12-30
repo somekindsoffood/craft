@@ -54,8 +54,8 @@ public sealed partial class GamePlaceholder
         var workshop = blacksmithWorkshop;
         var forge = BlacksmithFunction.Forging;
         Check(settings.seed==317021 && StarterScenario && Today==1 && exploration!=null,"scenario, day, fog");
-        var guest=StarterGuest;
-        Check(guest?.hero!=null && guest.lines.Count==1 && guest.hero.rank==1 && guest.hero.level==1,"first hero");
+        var guest=visitors.slots[0];
+        Check(guest?.deal!=null && guest.hero==null && guest.lines.Count>0,"first visitor");
         var city=districtEvents.At(playerTeams.BaseCity);
         if(!loading)
         {
@@ -64,7 +64,8 @@ public sealed partial class GamePlaceholder
                 inventory.GetQuantity(d.id)==(d.rank==1 ? 100 : 0) &&
                 inventory.GetQuantity(d.id,ItemQuality.Normal)==inventory.GetQuantity(d.id)) &&
                 inventory.Pending.Count==0,"only rank one materials, 100 normal each");
-            Check(inventory.Blueprints.HasBlueprint(guest.lines[0].id) && AcceptVisit(guest),"hero order");
+            AcceptUnit(guest,guest.deal.units[0]);
+            Check(inventory.Blueprints.HasBlueprint(guest.lines[0].id) && visitors.accepted.Contains(guest),"first unit order");
             Check(districtEvents.military==2 && districtEvents.artisan==1,"starting points");
             var visit=city.entries.First(e=>e.Visit!=null);
             selectedIncident=visit;
@@ -75,13 +76,13 @@ public sealed partial class GamePlaceholder
             workshop.Artisan.trait=new CharacterTrait(TraitId.建筑师);
             var def=EquipmentRegistry.Find(Sword);
             foreach(var part in def.materialRequirements)
-                inventory.Receive(ItemRegistry.CreateInstance(part.id).ToInventoryItem(part.amount*22));
-            for(int batch=0;batch<3;batch++)
+                inventory.Receive(ItemRegistry.CreateInstance(part.id).ToInventoryItem(part.amount*11));
+            for(int batch=0;batch<2;batch++)
                 Check(workshop.TryEnqueueBlueprint(forge,def,inventory,ItemQualityRules.AllMask,false,
-                    out var reason,batch==2?2:10),reason);
-            Check(workshop.GetQueue(forge).Count==22 && ledger.products==0,"reserved only");
+                    out var reason,batch==1?1:10),reason);
+            Check(workshop.GetQueue(forge).Count==11 && ledger.products==0,"reserved only");
             workshop.ExecuteQueue(forge,inventory);
-            Check(workshop.GetQueue(forge).Count==1 && ledger.products==21 && workshop.AvailableCapacity(forge)==0,
+            Check(workshop.GetQueue(forge).Count==1 && ledger.products==10 && workshop.AvailableCapacity(forge)==0 && workshop.GetQueue(forge)[0].elapsedSeconds==5,
                 "manual batch and overflow");
             inventory.GetItems().First(i=>i.equipment!=null).equipment.isLocked=true;
             gold=87654;
@@ -111,9 +112,9 @@ public sealed partial class GamePlaceholder
             Check(districtEvents.military==2 && districtEvents.artisan==0 &&
                 city.entries.Count(e=>e.Visit!=null && e.lastDay==Today)==1,"saved visit and points");
             var orders=workshop.GetQueue(forge);
-            Check(orders.Count==1 && orders.All(j=>j.worker==workshop.Artisan) && workshop.AvailableCapacity(forge)==0,"queue");
+            Check(orders.Count==1 && orders.All(j=>j.worker==workshop.Artisan) && workshop.AvailableCapacity(forge)==0 && workshop.GetQueue(forge)[0].elapsedSeconds==5,"queue");
             workshop.CollectFinished(inventory);
-            Check(orders.Count==1 && ledger.products==21 && inventory.GetItems().Count(i=>i.equipment?.isLocked==true)==1,
+            Check(orders.Count==1 && ledger.products==10 && inventory.GetItems().Count(i=>i.equipment?.isLocked==true)==1,
                 "no double production or unlock");
             Check(SaveSlots.Describe(3).backup,"backup after restart");
             var root=new GameObject("Load checks");
@@ -122,16 +123,16 @@ public sealed partial class GamePlaceholder
             {
                 var copy=root.AddComponent<GamePlaceholder>();
                 SaveSlots.Read(slot).Apply(copy);
-                Check(copy.gold==(slot==0?87654:87653+slot) && copy.visitors.accepted.Single()==copy.StarterGuest &&
+                Check(copy.gold==(slot==0?87654:87653+slot) && copy.visitors.accepted.Single()==copy.visitors.slots[0] &&
                     copy.blacksmithWorkshop.GetQueue(forge).Count==1,"slot "+slot);
             }
             // 恢复原槽的全局势力与随机状态，再验证推进。
             var next=root.AddComponent<GamePlaceholder>();
             SaveSlots.Read(1).Apply(next);
             Check(next.BeginNextTurn() && next.Today==2 && next.ledger.products==0 &&
-                next.blacksmithWorkshop.AvailableCapacity(forge)==210,"fresh production budget");
+                next.blacksmithWorkshop.AvailableCapacity(forge)==105,"fresh production budget");
             next.blacksmithWorkshop.ExecuteQueue(forge,next.inventory);
-            Check(next.ledger.products==1 && next.blacksmithWorkshop.AvailableCapacity(forge)==200 &&
+            Check(next.ledger.products==1 && next.blacksmithWorkshop.AvailableCapacity(forge)==100 &&
                 next.districtEvents.military==2 && next.districtEvents.artisan==1,"next day exactly once");
             DestroyImmediate(root);
         }

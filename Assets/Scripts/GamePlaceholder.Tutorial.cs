@@ -528,42 +528,14 @@ public sealed partial class GamePlaceholder
         finally { GUI.matrix = previous; CraftAudio.EndClick(control); }
     }
 
-    // 回合制新手剧本只引导真实柜台与锻造操作。依靠首位英雄的订单状态恢复进度。
     internal static bool StartWithLesson;
     private const int StarterId=0x545531;
     private bool StarterScenario => settings?.testScenario==StarterId;
-    private Visitor StarterGuest => StarterScenario && visitors.lastHero==1 &&
-        visitors.slots[0] is Visitor v && v.hero!=null && v.lines.Count>0 ? v : null;
-    private bool FirstLessonCraft(string id) => StarterGuest?.lines[0].id==id &&
-        blacksmithWorkshop.GetBlueprintMasteryPoints(id)==0;
-    private bool StarterQueued(Visitor guest) => blacksmithWorkshop.GetQueue(BlacksmithFunction.Forging)
-        .Any(job => job.blueprintId == guest.lines[0].id);
-    private bool StarterReady(Visitor guest)
-    {
-        visitorStock=inventory.GetItems();
-        return VisitReady(guest);
-    }
-    private void StarterHint(Rect rect,string hint)
-    {
-        if(!TutorialGuide.Enabled || !GUI.enabled || Event.current.type!=EventType.Repaint) return;
-        guideRect=GameUi.RootRect(rect,guideOrigin);
-        guideHint=hint;
-    }
-
     private void DrawGuidedGame()
     {
         if (!TutorialGuide.Enabled || !Teaching || gameSettingsOpen || battleViewOpen || decision != null)
         {
-            bool guide=TutorialGuide.Enabled && Event.current.type==EventType.Repaint && StarterGuest!=null &&
-                !gameSettingsOpen && !battleViewOpen && decision==null;
-            if(guide) {guideOrigin=Event.current.mousePosition;guideHint=null;}
             DrawGameUI();
-            if(guide && guideHint!=null && StarterGuest is Visitor guest)
-            {
-                if(selectedRequest==guest) tutorialGuide.DrawVisitorStep(guideRect,guideHint);
-                else tutorialGuide.Draw(guideRect,false,guideHint,"新手教程  ·  第一位英雄",
-                    $"为 {guest.hero.displayName} 交付 {guest.lines[0].ItemName} ×1，{guest.lines[0].Requirement}。");
-            }
             if (PracticeVisible && (!HasMapSelection || !mapInfoRect.Overlaps(new Rect(PracticeBox.position,new Vector2(392,390)))))
                 DrawPractice(PracticeState,PracticeBox,false);
             return;

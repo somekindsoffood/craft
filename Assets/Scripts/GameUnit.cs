@@ -70,7 +70,7 @@ public sealed partial class UnitEquipmentSlot
     public float equippedArmamentTotal;
     // 编队只保留累计数值，英雄保留完整装备实例以便换装。
     public EquipmentCombatStats equippedCombatStatTotal = new();
-    // 按武装贡献和精炼进度合计，保留封顶差异，不保存已消耗的物品实例。
+    // 按武装贡献和精炼进度合计，保留各组增量，不保存已消耗的物品实例。
     [Serializable]
     private sealed class RefiningGroup
     {
@@ -185,7 +185,7 @@ public sealed partial class UnitEquipmentSlot
     public int Remaining(int unitCount) => Mathf.Max(0, unitCount - equippedQuantity);
 
     public float Contribution(EquipmentItem item) => EquipmentQualityRules.CalculateArmamentPercent(
-        item.rank, item.quality, rank, fullArmamentQuality);
+        item.rank, item.quality, rank, fullArmamentQuality) + item.traits.Armament;
 
     // 英雄装备可以取回。换装时重新计算，避免沿用上一件的加成。
     internal void SetHeroItem(EquipmentItem item)
@@ -330,13 +330,13 @@ public sealed partial class UnitEquipmentSlot
         float gain = 0;
         foreach (var group in refining)
         {
-            float delta = Mathf.Clamp(200f - group.initial - group.bonus, 0, 30f);
+            const float delta = 30f;
             gain += delta * group.quantity;
             if (apply) group.bonus += delta;
         }
         if (apply)
         {
-            equippedArmamentTotal = Mathf.Min(200f * equippedQuantity, equippedArmamentTotal + gain);
+            equippedArmamentTotal += gain;
             armamentPercent = equippedArmamentTotal / count;
         }
         return gain / count;
@@ -408,14 +408,13 @@ public sealed partial class UnitEquipmentSlot
         if (equippedQuantity <= 0 || (saved.rank == rank && saved.fullArmamentQuality == fullArmamentQuality))
             return;
 
-        // 旧档未保存原物品，按贡献组平移基准，保留已精炼的增量并限制在 200% 内。
+        // 旧档未保存原物品，按贡献组平移基准，保留已精炼的增量。
         EnsureRefiningGroups();
         int steps = saved.rank - rank + (int)saved.fullArmamentQuality - (int)fullArmamentQuality;
         equippedArmamentTotal = 0;
         foreach (var group in refining)
         {
-            group.initial = Mathf.Clamp(group.initial + steps * EquipmentQualityRules.ArmamentStep, 0f, 200f);
-            group.bonus = Mathf.Min(group.bonus, 200f - group.initial);
+            group.initial = Mathf.Max(0f, group.initial + steps * EquipmentQualityRules.ArmamentStep);
             equippedArmamentTotal += group.quantity * (group.initial + group.bonus);
         }
     }

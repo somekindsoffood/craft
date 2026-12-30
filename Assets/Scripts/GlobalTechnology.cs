@@ -57,6 +57,7 @@ public sealed class GlobalTechnology
     {
         void Inherit(Technology station,Technology source) =>
             capacity[(int)station]=Mathf.Max(capacity[(int)station],capacity[(int)source]);
+        capacity[(int)Technology.Counter]=Mathf.Max(2,capacity[(int)Technology.Counter]);
         Inherit(Technology.Forging,Technology.Crafting);
         Inherit(Technology.Forging,Technology.Socketing);
         Inherit(Technology.Processing,Technology.Socketing);
@@ -67,6 +68,7 @@ public sealed class GlobalTechnology
         Technology.Forging + (int)BlacksmithFunctionRules.Station(function);
     internal static int Initial(Technology tech) => tech switch
     {
+        Technology.Counter => 2,
         Technology.GuildContracts => 1,
         Technology.GuildBoard => 3,
         Technology.Combat => 5,

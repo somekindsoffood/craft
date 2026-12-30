@@ -203,10 +203,10 @@ internal sealed partial class PartySkin
         new(1093,565,275,223), new(1380,553,251,238), new(1644,577,259,216)
     };
 
-    void DrawSetCrest(Rect area, DecorationStyle style)
+    internal void DrawSetCrest(Rect area, DecorationStyle style)
     {
         if (!setCrests || style == null) return;
-        RectInt b = setBounds[(int)style.race * 7 + style.rank - 1];
+        RectInt b = setBounds[(int)style.race * 7 + style.crest];
         float scale = Mathf.Min(area.width / b.width, area.height / b.height);
         Vector2 size = new Vector2(Mathf.Round(b.width * scale), Mathf.Round(b.height * scale));
         GUI.DrawTextureWithTexCoords(new Rect(area.center - size / 2, size), setCrests,
@@ -227,9 +227,11 @@ internal sealed partial class PartySkin
         float side = Mathf.Min(slot.width, slot.height);
         bool compact = side < 105;
         var atlas = setFrames[(int)style.race];
+        // 四阶风格沿用原图集的第 1、3、5、7 套边框。
+        int frameRank = 2 * style.rank - 1;
         if (atlas)
         {
-            Rect frame = compact ? FrameUV(style.rank, 182, 2, 72, 72) : FrameUV(style.rank, 2, 2, 176, 176);
+            Rect frame = compact ? FrameUV(frameRank, 182, 2, 72, 72) : FrameUV(frameRank, 2, 2, 176, 176);
             GUI.DrawTextureWithTexCoords(slot, atlas, frame);
         }
 
@@ -239,7 +241,7 @@ internal sealed partial class PartySkin
         float bottom = slot.yMax + (compact ? 0 : 2);
         if (atlas && !compact)
             GUI.DrawTextureWithTexCoords(new Rect(center - 36, bottom - 18, 72, 18), atlas,
-                FrameUV(style.rank, 2, 184, 160, 40));
+                FrameUV(frameRank, 2, 184, 160, 40));
         DrawSetCrest(new Rect(center - height, bottom - height, height * 2, height), style);
     }
 

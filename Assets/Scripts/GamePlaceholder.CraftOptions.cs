@@ -5,13 +5,17 @@ public sealed partial class GamePlaceholder
     private const float CraftOptionsHeight = 78;
     private string relicPickerRecipe;
 
+    private static string PrecisionText(CraftOptions opt) =>
+        opt.plan?.noPrecision==true ? "当前配置禁用精密制造" :
+        opt.plan?.Moon==true ? "精密制造 +1  ·  用料 +20%  产能消耗 +40%" : "精密制造 +1  ·  用料 +50%  产能消耗 +100%";
+
     private void DrawCraftOptions(Rect area, string blueprintId)
     {
         var options = blacksmithWorkshop.OptionsFor(blueprintId);
         var preciseArea=new Rect(area.x,area.y,area.width,24);
-        if(IconToggle(new Rect(area.x,area.y,24,24),options.precise,"精密制造",r=>BenchGlyph(r,6),preciseArea))
+        if(IconToggle(new Rect(area.x,area.y,24,24),options.precise,"精密制造",r=>BenchGlyph(r,6),preciseArea) && (options.precise || options.plan?.noPrecision!=true))
             blacksmithWorkshop.SetOptions(blueprintId, new CraftOptions(!options.precise, options.relic));
-        GUI.Label(new Rect(area.x+30,area.y,area.width-30,24),"精密制造 +1  ·  用料 ×1.5  产能消耗 ×2",smallStyle);
+        GUI.Label(new Rect(area.x+30,area.y,area.width-30,24),PrecisionText(options),smallStyle);
 
         var relic = options.relic;
         var slot = new Rect(area.x, area.y + 28, 48, 48);
@@ -19,11 +23,15 @@ public sealed partial class GamePlaceholder
         if(IconToggle(slot,relic!=null,relic?.displayName??"添加圣遗物",r=>{
             if(relic==null) BenchGlyph(r,7);
             else partySkin.Relic(r,relic);
-        },row)) relicPickerRecipe=blueprintId;
+        },row))
+        {
+            if(options.plan?.noRelic==true) blacksmithWorkshop.SetOptions(blueprintId,new CraftOptions(options.precise,0));
+            else relicPickerRecipe=blueprintId;
+        }
         GUI.Label(new Rect(slot.xMax + 9, slot.y + 2, area.width - 57, 22),
             relic == null ? "圣遗物" : relic.displayName, labelStyle);
         GUI.Label(new Rect(slot.xMax + 9, slot.y + 24, area.width - 57, 21),
-            relic == null ? "点击选择 · 可不使用" : $"{relic.Label}   +{options.RelicScore(EquipmentRegistry.Find(blueprintId).rank):0.##}", smallStyle);
+            options.plan?.noRelic==true ? (relic==null?"当前配置禁用圣遗物":"点击移除圣遗物") : relic == null ? "点击选择 · 可不使用" : $"{relic.Label}   +{options.RelicScore(EquipmentRegistry.Find(blueprintId).rank):0.##}", smallStyle);
     }
 
     private void DrawRelicPicker(Rect panel)

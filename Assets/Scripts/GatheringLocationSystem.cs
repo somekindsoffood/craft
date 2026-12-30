@@ -207,7 +207,7 @@ public static class GatheringLocationSystem
 
     /// <summary>结算一个已完成的采集周期；进度按整座资源点最大储量等比例消耗。</summary>
     public static GatheringResult CompleteGatheringCycle(GatheringLocationState state,
-        System.Random random, float modifier = 1f, GameCharacter worker = null, int bonusPercent = 0)
+        System.Random random, float modifier = 1f, GameCharacter worker = null, int bonusPercent = 0, int qualityBonus = 0)
     {
         var result = new GatheringResult();
         GatheringLocationDefinition definition = state?.Definition;
@@ -250,7 +250,7 @@ public static class GatheringLocationSystem
         if (units > 0)
         {
             int multiplier = state.QuantityMultiplier;
-            var quality = RollQuality(random, state.inExtraSeam ? state.extraQuality : 0);
+            var quality = RollQuality(random, state.inExtraSeam ? state.extraQuality : 0,qualityBonus);
             var rolled = new List<(GatheringResourceType type, int rank)>();
             bool hasPrimary = false;
             for (int index = 0; index < units; index++)
@@ -444,11 +444,12 @@ public static class GatheringLocationSystem
             1, ItemRegistry.MaterialTiers);
     }
 
-    private static ItemQuality RollQuality(System.Random random, int bonus)
+    private static ItemQuality RollQuality(System.Random random, int bonus,int qualityBonus=0)
     {
         int roll = random.Next(100);
         // 同轮共享品质。额外矿脉由普通档转出 5/10% 优质或 15% 完美。
         if (roll < bonus) return bonus == 15 ? ItemQuality.Perfect : ItemQuality.Fine;
+        if (roll < bonus+qualityBonus) return ItemQuality.Fine;
         if (roll < 63) return ItemQuality.Normal;
         if (roll < 95) return ItemQuality.Fine;
         return ItemQuality.Perfect;

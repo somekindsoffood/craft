@@ -296,7 +296,7 @@ public static class GuildChecks
         a.Supply(bag,league.rng);
         var chest=a.lots[11];
         a.Exchange(chest,league.day,bag,null,league.rng);
-        Check(bag.GetItems().Any(x=>x.key==chest.goods[0].key && x.key!=null),"chest key");
+        Check(bag.GetItems().Any(x=>x.item?.definitionId==chest.goods[0].item.definitionId && x.key==null),"keyless chest");
         var mage=league.offices[4];
         var t=league.Create(Guild.Magic,1,1);
         mage.board.Add(t);
@@ -525,7 +525,7 @@ public static class GuildChecks
                 foreach(var lot in g.lots)
                 {
                     Check(lot.price>0 && lot.goods.Count>0 && lot.goods.All(x=>x!=null && x.quantity>0),"lot "+lot.product);
-                    if(lot.product==GuildProduct.Chest) Check(lot.goods[0].key!=null,"chest");
+                    if(lot.product==GuildProduct.Chest) Check(TreasureChest.IsChest(lot.goods[0].item?.definitionId),"chest");
                     if(lot.product is GuildProduct.Plan or GuildProduct.GemPlan)
                         Check(BlueprintOffer.Find(lot.goods[0].item.definitionId)!=null,"paper");
                     totals[k,(int)lot.product]++;

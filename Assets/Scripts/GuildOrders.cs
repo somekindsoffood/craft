@@ -373,7 +373,7 @@ internal sealed partial class GuildLeague
             void Gem(GuildGoal goal,int stat=0,int legacy=0,string key=null)
             {
                 foreach(var t in Tracking(goal))
-                    if(x.rank>=t.spec.gemRank && stat>=(t.spec.stat==0 ? legacy : t.spec.stat)) t.Step(key:key);
+                    if(x.rank>=t.spec.gemRank && stat>=(t.spec.stat==0 ? legacy : t.spec.stat)) t.Step(job.OutputCount,key);
             }
             Gem(Cut);
             Gem(Series,key:((int.Parse(x.definitionId.Substring(4))-1)/5).ToString());
@@ -383,7 +383,7 @@ internal sealed partial class GuildLeague
             Gem(Pattern,a.pattern,230);
             Gem(Clarity,a.quality,250);
             Gem(Flawless,Math.Min(a.luster,Math.Min(a.pattern,a.quality)),180);
-            if(x.rank>=4) Record(GrandCut);
+            if(x.rank>=4) Record(GrandCut,job.OutputCount);
             Gem(Masterpiece,a.quality+a.luster+a.pattern,700);
             return;
         }
@@ -391,7 +391,7 @@ internal sealed partial class GuildLeague
         if(job.IsBlueprintJob)
         {
             forge=Math.Max(forge,gear.rank);
-            int n=job.doubleOutput ? 2 : 1;
+            int n=job.OutputCount;
             void Made(GuildGoal goal,string key=null)
             {
                 foreach(var t in Tracking(goal))
@@ -406,7 +406,7 @@ internal sealed partial class GuildLeague
             if(gear.quality>=EquipmentQuality.Legendary) Made(Legendary);
             return;
         }
-        if(job.function==BlacksmithFunction.Decoration && gear.decorationStyleRank>0) Record(Styled,rank:gear.rank);
+        if(job.function==BlacksmithFunction.Decoration && !job.decorationFailed && gear.decorationStyleRank>0) Record(Styled,rank:gear.rank);
         if(job.function==BlacksmithFunction.Socketing) Record(Socket,key:gear.instanceId,rank:gear.rank);
         if(job.function!=BlacksmithFunction.Enchanting) return;
         if(job.processingOption==EquipmentProcessingOption.Engrave) Record(Vessel,key:gear.instanceId,rank:gear.rank);

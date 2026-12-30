@@ -4,21 +4,21 @@ using System.Linq;
 using Random = System.Random;
 using static ChestRewards.Reward;
 
-// 开箱独立于商店、锻造和钥匙。箱阶决定属性区间，每一抽的奖励阶决定物品与数量。
+// 开箱独立于商店和锻造。箱阶决定属性区间，每一抽的奖励阶决定物品与数量。
 internal static class ChestRewards
 {
-    internal enum Reward { Materials, Gear, Blueprint, Rune, Raw, Gem, GemPlan, Scroll, Supplies, Decoration, Relic }
+    internal enum Reward { Materials, Gear, Blueprint, Rune, Raw, Gem, GemPlan, Scroll, Supplies, Decoration, Relic, Module, Tool }
     private static readonly string[] labels =
-        { "制造材料", "成品装备", "装备图纸", "符文", "原石", "成品宝石", "宝石图纸", "升星卷轴", "加工品", "装饰材料", "圣遗物" };
+        { "制造材料", "成品装备", "装备图纸", "符文", "原石", "成品宝石", "宝石图纸", "升星卷轴", "加工品", "装饰材料", "圣遗物", "工具模块", "主工具" };
     // 行与 ChestType 一致，列与 Reward 一致。
     private static readonly int[][] weights =
     {
-        new[] {28,12,12,10,14,1, 4,4, 8, 5,2},
-        new[] {12,35,16,10, 5,1, 2,4, 7, 6,2},
-        new[] {15, 6,25, 8, 6,1, 6,8,16, 6,3},
-        new[] { 8, 5, 5,10,37,5,14,4, 5, 5,2},
-        new[] {10,15,12,12,10,3, 7,6,10,10,5},
-        new[] {10, 7, 7,38,10,2, 5,4, 7, 8,2}
+        new[] {14,10,16,9,12,1,5,10,6,4,2,9,2},
+        new[] {6,29,20,9,4,1,2,9,5,5,2,6,2},
+        new[] {6,4,26,5,4,1,7,15,10,4,3,12,3},
+        new[] {4,3,6,8,30,5,17,8,3,4,2,8,2},
+        new[] {4,11,14,10,8,3,8,10,6,8,6,9,3},
+        new[] {4,5,9,32,8,2,6,9,5,6,3,9,2}
     };
     private static readonly int[] themeCounts = {1,1,2,3};
 
@@ -62,58 +62,58 @@ internal static class ChestRewards
     internal static readonly Pool[,] Themes =
     {
         {
-            new(ChestType.Supplies, "松木", new(Materials,60), new(Blueprint,25), new(Supplies,15))
+            new(ChestType.Supplies, "松木", new(Materials,30), new(Blueprint,30), new(Scroll,15), new(Supplies,15), new(Module,10,"材料模块"))
                 { gear = d => d.category is "弓" or "法杖" or "长矛" },
-            new(ChestType.Arsenal, "赤铜", new(Gear,60), new(Materials,25), new(Decoration,15))
+            new(ChestType.Arsenal, "赤铜", new(Gear,45), new(Materials,10), new(Decoration,10), new(Blueprint,20), new(Module,15,"锻造模块"))
                 { gear = d => d.category is "剑" or "战斧" or "头盔" or "盾牌" },
-            new(ChestType.Workshop, "学徒", new(Blueprint,50), new(Supplies,35), new(Scroll,15))
+            new(ChestType.Workshop, "学徒", new(Blueprint,50), new(Scroll,20), new(Supplies,5), new(Module,15), new(Tool,10))
         },
         {
-            new(ChestType.Supplies, "青藤", new(Materials,45), ByOrigin(30,RuneOrigin.Nature), new(Raw,25,"森语原石", family: 2))
+            new(ChestType.Supplies, "青藤", new(Materials,25), ByOrigin(25,RuneOrigin.Nature), new(Raw,20,"森语原石", family:2), new(Blueprint,15), new(Module,15,"材料模块"))
                 { gear = d => d.category is "皮甲" or "鞋子" or "弓", series = new[] {2}, race = DecorationRace.Elf },
-            new(ChestType.Arsenal, "猎鹰", new(Gear,50,"远程装备", equipment: Ranged), new(Blueprint,30,"远程图纸", equipment: Ranged), ByType(20,RuneType.Battle))
+            new(ChestType.Arsenal, "猎鹰", new(Gear,35,"远程装备",equipment:Ranged), new(Blueprint,35,"远程图纸",equipment:Ranged), ByType(15,RuneType.Battle), new(Module,15,"锻造模块"))
                 { gear = Ranged, race = DecorationRace.Elf },
-            new(ChestType.Jewels, "琥珀", new(Raw,65), new(GemPlan,25), new(Gem,10))
+            new(ChestType.Jewels, "琥珀", new(Raw,40), new(GemPlan,30), new(Gem,10), new(Module,15,"宝石模块"), new(Tool,5,"加工主工具"))
                 { series = new[] {4,2} }
         },
         {
-            new(ChestType.Supplies, "黑铁", new(Materials,45), new(Gear,35,"防具", equipment: Armor), ByOrigin(20,RuneOrigin.Earth))
+            new(ChestType.Supplies, "黑铁", new(Materials,20), new(Gear,30,"防具",equipment:Armor), new(Blueprint,20,"防具图纸",equipment:Armor), ByOrigin(15,RuneOrigin.Earth), new(Module,15,"加工模块"))
                 { gear = d => d.category is "铠甲" or "装甲" or "盾牌" or "战锤", race = DecorationRace.Dwarf, rune = d => d.runeType == RuneType.Guardian },
-            new(ChestType.Arsenal, "战旗", new(Gear,50), ByType(30,RuneType.Battle), ByType(20,RuneType.Guardian))
+            new(ChestType.Arsenal, "战旗", new(Gear,35), ByType(20,RuneType.Battle), ByType(15,RuneType.Guardian), new(Blueprint,20,"制式图纸",equipment:d=>BlueprintCatalog.For(d.id).Level(BlueprintTrait.制式)>=0), new(Module,10,"锻造模块"))
                 { gear = d => d.category is "剑" or "战斧" or "长矛" or "护手", race = DecorationRace.Human },
-            new(ChestType.Runes, "符文", new Option(Rune,100)) { gear = d => d.category is "法杖" or "戒指" or "护身符" }
+            new(ChestType.Runes, "符文", new(Rune,65), new(Scroll,10), new(Module,20,"符文模块"), new(Tool,5,"魔法主工具")) { gear = d => d.category is "法杖" or "戒指" or "护身符" }
         },
         {
-            new(ChestType.Jewels, "冰霜", new(Raw,45,"霜蓝原石", family: 1), ByType(40,RuneType.Element), new(Gem,15,"霜蓝宝石", family: 1))
+            new(ChestType.Jewels, "冰霜", new(Raw,30,"霜蓝原石",family:1), ByType(25,RuneType.Element), new(Gem,15,"霜蓝宝石",family:1), new(GemPlan,15), new(Module,15,"宝石模块"))
                 { gear = d => d.category is "法杖" or "法袍" or "戒指", series = new[] {1}, rune = d => d.origin == RuneOrigin.Void },
-            new(ChestType.Dungeon, "黄金", new(Raw,45,"曜金原石", family: 4), new(Gear,30,"精良以上装备", minimum:EquipmentQuality.Excellent), new(Decoration,25))
+            new(ChestType.Dungeon, "黄金", new(Raw,25,"曜金原石",family:4), new(Gear,25,"精良以上装备",minimum:EquipmentQuality.Excellent), new(Decoration,15), new(Module,20,"装饰模块"), new(Tool,5), new(Scroll,10))
                 { gear = d => d.category is "戒指" or "护身符" or "铠甲", series = new[] {4}, race = DecorationRace.Human,
                   rune = d => d.origin is RuneOrigin.StarSea or RuneOrigin.Creation },
-            new(ChestType.Workshop, "秘匠", new(Blueprint,50), new(Scroll,25), new(Supplies,25))
+            new(ChestType.Workshop, "秘匠", new(Blueprint,35), new(Scroll,25), new(Supplies,10), new(Module,20), new(Tool,10))
                 { gear = d => d.category is "科学部件" or "强化石", race = DecorationRace.Dwarf }
         },
         {
-            new(ChestType.Supplies, "龙骨", new(Materials,45), new(Rune,35,"龙族符文",Dragon), new(Gear,20,"重型装备", equipment: Heavy))
+            new(ChestType.Supplies, "龙骨", new(Materials,20), new(Rune,25,"龙族符文",Dragon), new(Gear,20,"重型装备",equipment:Heavy), new(Blueprint,20,"重型图纸",equipment:Heavy), new(Module,15,"锻造模块"))
                 { gear = Heavy, series = new[] {0}, race = DecorationRace.Dwarf },
-            new(ChestType.Runes, "血月", ByType(40,RuneType.Curse), ByType(35,RuneType.Destruction), new(Raw,25,"暮紫原石", family: 3))
+            new(ChestType.Runes, "血月", ByType(30,RuneType.Curse), ByType(25,RuneType.Destruction), new(Raw,15,"暮紫原石",family:3), new(Module,20,"符文模块"), new(Relic,10))
                 { gear = d => d.category is "匕首" or "剑" or "法杖", series = new[] {3,5}, rune = d => d.origin == RuneOrigin.Underworld },
-            new(ChestType.Jewels, "星辉", new(Raw,50), new(GemPlan,35), new(Gem,15))
+            new(ChestType.Jewels, "星辉", new(Raw,25), new(GemPlan,30), new(Gem,15), new(Module,20,"宝石模块"), new(Tool,10,"加工主工具"))
                 { gear = d => d.category is "法杖" or "戒指" or "护身符", series = new[] {5,4}, race = DecorationRace.Elf, rune = d => d.origin == RuneOrigin.StarSea }
         },
         {
-            new(ChestType.Runes, "深渊", ByOrigin(40,RuneOrigin.Void), ByOrigin(35,RuneOrigin.Chaos), new(Raw,25,"虚空原石", family: 6))
+            new(ChestType.Runes, "深渊", ByOrigin(25,RuneOrigin.Void), ByOrigin(25,RuneOrigin.Chaos), new(Raw,15,"虚空原石",family:6), new(Relic,15), new(Module,20,"魔法模块"))
                 { gear = d => d.category is "匕首" or "法杖" or "法袍", series = new[] {6} },
-            new(ChestType.Arsenal, "王冠", new(Gear,45,"精良以上装备", minimum:EquipmentQuality.Excellent), new(Decoration,35), new(Blueprint,20))
+            new(ChestType.Arsenal, "王冠", new(Gear,30,"精良以上装备",minimum:EquipmentQuality.Excellent), new(Decoration,15), new(Blueprint,25,"特殊图纸",equipment:d=>BlueprintCatalog.For(d.id).Count>0), new(Module,20,"装饰模块"), new(Tool,10))
                 { gear = d => d.category is "头盔" or "戒指" or "护身符", race = DecorationRace.Human,
                   rune = d => d.origin == RuneOrigin.Creation || d.runeType == RuneType.Guardian },
-            new(ChestType.Dungeon, "万象", new(Blueprint,35), new(Rune,35), new(GemPlan,30))
+            new(ChestType.Dungeon, "万象", new(Blueprint,25), new(Rune,20), new(GemPlan,20), new(Scroll,15), new(Module,15), new(Tool,5))
         },
         {
-            new(ChestType.Supplies, "创世", new(Materials,50), ByOrigin(30,RuneOrigin.Creation), new(Raw,20))
+            new(ChestType.Supplies, "创世", new(Materials,20), ByOrigin(25,RuneOrigin.Creation), new(Raw,15), new(Blueprint,20,"特殊图纸",equipment:d=>BlueprintCatalog.For(d.id).Count>0), new(Relic,10), new(Module,10))
                 { series = new[] {0,2} },
-            new(ChestType.Arsenal, "圣辉", new(Gear,60,"史诗以上装备", minimum:EquipmentQuality.Epic), ByType(20,RuneType.Guardian), ByType(20,RuneType.Battle))
+            new(ChestType.Arsenal, "圣辉", new(Gear,40,"史诗以上装备",minimum:EquipmentQuality.Epic), ByType(15,RuneType.Guardian), ByType(15,RuneType.Battle), new(Blueprint,15,"英雄图纸",equipment:d=>BlueprintCatalog.For(d.id).Level(BlueprintTrait.英雄)>=0), new(Module,15,"锻造模块"))
                 { gear = d => d.type == EquipmentType.Weapon || d.category is "铠甲" or "盾牌", race = DecorationRace.Human, series = new[] {4} },
-            new(ChestType.Workshop, "永恒", new(Blueprint,40), new(Scroll,30), new(GemPlan,30))
+            new(ChestType.Workshop, "永恒", new(Blueprint,30,"特殊图纸",equipment:d=>BlueprintCatalog.For(d.id).Count>0), new(Scroll,25), new(GemPlan,15), new(Module,15,"四阶模块"), new(Tool,10,"四阶主工具"), new(Relic,5))
         }
     };
 
@@ -203,7 +203,7 @@ internal static class ChestRewards
         }
 
         public string Draw(int tier, ChestSize size, int index, Random rng, BlueprintProficiencyTracker owned,
-            List<InventoryItem> items, List<string> blueprints)
+            List<InventoryItem> items, List<string> blueprints, Action<bool,string> awardPart=null)
         {
             bool Unavailable(string id) => owned.HasBlueprint(id) || blueprints.Contains(id);
             int roll = rng.Next(100);
@@ -213,6 +213,10 @@ internal static class ChestRewards
             string prefix = $"{index + 1}. {(themed ? "主题" : "通用")}抽  ";
             switch (option.reward)
             {
+                case Tool:
+                case Module:
+                    awardPart?.Invoke(option.reward==Tool,option.label);
+                    return prefix+option.label;
                 case Materials:
                     int count = rng.Next(4,6);
                     var bundle = MaterialBundle(rank,count,rng);

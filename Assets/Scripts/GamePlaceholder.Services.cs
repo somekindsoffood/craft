@@ -113,7 +113,7 @@ public sealed partial class GamePlaceholder
                     $"{slot.CategoryLabel}  {slot.equippedQuantity}/{unit.formationCount}    {slot.armamentPercent:0.#}% → {after:0.#}%", siteCaption);
                 y += 24;
             }
-            GUI.Label(new Rect(350, 359, 395, 26), price == 0 ? "没有可精炼装备，或已达到上限。" :
+            GUI.Label(new Rect(350, 359, 395, 26), price == 0 ? "没有可精炼的已配发装备。" :
                 "现有装备每件提升最多 30 点，数量不变。", siteCaption);
         }
         else

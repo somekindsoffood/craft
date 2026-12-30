@@ -3,7 +3,7 @@ using UnityEngine;
 // 箭头旁说明具体操作，中下方保留当前目标。提示层只参与绘制，点击仍交给原控件。
 internal sealed class TutorialGuide
 {
-    // 暂停箭头和点击区域限制，教学任务及首位英雄订单仍按游戏规则推进。
+    // 暂停箭头和点击区域限制，新手开局不指定访客英雄。
     internal static bool Enabled => false;
     private static readonly Color32 Gold = new(255,202,77,255), Ink = new(37,29,27,248);
     private GUIStyle title, goal, key, detail;
@@ -72,23 +72,6 @@ internal sealed class TutorialGuide
         DrawBox(panel);
         GUI.Label(new Rect(panel.x+10,panel.y+9,width-20,24),chapter,title);
         GUI.Label(new Rect(panel.x+20,panel.y+36,width-40,panel.height-48),content,goal);
-    }
-
-    // 访客面板中下方已有奖励和招募按钮，将提示移到面板上沿。
-    internal void DrawVisitorStep(Rect target,string instruction)
-    {
-        title ??= PartySkin.Label(17,Gold,true,true);
-        detail ??= PartySkin.Label(19,Color.white,true,true,true);
-        float w=Mathf.Min(850,GameUi.Width-40);
-        var panel=new Rect((GameUi.Width-w)*.5f,8,w,76);
-        DrawBox(panel);
-        GUI.Label(new Rect(panel.x+10,panel.y+6,w-20,25),"新手教程  ·  第一位英雄",title);
-        GUI.Label(new Rect(panel.x+10,panel.y+32,w-20,36),instruction,detail);
-        Frame(target);
-        if(target.center.y>GameUi.Height*.7f)
-            Arrow(new Vector2(target.center.x,target.yMin-10),90);
-        else
-            Arrow(new Vector2(target.xMin-10,target.center.y),0);
     }
 
     private static void DrawBox(Rect rect)

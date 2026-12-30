@@ -106,7 +106,7 @@ public sealed partial class GamePlaceholder
 {
     private PracticeProgress PracticeState => LessonState?.step == Lesson.Complete
         ? LessonState.practice ??= new PracticeProgress() : null;
-    // 预览与实际发放共用配方。预览不创建物品、不掷宝箱钥匙，也不改变图纸解锁状态。
+    // 预览与实际发放共用配方。预览不创建物品，也不改变图纸解锁状态。
     private sealed class TutorialRewards
     {
         private readonly GamePlaceholder game;
@@ -119,7 +119,7 @@ public sealed partial class GamePlaceholder
         internal void Coins(int count)
         {
             if (count <= 0) return;
-            if (grant) game.gold += count;
+            if (grant) { game.gold += count; game.ledger.income+=count; }
             icons.Add((CoinId,count));
             lines.Add($"{count:N0} 金币");
         }
@@ -252,7 +252,7 @@ public sealed partial class GamePlaceholder
             PracticeAction(PracticeEvent.Process);
         else if (job.function == BlacksmithFunction.Socketing && gear.SocketedGem != null)
             PracticeAction(PracticeEvent.Socket);
-        else if (job.function == BlacksmithFunction.Decoration && gear.decorationStyleRank > 0)
+        else if (job.function == BlacksmithFunction.Decoration && !job.decorationFailed && gear.decorationStyleRank > 0)
             PracticeAction(PracticeEvent.Style);
         else if (job.function == BlacksmithFunction.Enchanting && job.processingOption == EquipmentProcessingOption.Enchant &&
             job.runes.Count > 0 && job.runes.All(r=>gear.socketedRunes.Any(x=>x.instanceId==r.instanceId)))
@@ -262,6 +262,12 @@ public sealed partial class GamePlaceholder
     private void EarnGold(int value)
     {
         gold += value;
+        RecordIncome(value);
+    }
+
+    private void RecordIncome(int value)
+    {
+        if(value>0 && ledger.initialized) ledger.income+=value;
         PracticeAction(PracticeEvent.Income,value);
     }
 

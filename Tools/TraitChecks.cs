@@ -72,7 +72,7 @@ public static class TraitChecks
         var binary = new BinaryWriter(legacy);
         var fields = typeof(GameCharacter).GetFields(System.Reflection.BindingFlags.Public |
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-            .Where(f => f.Name != nameof(GameCharacter.trait)).OrderBy(f=>f.Name,StringComparer.Ordinal).ToArray();
+            .Where(f => f.Name != nameof(GameCharacter.trait) && f.Name!="master").OrderBy(f=>f.Name,StringComparer.Ordinal).ToArray();
         binary.Write(1);
         binary.Write("GameCharacter|" + string.Join("|", fields.Select(f=>f.Name + ":" + f.FieldType)));
         var old = new GameCharacter { id="old", displayName="old", professionId="human_warrior", level=4,
@@ -136,12 +136,12 @@ public static class TraitChecks
         tree.Maximize(GlobalTechnology.Station(magic));
         foreach(var id in new[]{炉火纯青,炉火纯青,勤勉,精益求精})
             Check(smith.AssignWorker(forge,Worker(id),out _),"assignment");
-        Near(smith.ManufactureTraits(forge,false),.85f*.92f,"same counted once");
-        Near(smith.ManufactureTraits(forge,true),.85f*.92f*.85f,"precise");
+        Near(smith.ManufactureTraits(forge,false),.77f,"same counted once");
+        Near(smith.ManufactureTraits(forge,true),.62f,"precise");
         Near(smith.ManufactureTraits(magic,false),1,"isolated");
         foreach(var id in new[]{精雕细琢,符文通晓,符文通晓})
             Check(smith.AssignWorker(magic,Worker(id),out _),"magic");
-        Near(smith.ProcessingTraits(magic,EquipmentProcessingOption.Engrave),.8f*.75f,"engrave");
+        Near(smith.ProcessingTraits(magic,EquipmentProcessingOption.Engrave),.55f,"engrave");
         Near(smith.ProcessingTraits(magic,EquipmentProcessingOption.Enchant),.75f,"rune");
         var worker=smith.GetWorkers(forge)[0];
         worker.AddProductionExperience(20000);
@@ -155,12 +155,14 @@ public static class TraitChecks
         smith.BlueprintProficiency.Unlock(recipe.id);
         foreach(var item in recipe.materialRequirements) bag.Receive(ItemRegistry.CreateInstance(item.id).ToInventoryItem(100));
         float time=smith.GetBlueprintDurationSeconds(forge,recipe,bag);
-        Near(time,recipe.craftTimeSeconds*.85f*.92f,"preview");
+        Near(time,recipe.craftTimeSeconds*.77f,"preview");
         for(int n=0;n<4;n++) Check(smith.TryEnqueueBlueprint(forge,recipe,bag,out var msg),msg);
         var jobs=smith.GetQueue(forge);
         Check(jobs.Count==4 && jobs.All(j=>j.durationSeconds==time && j.qualityScore==jobs[0].qualityScore),"jobs");
         smith.Tick(time+.5f,bag);
-        Check(jobs.Count==0,"parallel finish");
+        Check(jobs.Count==3,"one shared forge budget");
+        smith.Tick(time*3,bag);
+        Check(jobs.Count==0,"finish remaining FIFO jobs");
         Near(BlacksmithWorkshopSystem.SocketChance(Worker(开孔能手)),.6f,"socket");
         Check(BlacksmithWorkshopSystem.DecorationCost(7,Worker(艺术家))==595,"decoration");
         Near(new GemCutRisk(Worker(火眼金睛)).ChanceFor(0),21,"loss");

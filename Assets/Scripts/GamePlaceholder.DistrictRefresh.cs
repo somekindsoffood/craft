@@ -171,7 +171,14 @@ public sealed partial class GamePlaceholder
         node.resource=new WorldLocation{type=WorldLocationType.Gathering,gathering=state,name=pick.displayName};
         node.name=pick.displayName;
         node.guarded=!starter && rng.Next(100)<guardOdds[pick.rank-1,rich];
-        if(node.guarded) node.guards=BuildDistrictGuards(node,c,rng);
+        if(node.guarded)
+        {
+            node.guardGrade=Math.Min(3,1+rich);
+            node.guards=BuildDistrictGuards(node,c,rng);
+        }
+        int scale=node.guarded?new[]{100,140,180,240}[node.guardGrade]:new[]{65,80,100,100}[rich];
+        state.maxReserve=state.remainingReserve=Math.Max(1,(state.maxReserve*scale+50)/100);
+
         board.Add(node,rng);
         node.resource.tile=new Vector2Int(node.column,node.row);
     }
@@ -212,6 +219,9 @@ public sealed partial class GamePlaceholder
             var u=pool[rng.Next(pool.Count)].Copy();
             float fill=patrol?rng.Next(25,46):e.elite?rng.Next(70,101):rng.Next(40,71);
             u.formationCount=Math.Max(1,Mathf.RoundToInt(u.maxFormationCount*fill/100));
+            if(e.rank==1 && patrol) u.formationCount=Math.Min(u.maxFormationCount,rng.Next(4,9));
+            if(e.rank==1 && e.kind==D.Resource && e.guardGrade is 1 or 2)
+                u.formationCount=Math.Min(u.maxFormationCount,e.guardGrade==1?rng.Next(6,11):rng.Next(10,19));
             u.injuredCount=0;
             army.TryAddUnit(u);
         }

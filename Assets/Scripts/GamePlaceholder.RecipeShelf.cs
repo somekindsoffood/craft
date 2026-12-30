@@ -125,7 +125,7 @@ public sealed partial class GamePlaceholder
 
     private void RecipeMarks(Rect card,string id)
     {
-        var fav=new Rect(card.xMax-74,card.y+5,31,31);
+        var fav=new Rect(card.x+6,card.y+5,31,31);
         var pin=new Rect(card.xMax-38,card.y+5,31,31);
         if(RecipeSwitch(fav,8,favoritePlans.Contains(id),"收藏图纸 · 在工坊中优先显示"))
         {
@@ -297,18 +297,29 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private void MaterialRow(Rect area,List<(string id,string name,int held,int amount)> parts)
+    private void MaterialRow(Rect area,List<(string id,string name,int held,int amount)> parts,float cost,bool hover)
     {
-        float step=Mathf.Min(59,area.width/Mathf.Max(1,parts.Count));
-        float x=area.center.x-step*parts.Count*.5f;
+        string amount=cost.ToString("0.##");
+        float price=Mathf.Min(area.width*.38f,34+partySkin.strong.CalcSize(new GUIContent(amount)).x);
+        float step=Mathf.Min(59,(area.width-price-6)/Mathf.Max(1,parts.Count));
+        float x=area.center.x-(price+6+step*parts.Count)*.5f;
+        var capacity=new Rect(x,area.y,price,area.height);
+        float emblem=Mathf.Clamp(price-amount.Length*9-6,20,30);
+        CapacityIcon(new Rect(x,area.center.y-emblem/2,emblem,emblem));
+        GUI.Label(new Rect(x+emblem+1,area.y,price-emblem,area.height),amount,partySkin.strong);
+        if(hover && capacity.Contains(Event.current.mousePosition)) craftTip="每件消耗 "+FormatCraftDuration(cost);
+        x+=price+6;
+        PartySkin.Fill(new Rect(x-4,area.y+5,1,area.height-10),PaperGold);
         foreach(var p in parts)
         {
             var cell=new Rect(x,area.y,step,area.height);
             float size=Mathf.Min(area.height-1,step-5);
             var icon=AtCenter(cell.center-new Vector2(3,1),size,size);
             DrawResource(icon,p.id);
-            DrawMapCount(new Vector2(icon.xMax-3,icon.yMax-5),CountdownSize(),p.amount,CountdownInk,"*");
-            if(cell.Contains(Event.current.mousePosition))
+            float digits=Mathf.Min(CountdownSize(),step*.56f);
+            float offset=p.amount>=10?digits*.53f:digits*.34f;
+            DrawMapCount(new Vector2(Mathf.Min(icon.xMax,cell.xMax-offset),area.yMax-7),digits,p.amount,CountdownInk,"*");
+            if(hover && cell.Contains(Event.current.mousePosition))
                 craftTip=$"{p.name}    持有 {p.held} / 需要 {p.amount}"+(p.held<p.amount?"    材料不足":"");
             x+=step;
         }
@@ -341,12 +352,16 @@ public sealed partial class GamePlaceholder
         if(RecipeSwitch(Cell(3),5,blacksmithPreferHighQualityMaterials.Contains(id),"优先使用高品质原料"))
             if(!blacksmithPreferHighQualityMaterials.Add(id)) blacksmithPreferHighQualityMaterials.Remove(id);
         var opt=blacksmithWorkshop.OptionsFor(id);
-        if(RecipeSwitch(Cell(4),6,opt.precise,"精密制造 · 用料增加一半，产能消耗翻倍"))
+        if(RecipeSwitch(Cell(4),6,opt.precise,PrecisionText(opt)) && (opt.precise || opt.plan?.noPrecision!=true))
             blacksmithWorkshop.SetOptions(id,new CraftOptions(!opt.precise,opt.relic));
         string tip = opt.relic == null ? "添加圣遗物" :
             $"{opt.relic.displayName}  ·  本图纸品质评分 +{opt.RelicScore(EquipmentRegistry.Find(id).rank):0.##}";
+        if(opt.plan?.noRelic==true) tip=opt.relic==null ? "当前配置禁用圣遗物" : "当前配置禁用圣遗物，点击移除";
         if(RecipeSwitch(Cell(5),7,opt.relic!=null,tip,opt.relic))
-            relicPickerRecipe=id;
+        {
+            if(opt.plan?.noRelic==true) blacksmithWorkshop.SetOptions(id,new CraftOptions(opt.precise,0));
+            else relicPickerRecipe=id;
+        }
     }
 
     // 数量按基地库存统计，同一图纸不同品质、加工和锁定状态都计入持有。
@@ -362,26 +377,42 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private Rect RecipeImage(Rect card,Texture2D icon,string id,string name,int rank,int available,bool hover)
+    private static readonly Color32[] PlanColors={
+        default,new(104,178,113,255),new(83,137,197,255),new(189,114,62,255),
+        new(46,182,168,255),new(205,72,62,255),new(144,94,208,255),
+        new(97,188,235,255),new(216,112,164,255),new(231,175,47,255)
+    };
+
+    private void DrawPlanArt(Rect area,Texture2D icon,string id)
+    {
+        float size=Mathf.Min(area.width,area.height);
+        var traits=KnownTraits(id);
+        for(int i=0;i<traits.Count;i++)
+        {
+            var trait=traits.At(i);
+            var color=PlanColors[(int)trait];
+            float diameter=size-i*11;
+            var circle=AtCenter(area.center,diameter,diameter);
+            GUI.DrawTexture(circle,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,color,2.5f,diameter/2);
+            // 每种特性在专属方位加一枚小圆钉，即使颜色接近也可辨认。
+            float angle=((int)trait-1)*Mathf.PI*2/9;
+            Vector2 pos=area.center+new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle))*(diameter/2-1);
+            PartySkin.Fill(AtCenter(pos,5,5),color,3);
+        }
+        BlueprintArt.Draw(PartySkin.Inset(area,Mathf.Max(0,(size-165)*.12f)),icon);
+    }
+
+    private Rect RecipeImage(Rect card,Texture2D icon,string id,int available,bool hover)
     {
         recipeStock.TryGetValue(id,out int held);
         if(!taskPlans.TryGetValue(id,out int need)) gemRequests.TryGetValue(id,out need);
         float Width(string value)=>Mathf.Ceil(partySkin.strong.CalcSize(new GUIContent(value)).x)+3;
-        float title=Width(name);
         float a=Width(held.ToString())+26,b=Width(need.ToString())+26,c=Width(available.ToString())+26;
-        float stats=a+b+c+10;
-        bool wrap=title+10+stats>card.width-10;
         float y=card.yMax-141;
-        var area=Rect.MinMaxRect(card.x+6,card.y+5,card.xMax-6,y-(wrap?24:0));
-        if(icon!=null)
-        {
-            float size=Mathf.Min(area.height,card.width-108);
-            GUI.DrawTexture(AtCenter(area.center,size,size),icon,ScaleMode.ScaleToFit);
-        }
-        GUI.Label(new Rect(card.x+8,card.y+5,54,24),rank+"阶",partySkin.small);
-        float x=card.center.x-(stats+(wrap?0:title+10))*.5f;
-        GUI.Label(wrap?new Rect(card.x+3,y-24,card.width-6,24):new Rect(x,y,title,24),name,partySkin.strong);
-        if(!wrap) x+=title+10;
+        var area=Rect.MinMaxRect(card.x+6,card.y+5,card.xMax-6,y-6);
+        DrawPlanArt(area,icon,id);
+        PartySkin.Fill(new Rect(card.x+8,y-4,card.width-16,1),PartySkin.Teal);
+        float x=card.center.x-(a+b+c+10)*.5f;
         void Amount(float width,int number,string hint,Action<Rect> draw)
         {
             var cell=new Rect(x,y,width,24);

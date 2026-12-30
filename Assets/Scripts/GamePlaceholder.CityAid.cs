@@ -77,7 +77,7 @@ public sealed partial class GamePlaceholder
     private void ReturnAid(CityAid a)
     {
         if(!ledger.aid.Remove(a)) return;
-        if(a.kind==AidKind.Funds) gold+=a.price;
+        if(a.kind==AidKind.Funds) { gold+=a.price; ledger.income+=a.price; }
         else if(a.kind==AidKind.Arms) inventory.Receive(a.equipment);
         if(a.pledgedDay==Today) RefundPoint(a.order.goal);
     }

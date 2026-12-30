@@ -37,6 +37,14 @@ public sealed partial class GamePlaceholder
     private GuildOffice office;
     private bool guildHall, showGuildPrivileges;
     private int guildTab;
+    private bool LocalOffice(GuildOffice g) => g!=null &&
+        (g.lord==null || g.lord.id==(cityInterfaceLocation??playerTeams.BaseCity)?.ownerFactionId);
+
+    // 只排列大厅的显示顺序，存档、刷新与访客生成保留组织原有索引。
+    private System.Collections.Generic.IEnumerable<GuildOffice> LocalOffices =>
+        guilds.offices.Where(LocalOffice).OrderByDescending(g=>g.lord!=null);
+    private GuildOffice FirstOffice=>LocalOffices.First(g=>g.CanExchange(BuildingDay));
+
     private Vector2 guildConfirmScroll;
     private string guildMessage, guildPrompt, guildTip;
     private Func<string> guildConfirm;
@@ -64,9 +72,9 @@ public sealed partial class GamePlaceholder
     {
         if (guilds==null || guilds.day==BuildingDay) return;
         guilds.forge=Math.Max(guilds.forge,campaign?.strongestCraft ?? 1);
-        foreach (var team in playerTeams.Teams)
-            foreach (var person in team.Characters.Members)
+        foreach(var person in playerTeams.Teams.SelectMany(t=>t.Characters.Members).Append(blacksmithWorkshop?.Artisan))
             {
+                if(person==null) continue;
                 if (person.Role==CharacterRole.Hero)
                     guilds.battle=Math.Max(guilds.battle,2*person.rank-1);
                 else foreach (var skill in person.skills)
@@ -74,12 +82,12 @@ public sealed partial class GamePlaceholder
                     var node=ProductionSkillTreeRegistry.FindNode(skill?.id);
                     if (node==null || skill.level<=0) continue;
                     if (node.branchId=="gem") guilds.gem=Math.Max(guilds.gem,node.tier);
-                    if (node.branchId is "forging" or "crafting") guilds.forge=Math.Max(guilds.forge,node.tier);
+                    if (node.IsBase && node.tree==ProductionSkillTreeType.Forging) guilds.forge=Math.Max(guilds.forge,node.tier);
                 }
             }
         // 供货抽样不能改变战斗和工坊使用的 Unity 随机序列。
         var state=UnityEngine.Random.state;
-        try { guilds.Tick(BuildingDay,inventory,world.regionCities); }
+        try { guilds.Tick(BuildingDay,inventory,world.regionCities,playerTeams.BaseCity?.ownerFactionId); }
         finally { UnityEngine.Random.state=state; }
     }
     private void OpenGuildHall()
@@ -90,8 +98,7 @@ public sealed partial class GamePlaceholder
         hallScroll[0]=hallScroll[1]=portraitScroll=Vector2.zero;
         selectedOrder=readingOrder=null;
         guildVisit=null;
-        var first=guilds.offices.FirstOrDefault(g=>g.board.Any(t=>t.accepted)) ?? guilds.offices[0];
-        SelectOffice(first,0);
+        SelectOffice(FirstOffice,0);
     }
     private void SelectOffice(GuildOffice g,int tab)
     {
@@ -110,7 +117,7 @@ public sealed partial class GamePlaceholder
     private void DrawGuildHall()
     {
         UpdateGuilds();
-        if (office==null || !office.Visible(BuildingDay)) SelectOffice(guilds.offices[0],guildTab);
+        if (!LocalOffice(office) || !office.Visible(BuildingDay)) SelectOffice(FirstOffice,guildTab);
         var screen = new Rect(TownRailWidth+8,12,GameUi.Width-TownRailWidth-26,GameUi.Height-24);
         float w=screen.width, h=screen.height;
         bool enabled=GUI.enabled;
@@ -128,7 +135,11 @@ public sealed partial class GamePlaceholder
         for(int i=0;i<GuildPages.Length;i++)
         {
             var tab=PartySkin.TabCell((w-PartySkin.TabSpan(GuildPages.Length))/2,10,i);
-            if(partySkin.IconTab(tab,GuildPages[i],guildTab==i,out var icon)) SelectOffice(office,i);
+            if(partySkin.IconTab(tab,GuildPages[i],guildTab==i,out var icon))
+            {
+                if(i==1) portraitScroll=Vector2.zero;
+                SelectOffice(i==1 ? FirstOffice : office,i);
+            }
             if(i==0) HallGlyph(icon,Seal.Commission);
             else DrawGuildCoin(icon);
         }
@@ -187,8 +198,23 @@ public sealed partial class GamePlaceholder
 
     private static string Describe(InventoryItem x,int n)
     {
+        if(BlueprintOffer.Find(x.item?.definitionId) is BlueprintOffer plan)
+        {
+            if(plan.gem) return $"{plan.name} ×{n}    {plan.rank}阶 · 宝石图纸";
+            var gear=EquipmentRegistry.Find(plan.id);
+            var traits=BlueprintCatalog.For(plan.id);
+            string text=$"{gear.displayName}图纸 ×{n}    {gear.rank}阶 · {gear.TypeLabel}";
+            if(traits.Count==0) return text+" · 普通图纸";
+            text+=" · 特殊图纸";
+            for(int i=0;i<traits.Count;i++)
+            {
+                var trait=traits.At(i);
+                text+=$"\n{trait}   {BlueprintTraits.Describe(trait,0,true)}";
+            }
+            return text;
+        }
         string detail=x.equipment is EquipmentItem e ? $"{e.rank}阶 {e.QualityLabel} · 强化点 {e.processingPoints}" :
-            x.key!=null ? "钥匙 "+x.key.Label :
+            TreasureChest.IsChest(x.item?.definitionId) ? "基地仓库可直接开启" :
             x.item.rawGemAttributes is RawGemAttributes raw ? $"{x.item.rank}阶  质量 {raw.quality} 光泽 {raw.luster} 花纹 {raw.pattern}" :
             x.item.gemAttributes?.Format() ?? x.item.runeAttributes?.BonusText ?? $"{x.item.rank}阶 {x.item.QualityLabel}";
         return $"{x.displayName} ×{n}    {detail}";

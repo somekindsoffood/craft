@@ -186,8 +186,8 @@ public sealed partial class GamePlaceholder
             }
             int cost=start-gold-spent;
             foreach(var v in previous)
-                if(v!=null && v.lines.Count>0 && v.lines.All(l=>l.finish==FinishRequest.Plain && recipes.Any(d=>d.id==l.id)) &&
-                    v.lines.Any(l=>queued.Contains(l.id))) AcceptVisit(v);
+                if(v?.deal!=null) foreach(var u in v.deal.units.Where(u=>u.Editable && u.kind==DemandKind.采购 && queued.Contains(u.Line.id)))
+                    AcceptUnit(v,u);
             int EquipmentCount()=>inventory.GetItems().Count(x=>x.equipment!=null);
             int before=EquipmentCount();
             shop.ExecuteQueue(BlacksmithFunction.Forging,inventory);
@@ -195,9 +195,14 @@ public sealed partial class GamePlaceholder
             int orders=0,prior=gold;
             foreach(var v in visitors.slots.ToArray())
             {
-                if(v==null || v.lines.Count==0 || !PreviewVisit(v).Ready) continue;
-                DeliverVisit(v,EquipmentQuality.Holy,false,garrison && turn==1 && v==StarterGuest);
-                if(!visitors.slots.Contains(v)) orders++;
+                if(v?.deal==null) continue;
+                foreach(var u in v.deal.units.Where(u=>!u.closed && u.kind==DemandKind.采购))
+                {
+                    if(!PreviewVisit(u.order).Ready) continue;
+                    SubmitUnit(v,u,EquipmentQuality.Holy,false);
+                    if(u.done) orders++;
+                }
+                if(v.AwaitingRecruitment) ResolveGuest(v,garrison);
             }
             int paid=gold-prior;
             prior=gold;
@@ -212,7 +217,6 @@ public sealed partial class GamePlaceholder
             if(garrison && turn==1)
             {
                 int cash=gold;
-                if(playerTeams.Base.Characters.Members.Count==0) throw new Exception("Starter hero unavailable "+settings.seed);
                 var barracks=GetOrCreateCityBuildingSystem(home);
                 var units=RecruitmentBuildingRegistry.FindByRace(home.race).Where(d=>d.rank==1 && barracks.IsBuilt(d.id)).ToArray();
                 int count=0;

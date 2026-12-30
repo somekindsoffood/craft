@@ -155,14 +155,14 @@ public sealed partial class GamePlaceholder
     private string BuildingStatus(CityBuilding b)
     {
         if (b.marker?.construction is CityProject work) return work.Status(WorldDays);
-        if (b.Plan.Industry) return $"{b.level} 级    每 {CitySupply.MaterialPeriod} 回合供货";
+        if (b.Plan.Industry) return $"{b.level} 级    每 3–5 回合供货";
         if (DistrictMode && (b.Plan.DistrictOnly || b.kind == CityBuildingKind.Barracks)) return "已投用";
         if (b.kind == CityBuildingKind.Barracks)
             return b.garrison == null ? "等待调防" : $"驻军  {b.garrison.displayName} ×{b.garrison.formationCount}";
         if (b.Plan.Wonder) return "全局唯一";
         if (b.Plan.Economy) return $"{b.level} 级    繁荣度 +{b.Plan.Prosperity(b.level)}";
-        if (DistrictMode && b.Plan.Production) return $"{b.level} 级    每 {CitySupply.MaterialPeriod} 天补货";
-        if (b.Plan.Production) return $"{b.level} 级    每日补货 {b.level * 3} 批";
+        if (DistrictMode && b.Plan.Production) return $"{b.level} 级    每 3–5 天补货";
+        if (b.Plan.Production) return $"{b.level} 级    每批补货 {b.level * 6} 组";
         return "本城唯一";
     }
 

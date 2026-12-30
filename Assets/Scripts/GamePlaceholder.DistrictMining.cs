@@ -21,7 +21,7 @@ public sealed partial class GamePlaceholder
     private void ClaimDeposit(DistrictIncident e,Claim who)
     {
         e.owner=who;e.guarded=false;e.guards=null;
-        e.resource.events??=new LocationEventState(e.seed,e.Node,e.rank,worker:who==Claim.Player?DistrictWorker:null);
+        e.resource.events??=new LocationEventState(e.seed,e.Node,e.rank,worker:who==Claim.Player?DistrictWorker:null,guardGrade:e.guardGrade);
     }
 
     private void MineShift(CityAgenda board,DistrictIncident e,bool addWork)
@@ -42,7 +42,7 @@ public sealed partial class GamePlaceholder
         {
             n.cycleElapsedSeconds=Math.Max(0,n.cycleElapsedSeconds-interval);
             var result=GatheringLocationSystem.CompleteGatheringCycle(n,player?gatheringRandom:npcLootRandom,
-                modifier:2,worker:worker,bonusPercent:yieldPercent-100+(During(SeasonEvent.Harvest)?30:0));
+                modifier:2,worker:worker,qualityBonus:e.guardGrade*10,bonusPercent:yieldPercent-100+(During(SeasonEvent.Harvest)?30:0));
             received+=result.totalQuantity;
             if(player)
             {

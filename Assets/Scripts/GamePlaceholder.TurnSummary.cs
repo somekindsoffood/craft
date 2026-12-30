@@ -7,6 +7,8 @@ internal sealed class TurnLedger
 {
     internal int openingGold, sales, maintenance, products, stock, soldiers, healing, lastDay;
     internal bool initialized;
+    internal long income;
+    internal TurnReceipt previous;
     internal List<string> summary=new();
     internal List<CityAid> aid=new();
 }
@@ -29,6 +31,22 @@ public sealed partial class GamePlaceholder
     private TurnLedger ledger=new();
     private bool reportOpen, presentTurn;
     private Vector2 summaryScroll;
+    private int shopRentPaid,shopTaxPaid,counterPaid;
+    private int ShopRent => Today<=3 ? 0 : 50;
+    private int CounterFee => new[]{0,0,0,30,80,160,300}[inventory.Counter.OpenSlots];
+    private int ShopTax => Today<=3 ? 0 : Math.Min(new[]{100,250,500,1000,2000}[blacksmithWorkshop.ForgeLevel/10],(int)(ledger.sales*.08));
+    private void SettleShop()
+    {
+        int Pay(int cost)
+        {
+            int paid=Math.Min(gold,cost);
+            gold-=paid;
+            return paid;
+        }
+        shopRentPaid=Pay(ShopRent);
+        shopTaxPaid=Pay(ShopTax);
+        counterPaid=Pay(CounterFee);
+    }
 
     private static int HealFormation(GameUnit u,int hospice=0)
     {
@@ -62,6 +80,7 @@ public sealed partial class GamePlaceholder
     {
         if(ledger.initialized) return;
         ledger.openingGold=gold;
+        ledger.income=0;
         ledger.initialized=true;
     }
     private void BeginTurnSummary()
@@ -75,10 +94,21 @@ public sealed partial class GamePlaceholder
         var l=ledger;
         var board=districtEvents.At(playerTeams.BaseCity);
         l.lastDay=Today-1;
+        l.previous=new TurnReceipt
+        {
+            opening=l.openingGold, closing=gold, sales=l.sales, maintenance=l.maintenance,
+            rent=shopRentPaid, tax=shopTaxPaid, counters=counterPaid,
+            // 旧档的当期账本只记了访客收入，按实际余额补齐可确认的最低收入。
+            income=Math.Max(Math.Max(l.income,l.sales),(long)gold-l.openingGold+l.maintenance+shopRentPaid+shopTaxPaid+counterPaid)
+        };
+        l.income=0;
         l.summary.Clear();
         void Line(string row)=>l.summary.Add(row);
         Line($"金币净变动    {gold-l.openingGold:+#,0;-#,0;0}       期初 {l.openingGold:N0}    →    结余 {gold:N0}");
-        Line($"柜台销售   +{l.sales:N0}         军队维护   −{l.maintenance:N0}         其他收支   {gold-l.openingGold-l.sales+l.maintenance:+#,0;-#,0;0}");
+        Line($"访客收入   +{l.sales:N0}         军队及工具维护   −{l.maintenance:N0}         其他收支   {gold-l.openingGold-l.sales+l.maintenance+shopRentPaid+shopTaxPaid+counterPaid:+#,0;-#,0;0}");
+        Line($"店租与炉火   −{shopRentPaid}     商业税   −{shopTaxPaid}     柜台维护   −{counterPaid}");
+        foreach(string reward in progression.log) Line(reward);
+        progression.log.Clear();
         if(fealty.Lord!=null) Line($"效忠势力    {fealty.Lord.displayName}          贡献点结余    {fealty.Credit:N0}");
         Line($"工坊完成   {l.products} 单         产业新增   {EstateStock()-l.stock:N0} 件         待收获   {EstateStock():N0} 件");
         if(board!=null)
@@ -99,7 +129,9 @@ public sealed partial class GamePlaceholder
                     Line($"委托将到期    {t.title}   ·   剩余 {t.end-guilds.day} 回合");
         }
         foreach(var v in visitors.accepted.Where(x=>x.due-Today<=2))
-            Line($"柜台委托    {v.Title}   ·   第 {v.due} 回合结束前交付");
+            if(v.deal==null) Line($"柜台委托    {v.Title}   ·   第 {v.due} 回合结束前交付");
+            else foreach(var u in v.deal.units.Where(u=>u.Active && u.order.due-Today<=2))
+                Line($"柜台委托    {v.Title} · {u.Line.ItemName} ×{u.Line.Left} · 第 {u.order.due} 回合截止");
         if(inventory.Pending.Count>0) Line($"仓库待领取    {inventory.Pending.Count} 组");
         l.openingGold=gold;
         l.products=l.sales=0;

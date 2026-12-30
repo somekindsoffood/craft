@@ -228,7 +228,7 @@ public sealed class BattleEncounter : IDisposable
             {
                 foreach (var slot in entry.character.equipmentSlots)
                     if (slot.ActiveItem != null && slot.RollHeroBreakage(battle.Round, rolls.NextDouble()))
-                        report?.Invoke($"{actor.sideName} · {entry.character.displayName} 的{slot.equippedItem.DecoratedName}已损坏，修复需要 {slot.equippedItem.SalePrice:N0} 金币。");
+                        report?.Invoke($"{actor.sideName} · {entry.character.displayName} 的{slot.equippedItem.DecoratedName}已损坏，修复需要 {slot.equippedItem.RepairCost:N0} 金币。");
             }
         }
     }

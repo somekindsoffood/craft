@@ -87,7 +87,7 @@ public sealed partial class GamePlaceholder
         board.entries.Clear();
         board.orders.Clear();
         var rng=new Rng(317021);
-        gold=100000;
+        ledger.openingGold=gold=100000;
         foreach(var site in VisitingSites) AddDistrictVisit(board,site,rng);
         for(int i=0;i<DungeonThemes.Count;i++)
         {

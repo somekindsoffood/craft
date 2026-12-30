@@ -4,24 +4,27 @@ using System.Linq;
 using UnityEngine;
 using Random = System.Random;
 
-// 基础材料整批轮换，建筑副产品另行逐日上架。
+// 基础材料与普通货架同批轮换，事件补货另行处理。
 public static class CitySupply
 {
-    public const int MaterialPeriod = 3;
+    // 旧周期为3，现均值4。每批额外小包按余数随机取整，原有各品种的长期供给不变。
+    internal static int Interval(Random rng) => 3+rng.Next(2)+rng.Next(2);
+    internal static int Supplement(int count,Random rng) => (count+rng.Next(3))/3;
     private static readonly ItemType[] materials = CityBuildingPlan.All
         .SelectMany(plan => plan.materials).Distinct().ToArray();
 
     public static bool Basic(ItemType type) => Array.IndexOf(materials, type) >= 0;
 
     // 货架保留原价。按整组计算，避免重复打开市场或装载存档时再次折价。
-    public static int PurchasePrice(WorldLocation city, MarketGood good, string swornRealm, int tier=0)
+    public static int PurchasePrice(WorldLocation city, MarketGood good, string swornRealm, int tier=0,int? portion=null)
     {
+        int price=portion??good.price;
         if (string.IsNullOrEmpty(swornRealm) || city?.ownerFactionId != swornRealm ||
-            good.isEquipment || good.price <= 0 || ItemRegistry.Find(good.definitionId) is not ItemDefinition def)
-            return good.price;
+            good.isEquipment || price <= 0 || ItemRegistry.Find(good.definitionId) is not ItemDefinition def)
+            return price;
         if (Basic(def.type) || def.type is ItemType.BuildingMaterial or ItemType.ProcessingSupply or ItemType.Decoration)
-            return Math.Max(1, (int)((good.price * (90L-5L*tier) + 50) / 100));
-        return good.price;
+            return Math.Max(1, (int)((price * (90L-5L*tier) + 50) / 100));
+        return price;
     }
 
     // 普通货源只取当前物品表中的有效类别。卷轴与圣遗物另有供货和回购规则。
@@ -56,7 +59,8 @@ public static class CitySupply
     public static void RefreshMaterials(WorldLocation city, int day, int cityIndex, int highestCraft, int seed, GeneratedWorld world = null, int playerFair = 0)
     {
         if (day < city.nextMaterialDay) return;
-        city.nextMaterialDay = day + MaterialPeriod - (day + cityIndex) % MaterialPeriod;
+        var cycle=new Random(unchecked(seed ^ city.tile.x*73856093 ^ city.tile.y*19349663 ^ day*83492791 ^ cityIndex));
+        city.nextMaterialDay = day + Interval(cycle);
         int level = Mathf.Clamp(city.prosperity / 1000, 1, 7);
         int tier = Mathf.Clamp(Math.Max(level, highestCraft), 1, 7);
         var rng = new Random(unchecked(seed ^ city.tile.x * 7919 ^ city.tile.y * 104729 ^
@@ -104,7 +108,7 @@ public static class CitySupply
             bool bonus = LandIndustry.Feature(world,building.Tile)==building.kind;
             LandIndustry.Produce(building,rank,bonus,rng,(item,count)=>
             {
-                // 交易区按三回合轮换。高等级设施在生产同阶材料时也有更大的批量。
+                // 交易区按独立批次轮换。高等级设施在生产同阶材料时也有更大的批量。
                 if (Basic(item.type)) count += (count*(building.level-1)+2)/4;
                 var good = CreateOffer(item,count,1.2f);
                 good.materialSource=building.Name;
@@ -112,6 +116,17 @@ public static class CitySupply
             },Math.Max(playerFair,CityBuilding.Level(city,CityBuildingKind.MerchantFair)),market:true);
         }
 
+        int lots=batch.Count;
+        for(int i=0;i<lots;i++)
+        {
+            var good=batch[i];
+            if(!good.IsBasicMaterial) continue;
+            int extra=Supplement(good.quantity,cycle);
+            if(extra==0) continue;
+            batch.Add(new MarketGood { materialSource=good.materialSource,definitionId=good.definitionId,
+                displayName=good.displayName,rank=good.rank,quality=good.quality,quantity=extra,
+                price=Math.Max(1,Mathf.RoundToInt((float)good.price*extra/good.quantity)) });
+        }
         city.marketGoods.RemoveAll(g => g.BatchMaterial);
         city.marketGoods.InsertRange(0, batch);
     }

@@ -87,19 +87,33 @@ public sealed partial class GamePlaceholder
         {
             if (!guildShelves[page]) guildShelves[page] = Resources.Load<Texture2D>("UI/GuildShelves" + page);
             var layout = ShelfLayout[kind];
-            DrawCutout(cabinet, guildShelves[page], new Rect(0,layout.top,1254,layout.bottom-layout.top));
+            // 纵向按搁板分段、横向按立柱分段，将八张原画的落脚线对齐到同一网格。
+            float sourceY=layout.top, y=cabinet.y;
+            float edge=cabinet.width*ShelfEdge;
+            for(int row=0;row<4;row++)
+            {
+                float nextSource=row switch {0=>layout.first,1=>layout.second,2=>layout.third,_=>layout.bottom};
+                float nextY=row==3 ? cabinet.yMax : ShelfY(cabinet,row);
+                void Slice(float x,float width,float sx,float sw) =>
+                    DrawCutout(new Rect(x,y,width,nextY-y),guildShelves[page],new Rect(sx,sourceY,sw,nextSource-sourceY));
+                Slice(cabinet.x,edge,0,layout.side);
+                Slice(cabinet.x+edge,cabinet.width-2*edge,layout.side,1254-2*layout.side);
+                Slice(cabinet.xMax-edge,edge,1254-layout.side,layout.side);
+                sourceY=nextSource;
+                y=nextY;
+            }
         }
         return cabinet;
     }
 
-    private static Rect GuildCell(Rect cabinet, int kind, int slot)
+    private const float ShelfEdge=.076f;
+    private static float ShelfY(Rect cabinet,int row)=>cabinet.y+cabinet.height*(.36f+row*.28f);
+    private static Rect GuildCell(Rect cabinet,int slot)
     {
-        var layout = ShelfLayout[kind];
-        int shelf = (slot/4) switch { 0 => layout.first, 1 => layout.second, _ => layout.third };
-        float inset = layout.side * cabinet.width/1254f;
+        float inset = ShelfEdge*cabinet.width;
         float width = (cabinet.width - inset*2)/4;
         float height = cabinet.height*0.244f;
-        float y = cabinet.y + (shelf-layout.top)*cabinet.height/(layout.bottom-layout.top);
+        float y = ShelfY(cabinet,slot/4);
         return new Rect(cabinet.x+inset+slot%4*width, y-height+4, width, height);
     }
 }

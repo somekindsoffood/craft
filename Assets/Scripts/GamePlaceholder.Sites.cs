@@ -107,7 +107,7 @@ public sealed partial class GamePlaceholder
     private float MerchantProgress()
     {
         int craft = Mathf.Max(1, campaign?.strongestCraft ?? 1);
-        int skill = 1;
+        int skill = blacksmithWorkshop?.Artisan is GameCharacter smith ? ArtisanGrowth.HighestBaseTier(smith) : 1;
         foreach (var team in playerTeams.Teams)
             foreach (var person in team.Characters.Members)
                 if (person.HasProductionProfession) skill = Mathf.Max(skill, SiteProfessionRank(person));
@@ -496,7 +496,7 @@ public sealed partial class GamePlaceholder
             int beforeClaim = gold;
             if (site.Claim(SiteTime, TeamBag, ref gold, out siteNotice))
             {
-                PracticeAction(PracticeEvent.Income,gold-beforeClaim);
+                RecordIncome(gold-beforeClaim);
                 OnGuildSiteAction(site);
                 if (Teaching && visitedSite == Destination) AdvanceLesson();
             }
@@ -621,7 +621,7 @@ public sealed partial class GamePlaceholder
         bool traded=sell ? site.Sell(item,SiteTime,TeamBag,ref gold,out siteNotice,craftBlessing)
                          : site.Buy(offer,SiteTime,TeamBag,ref gold,out siteNotice);
         if(!traded) return false;
-        if(sell) PracticeAction(PracticeEvent.Income,gold-before);
+        if(sell) RecordIncome(gold-before);
         OnGuildSiteAction(site);
         return true;
     }

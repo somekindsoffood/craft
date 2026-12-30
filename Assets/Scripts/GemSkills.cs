@@ -90,15 +90,16 @@ public sealed class GemAbility
             this.pattern = pattern;
         }
 
-        public int Interpolate(int lo, int hi, GemAttributes attributes)
+        public int Interpolate(int lo, int hi, GemAttributes attributes, int boost)
         {
             if (lo == hi) return lo;
             const int min = RawGemRules.MinAttributeValue, max = RawGemRules.MaxAttributeValue;
-            int sum = quality * Mathf.Clamp(attributes.quality, min, max)
-                    + luster * Mathf.Clamp(attributes.luster, min, max)
-                    + pattern * Mathf.Clamp(attributes.pattern, min, max);
-            float t = Mathf.InverseLerp(100 * min, 100 * max, sum);
-            return Mathf.RoundToInt(Mathf.Lerp(lo, hi, t));
+            // 原石和宝石仍只保存 10–300。装备的临时增幅只在技能结算时生效。
+            int sum = quality * Effective(attributes.quality, boost)
+                    + luster * Effective(attributes.luster, boost)
+                    + pattern * Effective(attributes.pattern, boost);
+            float t = (sum - 100 * min) / (100f * (max - min));
+            return Mathf.RoundToInt(Mathf.LerpUnclamped(lo, hi, t));
         }
 
         public override string ToString() => $"{quality}% / {luster}% / {pattern}%";
@@ -116,11 +117,15 @@ public sealed class GemAbility
     Weights SecondaryWeights => trigger == GemTrigger.属性 ? new Weights(10, 35, 55) : new Weights(20, 20, 60);
     Weights ChanceWeights => secondaryMax > 0 ? new Weights(20, 60, 20) : new Weights(15, 65, 20);
 
-    public BoundGemSkill Bind(GemDefinition gem, GemAttributes attributes)
+    internal static int Effective(int value, int boost) =>
+        Mathf.RoundToInt(Mathf.Clamp(value, RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue) *
+            (100 + boost) / 100f);
+
+    public BoundGemSkill Bind(GemDefinition gem, GemAttributes attributes, int boost = 0)
     {
-        int value = PrimaryWeights.Interpolate(min, max, attributes);
-        int secondary = SecondaryWeights.Interpolate(secondaryMin, secondaryMax, attributes);
-        int rate = ChanceWeights.Interpolate(chance, maxChance, attributes);
+        int value = PrimaryWeights.Interpolate(min, max, attributes, boost);
+        int secondary = SecondaryWeights.Interpolate(secondaryMin, secondaryMax, attributes, boost);
+        int rate = ChanceWeights.Interpolate(chance, maxChance, attributes, boost);
         // 比较实际生效的主副效果与触发率，不将不同宝石的最优属性拼在一起。
         float strength = rate * (value / (float)max + (secondaryMax > 0 ? secondary / (float)secondaryMax : 0f));
         return new BoundGemSkill(gem, value, secondary, rate, strength);
@@ -178,11 +183,11 @@ public readonly struct BoundGemSkill
     public string Describe(DecorationBonus sets = null, int activeBonus = 0) =>
         gem.displayName + (count > 1 ? $" ×{count}" : "") + " · " + Ability.Describe(this, sets, activeBonus);
 
-    public static string DescribeItem(GameItem item)
+    public static string DescribeItem(GameItem item, int boost = 0)
     {
         if (item?.gemAttributes == null) return "";
         var gem = GemRegistry.Find(item.definitionId);
-        return gem == null ? "" : gem.ability.Describe(gem.ability.Bind(gem, item.gemAttributes));
+        return gem == null ? "" : gem.ability.Describe(gem.ability.Bind(gem, item.gemAttributes, boost));
     }
 
     public static void Collect(EquipmentItem equipment, List<BoundGemSkill> result)
@@ -191,7 +196,7 @@ public readonly struct BoundGemSkill
         if (item?.gemAttributes == null || item.type != ItemType.Gem) return;
         var gem = GemRegistry.Find(item.definitionId);
         if (gem == null || gem.rank > equipment.SocketLevel) return;
-        var current = gem.ability.Bind(gem, item.gemAttributes);
+        var current = gem.ability.Bind(gem, item.gemAttributes, equipment.GemBoost);
         int i = 0;
         while (i < result.Count && result[i].Ability.art != gem.ability.art) i++;
         if (i == result.Count) result.Add(current);

@@ -221,12 +221,14 @@ public sealed partial class GamePlaceholder
         else if(e.Node!=null)
         {
             ClaimDeposit(e,Claim.Player);
-            notice=e.name+"已归玩家所有，可以投入工匠点开采";
+            notice=e.name+"已归玩家所有，可以投入工匠点开采"+ExtraLoot(e.name,e.rank,5,0,5);
         }
         else
         {
             e.done=true;
             notice="已清剿"+e.name;
+            if(e.kind==DistrictKind.Camp) notice+=ExtraLoot(e.name,e.rank,e.elite?25:10,e.elite?5:2,e.elite?20:10);
+            if(e.kind==DistrictKind.Patrol) notice+=ExtraLoot(e.name,e.rank,e.elite?6:2,e.elite?1:0,e.elite?8:2);
             int bounty=DistrictCalendar.Bounty(e);
             if(bounty>0)
             {

@@ -3,20 +3,24 @@ using UnityEngine;
 // 累计经验决定等级。可用点数由等级和已学技能推导，读档、复制、跨级都不会重复发点。
 public static class ArtisanGrowth
 {
-    private static readonly int[] thresholds =
+    public const int MaxLevel = 40;
+    public static int ExperienceForLevel(int level)
     {
-        0, 90, 200, 350, 540, 760, 1000, 1250, 1500, 1750,
-        2010, 2280, 2550, 2890, 3260, 3650, 4070, 4520, 5000, 5490,
-        5990, 6500, 7020, 7550, 8100, 8670, 9260, 9870, 10500, 11160,
-        11860, 12600, 13380, 14200, 15060, 15960, 16900, 17890, 18920, 20000
-    };
-    public static int MaxLevel => thresholds.Length;
-    public static int ExperienceForLevel(int level) => thresholds[Mathf.Clamp(level, 1, MaxLevel) - 1];
+        level = Mathf.Clamp(level,1,MaxLevel);
+        return 25*(level-1)*(level+2);
+    }
+    internal static int CraftExperience(int rank,GameCharacter smith,BlueprintTraits traits)
+    {
+        int bonus=smith?.trait.Bonus(TraitId.好学)??0;
+        if(traits.armyMaster && (traits.Level(BlueprintTrait.制式)>=0 || traits.Level(BlueprintTrait.简易)>=0)) bonus+=15;
+        return (CraftExperience(rank)*(100+bonus)+50)/100;
+    }
     public static int CraftExperience(int rank) => Mathf.Clamp(rank, 1, 7) * 10;
     public const string Branch = "artisan_talents", TreasureBranch = "artisan_treasure_line";
     public const int LevelsPerTier = 2;
-    public const int PointsPerLevel = 3, CapacityPerLevel = 5;
+    public const int PointsPerLevel = 2, CapacityPerLevel = 5;
     public static int CapacityBonus(GameCharacter worker) => CapacityPerLevel * Mathf.Max(0, (worker?.level ?? 1) - 1);
+    public const string Ingenuity = "artisan_ingenuity";
     public const string GemCare = "artisan_gem_care";
     public const string Reinforce = "artisan_reinforce", Socket = "artisan_socket", Mana = "artisan_mana",
         RuneSlot = "artisan_rune_slot", Decoration = "artisan_decoration";
@@ -25,6 +29,9 @@ public static class ArtisanGrowth
 
     public static ProductionSkillTreeNode Prerequisite(ProductionSkillTreeNode node, int target)
     {
+        if (node.id == Ingenuity)
+            return ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing)
+                .branches.Find(b => b.id == "art").nodes[2*(Mathf.Clamp(target,1,3)-1)];
         if (IsProcessingTalent(node))
             return ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing)
                 .branches.Find(b => b.id == "craftsmanship").nodes[Mathf.Clamp(target, 1, 5) - 1];
@@ -43,7 +50,7 @@ public static class ArtisanGrowth
         if (split==id.Length-2 && id[split+1]>='1' && id[split+1]<='5') id=id.Substring(0,split);
         return id is Forging or Crafting or Science or Magic;
     }
-    public static bool IsTalentBranch(string id) => id is Branch or TreasureBranch or GemCare;
+    public static bool IsTalentBranch(string id) => id is Branch or TreasureBranch or GemCare or Ingenuity;
     public const string Forging = "artisan_forging", Crafting = "artisan_crafting",
         Science = "artisan_science", Magic = "artisan_magic", Precision = "artisan_precision",
         OreWood = "artisan_ore_wood", Hides = "artisan_hides", BoneBlood = "artisan_bone_blood",
@@ -53,6 +60,7 @@ public static class ArtisanGrowth
     {
         var node = ProductionSkillTreeRegistry.FindNode(id);
         if (node == null) return 0;
+        if (id == Ingenuity) return 3;
         if (node.branchId == GemCare) return LevelsPerTier;
         if (node.IsBase || node.tree == ProductionSkillTreeType.Construction) return 1;
         return node.branchId switch
@@ -67,22 +75,27 @@ public static class ArtisanGrowth
     public static int Level(int xp)
     {
         int level = 1;
-        while (level < MaxLevel && xp >= thresholds[level]) level++;
+        while (level < MaxLevel && xp >= ExperienceForLevel(level+1)) level++;
         return level;
     }
 
     public static string Progress(GameCharacter worker)
     {
         int xp = worker.productionExperience, level = Level(xp);
-        return level == MaxLevel ? "已满级" : $"经验 {xp - thresholds[level - 1]} / {thresholds[level] - thresholds[level - 1]}";
+        return level == MaxLevel ? "已满级" : $"经验 {xp - ExperienceForLevel(level)} / {ExperienceForLevel(level+1) - ExperienceForLevel(level)}";
     }
 
-    public static int RecipeRank(int level) => Mathf.Clamp(1 + (level - 1) / 4, 1, 7);
-    public static int TierLevel(int tier) => 1 + 4 * (tier - 1);
+    private static readonly int[] unlockAt = {1,5,10,15,21,27,33};
+    public static int RecipeRank(int level)
+    {
+        int rank=1;
+        while(rank<unlockAt.Length && level>=unlockAt[rank]) rank++;
+        return rank;
+    }
+    public static int TierLevel(int tier) => unlockAt[Mathf.Clamp(tier,1,7)-1];
 
     public static int RequiredLevel(ProductionSkillTreeNode node, int target)
     {
-        if (node.IsBase && node.tree == ProductionSkillTreeType.Forging) return node.tier * 3 - 2;
         if (node.IsBase || node.tree == ProductionSkillTreeType.Construction) return TierLevel(node.tier);
         if (node.branchId == TreasureBranch) return target;
         if (node.branchId == "equipment_specialization" || node.tree == ProductionSkillTreeType.Gathering) return target * 2;
@@ -141,6 +154,7 @@ public static class ArtisanGrowth
             return $"协建工期减少 {node.tier * CityProject.SkillReduction}%";
         return id switch
         {
+            Ingenuity => $"可获得 1–{level+1} 阶风格，失败率 {DecorationOdds.Failure(level)}%" + (level == 3 ? "，每种 1/9" : ""),
             Precision => $"精密制造及所有加工产能消耗 −{5 * level}%",
             OreWood => GatheringEffect("矿物、木材", level),
             Hides => GatheringEffect("皮革、毛皮", level),
@@ -158,10 +172,10 @@ public static class ArtisanGrowth
         var node = ProductionSkillTreeRegistry.FindNode(id);
         int cap = SkillCap(id);
         if (cap == 0) return 0;
-        if (IsProcessingTalent(node))
+        if (IsProcessingTalent(node) || id == Ingenuity)
         {
             int unlocked = 0;
-            while (unlocked < cap && worker.level >= TierLevel(unlocked + 1) &&
+            while (unlocked < cap && worker.level >= RequiredLevel(node, unlocked + 1) &&
                 worker.GetSkillLevel(Prerequisite(node, unlocked + 1).id, SkillType.Production) > 0) unlocked++;
             return unlocked;
         }

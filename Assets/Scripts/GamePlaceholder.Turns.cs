@@ -84,7 +84,11 @@ public sealed partial class GamePlaceholder
         if (artisans.Count>1) smith.Normalize();
         playerTeams.TechnologyTree.MergeStationLevels();
         smith.skills.RemoveAll(s=>s!=null && s.type==SkillType.Production && ArtisanGrowth.RetiredSpeed(s.id));
+        if(!legacy && !resuming && !districtShowcase && !VisitorShowcase && settings.testScenario!=TeamShowcaseId && openingMaster!=ArtisanMaster.None)
+            MasterRoster.Apply(smith,openingMaster);
+        openingMaster=ArtisanMaster.None;
         blacksmithWorkshop.BindArtisan(smith);
+        MigrateShop(smith);
         if(playerTeams.Base!=null) playerTeams.Base.WorkshopArtisan=()=>blacksmithWorkshop.Artisan;
         inventory.UseArtisanScroll=()=>
         {
@@ -113,6 +117,7 @@ public sealed partial class GamePlaceholder
         BeginTurnSummary();
         ClearMapSelection();
         inventory.CollectPending();
+        BranchPlans();
         blacksmithWorkshop.FinishDay(inventory);
         selectedRequest=null;
         blacksmithWorkshop.CollectFinished(inventory);
@@ -140,6 +145,7 @@ public sealed partial class GamePlaceholder
                 TickNpcMovement();
             }
         }
+        SettleShop();
         worldTimeSeconds=end;
         AdvanceIndustries();
         UpdateGuilds();

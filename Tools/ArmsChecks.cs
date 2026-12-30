@@ -80,7 +80,7 @@ public static class ArmsChecks
                 sources.Any(s => s.Contains("星陨之夜")) == (gem.rank <= 4), "gem sources " + gem.id);
         }
         foreach (var rune in RuneRegistry.Definitions)
-            Check(MaterialSources.For(rune.id, out string title).Any(s => s.Contains("秘法祭坛")) &&
+            Check(MaterialSources.For(rune.id, out string title).Any(s => s.Contains("古纹工坊")) &&
                 title == rune.displayName, "rune sources " + rune.id);
         var diff = new EquipmentCombatStats {attackPower=9}.CompareToGear(new EquipmentCombatStats{attackPower=4,shield=2});
         Check(diff.Contains("攻击力+5") && diff.Contains("护盾-2"),"compare "+diff);
@@ -107,7 +107,7 @@ public static class ArmsChecks
         Check(restored.IsUnlocked(recipe.id) && restored.IsUnlocked("gem_1"), "restore learned plans");
         Check(!plan.TryUpgrade(recipe.id, BlueprintTrack.Material, 1, bag), "no scrolls");
         bag.Receive(ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId).ToInventoryItem(45));
-        foreach (BlueprintTrack track in Enum.GetValues(typeof(BlueprintTrack)))
+        foreach (var track in new[] { BlueprintTrack.Material, BlueprintTrack.Quality, BlueprintTrack.Commerce })
             for (int i=1;i<=3;i++)
             {
                 Check(plan.TryUpgrade(recipe.id,track,i,bag),"upgrade");
@@ -149,7 +149,7 @@ public static class ArmsChecks
             int n = u.formationCount, power=u.EstimateFormationPower(n);
             foreach (var slot in u.equipmentSlots)
                 for(int step=0;step<4;step++) slot.RefinementGain(n,true);
-            Check(u.TotalArmamentPercent==200,"refined");
+            Check(u.TotalArmamentPercent==220,"refined");
             report.WriteLine($"{u.displayName},{u.rank},{u.race},{u.attackEfficiency},{unit.EstimateFormationPower(n)},{power},{u.EstimateFormationPower(n)},{string.Join(" / ",u.skills.Select(s=>s.displayName))}");
         }
     }

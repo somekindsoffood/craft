@@ -341,9 +341,14 @@ public static class ProductionSkillTreeRegistry
         page.branches.Add(CreateBranch(ProductionSkillTreeType.Processing, "runes", "附魔",
             new[] { "原始宗教符号", "信徒的符文", "祭祀的符文", "维京人的力量", "远古的启迪", "英灵的刻痕", "天启幻梦" },
             null));
-        page.branches.Add(CreateBranch(ProductionSkillTreeType.Processing, "art", "装饰",
+        var art = CreateBranch(ProductionSkillTreeType.Processing, "art", "装饰",
             new[] { "直白艺术", "野性艺术", "狂热艺术", "抽象艺术", "混沌艺术", "灵魂艺术", "终焉艺术" },
-            null));
+            null);
+        page.branches.Add(art);
+        var design = new ProductionSkillTreeBranch(ArtisanGrowth.Ingenuity, "装饰专长");
+        design.nodes.Add(new ProductionSkillTreeNode(ArtisanGrowth.Ingenuity, "独具匠心", page.type,
+            design.id, 1, art.nodes[0].id));
+        page.branches.Add(design);
         return page;
     }
 

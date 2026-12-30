@@ -19,7 +19,7 @@ public sealed partial class GamePlaceholder
             playerUpkeepRemainder * GlobalTechnology.PayrollScale + playerUpkeepHundredths;
     }
 
-    private long PlayerUpkeep() => PlayerPayroll() / PlayerDivisor;
+    private long PlayerUpkeep() => PlayerPayroll() / PlayerDivisor + (blacksmithWorkshop?.ToolUpkeep ?? 0);
 
     private long FactionPayroll(Faction owner)
     {
@@ -37,7 +37,7 @@ public sealed partial class GamePlaceholder
     private void ChargeMaintenance()
     {
         long bill = PlayerPayroll();
-        int due = (int)(bill / PlayerDivisor);
+        int due = (int)(bill / PlayerDivisor) + (blacksmithWorkshop?.ToolUpkeep ?? 0);
         playerUpkeepRemainder = (int)(bill % PlayerDivisor) / GlobalTechnology.PayrollScale;
         playerUpkeepHundredths = (int)(bill % GlobalTechnology.PayrollScale);
         if (gold < due) notice = $"今日维护费 {due:N0} 金币，余额不足，已扣除现有金币。";

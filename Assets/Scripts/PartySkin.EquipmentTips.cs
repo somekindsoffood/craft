@@ -25,17 +25,17 @@ internal sealed partial class PartySkin
             this.icons = icons;
             this.expanded = expanded;
             basics = InventorySystem.EquipmentBasics(gear, expanded);
-            stats = string.Join("    ", gear.CombatStats.FormatParts());
+            stats = string.Join("    ", gear.HeroStats.FormatParts());
             if (baseline != null && gear != baseline)
             {
-                var previous = baseline.isBroken ? new EquipmentCombatStats() : baseline.CombatStats;
-                var current = gear.isBroken ? new EquipmentCombatStats() : gear.CombatStats;
+                var previous = baseline.isBroken ? new EquipmentCombatStats() : baseline.HeroStats;
+                var current = gear.isBroken ? new EquipmentCombatStats() : gear.HeroStats;
                 comparison = $"相对 {baseline.DecoratedName}（{baseline.rank}阶{baseline.QualityLabel}）\n" +
                     current.CompareToGear(previous) + $"\n强化点 {gear.processingPoints-baseline.processingPoints:+0;-0;0}    凹槽等级 {gear.SocketLevel-baseline.SocketLevel:+0;-0;0}    符文槽 {gear.runeSlotCount-baseline.runeSlotCount:+0;-0;0}";
             }
             gem = gear.SocketedGem;
             style = gear.DecorationStyle;
-            skill = BoundGemSkill.DescribeItem(gem);
+            skill = BoundGemSkill.DescribeItem(gem, gear.GemBoost);
             if (expanded) resonances = gear.ActiveResonances;
         }
 
@@ -128,8 +128,15 @@ internal sealed partial class PartySkin
                 rows.Text(comparison, skin.body);
                 rows.Divide();
             }
-            rows.Field(skin, "属性加成", stats.Length > 0 ? stats : "无", 68);
+            rows.Field(skin, gear.traits.Hero(gear.quality) > 0 ? "英雄穿戴" : "属性加成", stats.Length > 0 ? stats : "无", 68);
             rows.Divide();
+            if(gear.processMarks!=ProcessMark.None)
+                rows.Field(skin,"加工记录",
+                    ((gear.processMarks&ProcessMark.Recharge)!=0?"已补点  ":"")+
+                    ((gear.processMarks&ProcessMark.Needle)!=0?"星纹刻针  ":"")+
+                    (gear.ProcessBodyBonus>0?$"基础属性 +{gear.ProcessBodyBonus}%  ":"")+
+                    ((gear.processMarks&ProcessMark.Crown)!=0?"宝石 +10%  ":"")+
+                    ((gear.processMarks&ProcessMark.Setting)!=0?"镶座 +15%":""),68);
             if (gem == null) rows.Field(skin, "宝石", gear.SocketLabel, 68);
             else
             {
@@ -158,6 +165,11 @@ internal sealed partial class PartySkin
                 string description = $"{gem.displayName}    {gem.rank} 阶";
                 if (gem.gemAttributes is GemAttributes attr)
                     description += $"\n质量 {attr.quality}    光泽 {attr.luster}    花纹 {attr.pattern}\n所需凹槽 {attr.sourceStoneCount} 级    当前凹槽 {gear.SocketLevel} 级";
+                if (gear.GemBoost > 0 && gem.gemAttributes is GemAttributes source)
+                {
+                    int Effective(int v) => GemAbility.Effective(v, gear.GemBoost);
+                    description += $"\n生效三维 {Effective(source.quality)} / {Effective(source.luster)} / {Effective(source.pattern)}";
+                }
                 Rect line = rows.Text(description, skin.body, 86, 76);
                 if (rows.paint) Icon(line, gem, 76);
                 rows.Divide();
@@ -169,14 +181,26 @@ internal sealed partial class PartySkin
         float RuneDetails(Rect box)
         {
             var rows = new Rows(skin, box, "符文详情", $"已用魔力 {gear.magicValue}/{gear.magicCapacity}");
+            int boost = gear.traits.Magic + gear.HolyBonus;
+            if (boost > 0 && gear.runeSlotUsed > 0)
+                rows.Text($"英雄穿戴时图纸额外增幅 +{boost}% · 下列为基础值", skin.body);
             if (gear.runeSlotUsed == 0) rows.Text(gear.runeSlotCount == 0 ? "尚未开启符文槽" : "尚未镶嵌符文", skin.body);
+            if(gear.runeTools!=null)
+                rows.Text($"附魔工具 · {gear.runeTools.main}    工具加成单列",skin.body);
             if (gear.socketedRunes != null)
             {
+                int discounts=gear.runeTools?.Has(ForgeId.虚空容器)==true?2:0;
+                int origins=MagicPlan.OriginCount(gear.socketedRunes);
+                var seen=new HashSet<string>();
                 foreach (GameItem rune in gear.socketedRunes)
                 {
                     if (rune?.runeAttributes is not RuneDefinition def) continue;
                     string type = RuneRules.TypeLabel(def.runeType) + " · " + RuneRules.OriginLabel(def.origin);
-                    Rect line = rows.Text($"{rune.displayName}    {type}    消耗 {def.magic} 魔力\n{def.BonusText}", skin.body, 48, 42);
+                    int magic=def.magic;
+                    if(magic==4 && discounts>0){discounts--;magic--;}
+                    int bonus=gear.runeTools?.RuneBoost(def,!seen.Add(def.id),origins)??0;
+                    string effect=def.BonusText+(bonus==0?"":$"  工具 {bonus:+0;-0}%");
+                    Rect line = rows.Text($"{rune.displayName}    {type}    消耗 {magic} 魔力\n{effect}", skin.body, 48, 42);
                     if (rows.paint) Icon(line, rune, 39);
                 }
             }
@@ -184,7 +208,12 @@ internal sealed partial class PartySkin
             {
                 rows.Divide();
                 rows.Text("已激活共鸣", skin.section);
-                foreach (var resonance in resonances) rows.Text(resonance.DisplayText, skin.body);
+                int special=resonances.FindAll(r=>r.Special).Count;
+                foreach (var resonance in resonances)
+                {
+                    int bonus=gear.runeTools?.ResonanceBoost(resonance,resonances.Count,special)??0;
+                    rows.Text(resonance.DisplayText+(bonus==0?"":$"  工具 {bonus:+0;-0}%"),skin.body);
+                }
             }
             return rows.Height;
         }
@@ -199,6 +228,8 @@ internal sealed partial class PartySkin
                     skin.body, 86, 74);
                 if (rows.paint) skin.DrawSetCrest(new Rect(line.x, line.y, 76, 74), style);
                 rows.Divide();
+                if (gear.DecorationBoost > 0)
+                    rows.Text($"本件装饰 +{gear.DecorationBoost}% · 按同套件数取平均", skin.body);
                 rows.Text("套装共鸣", skin.section);
                 rows.Field(skin, "2 件", style.resonance2.Describe(), 38, 24);
                 rows.Field(skin, "4 件", style.resonance4.Describe(), 38, 24);

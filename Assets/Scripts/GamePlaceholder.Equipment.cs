@@ -279,9 +279,9 @@ public sealed partial class GamePlaceholder
               $"{slot.rank}阶{EquipmentQualityRules.Label(slot.fullArmamentQuality)}贡献 100%，位阶和品质每差一级各增减 {EquipmentQualityRules.ArmamentStep} 个百分点"
             : slot.equippedItem == null ? "当前为空，选择符合职业要求的装备。" :
             broken ? $"已损坏  {slot.equippedItem.DecoratedName}   {slot.equippedItem.rank}阶  {slot.equippedItem.QualityLabel}    所有加成已停用\n" +
-                $"回基地即时修复需 {slot.equippedItem.SalePrice:N0} 金币，持有 {gold:N0} 金币。" :
+                $"回基地即时修复需 {slot.equippedItem.RepairCost:N0} 金币，持有 {gold:N0} 金币。" :
               $"已穿戴  {slot.equippedItem.DecoratedName}   {slot.equippedItem.rank}阶  {slot.equippedItem.QualityLabel}{GearGems(slot.equippedItem)}    " +
-              string.Join("   ", slot.equippedItem.CombatStats.FormatParts());
+              string.Join("   ", slot.equippedItem.HeroStats.FormatParts());
         GUI.Label(new Rect(left, panel.y + 52f, panel.width - 48f, 42f), detail, partySkin.hint);
 
         var warehouse = playerTeams.EquipmentWarehouse(team);
@@ -326,7 +326,7 @@ public sealed partial class GamePlaceholder
                 GUI.Label(new Rect(row.x + 68f, row.y + 4f, row.width - 150f, 24f),
                     $"{equipment.DecoratedName}    {equipment.rank}阶   {equipment.QualityLabel}{contribution}{listed}{(issuing ? "" : GearGems(equipment))}", partySkin.body);
                 GUI.Label(new Rect(row.x + 68f, row.y + 28f, row.width - 154f, 32f),
-                    string.Join("   ", equipment.CombatStats.FormatParts()), partySkin.hint);
+                    string.Join("   ", (issuing ? equipment.CombatStats : equipment.HeroStats).FormatParts()), partySkin.hint);
                 GUI.Label(new Rect(row.xMax - 86f, row.y, 80f, row.height),
                     selected ? "已选" : stored ? "基地仓库" : team.IsBase ? "选择" : "随队背包", partySkin.caption);
                 if (GUI.Button(row, GUIContent.none, GUIStyle.none))
@@ -355,11 +355,11 @@ public sealed partial class GamePlaceholder
         if (broken)
         {
             bool atBase = playerTeams.AtBase(team);
-            bool canPay = gold >= slot.equippedItem.SalePrice;
+            bool canPay = gold >= slot.equippedItem.RepairCost;
             bool previous = GUI.enabled;
             GUI.enabled = previous && atBase && canPay;
             bool repair = partySkin.Button(new Rect(left, bottom, 194f, 36f),
-                !atBase ? "回基地修复" : !canPay ? "修复金币不足" : $"修复  {slot.equippedItem.SalePrice:N0} 金币", true);
+                !atBase ? "回基地修复" : !canPay ? "修复金币不足" : $"修复  {slot.equippedItem.RepairCost:N0} 金币", true);
             GUI.enabled = previous;
             if (repair && playerTeams.TryRepairEquipment(team, member.Character, equipmentSlotIndex, ref gold))
             {

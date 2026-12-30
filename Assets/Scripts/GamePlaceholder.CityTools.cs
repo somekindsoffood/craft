@@ -3,7 +3,7 @@ using UnityEngine;
 public sealed partial class GamePlaceholder
 {
     // 城内打开的工具独立于地图底栏。返回时保留当前建筑和它的选中项。
-    private enum CityTool { None, Technology, Blueprints, Artisan, Skills, Encyclopedia, Bag }
+    private enum CityTool { None, Technology, Blueprints, Artisan, Skills, Encyclopedia, Bag, Budget }
     private CityTool cityTool;
 
     private void OpenCityTool(CityTool tool)
@@ -60,6 +60,17 @@ public sealed partial class GamePlaceholder
     {
         switch(cityTool)
         {
+            case CityTool.Budget:
+                if(Event.current.type==EventType.Repaint)
+                {
+                    bool enabled=GUI.enabled;
+                    GUI.enabled=false;
+                    if(blacksmithInterfaceOpen) DrawBlacksmithInterface();
+                    else DrawCityInterface();
+                    GUI.enabled=enabled;
+                }
+                DrawBudget(view);
+                break;
             case CityTool.Bag:
                 if (DrawStorage(DrawPartyPage(view,"物品"))) CloseCityTool();
                 else DisplayedBag.DrawTooltipOverlay();
@@ -104,11 +115,28 @@ public sealed partial class GamePlaceholder
     private void DrawShopShortcuts(Rect view)
     {
         TownBagShortcut(new Rect(TownRailWidth+12,view.yMax-85,70,70));
+        BudgetShortcut(new Rect(TownRailWidth+90,view.yMax-79,215,58));
         void Shortcut(int index,AtelierIcon icon,string help,ShopOverlay overlay,CityTool tool=CityTool.None)
         {
             var cell=new Rect(view.xMax-335+index*46,15,40,40);
             bool hover=GUI.enabled && cell.Contains(Event.current.mousePosition);
-            AtelierGlyph(PartySkin.Inset(cell,hover?0:2),icon);
+            var art=PartySkin.Inset(cell,hover?0:2);
+            if(icon==AtelierIcon.Artisan && selectedCraftsman!=null)
+            {
+                DrawGuildSprite(art,ArtisanPortraitIndex(selectedCraftsman));
+                if(hover)
+                {
+                    var person=selectedCraftsman;
+                    help=person.displayName+"   ·   工匠 Lv."+person.level;
+                    if(person.master!=ArtisanMaster.None)
+                    {
+                        var spec=MasterRoster.Get(person.master);
+                        help+="\n"+spec.talent+"   "+spec.effect;
+                    }
+                    if(person.trait.id!=TraitId.None) help+="\n"+person.trait.Label+"   "+person.trait.Effect;
+                }
+            }
+            else AtelierGlyph(art,icon);
             if(hover) craftTip=help;
             if(icon==AtelierIcon.Artisan)
             {
@@ -146,9 +174,17 @@ public sealed partial class GamePlaceholder
             if(slots.Back()) slots=null;
             return;
         }
-        // 百科与大地图的行为一致。暂停时保留图鉴的检索和阅读位置。
-        if(!gameSettingsOpen && cityInterfaceOpen && cityTool!=CityTool.Encyclopedia && BackFromCityInteraction()) return;
-        ToggleGameSettings();
+        if(gameSettingsOpen) {ToggleGameSettings();return;}
+        if(cityInterfaceOpen)
+        {
+            if(BackFromCityInteraction()) return;
+            if(blacksmithInterfaceOpen && !tradeHallOpen) ToggleGameSettings();
+            else if(cityInterfaceLocation==playerTeams.BaseCity) VisitTownBuilding(1);
+            else {tradeHallOpen=false;OpenBaseBlacksmith();}
+            return;
+        }
+        if(activeBottomTab>=0 || HasMapSelection) BackOneLayer();
+        else if(!CloseFrontDialog()) OpenBaseBlacksmith();
     }
 
     // Esc 只收起最上层交互。退格键还可从建筑回到城镇、从城镇返回地图。
@@ -182,7 +218,9 @@ public sealed partial class GamePlaceholder
         }
         if(blacksmithInterfaceOpen)
         {
-            if(blueprintUpgradeOpen) blueprintUpgradeOpen=false;
+            if(gemPicker!=null) gemPicker=null;
+            else if(forgeToolsOpen) forgeToolsOpen=false;
+            else if(blueprintUpgradeOpen) blueprintUpgradeOpen=false;
             else if(selectedRequest!=null) BackFromVisit();
             else if(shopOverlay!=ShopOverlay.None) shopOverlay=ShopOverlay.None;
             else if(selectedBlacksmithFunction>=0) selectedBlacksmithFunction=-1;
@@ -216,12 +254,6 @@ public sealed partial class GamePlaceholder
             case 4:
                 if(openTradeFilter!=null) openTradeFilter=null;
                 else if(tradeMenuSide!=0) tradeMenuSide=0;
-                else if(tradeBuys.chosen.Count>0 || tradeSales.chosen.Count>0 || selectedTradingGood!=null)
-                {
-                    tradeBuys.Clear();
-                    tradeSales.Clear();
-                    selectedTradingGood=null;
-                }
                 else return false;
                 break;
             case 5:

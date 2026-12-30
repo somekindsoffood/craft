@@ -417,7 +417,12 @@ public readonly struct GemCutRisk
         return risk * (100 - lossReduction) / 10;
     }
     public float ChanceFor(int attribute) => ChanceTenths(attribute) / 10f;
-    private int LossAfterProtection(int attribute, int loss) => Mathf.Max(1, loss - Protection(attribute, 1));
+    internal float ChanceWithTools(int attribute,float toolFactor)
+    {
+        int risk=Mathf.Max(0,Chance-Protection(attribute,0));
+        return risk*Mathf.Max(10,Mathf.RoundToInt(toolFactor*100)-lossReduction)/100f;
+    }
+    internal int LossAfterProtection(int attribute, int loss) => Mathf.Max(1, loss - Protection(attribute, 1));
 
     private string LossLabel(int attribute) =>
         $"{AttributeName(attribute)}   {ChanceFor(attribute):0.#}% 损耗 {LossAfterProtection(attribute, MinLoss)}–{LossAfterProtection(attribute, MaxLoss)} 点";
@@ -446,17 +451,20 @@ public readonly struct GemCutRisk
 public static class GemCraftingSystem
 {
     public static bool TryCreate(GemDefinition definition, IReadOnlyList<InventoryItem> consumed,
-        GameCharacter worker, out GameItem gem, out string message, Func<int, int, int> range = null)
+        GameCharacter worker, out GameItem gem, out string message, Func<int,int,int> range=null) =>
+        CreateWithTools(definition,consumed,worker,null,out gem,out message,range);
+
+    internal static bool Preview(GemDefinition definition,IReadOnlyList<InventoryItem> consumed,
+        GameCharacter worker,ProcessingPlan tools,out GemMix mix)
     {
-        gem = null;
-        message = "宝石配方与投入材料不符。";
+        mix=null;
         if (definition == null || consumed == null || consumed.Count == 0) return false;
         var remaining = new Dictionary<string, int>();
         var instances = new HashSet<string>();
         foreach (var requirement in definition.materialRequirements)
             remaining.Add(requirement.definitionId, requirement.amount);
 
-        float quality = 0f, luster = 0f, pattern = 0f;
+        int[] totals=new int[3], peaks=new int[3];
         int count = 0;
         foreach (InventoryItem entry in consumed)
         {
@@ -464,47 +472,38 @@ public static class GemCraftingSystem
             if (item == null || entry.quantity != 1 || string.IsNullOrEmpty(item.definitionId) ||
                 !instances.Add(item.instanceId) || !remaining.TryGetValue(item.definitionId, out int left) || left < 1) return false;
             remaining[item.definitionId] = left - 1;
-            if (item.type == ItemType.RawGem && item.rawGemAttributes != null)
+            if (!GemMix.Valid(item)) return false;
+            for(int i=0;i<3;i++)
             {
-                quality += item.rawGemAttributes.quality;
-                luster += item.rawGemAttributes.luster;
-                pattern += item.rawGemAttributes.pattern;
+                int n=GemMix.Value(item,i);
+                totals[i]+=n;
+                peaks[i]=Math.Max(peaks[i],n);
             }
-            else if (item.type == ItemType.Gem && item.gemAttributes != null)
-            {
-                quality += item.gemAttributes.quality;
-                luster += item.gemAttributes.luster;
-                pattern += item.gemAttributes.pattern;
-            }
-            else return false;
             count++;
         }
         foreach (int left in remaining.Values) if (left != 0) return false;
+        mix=new GemMix(totals,peaks,count,GetSkillBonus(definition,worker),tools,new GemCutRisk(worker));
+        return true;
+    }
 
-        float skillBonus = GetSkillBonus(definition, worker);
-        var attributes = new GemAttributes
-        {
-            quality = Mathf.Clamp(Mathf.RoundToInt(quality / count + skillBonus),
-                RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue),
-            luster = Mathf.Clamp(Mathf.RoundToInt(luster / count + skillBonus),
-                RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue),
-            pattern = Mathf.Clamp(Mathf.RoundToInt(pattern / count + skillBonus),
-                RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue),
-            sourceStoneCount = definition.RequiredSocketLevel
-        };
-        // 每次合成都只对最终的三个数值分别判定一次，不按投入物数量重复判定。
-        var risk = new GemCutRisk(worker);
+    internal static bool CreateWithTools(GemDefinition definition,IReadOnlyList<InventoryItem> consumed,
+        GameCharacter worker,ProcessingPlan tools,out GameItem gem,out string message,Func<int,int,int> range=null)
+    {
+        gem=null;
+        message="宝石配方与投入材料不符。";
+        if(!Preview(definition,consumed,worker,tools,out var mix)) return false;
         range ??= UnityEngine.Random.Range;
-        var losses = new List<string>();
-        int Cut(int attribute, int original)
+        var losses=new List<string>();
+        int Cut(int i)
         {
-            int final = risk.Roll(original, range, attribute);
-            if (final < original) losses.Add($"{GemCutRisk.AttributeName(attribute)}−{original - final}");
+            int final=mix.Cut(i,range);
+            if(final<mix.values[i]) losses.Add($"{GemCutRisk.AttributeName(i)}−{mix.values[i]-final}");
             return final;
         }
-        attributes.quality = Cut(0, attributes.quality);
-        attributes.luster = Cut(1, attributes.luster);
-        attributes.pattern = Cut(2, attributes.pattern);
+        var attributes=new GemAttributes
+        {
+            quality=Cut(0),luster=Cut(1),pattern=Cut(2),sourceStoneCount=definition.RequiredSocketLevel
+        };
         gem = GemRegistry.CreateInstance(definition.id, attributes);
         if (gem == null)
         {

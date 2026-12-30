@@ -2,7 +2,7 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private enum ShopOverlay { None, Progress, Orders, Collection, Blessings }
+    private enum ShopOverlay { None, Progress, Orders, Collection, Blessings, Board, Rewards }
 
     private Texture2D workshopInterior, counterArt, bellArt;
     private Texture2D stationArt;
@@ -30,6 +30,8 @@ public sealed partial class GamePlaceholder
     private void EnterBlacksmith(bool fromShortcut)
     {
         CraftAudio.Play(Cue.Forge);
+        forgeToolsOpen = false;
+        gemPicker=null;
         shopFromShortcut = fromShortcut;
         shopOverlay = ShopOverlay.None;
         selectedRequest = null;
@@ -104,6 +106,8 @@ public sealed partial class GamePlaceholder
                 var panel = new Rect(view.center.x - 600, view.center.y - 334, 1200, 668);
                 if (!DrawEquipmentCollection(panel)) shopOverlay = ShopOverlay.None;
             }
+            else if (shopOverlay==ShopOverlay.Rewards) DrawRewardChoices(view);
+            else if (shopOverlay==ShopOverlay.Board) DrawShopBoard(view);
             else if (selectedRequest != null) DrawVisit(view,selectedRequest);
             else if (shopOverlay == ShopOverlay.Orders) DrawVisitBook(view);
         }
@@ -270,11 +274,23 @@ public sealed partial class GamePlaceholder
         float center = view.width * .657f;
         float top = desk.y + 6;
         DrawShopShortcuts(view);
+        var boardButton=new Rect(view.xMax-240,61,221,40);
+        if(partySkin.Button(boardButton,"经营看板  ·  "+visitors.board.sign,true))
+        {
+            shopOverlay=ShopOverlay.Board;
+            boardScroll=Vector2.zero;
+            boardHint="";
+        }
+        var rewards=new Rect(TownRailWidth+17,view.yMax-135,236,36);
+        if(progression.choices.Count>0)
+        {
+            if(partySkin.Button(rewards,$"领取成长奖励  ×{progression.choices.Count}",true)) shopOverlay=ShopOverlay.Rewards;
+        }
         if (Time.unscaledTime < shopNoticeUntil && !string.IsNullOrEmpty(shopNotice))
         {
             var toast=AtCenter(new Vector2(view.center.x,view.yMax-31),520,31);
             ShopFill(toast,Walnut,8);
-            GUI.Label(toast,shopNotice,shopCaptionStyle);
+            DrawVisitFeedback(toast,shopNotice,shopCaptionStyle);
         }
 
         for (int i = 0; i < counter.OpenSlots; i++)
@@ -287,9 +303,9 @@ public sealed partial class GamePlaceholder
 
     private void DrawSalesSlot(Rect slot, Visitor request, int index)
     {
-        var (portrait, badge) = CustomerLayout(slot);
+        var portrait = CustomerPortrait(slot);
         Rect target = slot;
-        target.yMin = request == null ? slot.y-26 : badge.yMin;
+        target.yMin = request == null ? slot.y-26 : portrait.y-17;
         target.yMax = slot.yMax + 20;
         bool hover = GUI.enabled && request != null && target.Contains(Event.current.mousePosition);
         if (request == null)
@@ -301,32 +317,25 @@ public sealed partial class GamePlaceholder
             GUI.DrawTexture(bell, bellArt, ScaleMode.ScaleToFit);
             return;
         }
-        if (TutorialGuide.Enabled && request==StarterGuest)
-            StarterHint(portrait,VisitReady(request)?"点击英雄交付装备。":"点击英雄，查看所需装备。");
         if (hover) GUI.DrawTexture(ShopInset(slot, -30), navigationGlowTexture);
         if(VisitReady(request))
             partySkin.Glow(portrait.center,portrait.width*1.95f,new Color(.28f,.95f,.44f,.82f));
         VisitorPortrait(portrait,request);
         float signSize=Mathf.Min(52,portrait.width*.42f);
-        var sign=new Rect(portrait.x-3,badge.y,signSize,signSize);
+        var sign=new Rect(portrait.x-3,portrait.y-17,signSize,signSize);
         VisitorSign(sign,request);
-        if (request.lines.Count>0) DrawVisitItem(ShopInset(badge,-3),request.lines.Find(l=>l.Left>0)??request.lines[0]);
-        else DrawPlotMark(badge,PlotMark.Coins);
         int remaining=request.TurnsLeft(Today);
         if(request.AwaitingRecruitment)
             ScenePlaque(new Rect(slot.center.x-46,portrait.yMax+1,92,26),"待招募",hover);
         else DrawSandglass(new Vector2(slot.center.x,portrait.yMax+14),32,remaining,request.due>0 && remaining<=1);
-        if (hover && !sign.Contains(Event.current.mousePosition) && !badge.Contains(Event.current.mousePosition)) craftTip=request.AwaitingRecruitment ? "已交齐，点击选择是否招募" : request.due>0 ? $"委托期限 · 第 {request.due} 回合结束前交付" : $"停留还剩 {remaining} 回合";
+        if (hover && !sign.Contains(Event.current.mousePosition)) craftTip=request.AwaitingRecruitment ? "已交齐，点击选择是否招募" : request.due>0 ? $"委托期限 · 第 {request.due} 回合结束前交付" : $"停留还剩 {remaining} 回合";
         if (GUI.Button(target, GUIContent.none, GUIStyle.none)) InspectVisit(request);
     }
 
-    private static (Rect portrait, Rect badge) CustomerLayout(Rect slot)
+    private static Rect CustomerPortrait(Rect slot)
     {
         float side = Mathf.Min(142f,slot.width+4);
-        var portrait = new Rect(slot.center.x-side*.5f,slot.yMax-side-17,side,side);
-        float size = Mathf.Min(62,side*.46f);
-        var badge = new Rect(slot.xMax-size,portrait.y-25,size,size);
-        return (portrait,badge);
+        return new Rect(slot.center.x-side*.5f,slot.yMax-side-17,side,side);
     }
 
     private Texture2D RequestEquipmentIcon(EquipmentItem equipment)

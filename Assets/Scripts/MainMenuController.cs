@@ -2,13 +2,13 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-public sealed class MainMenuController : MonoBehaviour
+public sealed partial class MainMenuController : MonoBehaviour
 {
     private Texture2D backgroundTexture;
     private Texture2D titleTexture;
     private PartySkin skin;
     private GUIStyle primary, secondary, header, message, input, sliderThumb;
-    private enum Page { Home, Scenario, World, Settings, Load }
+    private enum Page { Home, Scenario, Master, World, Settings, Load }
     private SaveSlotPanel slots;
     private Page page;
     private string statusMessage = "";
@@ -59,7 +59,7 @@ public sealed class MainMenuController : MonoBehaviour
         }
         slots = null;
         GUIUtility.keyboardControl = 0;
-        page = page == Page.World ? Page.Scenario : Page.Home;
+        page = page switch { Page.World=>Page.Master, Page.Master=>Page.Scenario, _=>Page.Home };
     }
 
     private void EnsureStyles()
@@ -115,6 +115,7 @@ public sealed class MainMenuController : MonoBehaviour
                     if (slots.Draw(skin, w, h)) GoBack();
                     break;
                 case Page.Scenario: DrawScenarios(w, h); break;
+                case Page.Master: DrawMasterChoice(w,h); break;
                 case Page.World: DrawWorldSetup(w, h); break;
                 case Page.Settings: DrawSettings(w, h); break;
                 default: DrawMenu(w, h); break;
@@ -175,6 +176,7 @@ public sealed class MainMenuController : MonoBehaviour
         PlayerPrefs.SetInt("Craft.FastMode", fastMode ? 1 : 0);
         PlayerPrefs.Save();
         ApplyDayDuration();
+        GamePlaceholder.openingMaster=chosenMaster;
         GamePlaceholder.StartWithLesson = worldSettings.tutorial;
         statusMessage = "正在创建世界…";
         SceneManager.LoadScene("Game");
@@ -248,7 +250,7 @@ public sealed class MainMenuController : MonoBehaviour
 
     private void DrawScenarios(float width, float height)
     {
-        var area = Dialog(width, height, 660, 600, "选择剧本");
+        var area = Dialog(width, height, 660, 674, "选择剧本");
         bool Choice(int index,string title,string description)
         {
             float top=area.y+62+index*100;
@@ -260,15 +262,15 @@ public sealed class MainMenuController : MonoBehaviour
         {
             worldSettings.tutorial=false;
             worldSettings.fogOfWar=true;
-            page=Page.World;
+            page=Page.Master;
         }
-        if (Choice(1,"新手教程","一阶普通材料各 100 份，跟随引导为第一位英雄锻造装备。"))
+        if (Choice(1,"新手教程","一阶普通材料各 100 份，自由体验锻造与柜台委托。"))
         {
             worldSettings.tutorial=true;
             worldSettings.fogOfWar=true;
             worldSettings.mapSize=1;
             worldSettings.settlementCount=20;
-            page=Page.World;
+            page=Page.Master;
         }
         if (Choice(2,"地形1  ·  测试","查看地形、资源、建筑与地点。可缩放和点选，不写入存档。"))
             GamePlaceholder.OpenTerrainGallery();
@@ -276,6 +278,8 @@ public sealed class MainMenuController : MonoBehaviour
             GamePlaceholder.OpenDistrictShowcase();
         if (Choice(4,"队伍1  ·  测试","测试换装、拆分合并、训练场招募和贡献点征用。不会覆盖自动存档。"))
             GamePlaceholder.OpenTeamShowcase();
+        if (Choice(5,"访客UI1  ·  测试","六位访客，含五项需求、十项附加的满单。不会覆盖自动存档。"))
+            GamePlaceholder.OpenVisitorShowcase();
     }
 
     private void DrawWorldSetup(float width, float height)

@@ -3,14 +3,14 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private Texture2D forgeGuild;
+    private static Texture2D forgeGuild;
     private Vector2 artisanProfileScroll;
     private GUIStyle profileName,profileText;
 
-    private void DrawGuildSprite(Rect rect,int index)
+    internal static void DrawGuildSprite(Rect rect,int index)
     {
         if(Event.current.type!=EventType.Repaint) return;
-        forgeGuild ??= Resources.Load<Texture2D>("UI/ForgeGuild");
+        if(!forgeGuild) forgeGuild=Resources.Load<Texture2D>("UI/ForgeGuild");
         // 图标行与两行半身像的留白不同，按透明分隔线取样。
         int row=index/3,col=index%3;
         float y=row==0 ? 2 : row==1 ? 410 : 829;
@@ -23,6 +23,7 @@ public sealed partial class GamePlaceholder
     // 姓名池用尽会附加序号。按原名和种族选取肖像，读档时不会重新随机。
     private static int ArtisanPortraitIndex(GameCharacter person)
     {
+        if(person.master!=ArtisanMaster.None) return MasterRoster.Get(person.master).portrait;
         string name=person.displayName??"";
         int suffix=name.IndexOf(' ');
         if(suffix>0) name=name.Substring(0,suffix);
@@ -37,6 +38,7 @@ public sealed partial class GamePlaceholder
 
     private static string ArtisanStory(GameCharacter person)
     {
+        if(person.master!=ArtisanMaster.None) return MasterRoster.Get(person.master).story;
         string origin=person.race switch
         {
             UnitRace.Elf=>"在月桂林的弓坊学艺，第一把刻刀是用折断的箭头磨的。",
@@ -85,7 +87,7 @@ public sealed partial class GamePlaceholder
         var frame=AtCenter(body.center,w,h);
         partySkin.Panel(frame);
         var left=new Rect(frame.x+28,frame.y+28,Mathf.Min(418,w*.34f),h-56);
-        var photo=new Rect(left.x,left.y,left.width,left.width);
+        var photo=new Rect(left.x,left.y,left.width,Mathf.Min(left.width,left.height-162));
         workshopInterior ??= Resources.Load<Texture2D>("UI/Town/shopBG");
         PartySkin.Fill(ShopInset(photo,-2),PartySkin.Rule);
         GUI.DrawTexture(photo,workshopInterior,ScaleMode.ScaleAndCrop);
@@ -97,7 +99,8 @@ public sealed partial class GamePlaceholder
         profileName.normal.textColor=profileName.hover.textColor=PartySkin.Cream;
         profileText.normal.textColor=profileText.hover.textColor=PartySkin.Ink;
         GUI.Label(new Rect(left.x,photo.yMax+8,left.width,36),person.displayName,profileName);
-        GUI.Label(new Rect(left.x,photo.yMax+44,left.width,26),$"{person.RaceLabel}工匠    ·    Lv.{person.level}    ·    {ArtisanGrowth.Progress(person)}",partySkin.onJade);
+        string profession=person.master==ArtisanMaster.None ? person.RaceLabel+"工匠" : MasterRoster.Get(person.master).profession;
+        GUI.Label(new Rect(left.x,photo.yMax+44,left.width,26),$"{profession}    ·    Lv.{person.level}    ·    {ArtisanGrowth.Progress(person)}",partySkin.onJade);
 
         var open=new Rect(left.x,left.yMax-72,left.width,64);
         int points=ArtisanGrowth.Points(person);
@@ -118,9 +121,16 @@ public sealed partial class GamePlaceholder
         }
         Heading(y,"工匠简介",AtelierIcon.Journal);
         GUI.Label(new Rect(x+6,y+51,width-12,94),ArtisanStory(person),profileText);
-        Heading(y+151,"特殊效果",AtelierIcon.Artisan);
+        if(person.master!=ArtisanMaster.None)
+        {
+            var spec=MasterRoster.Get(person.master);
+            Heading(y+116,spec.talent,AtelierIcon.Artisan);
+            GUI.Label(new Rect(x+6,y+161,width-12,63),spec.effect,profileText);
+            y+=29;
+        }
+        else Heading(y+151,"特殊效果",AtelierIcon.Artisan);
         bool trait=person.trait.id!=TraitId.None;
-        GUI.Label(new Rect(x+6,y+206,width-12,30),trait ? person.trait.Label : "暂无特质",partySkin.section);
+        GUI.Label(new Rect(x+6,y+206,width-12,30),trait ? "普通特质 · "+person.trait.Label : "暂无普通特质",partySkin.section);
         if(trait) GUI.Label(new Rect(x+6,y+236,width-12,46),person.trait.Effect,profileText);
 
         GUI.Label(new Rect(x+6,y+282,width-12,27),$"等级加成    各工艺日产能 +{ArtisanGrowth.CapacityBonus(person)}    ·    每次升级获得 {ArtisanGrowth.PointsPerLevel} 点技能点",partySkin.body);

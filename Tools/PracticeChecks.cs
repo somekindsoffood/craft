@@ -149,7 +149,7 @@ public sealed partial class GamePlaceholder
         Test(practiceDialogs.Count==10 && practiceDialogs.All(d=>d.icons.Count>0) &&
             practiceDialogs.Count(d=>d.icons.Contains((CoinId,1000)))==3,"ten receipts with icons and coins");
         Test(PracticeState.Finished && gold==4900 && PracticeState.receipts.SequenceEqual(previews)
-            && inventory.GetItems().Count(i=>i.key!=null)==3
+            && inventory.GetItems().Count(i=>TreasureChest.IsChest(i.item?.definitionId))==3
             && inventory.GetItems().Any(i=>i.item?.type==ItemType.Decoration && i.quantity==40) &&
             PracticeState.Intro.Contains("炉火"),"final reward only once");
         campaign.tutorial.practice=new PracticeProgress {stage=Practice.Quality};
@@ -168,9 +168,9 @@ public sealed partial class GamePlaceholder
         inventory.WarehouseSize=()=>1;
         inventory.SetWarehouse();
         LessonPayout(Lesson.Return,true);
-        Test(inventory.GetItems().Single().key!=null && inventory.Blueprints.HasBlueprint("doc_ring_01"),"chapter seven");
+        Test(TreasureChest.IsChest(inventory.GetItems().Single().item?.definitionId) && inventory.Blueprints.HasBlueprint("doc_ring_01"),"chapter seven");
         PracticeReward(Practice.Gem,true);
-        Test(inventory.Pending.Single().key!=null,"full warehouse keeps chest");
+        Test(TreasureChest.IsChest(inventory.Pending.Single().item?.definitionId),"full warehouse keeps chest");
         inventory.Dispose();
         inventory=null;
     }
