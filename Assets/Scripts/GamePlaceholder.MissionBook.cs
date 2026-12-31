@@ -32,8 +32,7 @@ public sealed partial class GamePlaceholder
             readingAtHall=hall;
             missionPageScroll=Vector2.zero;
         }
-        bool building=mission.project?.Building==true;
-        string due=mission==lessonOrder ? "教学委托" : building ? "施工中" : mission.IsDistrict ? $"截止至第 {mission.expiresDay+1} 回合" : $"截止至第 {mission.expiresDay} 天";
+        string due=mission==lessonOrder ? "教学委托" : mission.IsDistrict ? $"截止至第 {mission.expiresDay+1} 回合" : $"截止至第 {mission.expiresDay} 天";
         string owner=mission.publisher?.name ?? "未知城市";
         string heading=$"{owner}   ·   {mission.TypeLabel}   ·   {mission.rank} 阶   ·   {due}";
         string story=MissionStories.Tell(mission,mission==lessonOrder);
@@ -41,20 +40,12 @@ public sealed partial class GamePlaceholder
         string target=hidden ? $"{mission.targetName}    队伍已离开视野" : mission.RequirementLabel;
         if (mission.type is MissionType.ClearCamp or MissionType.ClearTeam or MissionType.SiteVisit)
             target+=$"\n目标编号  {mission.targetId}";
-        else if (mission.project!=null)
-            target+=$"\n工地  ({mission.targetTile.x}, {mission.targetTile.y})    {mission.project.Status(WorldDays)}";
         else if (mission.IsDelivery && mission.type!=MissionType.CraftOrder)
             target=$"交付对象  {mission.targetName}\n{target}";
 
         string terms=mission.IsDelivery ? "可分批交付，交齐领奖" : "必须全部完成";
-        if(hall && mission.project is {Building:false} tender)
-        {
-            int reduction=ConstructionReduction;
-            terms=$"减时 {reduction}% · 预计工期 {tender.Days(reduction):0.##} 天";
-        }
-        float fraction=building ? mission.project.Progress(WorldDays) :
-            mission.state==MissionState.ReadyToTurnIn ? 1f : mission.CompletionRatio;
-        string progress=building ? mission.ProgressLabel : mission.ProgressLabel+"    ·    "+terms;
+        float fraction=mission.state==MissionState.ReadyToTurnIn ? 1f : mission.CompletionRatio;
+        string progress=mission.ProgressLabel+"    ·    "+terms;
         string reward=mission.reward.Summary();
         float width=view.width-23;
         float Height(string s,GUIStyle style,float w) => Mathf.Ceil(style.CalcHeight(new GUIContent(s),w))+5;
@@ -110,8 +101,6 @@ internal static class MissionStories
             MissionType.CraftOrder=>$"军需官带来一张反复折叠的图样。库房里虽有相似的货色，却和图上标注的尺寸对不上。他希望你亲手打造「{m.targetName}」，在交付时逐件验收。",
             MissionType.GuildGather=>"上一次送来的样本都混在同一只口袋里，谁也说不清收成是否稳定。冒险者公会请你去野外实际采集几次，替下一支出发的队伍探探底。",
             MissionType.GuildTrade=>$"{city}的冒险者公会准备给远行的队伍补货。账房担心一张旧价单作不得准，托你在本城交易区分批买些基础材料，看看眼下的货源如何。",
-            MissionType.Construction when m.project?.level>1=>"旧建筑已经忙不过来了。城建官把扩建图铺在桌上，指着特意留出的通道。施工期间旧址还得照常运作，城里备好了工钱，建材由承建人筹措。",
-            MissionType.Construction=>$"{city}的测量员已经在工地打下界桩。城建官拿出「{m.title}」的图样，只等有人备齐建材开工。领主拨出的工程款将在完工后结清。",
             MissionType.SiteVisit when m.targetLocation?.site?.kind==SiteKind.Dungeon=>
                 $"从{m.targetName}回来的探路人只画出了入口。领主想知道门后还有多少守卫，请派英雄攻克一层，让后来的队伍有路可循。",
             MissionType.SiteVisit when m.targetLocation?.site?.IsRecruitment==true=>

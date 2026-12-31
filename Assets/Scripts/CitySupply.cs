@@ -22,14 +22,14 @@ public static class CitySupply
         if (string.IsNullOrEmpty(swornRealm) || city?.ownerFactionId != swornRealm ||
             good.isEquipment || price <= 0 || ItemRegistry.Find(good.definitionId) is not ItemDefinition def)
             return price;
-        if (Basic(def.type) || def.type is ItemType.BuildingMaterial or ItemType.ProcessingSupply or ItemType.Decoration)
+        if (Basic(def.type) || def.type is ItemType.ProcessingSupply or ItemType.Decoration)
             return Math.Max(1, (int)((price * (90L-5L*tier) + 50) / 100));
         return price;
     }
 
     // 普通货源只取当前物品表中的有效类别。卷轴与圣遗物另有供货和回购规则。
     public static bool TradableItem(ItemDefinition def) => def != null &&
-        (Basic(def.type) || def.type is ItemType.BuildingMaterial or ItemType.RawGem or ItemType.Decoration
+        (Basic(def.type) || def.type is ItemType.RawGem or ItemType.Decoration
             or ItemType.ProcessingSupply or ItemType.Potion or ItemType.Food);
 
     public static bool TradableProduct(string id, GameItem instance)

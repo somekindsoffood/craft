@@ -102,11 +102,25 @@ public sealed partial class GamePlaceholder
         if(l.finish!=FinishRequest.Plain) l.amount=Math.Min(2,l.amount);
     }
 
-    private void BuildDemands(Visitor v,Random rng,int stage)
+    private EquipmentDefinition[] IntroEquipment(Random rng)
+    {
+        var stock=inventory.GetItems().Where(i=>i.equipment is { isBroken:false, isLocked:false } e &&
+            e.quality>=Q.Poor && e.decorationStyleRank==0 && e.socketedGems.Count==0 && e.socketedRunes.Count==0)
+            .Select(i=>i.equipment.definitionId).ToHashSet();
+        return EquipmentRegistry.Definitions.Where(d=>d.rank==1)
+            .OrderByDescending(d=>stock.Contains(d.id))
+            .ThenByDescending(d=>SupplyPriority(d))
+            .ThenByDescending(d=>BlacksmithWorkshopSystem.GetMaterialCraftableCount(d,inventory)>0)
+            .ThenBy(d=>d.materialRequirements.Sum(m=>m.amount))
+            .ThenBy(_=>rng.Next()).Take(2).ToArray();
+    }
+
+    private void BuildDemands(Visitor v,Random rng,int stage,bool intro=false)
     {
         var d=v.deal;
-        int n=UnitCount(v,rng);
-        if(n<5 && d.offer[N.薄利多销]>0 && rng.Next(100)<10*d.offer[N.薄利多销]) n++;
+        var starter= intro ? IntroEquipment(rng) : null;
+        int n=intro ? 2 : UnitCount(v,rng);
+        if(!intro && n<5 && d.offer[N.薄利多销]>0 && rng.Next(100)<10*d.offer[N.薄利多销]) n++;
         int reference=EquipmentRegistry.Definitions.Where(x=>x.rank==v.tier).Select(x=>x.value).DefaultIfEmpty(100).Max();
         int scale=v.type switch {VisitorType.Lord=>14,VisitorType.Soldier=>7,VisitorType.Guild=>6,_=>4};
         d.budget=VisitUnit.Round(reference*scale*new[]{1,1.45,1.85,2.2,2.5}[n-1]*rng.Next(85,201)/100d);
@@ -118,6 +132,13 @@ public sealed partial class GamePlaceholder
         int spent=0;
         for(int i=0;i<n;i++)
         {
+            if(intro)
+            {
+                var gear=starter[i];
+                var line=new VisitorLine{id=gear.id,amount=1,quality=Q.Poor,itemValue=EquipmentQualityRules.Price(gear.value,Q.Poor,0)};
+                d.units.Add(MakeUnit(v,DemandKind.采购,rng,stage,0,line,intro:true));
+                continue;
+            }
             int extras=ExtraCount(v,rng);
             var kind=i==0 && (v.hero!=null || v.type==VisitorType.Lord) ? DemandKind.采购:DemandType(v,rng);
             var u=MakeUnit(v,kind,rng,stage,extras,i==0?template:null);
@@ -132,7 +153,7 @@ public sealed partial class GamePlaceholder
         v.grade=d.units.Max(u=>u.order.grade);
         v.duration=d.units.Max(u=>u.order.duration);
         v.name??=v.hero?.displayName??"巡逻兵";
-        v.story=DealStory(v);
+        if(!intro) v.story=DealStory(v);
         RollGuestGift(v,rng);
         SyncDeal(v);
     }
@@ -144,7 +165,7 @@ public sealed partial class GamePlaceholder
     }
 
     private VisitUnit MakeUnit(Visitor v,DemandKind kind,Random rng,int stage,int count,
-        VisitorLine first=null)
+        VisitorLine first=null,bool intro=false)
     {
         var o=new Visitor{type=v.type,name=v.name,office=v.office,hero=v.hero,tier=v.tier,style=v.style,
             staysUntil=v.staysUntil,rate=v.rate,soldierId=v.soldierId};
@@ -206,7 +227,7 @@ public sealed partial class GamePlaceholder
             if(u.kind==DemandKind.采购 && v.deal.Has(GuestNature.虚荣) &&
                 (traits.Level(BlueprintTrait.时尚)>=0 || traits.Level(BlueprintTrait.奢华)>=0))
                 o.rate=VisitUnit.Round(o.rate*1.2);
-            ShopQuote(v,u,rng,stage);
+            if(!intro) ShopQuote(v,u,rng,stage);
             int sum=line.itemValue*line.amount;
             if(u.kind==DemandKind.加工)
                 sum=Math.Max(GuildOffice.Scale(35,o.tier),sum-u.supplied.Sum(x=>GuildBranch.Value(x)*x.quantity)
@@ -223,6 +244,11 @@ public sealed partial class GamePlaceholder
             o.duration=Math.Min(5,1+grade+(count==2?1:0));
             if(u.kind==DemandKind.加工) o.duration=Math.Max(2,o.duration);
             if(v.deal.Has(GuestNature.耐心)) o.duration=Math.Min(5,o.duration+1);
+            if(intro)
+            {
+                o.duration=4;
+                u.extras.Add(new VisitExtra{kind=ExtraKind.加急,label="提前 1 回合交齐",target=1,coins=Math.Max(1,u.value/10)});
+            }
             o.fame=new[]{3,6,10,16,25}[o.grade];
             VisitorRewards(o,rng,v.deal.offer);
         }

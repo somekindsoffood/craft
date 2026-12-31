@@ -61,19 +61,8 @@ public sealed partial class GamePlaceholder
             if (project.Building)
                 DrawProgressBar(new Rect(rect.x + 68, rect.y + 199, rect.width - 246, 6), project.Progress(WorldDays));
             else
-                GUI.Label(new Rect(rect.x + 68, rect.y + 193, rect.width - 242, 22), project.Requirements, smallStyle);
+                GUI.Label(new Rect(rect.x + 68, rect.y + 193, rect.width - 242, 22), $"造价 {project.Fee:N0} 金币", smallStyle);
         }
-        if (project != null && (project.accepted || !project.Building && project.deadline >= BuildingDay) &&
-            GUI.Button(new Rect(rect.xMax - 166, rect.y + 174, 146, 32), "前往领主大厅", mapInfoButtonStyle))
-        {
-            activeBuildingIndex = 2;
-            ResetHallPage(2);
-            selectedMission = missionManager.GetAccepted(city).Find(m => m.project == project) ??
-                missionManager.GetAvailable(city).Find(m => m.project == project);
-            missionNotice = null;
-            return true;
-        }
-
         var area = new Rect(rect.x + 20, rect.y + 218, rect.width - 40, rect.height - 238);
         var buildings = city.buildings.FindAll(b => b.Plan.Wonder == wonders);
         float w = area.width - 20;

@@ -13,12 +13,12 @@ internal static class ChestRewards
     // 行与 ChestType 一致，列与 Reward 一致。
     private static readonly int[][] weights =
     {
-        new[] {14,10,16,9,12,1,5,10,6,4,2,9,2},
-        new[] {6,29,20,9,4,1,2,9,5,5,2,6,2},
-        new[] {6,4,26,5,4,1,7,15,10,4,3,12,3},
-        new[] {4,3,6,8,30,5,17,8,3,4,2,8,2},
-        new[] {4,11,14,10,8,3,8,10,6,8,6,9,3},
-        new[] {4,5,9,32,8,2,6,9,5,6,3,9,2}
+        new[] {11,10,16,9,12,1,5,10,9,4,2,9,2},
+        new[] {6,26,20,9,4,1,2,9,8,5,2,6,2},
+        new[] {3,4,26,5,4,1,7,15,13,4,3,12,3},
+        new[] {4,3,6,8,27,5,17,8,6,4,2,8,2},
+        new[] {4,8,14,10,8,3,8,10,9,8,6,9,3},
+        new[] {4,5,9,32,8,2,6,9,8,3,3,9,2}
     };
     private static readonly int[] themeCounts = {1,1,2,3};
 
@@ -154,6 +154,8 @@ internal static class ChestRewards
     private static readonly (int min, int max)[] gemStats =
         { (40,90), (55,110), (70,135), (90,155), (110,180), (130,200), (150,220) };
 
+    internal static int RollRuneMagic(int rank, Random rng) => 1 + Pick(magic[rank-1],rng);
+
     private static int Pick(int[] row, Random rng, int total = 100)
     {
         int roll = rng.Next(total);
@@ -286,7 +288,7 @@ internal static class ChestRewards
                     return prefix + $"{stone.rank}阶{stone.displayName} ×1";
                 case Scroll:
                     items.Add(ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId)
-                        .ToInventoryItem(rng.Next(3*rank,5*rank+1)));
+                        .ToInventoryItem(rng.Next(5*rank,8*rank+1)));
                     break;
                 case Relic:
                     // 圣遗物与装饰种族均按人类、精灵、矮人排列。最高获得五阶圣遗物。
@@ -330,7 +332,7 @@ internal static class ChestRewards
 
         private RuneDefinition ChooseRune(int rank, Option option, Random rng)
         {
-            int cost = 1 + Pick(magic[rank-1],rng);
+            int cost = RollRuneMagic(rank,rng);
             if (option.rune != null)
             {
                 var matches = RuneRegistry.Definitions.Where(option.rune).ToList();

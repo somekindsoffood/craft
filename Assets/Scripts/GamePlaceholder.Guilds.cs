@@ -217,12 +217,11 @@ public sealed partial class GamePlaceholder
             TreasureChest.IsChest(x.item?.definitionId) ? "基地仓库可直接开启" :
             x.item.rawGemAttributes is RawGemAttributes raw ? $"{x.item.rank}阶  质量 {raw.quality} 光泽 {raw.luster} 花纹 {raw.pattern}" :
             x.item.gemAttributes?.Format() ?? x.item.runeAttributes?.BonusText ?? $"{x.item.rank}阶 {x.item.QualityLabel}";
-        return $"{x.displayName} ×{n}    {detail}";
+        return $"{ItemKinds.Hover(x.item?.definitionId,x.displayName)} ×{n}    {detail}";
     }
     private static string Bundle(GuildLot lot) => string.Join("\n",lot.goods.Select(x=>Describe(x,x.quantity)));
     private void GuildIcon(Rect r,InventoryItem x)
     {
-        if (x.equipment!=null) GUI.DrawTexture(r,GetEquipmentIcon(EquipmentRegistry.Find(x.equipment.definitionId)),ScaleMode.ScaleToFit);
-        else DrawResource(r,x.item.definitionId);
+        DrawResource(r,x.equipment?.definitionId ?? x.item.definitionId);
     }
 }

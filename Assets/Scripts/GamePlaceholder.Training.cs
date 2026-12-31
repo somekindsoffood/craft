@@ -6,14 +6,18 @@ public sealed partial class GamePlaceholder
     private GameUnit trainingUnit;
     private GameCharacter trainingHero;
 
+    private static System.Collections.Generic.List<RecruitmentBuildingDefinition> UnlockedTroops(
+        WorldLocation city, RecruitmentBuildingSystem system) =>
+        RecruitmentBuildingRegistry.FindByRace(city.race).Where(d => d.IsBuilt(system))
+            .OrderBy(d => d.rank).ThenBy(d => d.buildingName, System.StringComparer.Ordinal).ToList();
+
     private void DrawRecruitmentPanel(Rect rect)
     {
         var city = cityInterfaceLocation;
         var system = GetOrCreateCityBuildingSystem(city);
         if (system == null || activeTeam == null) return;
         var standing = LocationFaction(city)?.PlayerStanding ?? Standing.Stranger;
-        var available = RecruitmentBuildingRegistry.FindByRace(city.race)
-            .Where(d => system.IsBuilt(d.id)).OrderBy(d => d.rank).ThenBy(d => d.buildingName, System.StringComparer.Ordinal).ToList();
+        var available = UnlockedTroops(city, system);
 
         GUI.BeginGroup(rect);
         float w = rect.width;

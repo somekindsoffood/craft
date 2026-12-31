@@ -40,23 +40,24 @@ internal sealed partial class PartySkin
     private static readonly int[] ButtonRows={125,332,546,757,975};
     private static readonly int[] ButtonEnds={295,514,719,933,1134};
 
-    // 取图集第一级 mip，避免缩小叶纹和金属边线时发生闪烁。
+    // 按钮原图按常用的 40 逻辑像素高度取样，供 IMGUI 原生按钮分段绘制。
     private void ButtonArt(GUIStyle style,bool primary)
     {
         if(!plaques) return;
         int row=ThemeId;
-        int top=ButtonRows[row]/2, bottom=ButtonEnds[row]/2;
-        int start=primary ? 1 : 315;
-        var pixels=plaques.GetPixels(start,(plaques.height>>1)-bottom,311,bottom-top,1);
+        const int width=155;
+        int top=ButtonRows[row]/4, bottom=ButtonEnds[row]/4;
+        int start=primary ? 1 : 157;
+        var pixels=plaques.GetPixels(start,(plaques.height>>2)-bottom,width,bottom-top,2);
         Texture2D Upload(Texture2D texture)
         {
-            if(style.border.left!=0)
+            if(texture.width!=width)
             {
-                texture=new Texture2D(311,bottom-top,TextureFormat.RGBA32,true)
+                texture=new Texture2D(width,bottom-top,TextureFormat.RGBA32,true)
                     {name="Realm button",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear};
                 generated.Add(texture);
             }
-            else if(texture.height!=bottom-top) texture.Reinitialize(311,bottom-top);
+            else if(texture.height!=bottom-top) texture.Reinitialize(width,bottom-top);
             texture.SetPixels(pixels);
             texture.Apply();
             return texture;
@@ -69,7 +70,35 @@ internal sealed partial class PartySkin
         }
         style.hover.background=Upload(style.hover.background);
         style.hover.textColor=primary?Cream:Ink;
-        style.border=new RectOffset();
+        style.border=new RectOffset(35,35,0,0);
+        style.active.background=style.hover.background;
+        style.active.textColor=style.hover.textColor;
+    }
+
+    // 直接绘制的按钮和页签沿用高分辨率图集。两侧按高度等比缩放，中间单独铺开。
+    private void DrawPlaque(Rect r,bool primary,bool over)
+    {
+        var sheet=plaques;
+        if(!sheet) { Paint(r,over?hover:primary?jade:pale); return; }
+        float y=ButtonRows[ThemeId], h=ButtonEnds[ThemeId]-y;
+        float edge=Mathf.Min(r.width*.32f,r.height*148/h);
+        float start=primary?2:630;
+        var old=GUI.color;
+        if(over) GUI.color*=new Color(1.19f,1.14f,1.08f,1f);
+        void Part(float x,float w,float u,float width)
+        {
+            GUI.DrawTextureWithTexCoords(new Rect(x,r.y,w,r.height),
+                sheet,new Rect((start+u)/sheet.width,1-(y+h)/sheet.height,width/sheet.width,h/sheet.height));
+        }
+        // IMGUI 会把每一块的起点和宽度各自取整。中段向两端各多铺两个屏幕像素，
+        // 延伸对应的纹理坐标，再盖上端头，避免非整数缩放下透出背景。
+        float middle=r.width-2*edge;
+        float bleed=Mathf.Min(edge*.2f,2f/Mathf.Max(.01f,GUI.matrix.m00));
+        float extra=326*bleed/middle;
+        Part(r.x+edge-bleed,middle+2*bleed,148-extra,326+2*extra);
+        Part(r.x,edge,0,148);
+        Part(r.xMax-edge,edge,474,148);
+        GUI.color=old;
     }
 
     internal static void SelectTheme(int index)
@@ -168,7 +197,7 @@ internal sealed partial class PartySkin
         PaintFrame(muted,Surface.Disabled);
         PaintFrame(hover,Surface.Hot);
         foreach(var s in new[]{section,heading,strong,learnedLabel}) Tint(s,Teal);
-        foreach(var s in new[]{body,center,caption,control,search,notes,listText}) Tint(s,Ink);
+        foreach(var s in new[]{body,center,caption,itemName,control,search,notes,listText}) Tint(s,Ink);
         Tint(small,Muted); Tint(hint,Muted); Tint(dim,Muted); Tint(bright,Gold);
         Tint(iconValue,Color.Lerp(Gold,Cream,.82f));
         Tint(iconOutline,Color.Lerp(Dark,Color.black,.34f));
@@ -200,10 +229,8 @@ internal sealed partial class PartySkin
         bool pressed = GUI.Button(cell, GUIContent.none, GUIStyle.none);
         if (Event.current.type == EventType.Repaint)
         {
-            var style = current ? action : control;
             var plateRect = new Rect(cell.x, cell.y + 3, cell.width, cell.height - 6);
-            if (plaques) GUI.DrawTexture(plateRect, over ? style.hover.background : style.normal.background);
-            else Paint(plateRect, current ? jade : over ? hover : pale);
+            DrawPlaque(plateRect,current,over);
             GUI.Label(new Rect(cell.x + 77, cell.y, cell.width - 96, cell.height),
                 label, current ? menuCurrent : menuCaption);
         }

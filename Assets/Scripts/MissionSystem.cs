@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 public enum MissionType
@@ -15,7 +16,8 @@ public enum MissionType
     Construction,
     DistrictAid,
     DistrictVictory,
-    DistrictHarvest
+    DistrictHarvest,
+    DistrictDelivery
 }
 
 public enum MissionSettlementMode
@@ -90,7 +92,9 @@ public sealed class MissionInstance
     public WorldLocation targetLocation;
     public string recipeId;
     public CityProject project;
-    public bool IsDistrict => type is MissionType.DistrictAid or MissionType.DistrictVictory or MissionType.DistrictHarvest;
+    internal LordCommission commission;
+    internal bool IsSummons => commission?.summons==true;
+    public bool IsDistrict => commission!=null || type is MissionType.DistrictAid or MissionType.DistrictVictory or MissionType.DistrictHarvest;
     public bool IsDelivery => type is MissionType.GarrisonEquipment or MissionType.HeroEquipment or MissionType.CraftOrder;
     public MissionReward reward = new();
     public int failureGoldPenalty;
@@ -104,12 +108,11 @@ public sealed class MissionInstance
         ? 1f
         : Mathf.Clamp01(submittedQuantity / (float)requestedQuantity);
 
-    public string TypeLabel => type switch
+    public string TypeLabel => commission?.kind.ToString() ?? type switch
     {
         MissionType.DistrictAid => "领地 · 支援驻军",
         MissionType.DistrictVictory => "领地 · 清剿威胁",
         MissionType.DistrictHarvest => "领地 · 采集物资",
-        MissionType.Construction => "城建官 · 协助建设",
         MissionType.GuildGather => "冒险者公会 · 采集调查",
         MissionType.GuildTrade => "冒险者公会 · 采购委托",
         MissionType.SiteVisit => "领主使者 · 地点委托",
@@ -121,8 +124,8 @@ public sealed class MissionInstance
         _ => "任务"
     };
 
-    public string ProgressLabel => project != null ? (project.Building ? "施工中，完工自动结算" :
-        project.accepted ? "等待交付建材" : "等待接取") : IsDelivery || type is MissionType.GuildGather or MissionType.GuildTrade
+    public string ProgressLabel => commission!=null ? $"完成 {commission.Finished} 项 · 最少 {commission.Required} 项" :
+        IsDelivery || type is MissionType.GuildGather or MissionType.GuildTrade
         ? $"进度：{submittedQuantity}/{requestedQuantity}"
         : IsComplete ? "目标已完成" : "目标未完成";
 
@@ -130,9 +133,6 @@ public sealed class MissionInstance
     {
         get
         {
-            if (type == MissionType.Construction)
-                return project.Building ? $"建材已交付，施工共需 {project.durationDays:0.##} 天，完工自动结算。" :
-                    $"本城出资 {project.Fee} 金币，自备建材开工，基础工期 {project.Duration} 天\n{project.Requirements}";
             if (IsDistrict || type is MissionType.GuildGather or MissionType.GuildTrade) return targetName;
             if (type == MissionType.CraftOrder)
                 return $"亲手打造 {requestedRank}阶「{targetName}」×{requestedQuantity}，至少{EquipmentQualityRules.Label(minimumQuality)}品质";
@@ -209,7 +209,11 @@ public sealed class MissionManager
         nextRefreshDay = currentDay + RollRefreshInterval();
     }
 
+    internal int nextLordWave, nextLordAccept;
+    internal List<int> lordPower;
     public IReadOnlyList<MissionInstance> Accepted => accepted;
+    internal IEnumerable<LordCommission> OutstandingCommissions =>
+        accepted.Concat(available.Values.SelectMany(list=>list)).Where(m=>m?.commission!=null).Select(m=>m.commission);
 
     internal void RetireTutorialOrder(MissionInstance order) => WithdrawOrder(order);
 
@@ -304,9 +308,7 @@ public sealed class MissionManager
     {
         if (mission == null) return false;
         if (mission.IsDistrict) return mission.publisher != null && !string.IsNullOrEmpty(mission.targetId);
-        if (mission.type == MissionType.Construction)
-            return mission.project != null && mission.publisher.project == mission.project &&
-                (!mission.project.Building || mission.project.accepted && mission.IsAccepted);
+        if (mission.type == MissionType.Construction) return false;
         if (mission.type is MissionType.GuildGather or MissionType.GuildTrade)
             return mission.publisher != null && CityBuilding.Has(mission.publisher, CityBuildingKind.Guild);
         if (mission.type == MissionType.CraftOrder) return EquipmentRegistry.Find(mission.recipeId) != null;
@@ -387,26 +389,29 @@ public sealed class MissionManager
         if (warband.camp != null) playerEngagedCamps.Remove(warband.camp);
     }
 
+    internal bool HasVoluntaryOrder => accepted.Exists(t=>t.IsDistrict && !t.IsSummons);
+
     public bool Accept(MissionInstance mission)
     {
         if (mission == null || mission.state != MissionState.Available) return false;
-        if (accepted.Count >= 8 || !IsTargetValid(mission)) return false;
+        if (!IsTargetValid(mission)) return false;
+        // 基础契约的征召独立于普通委托栏位和休整期，待领奖时也不挤占名额。
+        if (!mission.IsSummons)
+        {
+            if (mission.commission!=null && (lastProcessedDay<nextLordAccept || HasVoluntaryOrder)) return false;
+            if (accepted.Count(t=>!t.IsSummons) >= 8) return false;
+        }
         if (mission.targetLocation != null && accepted.Exists(m => m.targetLocation == mission.targetLocation))
             return false;
         int cityCount = 0;
         foreach (MissionInstance active in accepted)
         {
-            if (active?.publisher == mission.publisher) cityCount++;
+            if (active?.publisher == mission.publisher && !active.IsSummons) cityCount++;
         }
-        if (cityCount >= 4) return false;
+        if (!mission.IsSummons && cityCount >= 4) return false;
         List<MissionInstance> list = GetAvailable(mission.publisher);
         if (!list.Remove(mission)) return false;
         mission.state = MissionState.Accepted;
-        if (mission.project != null)
-        {
-            mission.project.accepted = true;
-            mission.expiresDay = Math.Max(mission.expiresDay, lastProcessedDay + 12);
-        }
         accepted.Add(mission);
         if (mission.targetLocation != null)
             foreach (var other in available.Values) other.RemoveAll(m => m.targetLocation == mission.targetLocation);
@@ -416,12 +421,7 @@ public sealed class MissionManager
     public bool Abandon(MissionInstance mission, out MissionReward penalty)
     {
         penalty = null;
-        if (mission == null || mission.project?.Building == true || !accepted.Remove(mission)) return false;
-        if (mission.project != null)
-        {
-            mission.project.accepted = false;
-            mission.project.deadline = -1;
-        }
+        if (mission == null || mission.commission!=null || !accepted.Remove(mission)) return false;
         penalty = new MissionReward { gold = Mathf.Max(0, mission.abandonGoldPenalty) };
         return true;
     }
@@ -564,6 +564,7 @@ public sealed class MissionManager
         }
 
         reward = mission.reward;
+        if (mission.commission!=null && !mission.IsSummons) nextLordAccept=lastProcessedDay+3;
         accepted.Remove(mission);
         return true;
     }
@@ -692,7 +693,7 @@ public sealed class MissionManager
             if (camps.Count > 0) missions.Add(camps[random.Next(camps.Count)].factory());
         }
         int attempts = 0;
-        int capacity = Opening ? OpeningMissions : MissionsPerCity + (missions.Exists(m => m.project != null) ? 1 : 0);
+        int capacity = Opening ? OpeningMissions : MissionsPerCity;
         while (missions.Count < capacity && attempts++ < MissionsPerCity * 8)
         {
             MissionInstance mission = CreateWeightedMission(city, currentDay, missions);
@@ -702,25 +703,6 @@ public sealed class MissionManager
         AddGuildOrders(city, currentDay);
     }
 
-    public void PublishProject(CityProject project, int day, int duration)
-    {
-        if (!available.ContainsKey(project.city)) return;
-        var mission = new MissionInstance
-        {
-            id = NextId(), publisher = project.city, project = project, type = MissionType.Construction,
-            rank = project.Rank, title = project.Title, requestedQuantity = 1, targetTile = project.Tile,
-            createdDay = day, expiresDay = day + duration, settlementMode = MissionSettlementMode.AllRequired,
-            reward = new MissionReward { gold = project.Reward, reputation = 8 * project.Rank, experience = 16 * project.Rank }
-        };
-        if (project.accepted)
-        {
-            mission.state = MissionState.Accepted;
-            accepted.Add(mission);
-        }
-        else PostPriorityOrder(mission);
-    }
-
-    // 教学与建设招标也计入开局名额。只替换尚未接取的普通委托，优先替换同类。
     public void PostPriorityOrder(MissionInstance order)
     {
         var list = available[order.publisher];
@@ -818,14 +800,23 @@ public sealed class MissionManager
         }
     }
 
-    public bool HasOrder(GameUnit unit) => accepted.Exists(m => m.targetUnit == unit);
+    public bool HasOrder(GameUnit unit) => accepted.Exists(m => m.targetUnit == unit || !m.IsComplete && m.commission?.needs.Exists(n=>n.troop==unit)==true);
 
     public bool Reserved(GameUnit unit, GameCharacter hero, int slot) =>
         accepted.Exists(m => (unit != null ? m.targetUnit == unit : m.targetHero == hero) && m.targetSlotIndex == slot) ||
+        unit!=null && accepted.Exists(m=>!m.IsComplete && m.commission?.needs.Exists(n=>n.troop==unit && n.slot==slot)==true) ||
         offered.Contains((unit, hero, slot));
 
     // 本轮刚发出的采购单，自动采购不能立即填满同一栏位。
     private readonly HashSet<(GameUnit, GameCharacter, int)> offered = new();
+
+    internal void RetireOldOrders()
+    {
+        bool Retired(MissionInstance m) => m.type==MissionType.Construction ||
+            m.IsDistrict && m.commission==null && !m.IsComplete;
+        accepted.RemoveAll(Retired);
+        foreach(var list in available.Values)list.RemoveAll(Retired);
+    }
 
     internal void RetirePurchases()
     {
@@ -1169,7 +1160,7 @@ public sealed class MissionManager
         for (int i = accepted.Count - 1; i >= 0; i--)
         {
             MissionInstance mission = accepted[i];
-            if (mission == null || day <= mission.expiresDay || mission.project?.Building == true) continue;
+            if (mission == null || mission.commission!=null || day <= mission.expiresDay || mission.project?.Building == true) continue;
             // 战斗跨过营地到期日时保留本次结算，不因自然撤离处罚玩家。
             if (mission.type == MissionType.ClearCamp && mission.state == MissionState.Accepted &&
                 mission.targetCamp != null && day >= mission.targetCamp.ExpiresDay)
@@ -1177,11 +1168,6 @@ public sealed class MissionManager
                 if (playerEngagedCamps.Contains(mission.targetCamp)) continue;
                 accepted.RemoveAt(i);
                 continue;
-            }
-            if (mission.project != null)
-            {
-                mission.project.accepted = false;
-                mission.project.deadline = -1;
             }
             pendingGoldPenalty += Mathf.Max(0, mission.failureGoldPenalty);
             accepted.RemoveAt(i);

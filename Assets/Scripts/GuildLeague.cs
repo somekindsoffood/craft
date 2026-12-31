@@ -145,17 +145,25 @@ internal sealed partial class GuildLeague
         if(g==null || g.closed>=0) return;
         g.Promote(bag);
     }
-    internal void Restore()
+    internal void Restore(InventorySystem bag=null)
     {
         foreach (var g in offices)
         {
             // 保留旧档的分会字段以便读取，废弃的库存不再补货。
             g.branches.Clear();
+            g.lots.RemoveAll(l=>l.product==GuildProduct.Building);
+            foreach(var t in g.board.Where(t=>t.goal==GuildGoal.Masonry))
+            {
+                t.goal=GuildGoal.Minerals;
+                t.title="矿料征集";
+                t.text="交付指定数量的矿物或魔石";
+            }
             g.RegisterSeal();
             foreach (var t in g.board)
                 if(t.spec==null) Migrate(t,g);
-            if(g.lord!=null && g.closed<0 && g.lots.Count==12 && g.lots[1].product!=GuildProduct.Plan)
-                g.lots[1]=GuildSupply.Roll(g,1,null,rng);
+            if(bag!=null && g.lord!=null && g.closed<0 && g.lots.Count==12 &&
+                g.lots[1].product is not (GuildProduct.Plan or GuildProduct.Star))
+                g.lots[1]=GuildSupply.Roll(g,1,bag,rng);
         }
     }
 #if UNITY_EDITOR

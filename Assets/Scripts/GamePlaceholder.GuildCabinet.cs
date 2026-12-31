@@ -3,7 +3,7 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private GUIStyle shelfPrice, shelfCaption, shelfLegend;
+    private GUIStyle shelfLegend;
 
     private void DrawGuildSeal(Rect rect,GuildOffice origin)
     {
@@ -81,15 +81,16 @@ public sealed partial class GamePlaceholder
 
     private void DrawGuildCabinet(Rect area)
     {
-        shelfPrice ??= PartySkin.Label(17,new Color32(255,215,126,255),true);
-        shelfCaption ??= PartySkin.Label(13,Color.white,true,true);
         shelfLegend ??= PartySkin.Label(14,new Color32(240,227,192,255),true,true);
         int kind=(int)office.kind;
         var cabinet=DrawShelves(area,kind);
         for (int i=0;i<12;i++)
         {
             var rect=GuildCell(cabinet,i);
-            bool over=GUI.enabled && rect.Contains(Event.current.mousePosition);
+            var art=InventorySystem.SlotGrid.Art(rect);
+            art.width=Mathf.Min(rect.width-6,art.height*1.16f);
+            art.center=new Vector2(rect.center.x,art.center.y);
+            bool over=GUI.enabled && art.Contains(Event.current.mousePosition);
             var plaque=AtCenter(new Vector2(rect.center.x,rect.yMax-25),99,29);
             if (i>=office.Slots)
             {
@@ -103,17 +104,18 @@ public sealed partial class GamePlaceholder
                 continue;
             }
 
+            if(i>=office.lots.Count) continue;
             var lot=office.lots[i];
-            bool known=lot.OwnedPlan(inventory);
+            if(lot.goods.Count==0 || lot.OwnedPlan(inventory)) continue;
             int chance=office.ModuleChance(i);
             string module=chance>0?$"\n额外获得工艺模块的概率 {chance}%":"";
             if(over)
             {
                 string grade=GuildOffice.Quality(i) switch {1=>"稀有",2=>"特供",_=>"常规"};
                 guildTip=grade+(lot.secondary ? " · 次供" : " · 主供")+
-                    (lot.sold ? " · 已兑换" : known ? " · 已获得" : $" · {lot.price:N0} 贡献")+"\n"+Bundle(lot)+module;
+                    (lot.sold ? " · 已兑换" : $" · {lot.price:N0} 贡献")+"\n"+Bundle(lot)+module;
             }
-            if(!lot.sold && !known && GUI.Button(rect,GUIContent.none,GUIStyle.none))
+            if(!lot.sold && GUI.Button(art,GUIContent.none,GUIStyle.none))
             {
                 var issuer=office;
                 AskGuild($"消耗 {lot.price:N0} 贡献，领取以下物品\n"+Bundle(lot)+module,
@@ -125,65 +127,38 @@ public sealed partial class GamePlaceholder
                         return message;
                     });
             }
-            bool available = !lot.sold && !known;
-            if (over && available) PartySkin.Fill(PartySkin.Inset(rect,3),new Color(1,.88f,.55f,.12f),8);
+            partySkin.Tile(art,false,over && !lot.sold,!lot.sold);
+            if(Event.current.type!=EventType.Repaint) continue;
             var old=GUI.color;
-            if(!available) GUI.color*=new Color(1,1,1,.38f);
-            DrawShelfGoods(rect,lot,over && available);
+            if(lot.sold) GUI.color*=new Color(1,1,1,.38f);
+            DrawShelfGoods(rect,art,lot,true);
             GUI.color=old;
-            if(!available)
-            {
-                GUI.Label(plaque,lot.sold ? "已兑换" : "已获得",shelfLegend);
-                continue;
-            }
-            string cost=lot.price.ToString("N0");
-            float width=shelfPrice.CalcSize(new GUIContent(cost)).x;
-            float left=plaque.center.x-(width+31)/2;
-            DrawGuildCoin(new Rect(left,plaque.center.y-13,26,26));
-            GUI.Label(new Rect(left+31,plaque.y,width+3,plaque.height),cost,shelfPrice);
+            if(lot.sold) partySkin.OutlinedValue(art.center,22,"已兑换",CountdownInk);
+            else ItemPrice(art,lot.price.ToString("N0"),contribution:true);
         }
     }
 
-    private void DrawShelfGoods(Rect cell,GuildLot lot,bool hover)
+    private void DrawShelfGoods(Rect cell,Rect art,GuildLot lot,bool onShelf)
     {
-        if (Event.current.type!=EventType.Repaint) return;
         var first=lot.goods[0];
-        var light=PartySkin.QualityLight(first);
-        float scale=Mathf.Min(cell.width/172, (cell.height-33)/68);
-        var center=new Vector2(cell.center.x,cell.center.y-17);
-        // 背包同色的柔光与品质字样，物品轮廓周围保持透明。
-        var old=GUI.color;
-        partySkin.Glow(center,(hover ? 101 : 88)*scale,light);
-        int visible=Mathf.Min(3,lot.goods.Count);
-        float size=((visible==1 ? 62 : 42)+(hover ? 4 : 0))*scale;
-        for(int j=0;j<visible;j++)
+        string name=first.equipment?.displayName ?? first.displayName;
+        if(lot.goods.Count==1 || lot.goods.All(x=>x.item?.definitionId==first.item?.definitionId))
+            inventory.DrawStockItem(partySkin,art,first,showAmount:false,caption:false);
+        else
         {
-            float dx=(j-(visible-1)*.5f)*27*scale;
-            var icon=new Rect(center.x+dx-size/2,center.y-size/2+Mathf.Abs(dx)*.17f,size,size);
-            var goods=lot.goods[j];
-            if(lot.product is GuildProduct.Plan or GuildProduct.GemPlan &&
-                inventory.TryDrawItemIcon(icon,goods.item?.definitionId,false)) continue;
-            GuildIcon(icon,goods);
+            name=lot.product==GuildProduct.Kit ? "精锻材料包" : lot.product==GuildProduct.Rune ? "同源符文组" : name+"等";
+            int visible=Mathf.Min(3,lot.goods.Count);
+            float side=Mathf.Min(art.height*.58f,art.width/(1+(visible-1)*.54f));
+            for(int j=0;j<visible;j++)
+            {
+                float dx=(j-(visible-1)*.5f)*side*.54f;
+                GuildIcon(AtCenter(art.center+new Vector2(dx,Mathf.Abs(dx)*.18f),side,side),lot.goods[j]);
+            }
+            var needed=lot.goods.FirstOrDefault(x=>x.item!=null && demand.Contains(x.item.definitionId));
+            if(needed!=null) DemandMark(art,needed.item.definitionId);
         }
-
-        // 多件套装的物品会相互遮挡，整组另标出所需材料。
-        if(lot.goods.Count>visible)
-        {
-            var needed=lot.goods.Skip(visible).FirstOrDefault(x=>x.item!=null && (taskMaterials.Contains(x.item.definitionId) || demand.Contains(x.item.definitionId)));
-            if(needed!=null) DemandMark(cell,needed.item.definitionId);
-        }
-        int rank=first.equipment?.rank ?? first.item.rank;
-        string info=first.equipment?.QualityLabel ??
-            (InventorySystem.IsMaterial(first.item.type) ? first.item.QualityLabel : "");
-        if(lot.goods.Count>1) info=lot.goods.Count+"项";
-        else if(lot.product is GuildProduct.Plan or GuildProduct.GemPlan) info="图纸";
-        else if(lot.product==GuildProduct.Rune) info=first.item.runeAttributes.magic+"魔";
-        else if(lot.product==GuildProduct.Chest) info=TreasureChest.SizeLabel(first.item.definitionId);
-        var right=new Rect(cell.xMax-58,center.y-21,52,22);
-        GUI.Label(new Rect(cell.x+8,center.y-11,47,22),rank+"阶",shelfCaption);
-        GUI.color=old*Color.Lerp(light,Color.white,.4f);
-        GUI.Label(right,info,shelfCaption);
-        GUI.color=old;
-        GUI.Label(new Rect(right.x,center.y+1,52,22),"×"+lot.goods.Sum(x=>x.quantity),shelfCaption);
+        int count=lot.goods.Sum(x=>x.quantity);
+        if(count>1 || first.item?.IsStackable==true) partySkin.StackCount(art,count.ToString());
+        partySkin.ItemCaption(cell,name,onShelf);
     }
 }

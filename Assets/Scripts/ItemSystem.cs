@@ -658,6 +658,7 @@ public static class EquipmentBlueprintItemRules
 {
     public const string ItemIdPrefix = "blueprint_";
     public const string ScrollId = "star_upgrade_scroll";
+    public const int ScrollValue = 80;
     public static int ScrollCost(int rank) => 5 * EquipmentQualityRules.ClampRank(rank);
 
     public static string GetItemId(string equipmentDefinitionId)
@@ -691,25 +692,32 @@ public sealed class BlueprintOffer
     public readonly bool gem;
     public string Label => $"{rank} 阶  ·  {(gem ? "宝石" : "装备")}图纸";
 
-    private BlueprintOffer(string listing, string id, string name, int rank, int price, bool gem)
+    private BlueprintOffer(string listing, string id, string name, int rank, bool gem)
     {
         listingId = listing;
         this.id = id;
         this.name = "图纸：" + name;
         this.rank = rank;
         this.gem = gem;
-        value = Mathf.Max(20, Mathf.RoundToInt(price * 0.3f));
+        value = StandardValue(rank, gem ? 0 : BlueprintCatalog.For(id).Count);
     }
+
+    // 市价只取图录的原生特性。图纸大师追加的第三项属于玩家的已学配方。
+    internal static int StandardValue(int rank, int traits) => rank * (traits switch
+    {
+        0 => 1000, 1 => 2000, 2 => 4000,
+        _ => throw new ArgumentOutOfRangeException(nameof(traits))
+    });
 
     public static BlueprintOffer Find(string listing)
     {
         if (EquipmentBlueprintItemRules.TryGetEquipmentDefinitionId(listing, out var equipment) &&
             EquipmentRegistry.Find(EquipmentRegistry.CanonicalId(equipment)) is EquipmentDefinition gear)
-            return new BlueprintOffer(listing, gear.id, gear.displayName, gear.rank, gear.value, false);
+            return new BlueprintOffer(listing, gear.id, gear.displayName, gear.rank, false);
         if (GemBlueprintItemRules.TryGetGemDefinitionId(listing, out var gem))
         {
             var definition = GemRegistry.Find(gem);
-            return new BlueprintOffer(listing, gem, definition.displayName, definition.rank, definition.value, true);
+            return new BlueprintOffer(listing, gem, definition.displayName, definition.rank, true);
         }
         return null;
     }
@@ -738,21 +746,21 @@ public sealed class ItemDefinition
 
     public string TypeLabel => type switch
     {
-        ItemType.Mineral => "矿物",
-        ItemType.Wood => "木材",
+        ItemType.Mineral => "基础材料 - 矿物",
+        ItemType.Wood => "基础材料 - 木材",
         ItemType.Metal => "金属",
-        ItemType.Leather => "皮革",
-        ItemType.Bone => "骨质",
-        ItemType.MagicStone => "魔石",
-        ItemType.Fur => "毛绒",
-        ItemType.Blood => "血液",
-        ItemType.Soul => "灵魂",
+        ItemType.Leather => "基础材料 - 皮革",
+        ItemType.Bone => "基础材料 - 骨质",
+        ItemType.MagicStone => "基础材料 - 魔石",
+        ItemType.Fur => "基础材料 - 毛绒",
+        ItemType.Blood => "基础材料 - 血液",
+        ItemType.Soul => "基础材料 - 灵魂",
         ItemType.Cloth => "布料",
         ItemType.Food => "食物",
         ItemType.Potion => "药剂",
         ItemType.BuildingMaterial => "建材",
         ItemType.Miscellaneous => "杂项",
-        ItemType.ProcessingSupply => "加工道具",
+        ItemType.ProcessingSupply => "加工品",
         ItemType.RawGem => "原石",
         ItemType.Gem => "宝石",
         ItemType.Rune => "符文",
@@ -792,21 +800,21 @@ public sealed class GameItem
 
     public string TypeLabel => type switch
     {
-        ItemType.Mineral => "矿物",
-        ItemType.Wood => "木材",
+        ItemType.Mineral => "基础材料 - 矿物",
+        ItemType.Wood => "基础材料 - 木材",
         ItemType.Metal => "金属",
-        ItemType.Leather => "皮革",
-        ItemType.Bone => "骨质",
-        ItemType.MagicStone => "魔石",
-        ItemType.Fur => "毛绒",
-        ItemType.Blood => "血液",
-        ItemType.Soul => "灵魂",
+        ItemType.Leather => "基础材料 - 皮革",
+        ItemType.Bone => "基础材料 - 骨质",
+        ItemType.MagicStone => "基础材料 - 魔石",
+        ItemType.Fur => "基础材料 - 毛绒",
+        ItemType.Blood => "基础材料 - 血液",
+        ItemType.Soul => "基础材料 - 灵魂",
         ItemType.Cloth => "布料",
         ItemType.Food => "食物",
         ItemType.Potion => "药剂",
         ItemType.BuildingMaterial => "建材",
         ItemType.Miscellaneous => "杂项",
-        ItemType.ProcessingSupply => "加工道具",
+        ItemType.ProcessingSupply => "加工品",
         ItemType.RawGem => "原石",
         ItemType.Gem => "宝石",
         ItemType.Rune => "符文",
@@ -909,6 +917,8 @@ public sealed class GameItem
 
     internal void RestoreItemData()
     {
+        if (definitionId == EquipmentBlueprintItemRules.ScrollId) value = EquipmentBlueprintItemRules.ScrollValue;
+        else if (BlueprintOffer.Find(definitionId) is BlueprintOffer plan) value = plan.value;
         if (CraftRelic.Find(definitionId) is CraftRelic relic)
         {
             definitionId = relic.id;
@@ -1007,7 +1017,7 @@ public static class ItemRegistry
             type = ItemType.Special,
             rank = 1,
             quality = ItemQuality.None,
-            value = 20
+            value = EquipmentBlueprintItemRules.ScrollValue
         });
         for (int tier = 1; tier <= CraftRelic.MaxTier; tier++)
         for (int index = 0; index < CraftRelic.VariantsPerTier; index++)
@@ -1061,19 +1071,6 @@ public static class ItemRegistry
         legacyMaterials["hardwood_001"] = GetMaterialId("橡木");
         legacyMaterials["leather_001"] = GetMaterialId("生鞣兽皮");
 
-        string[][] building =
-        {
-            new[] { "粗石", "黏土", "茅草" }, new[] { "灰岩", "硬砖", "木方" },
-            new[] { "花岗岩", "方砖", "铁栓" }, new[] { "大理石", "琉璃瓦", "铁柱" },
-            new[] { "黑曜石", "彩绘玻璃", "秘银柱" }, new[] { "龙鳞瓦", "奥术石", "精金柱" },
-            new[] { "天界石", "星辉瓦", "永恒柱" }
-        };
-
-        for (int rank = 1; rank <= 7; rank++)
-        {
-            int value = 10 << (rank - 1);
-            foreach (string name in building[rank - 1]) RegisterMaterial(name, ItemType.BuildingMaterial, rank, value);
-        }
     }
 
     private static void RegisterMaterial(string name, ItemType type, int rank, int value)

@@ -51,7 +51,7 @@ public sealed partial class GamePlaceholder
         foreach(var v in visitors.accepted.Where(v=>v.deal==null && !v.Complete && Today>v.due).ToArray())
             CancelVisit(v,true);
         int open=inventory.Counter.OpenSlots;
-        for(int i=0;i<open;i++)
+        for(int i=0;i<visitors.slots.Length;i++)
         {
             var guest=visitors.slots[i];
             if(guest==null || guest.AwaitingRecruitment || visitors.accepted.Contains(guest)) continue;
@@ -61,8 +61,10 @@ public sealed partial class GamePlaceholder
         visitors.SeatOrders(open);
     }
 
+    private bool IntroHeroDue => Today==3 ? visitors.lastHero!=Today : Today>3 && visitors.introHeroes==0;
+    private bool HeroDue => IntroHeroDue || (visitors.lastHero==0 ? Today>=3 : Today-visitors.lastHero>=8);
     private bool CanRingBell => visitors.lastBellDay!=Today && playerTeams.BaseCity!=null &&
-        Array.IndexOf(visitors.slots,null,0,inventory.Counter.OpenSlots)>=0;
+        (IntroHeroDue || Array.IndexOf(visitors.slots,null,0,inventory.Counter.OpenSlots)>=0);
 
     private int RingVisitorBell()
     {
@@ -74,13 +76,19 @@ public sealed partial class GamePlaceholder
         {
             var rng=new Random(unchecked(visitors.arrivalSeed ^ settings.seed ^ Today*413711));
             int open=inventory.Counter.OpenSlots;
+            // 首次保底满柜时临时加座，不顶掉已接的委托，也不增加日常刷新名额。
+            if(IntroHeroDue && Array.IndexOf(visitors.slots,null,0,open)<0)
+            {
+                if(open>=visitors.slots.Length) Array.Resize(ref visitors.slots,open+1);
+                open++;
+            }
             for(int i=0;i<open;i++)
             {
                 if(visitors.slots[i]!=null) continue;
-                // 保底只决定来访身份，需求沿用常规抽取。英雄保底优先使用空位。
+                // 英雄保底优先使用空位。
                 bool guaranteeSoldier=Today<=10 && !visitors.slots.Any(x=>x?.deal?.arrival==Today && x.type==VisitorType.Soldier)
-                    && !(visitors.lastHero==0 ? Today>=3 : Today-visitors.lastHero>=8);
-                var v=visitors.slots[i]=NewVisit(rng,guaranteeSoldier ? VisitorType.Soldier : null);
+                    && !HeroDue;
+                var v=visitors.slots[i]=NewVisit(rng,guaranteeSoldier ? VisitorType.Soldier : null,arrival:true);
                 count++;
                 if(v.hero!=null && (v.lines.Count>0 || v.deal!=null)) visitors.lastHero=Today;
                 else if(i==0)
@@ -147,16 +155,14 @@ public sealed partial class GamePlaceholder
         return weights;
     }
 
-    private Visitor NewVisit(Random rng,VisitorType? force=null)
+    private Visitor NewVisit(Random rng,VisitorType? force=null,bool arrival=false)
     {
         var offer=visitors.board.Offer(Today);
         var weights=VisitorWeights(offer,out var fine,out var prestige,out var lords,out var unions,out var weight);
         int stage=Mathf.Clamp(guilds.forge,1,7);
         bool festival=During(SeasonEvent.Festival);
         int roll=DemandRoll(rng,weights);
-        bool first=visitors.lastHero==0;
-        bool guarantee=first ? Today>=3 : Today-visitors.lastHero>=8;
-        var type=force ?? (guarantee ? VisitorType.Hero : (VisitorType)roll);
+        var type=force ?? (HeroDue ? VisitorType.Hero : (VisitorType)roll);
         int shift=rng.Next(100);
         int tier=Mathf.Clamp(stage+(shift<10?-2:shift<35?-1:shift<90?0:1),1,7);
         var collection=blacksmithWorkshop.BlueprintProficiency.Collection;
@@ -169,6 +175,7 @@ public sealed partial class GamePlaceholder
         if(d.Has(GuestNature.节俭)) v.tier=Math.Max(1,tier-1);
         bool hero=type==VisitorType.Hero;
         bool soldier=type==VisitorType.Soldier;
+        bool intro=arrival && hero && Today>=3 && visitors.introHeroes<VisitorBook.IntroLimit;
         if(type is VisitorType.Guild or VisitorType.Lord)
         {
             var g=v.office=WeightedVisit(type==VisitorType.Guild?unions:lords,weight,rng);
@@ -197,7 +204,7 @@ public sealed partial class GamePlaceholder
         if(d.Has(GuestNature.吝啬)) v.rate=VisitUnit.Round(v.rate*.9);
         d.firstBonus=(offer.sign==ShopSign.老铁匠铺?7:0)+(d.Has(GuestNature.豪爽)?25:0)+10*Math.Max(0,(v.office?.Level??0)-1);
         v.rate=VisitUnit.Round(v.rate*offer.OrderRate/100d);
-        if(soldier || hero) RequestEquipment(v,rng,stage,prestige,festival);
+        if(soldier || hero) RequestEquipment(v,rng,stage,prestige,festival,intro);
         bool senior=hero ? v.hero.rank>=3 : v.style>=2;
         int stay=soldier?rng.Next(v.style==0?1:2,3+v.style):type==VisitorType.Lord?rng.Next(3,6):
             senior?(hero?rng.Next(5,8):rng.Next(4,7)):rng.Next(3,6);
@@ -205,7 +212,14 @@ public sealed partial class GamePlaceholder
         if(d.Has(GuestNature.耐心)) stay++;
         if(hero && offer.sign==ShopSign.英雄工坊) stay++;
         v.staysUntil=Today+stay-1;
-        BuildDemands(v,rng,stage);
+        if(intro)
+        {
+            visitors.introHeroes++;
+            v.staysUntil=Today+4;
+            v.tier=1;
+            v.story="我想先试两件趁手的装备。接单后每项提前一回合交齐，我就愿意加入你的驻军。";
+        }
+        BuildDemands(v,rng,stage,intro);
         return v;
     }
 
@@ -279,7 +293,7 @@ public sealed partial class GamePlaceholder
         return roll<95?PlanSource.Learned:PlanSource.Expanded;
     }
 
-    private void RequestEquipment(Visitor v,Random rng,int stage,int prestige,bool festival)
+    private void RequestEquipment(Visitor v,Random rng,int stage,int prestige,bool festival,bool intro=false)
     {
         var all=EquipmentRegistry.Definitions;
         bool Known(EquipmentDefinition d)=>inventory.Blueprints.HasBlueprint(d.id);
@@ -295,8 +309,8 @@ public sealed partial class GamePlaceholder
         if(options.Count==0) options=all.Where(x=>x.rank==1).ToList();
         if(v.type==VisitorType.Hero)
         {
-            // 首位英雄仍以 1 阶 1 级出现，装备需求不使用新手规则。
-            int limit=visitors.lastHero==0?0:Math.Min(39,(stage-1)*5+rng.Next(6)+Math.Min(4,prestige));
+            // 入门委托只招募一阶一级英雄。
+            int limit=intro || visitors.lastHero==0?0:Math.Min(39,(stage-1)*5+rng.Next(6)+Math.Min(4,prestige));
             int progress=Math.Max(0,limit-rng.Next(3));
             int rank=1+progress/HeroGrowth.MaxLevel;
             // 英雄职业、技能和等级不按订单装备筛选。
@@ -306,6 +320,7 @@ public sealed partial class GamePlaceholder
             CharacterRegistry.ApplyProfessionStats(h,p.id,rng);
             h.heroRecruitPrice=TavernRecruitmentSystem.HeroCost(h);
             v.hero=h;
+            if(intro) return;
         }
         while(options.Count>0)
         {

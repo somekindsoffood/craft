@@ -85,8 +85,7 @@ public sealed partial class GamePlaceholder
             else partySkin.ProcessingIcon(rect, node.branchId, tier, learned);
             return;
         }
-        if (node.tree == ProductionSkillTreeType.Construction) index = node.tier - 1;
-        else if (IsSpecialization(node))
+        if (IsSpecialization(node))
         {
             foreach (var spec in EquipmentSpecializationRules.Definitions)
                 if (spec.skillId == node.id)
@@ -174,8 +173,6 @@ public sealed partial class GamePlaceholder
         Rect details = new Rect(left, view.yMax - 91, right - left, 80);
         Rect table = new Rect(left, tabsY + 42, right - left, details.y - tabsY - 50);
         partySkin.Panel(table);
-        if (selectedProductionSkillTree == ProductionSkillTreeType.Construction)
-            partySkin.Landscape(table, .16f, new Rect(0, 0, 1, 1));
         partySkin.Panel(details);
         hoveredArtisanNode = null;
         DrawArtisanBranches(PartySkin.Inset(table, 12), ProductionSkillTreeRegistry.Find(selectedProductionSkillTree));
@@ -323,7 +320,7 @@ public sealed partial class GamePlaceholder
                 ProductionSkillTreeType.Forging => $"悬浮查看条件，点击学习。工匠每升 1 级获得 {ArtisanGrowth.PointsPerLevel} 点技能点，三组工艺的日产能各增加 {ArtisanGrowth.CapacityPerLevel} 点。",
                 ProductionSkillTreeType.Processing => "第二行是加工衍生技能。升到几级就需要几阶加工，悬浮查看条件，点击学习。",
                 ProductionSkillTreeType.Gathering => "采集专长每级增加 5% 产量，工匠每两级可学一级。寻宝与战利品搜集每级可学一级。",
-                _ => "悬浮查看协建加成和学习条件，点击学习。"
+                _ => "悬浮查看技能效果和学习条件，点击学习。"
             };
             rect.width -= 178;
             GUI.Label(rect, hint, partySkin.center);

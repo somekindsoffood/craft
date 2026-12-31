@@ -70,7 +70,7 @@ public sealed partial class GamePlaceholder
         }
         DrawResource(PartySkin.Inset(cell,1),id);
         if (cell.Contains(Event.current.mousePosition))
-            craftTip = entry?.displayName ?? ItemRegistry.Find(id)?.displayName;
+            craftTip = ItemKinds.Hover(id,entry?.displayName ?? ItemRegistry.Find(id)?.displayName);
     }
 
     private void DrawResource(Rect rect,string id)
@@ -81,11 +81,14 @@ public sealed partial class GamePlaceholder
         var gear = EquipmentRegistry.Find(id);
         var icon = gear != null ? GetEquipmentIcon(gear) : GetItemIcon(id);
         if (icon!=null) GUI.DrawTexture(rect,icon,ScaleMode.ScaleToFit);
-        else if (!ItemIconAtlas.TryDraw(rect,id) && inventory?.TryDrawItemIcon(rect,id)!=true)
+        else if (!ItemIconAtlas.TryDraw(rect,id) && inventory?.TryDrawItemIcon(rect,id,false)!=true)
         {
             if (ItemRegistry.Find(id) is ItemDefinition def) partySkin.ItemEmblem(rect,def.type);
             else partySkin.DrawEmblem(rect,PartySkin.Emblem.Book);
         }
+        ItemKinds.Draw(rect,id);
+        if (rect.Contains(Event.current.mousePosition) && ItemKinds.Identify(id)==ItemKinds.Kind.基础材料)
+            craftTip=ItemKinds.Hover(id,ItemRegistry.Find(id).displayName);
         DemandMark(rect,id);
     }
 

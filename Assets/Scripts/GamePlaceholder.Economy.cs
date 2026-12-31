@@ -23,6 +23,80 @@ public sealed partial class GamePlaceholder
 {
     private ShopProgress progression=new();
 
+    // 批量兑换或发奖可能一次学习多张图纸。交易完成后、下一次界面绘制前统一下架，
+    // 避免在购买循环中改动正在遍历的供应、访客需求和奖励。
+    private int reconciledPlanCount=-1;
+
+    private void RefreshLearnedPlans()
+    {
+        if(inventory==null || inventory.Blueprints.LearnedCount==reconciledPlanCount) return;
+        var book=inventory.Blueprints;
+        reconciledPlanCount=book.LearnedCount;
+        bool Learned(InventoryItem item) => BlueprintOffer.Find(item?.item?.definitionId) is BlueprintOffer p && book.HasBlueprint(p.id);
+        void RemovePapers(AdventureSite site)
+        {
+            site?.offers.RemoveAll(o=>o.blueprint!=null ? book.HasBlueprint(o.blueprint.id) : Learned(o.item));
+        }
+        foreach(var loc in adventureSites) RemovePapers(loc.site);
+        foreach(var city in districtEvents.cities)
+            foreach(var incident in city.entries) RemovePapers(incident.Visit?.site);
+        if(guilds!=null)
+            foreach(var g in guilds.offices)
+                for(int i=0;i<g.lots.Count;i++)
+                {
+                    var lot=g.lots[i];
+                    if(!lot.OwnedPlan(inventory)) continue;
+                    // 保留货位序号，避免后面的特供货品移入低声望栏位。
+                    g.lots[i]=new GuildLot {product=lot.product,tier=lot.tier,sold=true};
+                }
+
+        InventoryItem Scrolls(int n)=>ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId).ToInventoryItem(n);
+        if(missionManager!=null)
+            foreach(var j in missionManager.OutstandingCommissions)
+                foreach(var prize in j.prizes)
+                    if(Learned(prize.item)) prize.item=Scrolls(10);
+        void UpdatePrizes(List<InventoryItem> rewards)
+        {
+            for(int i=0;i<rewards.Count;i++)
+                if(Learned(rewards[i])) rewards[i]=Scrolls(3*rewards[i].quantity);
+        }
+        foreach(var v in visitors.slots.Concat(visitors.accepted).Where(v=>v!=null).Distinct().ToArray())
+        {
+            UpdatePrizes(v.prize);
+            if(v.deal==null)
+            {
+                if(v.wares.RemoveAll(l=>l.OwnedPlan(inventory))>0 && v.wares.Count==0 && v.lines.Count==0)
+                {
+                    visitors.Remove(v);
+                    if(v==selectedRequest) selectedRequest=null;
+                }
+                continue;
+            }
+            var d=v.deal;
+            UpdatePrizes(d.gift);
+            foreach(var unit in d.units)
+            {
+                if(unit.more?.OwnedPlan(inventory)==true) unit.more=null;
+                UpdatePrizes(unit.order.prize);
+                foreach(var extra in unit.extras) UpdatePrizes(extra.prize);
+            }
+            // 已成交的条目保留完成进度，不再展示图纸实物。未成交的同款撤下。
+            bool Withdraw(VisitUnit unit)
+            {
+                if(!unit.Selling || !unit.Sale.OwnedPlan(inventory))return false;
+                if(!unit.done) return true;
+                unit.order.wares[0]=new GuildLot{sold=true,price=unit.Sale.price,product=unit.Sale.product};
+                return false;
+            }
+            if(d.units.RemoveAll(Withdraw)==0) continue;
+            if(v==selectedRequest) { demandIndex=0; demandPopup=false; demandMode=""; }
+            SyncDeal(v);
+            if(d.finished && v==selectedRequest) selectedRequest=null;
+        }
+        foreach(var choice in progression.choices)
+            if(choice.plan) choice.options.RemoveAll(book.HasBlueprint);
+    }
+
     private void MigrateShop(GameCharacter smith)
     {
         if(!progression.legacy) return;
@@ -35,7 +109,6 @@ public sealed partial class GamePlaceholder
         smith.productionExperience=start+(i==39?0:(xp-old[i])*(ArtisanGrowth.ExperienceForLevel(i+2)-start)/(old[i+1]-old[i]));
         smith.scrollSkillPoints+=i;
         smith.level=i+1;
-        BranchPlans(true);
     }
 
     private string NoteLoot(string source,string what)
@@ -58,27 +131,10 @@ public sealed partial class GamePlaceholder
         return def.displayName+"图纸";
     }
 
-    private void BranchPlans(bool migrate=false)
-    {
-        var smith=blacksmithWorkshop.Artisan;
-        if(smith==null) return;
-        var branches=new[]{"forging","crafting","science","magic"};
-        var jobs=new[]{BlacksmithFunction.Forging,BlacksmithFunction.Crafting,BlacksmithFunction.Socketing,BlacksmithFunction.Enchanting};
-        for(int i=0;i<branches.Length;i++)
-            for(int rank=2;rank<=7;rank++)
-            {
-                var id=$"production_forging_{branches[i]}_{rank}";
-                if(smith.GetSkillLevel(id,SkillType.Production)>0 && progression.earned.Add(id) && !migrate)
-                    NoteLoot("工艺进阶",BonusPlan(rank,d=>BlacksmithFunctionRules.TryGetBlueprintSpecialty(d,out var job)&&job==jobs[i]));
-            }
-    }
-
     private void CollectionLoot(EquipmentItem item,float seconds)
     {
         if(item==null) return;
         int rank=item.rank;
-        if(item.quality>=EquipmentQuality.Excellent && progression.earned.Add("fine"+rank))
-            NoteLoot($"{rank}阶首次精良",BonusPlan(rank));
         float percent=inventory.Blueprints.Collection.ForRank(rank).Completion*100;
         foreach(int mark in new[]{10,25,50})
             if(percent>=mark && progression.earned.Add($"collection{rank}-{mark}"))
@@ -111,9 +167,11 @@ public sealed partial class GamePlaceholder
 
     private string ClaimChoice(ShopProgress.Choice c,string id)
     {
-        if(!c.options.Contains(id) || !progression.choices.Remove(c)) return "";
+        bool exhausted=c.plan && c.options.Count==0 && id==null;
+        if(!exhausted && !c.options.Contains(id)) return "";
+        if(!progression.choices.Remove(c)) return "";
         string result;
-        if(c.plan) result=!inventory.Blueprints.HasBlueprint(id) && inventory.Blueprints.Grant(id)?EquipmentRegistry.Find(id).displayName+"图纸":BonusPlan(c.tier);
+        if(c.plan) result=id!=null && !inventory.Blueprints.HasBlueprint(id) && inventory.Blueprints.Grant(id)?EquipmentRegistry.Find(id).displayName+"图纸":BonusPlan(c.tier);
         else result=blacksmithWorkshop.UnlockPart(Enum.Parse<ForgeId>(id))?"解锁"+id:
             WorkshopLoot.Grant(inventory,c.main,7,null,gatheringRandom,c.tier);
         return NoteLoot(c.label,result);
@@ -127,13 +185,20 @@ public sealed partial class GamePlaceholder
         var c=progression.choices.FirstOrDefault();
         if(c==null){shopOverlay=ShopOverlay.None;return;}
         GUI.Label(new Rect(r.x+24,r.y+14,r.width-92,36),$"{c.label}   ·   {c.tier}阶"+(c.plan?"图纸":c.main?"主工具":"模块")+"   任选一项",partySkin.body);
+        if(c.plan && c.options.Count==0)
+        {
+            bool full=!MissingPlans(c.tier).Any();
+            string text=full ? $"领取升星卷轴 ×{EquipmentBlueprintItemRules.ScrollCost(c.tier)}" : "领取同阶未学图纸";
+            if(partySkin.Button(AtCenter(r.center,264,48),text,true)) notice=ClaimChoice(c,null);
+            return;
+        }
         float w=(r.width-40)/Math.Max(1,c.options.Count);
         for(int i=0;i<c.options.Count;i++)
         {
             string id=c.options[i];
             var def=c.plan?EquipmentRegistry.Find(id):null;
             var part=c.plan?null:ForgePart.Get(Enum.Parse<ForgeId>(id));
-            bool got=c.plan?inventory.Blueprints.HasBlueprint(id):blacksmithWorkshop.RackFor(part.Station).owned.Contains(part.id);
+            bool got=!c.plan && blacksmithWorkshop.RackFor(part.Station).owned.Contains(part.id);
             var b=new Rect(r.x+22+i*w,r.y+64,w-6,52);
             if(partySkin.Button(b,def?.displayName??id,true))
             {

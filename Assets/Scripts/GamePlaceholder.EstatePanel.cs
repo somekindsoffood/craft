@@ -34,23 +34,25 @@ public sealed partial class GamePlaceholder
         int count=harvestReceipt.stock.Count;
         int cols=Mathf.Clamp(count,4,8);
         int rows=Mathf.Clamp(Mathf.CeilToInt(count/(float)cols),1,4);
-        var box=AtCenter(view.center,cols*106+62,rows*106+148);
+        float gridHeight=rows*(106+InventorySystem.SlotGrid.CaptionHeight);
+        var box=AtCenter(view.center,cols*106+62,gridHeight+148);
         partySkin.Panel(box);
         if(PageCloseButton(box)) { harvestReceipt=null; return; }
         GUI.Label(new Rect(box.x+24,box.y+12,box.width-176,34),"领地收获",partySkin.heading);
         GUI.Label(new Rect(box.x+24,box.y+51,box.width-44,30),estateMessage,partySkin.body);
         PartySkin.Fill(new Rect(box.x+24,box.y+83,box.width-48,1),PartySkin.Rule);
-        var grid=new InventorySystem.SlotGrid(new Rect(box.x+19,box.y+87,box.width-38,rows*106+16),106);
+        var grid=new InventorySystem.SlotGrid(new Rect(box.x+19,box.y+87,box.width-38,gridHeight+16),106);
         int pages=Mathf.CeilToInt(count/(float)grid.Count);
         for(int i=0;i<grid.Count;i++)
         {
             int index=i+harvestPage*grid.Count;
             var cell=grid.Cell(i/grid.columns,i%grid.columns);
-            partySkin.Tile(cell,false,index<count && cell.Contains(Event.current.mousePosition));
+            var art=InventorySystem.SlotGrid.Art(cell);
+            partySkin.Tile(art,false,index<count && art.Contains(Event.current.mousePosition));
             if(index>=count) continue;
             var item=harvestReceipt.stock[index];
             inventory.DrawStockItem(partySkin,cell,item);
-            if(cell.Contains(Event.current.mousePosition)) craftTip=Describe(item,item.quantity);
+            if(art.Contains(Event.current.mousePosition)) craftTip=Describe(item,item.quantity);
         }
         if(pages>1) TradePager(new Rect(box.x+24,box.yMax-44,box.width-48,34),pages,ref harvestPage);
         else GUI.Label(new Rect(box.x+24,box.yMax-43,box.width-48,32),$"共 {count} 组物品",partySkin.center);
@@ -251,9 +253,7 @@ public sealed partial class GamePlaceholder
             if (CitySupply.Basic(entry.item.type))
                 partySkin.DrawQuality(r,PartySkin.MaterialBackground(entry.item.quality),entry.item.definitionId);
             DrawResource(PartySkin.Inset(r,3),entry.item.definitionId);
-            var tag=new Rect(r.x+9,r.yMax-14,45,17);
-            PartySkin.Fill(tag,PartySkin.Teal,3);
-            GUI.Label(tag,"×"+entry.quantity,partySkin.level);
+            partySkin.StackCount(r,entry.quantity.ToString());
             if (r.Contains(Event.current.mousePosition)) craftTip=entry.displayName+" ×"+entry.quantity+"  "+entry.item.QualityLabel;
         }
         GUI.EndScrollView();

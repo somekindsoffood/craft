@@ -43,17 +43,18 @@ public sealed partial class GamePlaceholder
             n.cycleElapsedSeconds=Math.Max(0,n.cycleElapsedSeconds-interval);
             var result=GatheringLocationSystem.CompleteGatheringCycle(n,player?gatheringRandom:npcLootRandom,
                 modifier:2,worker:worker,qualityBonus:e.guardGrade*10,bonusPercent:yieldPercent-100+(During(SeasonEvent.Harvest)?30:0));
-            received+=result.totalQuantity;
+            if(!player) received+=result.totalQuantity;
             if(player)
             {
                 ShortGather(e.resource,result);
                 StarFind(playerTeams.Base,result);
+                if(result.reserveConsumed>0) AdvanceLordMission(e, MissionType.DistrictHarvest,result);
+                received+=result.drops.Sum(x=>x.quantity);
                 GatheringLocationSystem.AddToInventory(result,inventory);
                 if(result.reserveConsumed>0)
                 {
                     guilds?.Gather(e.resource,result,e.seed.ToString());
                     VisitIncident(e);
-                    AdvanceLordMission(e, MissionType.DistrictHarvest);
                     missionManager?.GuildProgress(MissionType.GuildGather);
                     campaign?.Gather(interval);
                     GrantProductionExperience(worker,e.rank*result.reserveConsumed);

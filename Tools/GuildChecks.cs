@@ -75,7 +75,7 @@ public static class GuildChecks
         }
         Check(MissionStories.Tell(new MissionInstance{recipeId=EquipmentRegistry.HunterBowId},true).Contains("猎弓"),"tutorial bow");
         Check(MissionStories.Tell(new MissionInstance{recipeId="iron_sword_001"},true).Contains("铁剑"),"tutorial sword");
-        Check(MissionStories.Tell(new MissionInstance{type=MissionType.Construction,project=new CityProject{level=2}}).Contains("扩建"),"upgrade story");
+        Check(!GuildSupply.Offers(Guild.Mine,GuildProduct.Building),"no building products");
         for(int i=0;i<5;i++)
         {
             var t=league.Create(Guild.Forge,i*2,7);

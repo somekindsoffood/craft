@@ -2,7 +2,7 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private enum ShopOverlay { None, Progress, Orders, Collection, Blessings, Board, Rewards }
+    private enum ShopOverlay { None, Progress, Orders, Collection, Blessings, Board, Rewards, Master }
 
     private Texture2D workshopInterior, counterArt, bellArt;
     private Texture2D stationArt;
@@ -94,7 +94,8 @@ public sealed partial class GamePlaceholder
             GUI.enabled = enabled;
             if (shopOverlay != ShopOverlay.None || selectedRequest != null)
                 ShopFill(view, new Color(0f, 0f, 0f, 0.62f));
-            if (shopOverlay == ShopOverlay.Blessings) DrawBlessingPanel(view,true);
+            if (shopOverlay == ShopOverlay.Master) DrawActionDialog(view);
+            else if (shopOverlay == ShopOverlay.Blessings) DrawBlessingPanel(view,true);
             else if (shopOverlay == ShopOverlay.Progress)
             {
                 Rect panel = new Rect(view.center.x - 550f, view.center.y - 227f, 1100f, 454f);
@@ -211,6 +212,7 @@ public sealed partial class GamePlaceholder
         if (ClickPart(button, hover))
         {
             visitorRecipe=null;
+            ResetSalvage();
             if(function==BlacksmithFunction.Forging)
             {
                 taskFilter=null;
@@ -275,8 +277,10 @@ public sealed partial class GamePlaceholder
         float top = desk.y + 6;
         DrawShopShortcuts(view);
         DrawHangingSign(view);
-        bool fullRow=counter.OpenSlots==6;
-        DrawVisitorBell(new Vector2(center-counter.OpenSlots*.5f*step-60,top+(fullRow?23:44)));
+        int visible=visitors.DisplaySlots(counter.OpenSlots);
+        bool fullRow=visible>=6;
+        step=Mathf.Min(step,view.width*.65f/visible);
+        DrawVisitorBell(new Vector2(center-visible*.5f*step-60,top+(fullRow?23:visible==5?38:44)));
         var rewards=new Rect(TownRailWidth+17,view.yMax-135,fullRow?200:236,36);
         if(progression.choices.Count>0)
         {
@@ -284,14 +288,14 @@ public sealed partial class GamePlaceholder
         }
         if (Time.unscaledTime < shopNoticeUntil && !string.IsNullOrEmpty(shopNotice))
         {
-            var toast=AtCenter(new Vector2(view.center.x,view.yMax-31),520,31);
+            var toast=AtCenter(new Vector2(Mathf.Max(686,view.center.x),view.yMax-31),520,31);
             ShopFill(toast,Walnut,8);
             DrawVisitFeedback(toast,shopNotice,shopCaptionStyle);
         }
 
-        for (int i = 0; i < counter.OpenSlots; i++)
+        for (int i = 0; i < visible; i++)
         {
-            float x = center + (i - counter.OpenSlots * .5f) * step;
+            float x = center + (i - visible * .5f) * step;
             Rect slot = new Rect(x + 4, top, step - 8, 122);
             DrawSalesSlot(slot, visitors.slots[i], i);
         }
@@ -313,7 +317,8 @@ public sealed partial class GamePlaceholder
         GUI.color=color;
         bool rang=visitors.lastBellDay==Today;
         ScenePlaque(label,ready?"摇铃迎客":rang?"今日已迎客":"柜台已满",ready && hover);
-        if(hover) craftTip=ready?"每天可摇铃一次，只为当前空柜台迎接新访客。":
+        if(hover) craftTip=ready && IntroHeroDue?"本次摇铃必有英雄来访。柜台已满时会为英雄临时加座。":
+            ready?"每天可摇铃一次，只为当前空柜台迎接新访客。":
             rang?"下一回合可以再次摇铃。":"腾出柜台后可迎接新访客。";
         if(hover && ready && NoticeFeesDue>0)
             craftTip+=$"\n公告费 {NoticeFeesDue} 金币。金币不足的公告本回合暂停。";

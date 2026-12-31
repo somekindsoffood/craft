@@ -1,7 +1,78 @@
 using System.Collections.Generic;
 using System.Linq;
+using UnityEngine;
 using A = BattleActor;
 using static HeroArt;
+
+public sealed partial class BattleActor
+{
+    // 以四次行动估算一场遭遇。只读取入场已合并的技能，不投骰、不改变冷却或实际战斗属性。
+    private void EstimateGemContribution(int strikes, float attacks, ref float damage, ref float effectiveHealth)
+    {
+        const float turns=4f;
+        float offense=0, protection=0, recovery=0;
+        float crit=Mathf.Clamp01(criticalChance/100f);
+        float critMultiplier=1+crit*Mathf.Max(0,criticalDamage-100)/100f;
+        float counterOdds=Mathf.Clamp01(.25f*(meleeCounterRemaining+rangedCounterRemaining));
+        float critOdds=1-Mathf.Pow(1-crit,Mathf.Max(0,strikes)*Mathf.Max(1,attackTargetCount)+counterOdds);
+        foreach(var gem in gemSkills)
+        {
+            var d=gem.Ability;
+            float v=gem.value/100f, s=gem.secondary/100f;
+            if(d.trigger==GemTrigger.属性)
+            {
+                // 其他属性已在入场快照计入。原有面板公式没有守护和突破项。
+                if(d.art==坚垒) protection+=v*.18f;
+                if(d.art==破界) offense+=v*.25f;
+                continue;
+            }
+            bool active=d.trigger==GemTrigger.主动;
+            float p=gem.Chance(morale,active?ActiveChanceBonus:skillChanceBonus)/100f;
+            float frequency=d.trigger switch
+            {
+                GemTrigger.主动=>p/(1+p*d.Cooldown(activeCooldownReduction)),
+                GemTrigger.暴击=>p*critOdds,
+                GemTrigger.反击=>p*counterOdds,
+                GemTrigger.受击=>p*.75f,
+                GemTrigger.击杀=>p*.25f,
+                GemTrigger.危急=>p*.7f/turns,
+                GemTrigger.低血=>p*s*.75f,
+                GemTrigger.首击=>strikes>0?p:0f,
+                _=>0f
+            };
+            // 直接命中的倍率折成每次行动的普攻当量。追加伤害与持续伤害不能暴击。
+            float hit=frequency*v, proc=frequency/critMultiplier;
+            float uses=turns*frequency;
+            switch(d.art)
+            {
+                case 幽光: offense+=hit; break;
+                case 日冕: offense+=hit+proc*s*.5f; break;
+                case 焚日: offense+=hit+proc*s*1.5f; break;
+                case 霜封: offense+=1.5f*hit; protection+=uses*(.02f+s*.5f); break;
+                case 长眠: offense+=1.8f*hit; protection+=uses*s*.4f; break;
+                case 吞光: offense+=hit; recovery+=uses*s*.7f; break;
+                case 吻火: case 映月: offense+=proc*v; break;
+                case 暮舞: offense+=proc*v; protection+=uses*s*.25f; break;
+                case 月轮: offense+=proc*v*.5f; break;
+                case 潮返: offense+=proc*(v+s); break;
+                case 裂隙: offense+=frequency*v*.2f; break;
+                case 梦魇: protection+=uses*v*.25f; break;
+                case 振心: case 星火: protection+=uses*v*.3f; break;
+                case 霜衣: case 凝冰: protection+=uses*v*.8f; break;
+                case 冬幕: protection+=uses*1.5f*(v*.8f+s*.25f); break;
+                case 授勋: protection+=uses*(v+s*guardEfficiency/Mathf.Max(1,maxHealth))*.8f; break;
+                case 王命: protection+=uses*v*1.8f; offense+=proc*s*1.8f; break;
+                case 溯时: protection+=uses*(v*.8f+.03f); offense+=frequency*gem.secondary*.08f; break;
+                case 归春: recovery+=uses*v*.7f; break;
+                case 甘露: recovery+=uses*v; break;
+                case 生息: recovery+=uses*v*1.05f; protection+=uses*s*.3f; break;
+                case 梦种: protection+=uses*(v+.03f); recovery+=uses*s*.8f; break;
+            }
+        }
+        damage*=1+offense/Mathf.Max(1,attacks);
+        effectiveHealth+=health*(protection+Mathf.Min(recovery,maxRecoveryRate/100f));
+    }
+}
 
 public sealed partial class BattleSystem
 {

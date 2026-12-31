@@ -268,7 +268,8 @@ public sealed partial class BattleActor
             };
             extra = multiplier * chance / (1 + chance * action.FormationCooldown);
         }
-        damage *= attackEfficiency / 100f * (strikes * Mathf.Max(1, attackTargetCount) + extra + 0.25f * counters / 100f);
+        float attacks = strikes * Mathf.Max(1, attackTargetCount) + extra + 0.25f * counters / 100f;
+        damage *= attackEfficiency / 100f * attacks;
         damage *= 1f + Mathf.Clamp(criticalChance, 0, 100) * Mathf.Max(0, criticalDamage - 100) / 10000f;
         damage *= 1f + (MoraleFactor - 1f) * (MoraleFactor < 1f ? 0.2f : 0.1f);
 
@@ -278,7 +279,10 @@ public sealed partial class BattleActor
         float taken = (Incoming(physicalDefense, TypeReduction(false))
             + Incoming(magicDefense, TypeReduction(true))) * 0.5f;
         taken *= 1f - (meleeDamageReduction + rangedDamageReduction) / 200f;
-        float durability = (health + shield) / Mathf.Max(0.05f, taken);
+        float effectiveHealth = health + shield;
+        if (gemSkills?.Count > 0)
+            EstimateGemContribution(strikes, attacks, ref damage, ref effectiveHealth);
+        float durability = effectiveHealth / Mathf.Max(0.05f, taken);
         float initiative = 1f + 0.01f * Mathf.Clamp(speed, 0, 20) + 0.03f * (attackRange - 1);
         return Mathf.RoundToInt(initiative * Mathf.Sqrt(Mathf.Max(0f, damage * durability)));
     }

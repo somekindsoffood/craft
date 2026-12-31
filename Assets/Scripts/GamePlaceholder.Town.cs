@@ -80,6 +80,7 @@ public sealed partial class GamePlaceholder
     {
         // 共用城镇入口，切换时清理上一栋建筑的临时选择，保留排队和交易进度。
         var city = cityInterfaceLocation;
+        CloseLordChoice();
         PrepareCityView(city);
         if (index == 2) ResetHallPage(Teaching && LessonBuilding == 2 ? 2 : lordPage);
         if (index == 2 && DistrictMode && city == playerTeams.BaseCity)

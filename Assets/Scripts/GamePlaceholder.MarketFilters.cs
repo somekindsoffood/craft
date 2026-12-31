@@ -90,7 +90,9 @@ public sealed partial class GamePlaceholder
 
     private void OnTradeFilterChange(TradeFilter filter)
     {
-        if (filter == goodsFilter) marketPage = 0;
+        if (filter == visitBagFilter) visitBagPage = 0;
+        else if (filter == visitGoodsFilter) visitShelfPage = 0;
+        else if (filter == goodsFilter) marketPage = 0;
         else tradeBagPage = 0;
         tradeMenuSide = 0;
         tradingNotice = null;
@@ -121,9 +123,9 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private void TradeToolbar(Rect rect, TradeFilter filter)
+    private void TradeToolbar(Rect rect, TradeFilter filter,string title)
     {
-        bool selling = filter == salesFilter;
+        bool selling = filter == salesFilter || filter == visitBagFilter;
         var source = new Rect(rect.x + 6, rect.y + 2, 106, 30);
         bool FilterIcon(Rect cell,int index,string tip,bool active=false,string count=null)
         {
@@ -137,7 +139,8 @@ public sealed partial class GamePlaceholder
             if(hover) craftTip=tip;
             return GUI.Button(cell,GUIContent.none,GUIStyle.none);
         }
-        if (selling)
+        if(title!=null) GUI.Label(source,title,partySkin.strong);
+        else if (selling)
         {
             if (!AtHomeMarket) GUI.Label(source,"我的背包",partySkin.strong);
             else if (partySkin.Button(source, tradeFromField ? "驻队 · 切换" : "仓库 · 切换"))
@@ -150,12 +153,12 @@ public sealed partial class GamePlaceholder
         }
         else
         {
-            if (Step == Lesson.Market && !filter.basic) Guide(source,"筛选基础材料。");
+            if (filter==goodsFilter && Step == Lesson.Market && !filter.basic) Guide(source,"筛选基础材料。");
             if (FilterIcon(source,6,"只看基础材料",filter.basic))
             {
                 bool enable = !filter.basic;
                 if (enable) filter.categories = 0;
-                if (Step == Lesson.Market) filter.Reset();
+                if (filter==goodsFilter && Step == Lesson.Market) filter.Reset();
                 filter.basic = enable;
                 OnTradeFilterChange(filter);
             }
@@ -200,7 +203,9 @@ public sealed partial class GamePlaceholder
         Dropdown(0, TradeField.Category, FilterName(filter.categories,"类型",CategoryName), filter.categories!=0);
         Dropdown(1, TradeField.Rank, FilterName(filter.ranks,"位阶",RankName), filter.ranks!=0);
         Dropdown(2, TradeField.Quality, FilterName(filter.grades,"品质",GradeName), filter.grades!=0);
-        if (FilterIcon(Tab(3),3,selling ? "只看可出售的物品" : "只看买得起的物品",filter.available))
+        if (FilterIcon(Tab(3),3,filter==visitBagFilter ? ActiveVisit?.site.BuysItems==true ? "只看可出售的物品" : "只看交易相关物品" :
+            filter==visitGoodsFilter && ActiveVisit?.site.BuysItems==true ? "只看有可售装备的类别" :
+            selling ? "只看可出售的物品" : "只看买得起的物品",filter.available))
         {
             filter.available = !filter.available;
             OnTradeFilterChange(filter);

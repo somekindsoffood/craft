@@ -7,6 +7,10 @@ using Random = System.Random;
 internal sealed class VisitorBook
 {
     internal int lastDay, lastHero, serviceDebt;
+    // 第三回合起按实际来访次数计，招募后不再发入门委托。
+    internal const int IntroLimit=4;
+    internal int introHeroes;
+    internal int DisplaySlots(int open)=>Math.Max(open,Array.FindLastIndex(slots,v=>v!=null)+1);
     // 同地图的不同新局也有不同客源。读取存档后，同日摇铃沿用原有序列。
     internal int arrivalSeed=Guid.NewGuid().GetHashCode(), lastBellDay;
     internal ShopBoard board=new();

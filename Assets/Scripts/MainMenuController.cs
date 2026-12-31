@@ -253,9 +253,9 @@ public sealed partial class MainMenuController : MonoBehaviour
         var area = Dialog(width, height, 660, 674, "选择剧本");
         bool Choice(int index,string title,string description)
         {
-            float top=area.y+62+index*100;
-            bool clicked=skin.Button(new Rect(area.x,top,area.width,48),title,index==0);
-            GUI.Label(new Rect(area.x+5,top+51,area.width-10,34),description,skin.body);
+            float top=area.y+58+index*71;
+            bool clicked=skin.Button(new Rect(area.x,top,area.width,39),title,index==0);
+            GUI.Label(new Rect(area.x+5,top+39,area.width-10,30),description,skin.body);
             return clicked;
         }
         if (Choice(0,"自由世界","一名工匠、5,000 金币，从基地城市开启你的工坊。"))
@@ -280,6 +280,10 @@ public sealed partial class MainMenuController : MonoBehaviour
             GamePlaceholder.OpenTeamShowcase();
         if (Choice(5,"访客UI1  ·  测试","六位访客，含五项需求、十项附加的满单。不会覆盖自动存档。"))
             GamePlaceholder.OpenVisitorShowcase();
+        if (Choice(6,"领地事件交易类1  ·  测试","七种交易事件各一处，备有金币、交易物资和工匠点。"))
+            GamePlaceholder.OpenDistrictShowcase(GamePlaceholder.DistrictSample.Trade);
+        if (Choice(7,"领主委托  ·  测试","七类自选委托和一份强制战役支援，备有兵力和交付物资。"))
+            GamePlaceholder.OpenDistrictShowcase(GamePlaceholder.DistrictSample.Lords);
     }
 
     private void DrawWorldSetup(float width, float height)

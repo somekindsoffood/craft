@@ -175,6 +175,8 @@ public sealed class BlacksmithJob
     public EquipmentProcessingOption processingOption;
     public DecorationRace decorationRace = DecorationRace.Human;
     public bool designOrder, decorationFailed;
+    [System.Runtime.Serialization.OptionalField] internal bool salvage;
+    [System.Runtime.Serialization.OptionalField] internal List<InventoryItem> salvageDrops;
     public DecorationDesign design;
     // 0 仅保留给旧版已支付的必成功订单。新订单存技能等级 + 1。
     public int decorationTier;
@@ -202,7 +204,7 @@ public sealed class BlacksmithJob
 
     public string ProgressLabel => Progress >= 1f ? "100% · 等待入库" : $"{Progress * 100f:0}%";
     public string QualityScoreLabel => EquipmentCraftQualityRules.FormatScore(qualityScore);
-    public string ProcessingLabel => EquipmentProcessingRules.Label(processingOption);
+    public string ProcessingLabel => salvage ? "装备回收" : EquipmentProcessingRules.Label(processingOption);
 
     /// <summary>附魔任务要镶嵌的符文名，队列与完成消息用。</summary>
     public string RuneLabel
@@ -303,14 +305,7 @@ public sealed partial class BlacksmithWorkshopSystem
         queues[(int)BlacksmithFunctionRules.Station(function)];
 
     public int DailyCapacity(BlacksmithFunction function) =>
-        BaseCapacity + ArtisanGrowth.CapacityBonus(Artisan) + 120 * TechnologyTree[GlobalTechnology.Station(function)] +
-        (BlacksmithFunctionRules.Station(function) switch
-        {
-            BlacksmithFunction.Forging => Forge.Capacity,
-            BlacksmithFunction.Processing => ProcessingTools.Capacity,
-            BlacksmithFunction.Enchanting => MagicTools.Capacity,
-            _ => 0
-        });
+        Actions.Capacity(BlacksmithFunctionRules.Station(function),NormalCapacity(function));
 
     // 三组工艺分别记录已用产能。升级只增加差额，取消排队只返还物料。
     internal float forgeSpent, processingSpent, magicSpent;
@@ -1467,7 +1462,11 @@ public sealed partial class BlacksmithWorkshopSystem
         materials.Clear();
     }
 
-    public void BeginDay() => forgeSpent = processingSpent = magicSpent = 0;
+    public void BeginDay()
+    {
+        forgeSpent = processingSpent = magicSpent = 0;
+        Actions.BeginDay();
+    }
     public void ExecuteQueue(BlacksmithFunction function, InventorySystem inventory) =>
         ProcessQueues(inventory, true, only: BlacksmithFunctionRules.Station(function));
     public void FinishDay(InventorySystem inventory) => ProcessQueues(inventory, true);
@@ -1527,6 +1526,12 @@ public sealed partial class BlacksmithWorkshopSystem
                     job.elapsedSeconds = job.durationSeconds;
                 }
 
+                if (job.salvage)
+                {
+                    if (!StoreSalvage(job,inventory)) break;
+                    completed.Add(jobIndex);
+                    continue;
+                }
                 if (job.designOrder)
                 {
                     int copies=job.magicPlan?.ExtraSheet()==true?2:1;
@@ -1558,7 +1563,11 @@ public sealed partial class BlacksmithWorkshopSystem
                         job.materialQualityScore, job.blueprintProficiencyScoreAtStart, out job.doubleOutput,
                         job.bonusLevels, out job.bonusResult,
                         job.options.plan);
-                    if (job.equipment != null) job.options.plan?.Finish(job, Forge.Guaranteed(job.blueprintId));
+                    if (job.equipment != null)
+                    {
+                        job.options.plan?.Finish(job, Forge.Guaranteed(job.blueprintId));
+                        Actions.OnForged(job);
+                    }
                 }
                 if (!job.IsGemBlueprintJob && job.equipment == null)
                 {
@@ -1583,6 +1592,7 @@ public sealed partial class BlacksmithWorkshopSystem
                 bool stored;
                 if (job.IsBlueprintJob && !job.IsGemBlueprintJob)
                 {
+                    job.equipment.forgeInputs ??= new ForgeInputs(job.consumedMaterials,job.OutputCount,job.waived);
                     stored = EquipmentCraftingSystem.StoreOutput(inventory, job.equipment, job.OutputCount, Blessing,
                         job.options.plan?.incense==true);
                 }
@@ -1630,7 +1640,7 @@ public sealed partial class BlacksmithWorkshopSystem
                     CraftCompleted?.Invoke(job.equipment, job.durationSeconds);
                     int experience = ArtisanGrowth.CraftExperience(job.equipment.rank,job.worker,job.equipment.traits);
                     CraftExperience?.Invoke(job.worker, experience);
-                    if (!job.waived) job.bonusResult += ThriftyBonus(job.worker, job.consumedMaterials, inventory);
+                    if (!job.waived) job.bonusResult += ThriftyBonus(job.worker, job.consumedMaterials, inventory,job.equipment.forgeInputs);
                     completionMessages.Enqueue(
                         $"{job.DisplayName}{(job.OutputCount>1 ? $" ×{job.OutputCount}" : "")} 制造完成：{job.equipment.QualityLabel}品质，工匠经验 +{experience}。{job.bonusResult}");
                 }
@@ -1665,7 +1675,7 @@ public sealed partial class BlacksmithWorkshopSystem
         }
     }
 
-    private static string ApplyProcessing(BlacksmithJob job)
+    private string ApplyProcessing(BlacksmithJob job)
     {
         EquipmentItem equipment = job.equipment;
         int rank = EquipmentQualityRules.ClampRank(equipment.rank);
@@ -1680,15 +1690,17 @@ public sealed partial class BlacksmithWorkshopSystem
                 break;
             case BlacksmithFunction.Processing:
                 equipment.processingLevel = Mathf.Max(equipment.processingLevel, rank);
-                if(job.processingPlan!=null) return job.processingPlan.Process(job);
+                if(job.processingPlan!=null) return job.processingPlan.Process(job,Actions);
                 // 升级前已支付的订单仍按旧版结算。
                 equipment.processingPoints = Mathf.Max(0, equipment.processingPoints - 1);
                 switch (job.processingOption)
                 {
                     case EquipmentProcessingOption.Polish:
                         int percent = EquipmentProcessingRules.PolishPercent(job.worker, equipment.quality);
-                        if (equipment.quality < EquipmentProcessingRules.LimitFor(job.worker) &&
-                            (job.guaranteedPolish || UnityEngine.Random.Range(0, 100) < percent))
+                        bool allowed = equipment.quality < EquipmentProcessingRules.LimitFor(job.worker);
+                        bool passed = allowed && (job.guaranteedPolish || UnityEngine.Random.Range(0,100)<percent);
+                        if (allowed && !passed && Actions.TakeRetry()) passed = UnityEngine.Random.Range(0,100)<percent;
+                        if (passed)
                         {
                             equipment.SetQuality((EquipmentQuality)((int)equipment.quality + 1));
                             result = $"成功提升至{equipment.QualityLabel}品质";

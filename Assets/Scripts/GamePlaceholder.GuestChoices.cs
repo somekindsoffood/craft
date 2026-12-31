@@ -35,14 +35,10 @@ public sealed partial class GamePlaceholder
         var choices=GuestChoices(v,u);
         bool group=demandMode=="交付" && !u.closed && u.Line?.Gear!=null;
         Rect menu=layout.Choices(demandIndex,choices.Count,group,visitScroll.y);
-        choiceLabel??=PartySkin.Label(17,PaperInk,true,true);
-        choiceLight??=PartySkin.Label(17,PartySkin.Cream,true,true);
         if(group)
         {
             var frame=new Rect(menu.x,menu.y,menu.width,160);
-            PartySkin.Fill(frame,BubbleEdge,23);
-            PartySkin.Fill(PartySkin.Inset(frame,2),Brass,21);
-            PartySkin.Fill(PartySkin.Inset(frame,4),new Color32(87,57,36,255),19);
+            ChoiceGroup(frame);
         }
         for(int i=0;i<choices.Count;i++)
         {
@@ -60,13 +56,24 @@ public sealed partial class GamePlaceholder
         return menu;
     }
 
-    private bool ChoiceBubble(Rect r,GuestChoice c)
+    private static void ChoiceGroup(Rect frame)
     {
-        bool available=c.run!=null && visitors.charge>=c.cost;
+        PartySkin.Fill(frame,BubbleEdge,23);
+        PartySkin.Fill(PartySkin.Inset(frame,2),Brass,21);
+        PartySkin.Fill(PartySkin.Inset(frame,4),new Color32(87,57,36,255),19);
+    }
+
+    private bool ChoiceBubble(Rect r,GuestChoice c) =>
+        ChoiceBubble(r,c,c.run!=null && visitors.charge>=c.cost);
+
+    private bool ChoiceBubble(Rect r,GuestChoice c,bool available)
+    {
+        choiceLabel??=PartySkin.Label(17,PaperInk,true,true);
+        choiceAccent??=PartySkin.Label(17,new Color32(25,72,44,255),true,true);
         bool hover=GUI.enabled && r.Contains(Event.current.mousePosition);
-        var color=c.accent?new Color32(38,103,84,255):BubblePaper;
+        var color=c.accent?new Color32(180,240,170,255):BubblePaper;
         if(!available) color=new Color32(179,176,169,255);
-        else if(hover) color=c.accent?new Color32(49,131,97,255):new Color32(255,224,150,255);
+        else if(hover) color=c.accent?new Color32(210,255,190,255):new Color32(255,224,150,255);
         if(hover)
         {
             craftTip=c.tip;
@@ -77,7 +84,7 @@ public sealed partial class GamePlaceholder
         PartySkin.Fill(new Rect(r.x+1,r.y+3,r.width,r.height),BubbleEdge,23);
         PartySkin.Fill(r,!available?Color.gray:hover?LitBrass:Brass,23);
         PartySkin.Fill(PartySkin.Inset(r,2),color,21);
-        var style=c.accent && available?choiceLight:choiceLabel;
+        var style=c.accent && available?choiceAccent:choiceLabel;
         if(c.coins>0)
         {
             string amount=c.coins.ToString("N0");

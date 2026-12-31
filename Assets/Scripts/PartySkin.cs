@@ -105,6 +105,67 @@ internal sealed partial class PartySkin
         return style;
     }
 
+    private static Texture2D requirementBadge;
+    internal static void CheckMark(Rect icon)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        float side=Mathf.Clamp(Mathf.Min(icon.width,icon.height)*.56f,18,50);
+        if(!requirementBadge) requirementBadge=MakeRequirementBadge();
+        GUI.DrawTexture(Around(icon.center,side),requirementBadge);
+    }
+
+    // 交易勾选和委托达标共用透明勾，浅色纸张和深色物品上都保留清晰轮廓。
+    private static Texture2D MakeRequirementBadge()
+    {
+        const int size=64;
+        var icon=new Texture2D(size,size,TextureFormat.RGBA32,true) {
+            name="Requirement met",hideFlags=HideFlags.HideAndDontSave,wrapMode=TextureWrapMode.Clamp
+        };
+        float Stroke(Vector2 p,Vector2 a,Vector2 b)
+        {
+            Vector2 v=b-a;
+            return Vector2.Distance(p,a+v*Mathf.Clamp01(Vector2.Dot(p-a,v)/v.sqrMagnitude));
+        }
+        var joint=new Vector2(25,16);
+        for(int y=0;y<size;y++) for(int x=0;x<size;x++)
+        {
+            Vector2 p=new(x+.5f,y+.5f);
+            float stroke=Mathf.Min(Stroke(p,new Vector2(10,32),joint),Stroke(p,joint,new Vector2(54,50)));
+            Color color=Color.Lerp(new Color32(18,183,66,255),new Color32(140,255,89,255),y/60f);
+            color=Color.Lerp(color,new Color32(225,255,174,255),stroke-4.6f);
+            color=Color.Lerp(color,new Color32(12,72,32,255),stroke-6.2f);
+            color.a=Mathf.Clamp01(9.4f-stroke);
+            icon.SetPixel(x,y,color);
+        }
+        icon.Apply(true,true);
+        return icon;
+    }
+
+    private readonly GUIStyle itemName = Label(14, Ink, true, true);
+    private readonly GUIContent itemNameContent = new();
+
+    internal void ItemCaption(Rect cell, string name, bool onShelf = false)
+    {
+        if (Event.current.type != EventType.Repaint || string.IsNullOrEmpty(name)) return;
+        var line = new Rect(cell.x + 4, cell.yMax - InventorySystem.SlotGrid.CaptionHeight + 1, cell.width - 8,
+            InventorySystem.SlotGrid.CaptionHeight - 2);
+        var content = itemNameContent;
+        content.text = name;
+        itemName.fontSize = 14;
+        while (itemName.fontSize > 11 && itemName.CalcSize(content).x > line.width) itemName.fontSize--;
+        for (int n = name.Length - 1; n > 0 && itemName.CalcSize(content).x > line.width; n--)
+            content.text = name.Substring(0, n) + "…";
+        if (onShelf)
+        {
+            line.y -= 3;
+            Tint(itemName, Color.black);
+            GUI.Label(new Rect(line.position + Vector2.down, line.size), content, itemName);
+            line.y--;
+        }
+        Tint(itemName, onShelf ? Cream : Ink);
+        GUI.Label(line, content, itemName);
+    }
+
     private GUIStyle outlinedNumber;
 
     // 工艺材料、仓库、交易区和委托统一使用描边数字。按实际字宽定位，长堆叠也能完整显示。
@@ -131,10 +192,9 @@ internal sealed partial class PartySkin
         GUI.Label(rect,text,outlinedNumber);
     }
 
-    internal void StackCount(Rect rect,int count)
+    internal void StackCount(Rect rect,string text)
     {
         if(Event.current.type!=EventType.Repaint) return;
-        string text="*"+count;
         float size=Mathf.Min(24.44f,rect.width*.56f);
         float width=NumberWidth(text,size);
         if(width>rect.width-8)
@@ -260,10 +320,9 @@ internal sealed partial class PartySkin
             (label.Length<=3 || rect.width>=label.Length*14+25);
         if(illustrated)
         {
-            var style=primary?action:control;
             var old=GUI.color;
             if(!enabled) GUI.color*=new Color(.86f,.86f,.86f,.55f);
-            GUI.DrawTexture(rect,over ? style.hover.background : style.normal.background);
+            DrawPlaque(rect,primary,over);
             GUI.color=old;
         }
         else Paint(rect,!enabled ? muted : over ? hover : gold ? focus : primary ? jade : pale);

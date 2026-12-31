@@ -18,6 +18,16 @@ public sealed partial class GamePlaceholder
 
     private void AidMenu(Rect r,DistrictOrder order)
     {
+        if(LordSupport(order) is MissionInstance campaign)
+        {
+            if(partySkin.Button(r,campaign.IsSummons?"战役支援【强制】":"战役支援 · 查看委托"))
+            {
+                VisitTownBuilding(2);
+                ResetHallPage(2);
+                selectedMission=campaign;
+            }
+            return;
+        }
         var aid=ledger.aid.Find(a=>a.order==order);
         if(aid!=null)
         {

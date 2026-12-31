@@ -215,7 +215,7 @@ public sealed partial class GamePlaceholder
             }
             return;
         }
-        CityStat(new Rect(39,385,w/2-39,38),Seal.Training,$"{d.buildSkillName}  Lv.{d.buildSkillLevel}","所需建造技能");
+        CityStat(new Rect(39,385,w/2-39,38),Seal.Gold,$"{d.GoldCost:N0} 金币","建造费用");
         CityStat(new Rect(w/2+28,385,w/2-62,38),Seal.Time,working?$"剩余 {Mathf.Max(0,system.FinishDay-WorldDays):0.##} 天":$"工期 {days:0.##} 天","施工时间");
         if(working)
         {
@@ -224,20 +224,10 @@ public sealed partial class GamePlaceholder
         }
         else
         {
-            float pitch=Mathf.Min(129,(w-64)/Mathf.Max(1,d.materials.Count));
-            int i=0;
-            foreach(var m in d.materials)
-            {
-                int held=TeamBag.GetConsumableQuantity(m.materialId);
-                HallStamp(w/2 - d.materials.Count*pitch/2 + i++*pitch + (pitch-92)/2,451,Seal.Reserve,
-                    $"{held}/{m.amount}",m.displayName,$"{m.displayName}  ·  库存 {held} / 需求 {m.amount}",m.materialId);
-            }
             if(d.rank>1) RegisterPrerequisites(w,action.y-46,d.rank,system);
-            bool enough=system.CanBuild(d,TeamBag,selectedCraftsman);
+            bool enough=system.CanBuild(d)&&system.Construction==null&&gold>=d.GoldCost;
             string reason=!system.RankUnlocked(d.rank)?$"需先建成 {RecruitmentBuildingSystem.RequiredPreviousRank} 座 {d.rank-1} 阶建筑":
-                system.Construction!=null?"已有城内工程":selectedCraftsman?.CanWork!=true?"工匠无法工作":
-                selectedCraftsman.GetSkillLevel(RecruitmentBuildingSystem.BuildSkillId(d.buildSkillLevel),SkillType.Production)<=0?
-                "建造技能不足":"建材不足";
+                system.Construction!=null?"已有城内工程":"金币不足";
             if(RosterButton(action,RosterIcon.Build,enough?"开始建造":reason,enough,true))
                 StartRecruitmentBuilding(system,d,reduction);
         }
@@ -246,14 +236,13 @@ public sealed partial class GamePlaceholder
 
     private void StartRecruitmentBuilding(RecruitmentBuildingSystem system,RecruitmentBuildingDefinition definition,int reduction)
     {
-        if(!system.Build(definition.id,TeamBag,selectedCraftsman,WorldDays,reduction))
+        if(!system.Build(definition,ref gold,WorldDays,reduction))
         {
-            buildNotice=system.RankUnlocked(definition.rank)?"建造失败，请检查技能、工期及建材。":
+            buildNotice=system.RankUnlocked(definition.rank)?"建造失败，请检查金币及施工状态。":
                 RankRequirement(system,definition.rank);
             return;
         }
         buildNotice=$"{definition.buildingName} 已开工，工期 {system.Duration:0.##} 天。";
-        GrantProductionExperience(selectedCraftsman,Mathf.Max(1,definition.rank)*20);
     }
 
     private void RegisterDistrict(float w,float h,WorldLocation city)
@@ -275,14 +264,6 @@ public sealed partial class GamePlaceholder
         if(project?.kind==plan.kind && (built==null || built.Tile==project.Tile))
         {
             IncidentNote(new Rect(39,503,w-78,49),Seal.Time,project.Title+"   ·   "+project.Status(WorldDays));
-            if(!project.Building && (project.accepted || project.deadline>=BuildingDay) &&
-                CityIconButton(action,Seal.Commission,"查看领主委托",true))
-            {
-                VisitTownBuilding(2);
-                ResetHallPage(2);
-                selectedMission=missionManager.GetAccepted(city).Find(m=>m.project==project) ??
-                    missionManager.GetAvailable(city).Find(m=>m.project==project);
-            }
         }
         else if(DistrictMode && built!=null && plan.Wonder)
         {
@@ -309,7 +290,7 @@ public sealed partial class GamePlaceholder
             if(CityIconButton(action,Seal.Route,"前往领地选址",true)) VisitTownBuilding(EstatePage);
         }
         else if(built==null)
-            IncidentNote(new Rect(39,512,w-78,44),Seal.Allegiance,"由领主选址，可通过领主委托协助建设。");
+            IncidentNote(new Rect(39,512,w-78,44),Seal.Allegiance,"由领主选址并出资建设。");
         if(!string.IsNullOrEmpty(buildNotice)) GUI.Label(new Rect(16,h-37,w-32,30),buildNotice,partySkin.caption);
     }
 }

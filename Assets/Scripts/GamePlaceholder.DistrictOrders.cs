@@ -189,14 +189,16 @@ public sealed partial class GamePlaceholder
         if(left.CombatFormationCount==0) { board.Record(Today,e.name+" · 兵力不足，取消");return; }
         var defender=war?CityGuard(e.targetCity):e.guards;
         bool resolved=false;
+        CityAid help=null;
         bool victory=true;
         if(e.Combat && (e.Attack || defender?.CanFight==true))
         {
             using var right=e.Attack?e.resource.events.BuildGuards():BuildMapWarbandBattle(defender);
-            var help=DeployAid(order,Incoming(order)?right:left);
+            help=DeployAid(order,Incoming(order)?right:left);
             int seed=unchecked(e.seed+Today);
             using var battle=new BattleSystem(left,right,CreateBattleRules(),seed);
             SupportBonus(help,battle);
+            SupportLordBonus(order,battle);
             var outcome=battle.RunToCompletion();
             victory=outcome==BattleStatus.LeftVictory;
             BattleEncounter.SettleEquipment(battle,new Rng(seed));
@@ -210,6 +212,7 @@ public sealed partial class GamePlaceholder
         }
         board.Record(Today,e.Action+" · "+e.name+(victory?"  成功":"  失利"));
         if(!resolved && !Incoming(order)) SettleAid(DeployAid(order,left),true,null);
+        ResolveLordSupport(order,victory,help,resolved);
         if(war)
         {
             districtEvents.At(e.targetCity)?.Record(Today,city.name+"来袭，"+(victory?"守城失利":"守城成功"));

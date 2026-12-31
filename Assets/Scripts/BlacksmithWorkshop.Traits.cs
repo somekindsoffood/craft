@@ -48,15 +48,15 @@ public sealed partial class BlacksmithWorkshopSystem
     internal static float SocketChance(GameCharacter worker) =>
         EquipmentProcessingRules.Chance + TraitPool.WorkBonus(worker, 开孔能手) / 100f;
 
-    internal static string ThriftyBonus(GameCharacter worker, List<InventoryItem> inputs, InventorySystem inventory)
+    internal static string ThriftyBonus(GameCharacter worker, List<InventoryItem> inputs, InventorySystem inventory, ForgeInputs cost = null)
     {
         if (worker?.trait.id != 节俭 || Random.Range(0, 100) >= worker.trait.Points) return "";
-        int returned = ReturnScraps(inputs, inventory);
+        int returned = ReturnScraps(inputs, inventory, cost);
         return returned == 0 ? "" : $" 节俭返还 {returned} 件材料。";
     }
 
     // 只在成功入库后判定一次。随机无放回选出半数投入，零头向下取整，保留各件品质。
-    internal static int ReturnScraps(List<InventoryItem> inputs, InventorySystem inventory)
+    internal static int ReturnScraps(List<InventoryItem> inputs, InventorySystem inventory, ForgeInputs cost = null)
     {
         int remaining = 0;
         foreach (var item in inputs)
@@ -69,7 +69,11 @@ public sealed partial class BlacksmithWorkshopSystem
             int quantity = 0;
             for (int i = 0; i < item.quantity && needed > 0; i++)
                 if (Random.Range(0, remaining--) < needed) { quantity++; needed--; }
-            if (quantity > 0) inventory.Receive(item.item.Copy().ToInventoryItem(quantity));
+            if (quantity > 0)
+            {
+                cost?.Returned(item.item.definitionId,quantity);
+                inventory.Receive(item.item.Copy().ToInventoryItem(quantity));
+            }
         }
         return count;
     }

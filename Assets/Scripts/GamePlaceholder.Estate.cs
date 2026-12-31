@@ -148,7 +148,7 @@ public sealed partial class GamePlaceholder
         return result;
     }
 
-    // 空地随地契动工，已投产的 NPC 产业连同等级转让。协建委托及在建项目均不出售。
+    // 空地随地契动工，已投产的 NPC 产业连同等级转让。在建项目不出售。
     private int PlotPrice(WorldLocation city, Vector2Int tile, K kind)
     {
         if (!DistrictMode || !CityBuilding.InRegion(world,city,tile) || city.project?.Tile==tile ||

@@ -40,19 +40,12 @@ public static class NpcChecks
         Set("playerTeams", teams);
         Set("activeTeam", teams.FirstTeam);
         Set("gold", 0);
-        var builder = teams.FirstTeam.Characters.Members.First(person => person.HasProductionProfession);
-        // 单测仅计算技能和科技，排除随机建筑师特质的额外减时。
-        foreach (var member in teams.FirstTeam.Characters.Members)
-            if (member.CanWork) member.trait = new CharacterTrait(TraitId.巧手);
-        builder.AddProductionExperience(540);
-        for (int rank = 1; rank <= 2; rank++)
-            Check(ArtisanGrowth.Train(builder, RecruitmentBuildingSystem.BuildSkillId(rank)),
-                "construction training");
+        Check(ProductionSkillTreeRegistry.FindNode("production_construction")==null,"retired skill");
         var tree = teams.TechnologyTree;
         int budget = 70000;
         Check(CityProject.Reduction(null, tree) == 0 && tree.Research(Technology.Construction, ref budget) &&
             tree.Research(Technology.Construction, ref budget) && budget == 0, "construction technology");
-        Check(CityProject.Reduction(teams.FirstTeam, tree) == 30, "two skill tiers plus two tech levels");
+        Check(CityProject.Reduction(null, tree) == 20, "two tech levels");
         var world = ProceduralWorldGenerator.GenerateLayout(settings);
         Set("world", world);
         FactionRegistry.SetupWorldFactions(world, new System.Random(1));
@@ -66,36 +59,13 @@ public static class NpcChecks
             var plots = Enumerable.Range(0, world.width * world.height)
                 .Select(i => new Vector2Int(i % world.width, i / world.width));
             city.project = CityProject.Choose(world, city, 0, rng, plots, 999999);
-            mm.PublishProject(city.project, 0, CityProject.TenderDays - 1);
+            Check(city.project.Budget==city.project.Fee && city.project.Start(world,5.25f),"immediate city project");
             return city.project;
         }
         var project = Offer(town);
         var unattended = Offer(other);
-        var order = mm.GetAvailable(town).Single(m => m.project == project);
-        Check(mm.Accept(order), "accept tender");
-        Day(4);
-        Call("TickCityDevelopment", 4);
-        mm.ProcessThroughDay(4);
-        Check(!unattended.Building && mm.GetAvailable(other).Any(m => m.project == unattended), "five day window");
-        Day(5);
-        Call("TickCityDevelopment", 5);
-        mm.ProcessThroughDay(5);
-        Check(!project.Building && unattended.Building && unattended.started == 5 &&
-            !mm.GetAvailable(other).Any(m => m.project == unattended), "untaken project starts on day five");
-        var bag = teams.FirstTeam.Bag;
-        bag.Receive(project.First.CreateInstance().ToInventoryItem(project.Amount));
-        bag.Receive(project.Second.CreateInstance().ToInventoryItem(project.Amount));
+        Check(mm.GetAvailable(town).All(m=>m.project==null) && unattended.Building && project.Building,"no public tender");
         Set("cityInterfaceLocation", town);
-        Day(5.25f);
-        Set("cityInterfaceOpen", true);
-        Set("activeBuildingIndex", 2);
-        Call("OpenDelivery", order);
-        var chosen = (Dictionary<InventoryItem,int>)typeof(GamePlaceholder).GetField("deliveryItems",flags).GetValue(game);
-        foreach (var entry in bag.GetItems())
-            if ((bool)Call("DeliveryCandidate", entry)) chosen[entry] = project.Amount;
-        Call("ConfirmDelivery");
-        Check(project.Building && project.durationDays == project.Days(30) && Cash() == 0 &&
-            bag.GetQuantity(project.First.id) == 0 && project.site.construction == project, "delivery starts work");
         var school = (RecruitmentBuildingSystem)Call("GetOrCreateCityBuildingSystem", town);
         var plans = RecruitmentBuildingRegistry.FindByRace(town.race);
         var def = plans.First(b => b.rank == 4);
@@ -119,18 +89,11 @@ public static class NpcChecks
         Call("StartCityDevelopment");
         var loaded = (RecruitmentBuildingSystem)Call("GetOrCreateCityBuildingSystem", restored);
         Check(loaded.Construction == def && loaded.FinishDay == school.FinishDay && !loaded.IsBuilt(def.id), "saved training site");
-        Check(mm.Accepted.Count == 1 && mm.Accepted[0].project == restored.project &&
-            restored.project.site.construction == restored.project && restored.project.started == project.started &&
-            !mm.GetAvailable(next.regionCities[1]).Any(m => m.project != null), "resume active sites without relisting");
-        Day(project.started + project.durationDays - 6.01f);
-        Call("TickPlayerProjects");
-        Check(Cash() == 0 && restored.project != null, "no early settlement");
-        Day(project.started + project.durationDays - 5.99f);
-        Call("TickPlayerProjects");
-        Call("TickPlayerProjects");
-        Check(Cash() == order.reward.gold && mm.Accepted.Count == 0 && restored.project == null &&
-            FactionRegistry.Find(restored.ownerFactionId).PlayerReputation == order.reward.reputation &&
-            FactionRegistry.Find(next.regionCities[1].ownerFactionId).PlayerReputation == 0, "settled once at publisher");
+        Check(mm.Accepted.Count==0 && restored.project.site.construction==restored.project &&
+            restored.project.started==project.started && !mm.GetAvailable(restored).Any(m=>m.project!=null),"resume unlisted sites");
+        Day(project.started+project.durationDays-5.99f);
+        Call("TickCityDevelopment",10);
+        Check(Cash()==0 && mm.Accepted.Count==0 && restored.project==null,"NPC completion without quest gold");
         Day(10);
         Call("TickPlayerProjects");
         Check(loaded.IsBuilt(def.id), "complete saved training site");

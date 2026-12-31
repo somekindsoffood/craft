@@ -77,7 +77,7 @@ public sealed partial class GamePlaceholder
             $"    ·    第 {pact.deadline} 回合末结算    ·    已交 {pact.Delivered}/{pact.Target}"), partySkin.heading);
         string description = tier switch
         {
-            0 => "向领主宣誓，为城防军供应兵甲。加入后共享宣战与停战关系，不得攻击己方。",
+            0 => "共享外交、禁止攻击己方。战役支援有 50% 概率强制接取，完成任一首档即可。",
             1 => "向边境哨所增援军备。需友善 50、完整履行基础契约 1 期，并学会二阶图纸。",
             2 => "为常备军提供精良军械。需信赖 200、完整履行边防契约 3 期，并能制造三、四阶装备。",
             _ => "王庭将向声望达到尊敬的工坊征集军需。具体条款尚未开放。"
@@ -102,7 +102,7 @@ public sealed partial class GamePlaceholder
         Right(Seal.Standing, "+" + Fealty.StandingGain[tier], "交齐声望");
         if (tier == 0)
         {
-            Right(Seal.Troops, "", "征用驻军", $"每日维护为征用费用的 1/{Fealty.RentDivisor}");
+            Right(Seal.Troops, "", "贡献征兵", $"每日维护为征用费用的 1/{Fealty.RentDivisor}");
             Right(Seal.Alliance, "", "共享外交");
             if (!member) Right(Seal.Standing, "+" + Fealty.JoinReputation, "宣誓声望");
         }
@@ -113,7 +113,7 @@ public sealed partial class GamePlaceholder
             if (!DistrictMode) Right(Seal.Route, $"{5 - tier}天", "远程采购");
         }
         PartySkin.Fill(new Rect(22, y + 162, w - 44, 1), PartySkin.Rule);
-        GUI.Label(new Rect(22, y + 169, w - 290, 35), $"义务    ·    每 {Fealty.Period} 天交付自制军需", partySkin.section);
+        GUI.Label(new Rect(22, y + 169, w - 290, 35), $"义务    ·    每 {Fealty.Period} 天交付自制军需{(tier==0?"、响应强制支援":"")}", partySkin.section);
         if (delivery)
         {
             SupplyCeiling(w, y + 169);

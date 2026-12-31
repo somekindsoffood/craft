@@ -324,7 +324,7 @@ public static class HeroChecks
         var worker = CharacterRegistry.CreateInstance("character_004");
         // 基础概率与火眼金睛分别验证，避免随机特质改变掷点范围。
         worker.trait = default;
-        worker.AddProductionExperience(20000);
+        worker.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(40));
         worker.skills.Clear();
         for (int tier = 1; tier <= 7; tier++)
         {

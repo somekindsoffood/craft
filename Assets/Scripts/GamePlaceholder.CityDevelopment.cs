@@ -38,9 +38,6 @@ public sealed partial class GamePlaceholder
         snapshot.npcWorld = CaptureNpcWorld();
         foreach (var city in world.regionCities)
         {
-            int remaining = city.project == null ? 0 : city.project.deadline - BuildingDay;
-            foreach (var m in missionManager.Accepted)
-                if (m.project != null && m.project == city.project) remaining = m.expiresDay - Mathf.FloorToInt(SiteTime);
             var recruitment = new List<string>();
             var system = GetOrCreateCityBuildingSystem(city);
             foreach (var def in RecruitmentBuildingRegistry.FindByRace(city.race))
@@ -60,7 +57,7 @@ public sealed partial class GamePlaceholder
                 miningGoods = city.marketGoods.FindAll(g => g.fromMine),
                 battleGoods = city.marketGoods.FindAll(g => g.fromBattle),
                 funds = FactionRegistry.Find(city.ownerFactionId).treasury,
-                project = city.project, remaining = Math.Max(0, remaining)
+                project = city.project
             });
         }
     }
@@ -116,13 +113,12 @@ public sealed partial class GamePlaceholder
             // 恢复日的库存不会再触发当日补货，合并完所有来源后立即清理。
             CitySupply.CleanStock(city);
             if (data.project == null) continue;
-            if (data.project.accepted) data.project.acceptedDays = data.remaining;
+            data.project.accepted=false;
+            data.project.deadline=-1;
             data.project.city = city;
             if (!data.project.Valid(world)) { owner.treasury += data.project.Budget; continue; }
             city.project = data.project;
             if (city.project.Building) city.project.MarkSite(world);
-            else if (!city.project.accepted && city.project.deadline >= 0)
-                city.project.deadline = BuildingDay + data.remaining;
         }
         savedCities = null;
         savedNpcWorld = null;
@@ -134,9 +130,8 @@ public sealed partial class GamePlaceholder
         {
             if (city.project != null)
             {
-                if (!city.project.accepted && (city.project.Building || city.project.deadline < 0)) continue;
-                int remaining = city.project.accepted ? city.project.acceptedDays : city.project.deadline - BuildingDay;
-                missionManager.PublishProject(city.project, 0, remaining);
+                city.project.accepted=false;
+                if (!city.project.Building && !city.project.Start(world, BuildingDay)) CancelProject(city.project);
             }
             else if (previousBuildingDays == 0) PlanCityProject(city, 0);
         }
@@ -164,9 +159,7 @@ public sealed partial class GamePlaceholder
         if (p == null) return;
         owner.treasury -= p.Budget;
         city.project = p;
-        if (rng.Next(3) == 0)
-            missionManager.PublishProject(p, day, CityProject.TenderDays - 1);
-        else if (!p.Start(world, BuildingDay, null, 0, out _))
+        if (!p.Start(world, BuildingDay))
             CancelProject(p);
     }
 
@@ -183,10 +176,9 @@ public sealed partial class GamePlaceholder
                 if ((city.tile.x + city.tile.y + BuildingDay) % 3 == 0) PlanCityProject(city, day);
                 continue;
             }
-            if (project.accepted) continue;
-            if (project.Due(WorldDays)) FinishProject(project, day, null);
-            else if (!project.Building && BuildingDay > project.deadline &&
-                     !project.Start(world, BuildingDay, null, 0, out _)) CancelProject(project);
+            if (project.Due(WorldDays)) FinishProject(project, day);
+            else if (!project.Building &&
+                     !project.Start(world, BuildingDay)) CancelProject(project);
         }
     }
 
@@ -198,38 +190,22 @@ public sealed partial class GamePlaceholder
         project.city.project = null;
     }
 
-    // 玩家可在任意时刻交料，减时后的工期精确到游戏日的小数部分。
+    // 城内招募建筑在本回合征兵前完工。
     private void TickPlayerProjects()
     {
         foreach (var system in cityBuildingSystems.Values)
             if (system.Construction != null) system.FinishConstruction(WorldDays);
-        if (missionManager == null) return;
-        for (int i = missionManager.Accepted.Count - 1; i >= 0; i--)
-        {
-            var mission = missionManager.Accepted[i];
-            if (mission.project?.Due(WorldDays) == true && mission.publisher.project == mission.project)
-                FinishProject(mission.project, Mathf.FloorToInt(SiteTime), mission);
-        }
     }
 
-    private void FinishProject(CityProject project, int day, MissionInstance mission)
+    private void FinishProject(CityProject project, int day)
     {
-        var completed = project.Complete(world, WorldDays, out var message);
+        var completed = project.Complete(world, WorldDays, out _);
         if (completed == null)
         {
             CancelProject(project);
             return;
         }
         BuildingCompleted(completed, day);
-        if (mission == null) return;
-        mission.submittedQuantity = 1;
-        mission.state = MissionState.ReadyToTurnIn;
-        if (!missionManager.TrySettle(mission, out var reward, out _)) return;
-        campaign?.Deliver(mission.rank, 1);
-        GrantMissionReward(reward, mission);
-        notice = $"{message}，获得 {reward.Summary()}";
-        if (selectedMission == mission) selectedMission = null;
-        if (selectedActiveMission == mission) selectedActiveMission = null;
     }
 
     private void BuildingCompleted(CityBuilding building, int day)

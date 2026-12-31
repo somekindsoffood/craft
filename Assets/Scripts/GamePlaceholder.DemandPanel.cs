@@ -53,7 +53,7 @@ public sealed partial class GamePlaceholder
     private static readonly Color32 PaperInk=new(73,42,24,255), PaperGold=new(184,120,49,255),
         BubbleEdge=new(81,44,21,255), BubblePaper=new(255,243,209,255),
         SalePaper=new(191,222,246,255), SaleRim=new(72,131,178,255);
-    private GUIStyle guestText,guestName,guestHint,choiceLabel,choiceLight;
+    private GUIStyle guestText,guestName,guestHint,choiceLabel,choiceAccent;
 
     // 在当前 GUI 分组内直接绘制，避免屏幕缩放后旋转中心偏离气泡。
     private void BubbleDiamond(Vector2 center,float diameter,Color color)
@@ -63,10 +63,12 @@ public sealed partial class GamePlaceholder
                 ScaleMode.StretchToFill,true,0,color,0,0);
     }
 
-    private void SpeechPaper(Rect box,bool selected=false,bool hover=false,bool up=false,VisitUnit unit=null)
+    private void SpeechPaper(Rect box,bool selected=false,bool hover=false,bool up=false,VisitUnit unit=null,
+        float? pointerX=null,bool down=false,bool accepted=false)
     {
         if(Event.current.type!=EventType.Repaint) return;
-        var point=up?new Vector2(box.center.x,box.y+4):new Vector2(box.x+4,box.center.y);
+        var point=pointerX.HasValue ? new Vector2(Mathf.Clamp(pointerX.Value,box.x+31,box.xMax-31),down?box.yMax-4:box.y+4) :
+            up?new Vector2(box.center.x,box.y+4):new Vector2(box.x+4,box.center.y);
         Color rim=selected?new Color32(65,164,134,255):hover?LitBrass:PaperGold;
         Color fill;
         if(unit?.Selling==true)
@@ -74,7 +76,7 @@ public sealed partial class GamePlaceholder
             rim=selected?new Color32(35,101,164,255):hover?new Color32(98,170,213,255):SaleRim;
             fill=selected?new Color32(165,211,245,255):hover?new Color32(218,239,255,255):SalePaper;
         }
-        else if(unit?.Active==true) fill=hover?new Color32(214,247,195,255):new Color32(189,233,177,255);
+        else if(accepted || unit?.Active==true) fill=hover?new Color32(214,247,195,255):new Color32(189,233,177,255);
         else fill=selected?new Color32(255,246,199,255):hover?new Color32(255,250,229,255):BubblePaper;
         PartySkin.Fill(new Rect(box.x+1,box.y+4,box.width,box.height),new Color32(20,10,4,125),26);
         void Layer(float inset,Color tint)
@@ -296,6 +298,7 @@ public sealed partial class GamePlaceholder
             if(line.Gear!=null)
             {
                 BlueprintArt.Draw(icon,GetEquipmentIcon(line.Gear));
+                ItemKinds.Draw(icon,ItemKinds.Kind.装备);
                 DemandMark(icon,line.id);
             }
             else DrawResource(icon,line.id);
@@ -324,7 +327,6 @@ public sealed partial class GamePlaceholder
                     if(u.Line.Gear!=null)
                     {
                         DrawPlanArt(icon,GetEquipmentIcon(u.Line.Gear),u.Line.id,icon);
-                        BlueprintArt.Badge(icon,KnownTraits(u.Line.id));
                     }
                     else AtelierGlyph(icon,AtelierIcon.Plans);
                     break;

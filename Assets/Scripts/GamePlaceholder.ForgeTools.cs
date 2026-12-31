@@ -84,7 +84,7 @@ public sealed partial class GamePlaceholder
         string context=forgeTab=='主' ? "选择主工具" :
             tool==null ? "需先装配主工具" : tool.slots[forgeSlot]!=forgeTab && tool.slots[forgeSlot]!='万' ? "当前主工具没有匹配槽位" : $"目标   {forgeSlot+1} 号{ForgePart.Kind(tool.slots[forgeSlot])}槽";
         GUI.Label(new Rect(right.x+6,right.y+40,right.width-12,30),
-            forgeMessage ?? $"工匠 Lv.{shop.ForgeLevel}     {context}     ·     完成委托、战斗或开箱解锁",partySkin.strong);
+            forgeMessage ?? $"工匠 Lv.{shop.ForgeLevel}     {context}     ·     委托、战斗、宝箱或黑市解锁",partySkin.strong);
 
         Rect view=right;
         view.yMin+=75;

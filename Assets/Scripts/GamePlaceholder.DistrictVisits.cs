@@ -9,13 +9,15 @@ using S=SiteKind;
 public sealed partial class GamePlaceholder
 {
     // 测试剧本标识只随手动存档保存，不取用旧版菜单留在 PlayerPrefs 的测试编号。
-    private const int DistrictShowcaseId=0x445331;
-    private static bool openDistrictShowcase;
+    internal enum DistrictSample { All=0x445331, Trade=0x445332, Lords=0x445333 }
+    private static DistrictSample openDistrictShowcase;
+    private bool TradeSample => settings?.testScenario==(int)DistrictSample.Trade;
+    private bool LordSample => settings?.testScenario==(int)DistrictSample.Lords;
     private bool districtShowcase;
 
-    internal static void OpenDistrictShowcase()
+    internal static void OpenDistrictShowcase(DistrictSample mode=DistrictSample.All)
     {
-        openDistrictShowcase=true;
+        openDistrictShowcase=mode;
         SceneManager.LoadScene("Game");
     }
 
@@ -44,7 +46,7 @@ public sealed partial class GamePlaceholder
         if(board.entries.Count>=50 || board.entries.Exists(e=>e.Visit?.site.kind==kind)) return;
         int seed=rng.Next();
         var site=new AdventureSite(kind,Mathf.FloorToInt(SiteTime),seed,SiteEquipmentProgress,MerchantProgress,
-            hasPlan:inventory.Blueprints.HasBlueprint);
+            hasPlan:inventory.Blueprints.HasBlueprint, buyer:inventory);
         var e=NewDistrictIncident(D.Visit,seed,1,site.Period);
         e.name=kind==S.BlackMarket?"黑市商人":site.Name;
         e.resource=new WorldLocation{type=WorldLocationType.Adventure,site=site,tile=board.city.tile,name=e.name};
@@ -79,6 +81,91 @@ public sealed partial class GamePlaceholder
             AddDistrictVisit(board,S.Jeweler,rng);
     }
 
+    private void PopulateTradeSample(CityAgenda board,Rng rng)
+    {
+        foreach(var kind in VisitingSites.Where(AdventureSite.IsMerchantKind))
+        {
+            AddDistrictVisit(board,kind,rng);
+            var e=board.entries.Last();
+            int index=board.entries.Count-1;
+            e.column=6+index%3;
+            e.row=2+index/3*2;
+            var site=e.Visit.site;
+            foreach(var offer in site.offers.Where(o=>o.payment!=null))
+            {
+                var stock=ItemRegistry.CreateInstance(offer.payment.id);
+                stock.SetQuality(ItemQuality.Normal);
+                inventory.Receive(stock.ToInventoryItem(3));
+            }
+            foreach(var category in site.wanted)
+            {
+                var recipe=EquipmentRegistry.Definitions.Where(d=>d.category==category).OrderBy(d=>d.rank).First();
+                inventory.Receive(recipe.CreateInstance().ToInventoryItem());
+            }
+        }
+        ResetResponsePoints();
+    }
+
+    private void PopulateLordSample(CityAgenda board,Rng rng)
+    {
+        var home=board.city;
+        var offers=missionManager.GetAvailable(home);
+        offers.RemoveAll(m=>m.IsDistrict);
+        SwearOath(home);
+        foreach(var recipe in EquipmentRegistry.Definitions.Where(d=>d.rank==1))
+            inventory.Blueprints.Grant(recipe.id);
+        var guard=CityGuard(home);
+        GameUnit Company()
+        {
+            var u=UnitRegistry.CreateInstance("human_battle_angel");
+            u.formationCount=u.maxFormationCount;
+            return u;
+        }
+        playerTeams.Base.Characters.Add(CharacterRegistry.CreateRandomProfessionInstance(UnitRace.Human,2,rng));
+        playerTeams.Base.Units.AddUnit(Company());
+        playerTeams.Base.Units.AddUnit(Company());
+        // 两个真实作战目标，分别挂接征召与普通战役，便于同回合验证并行派遣。
+        foreach(var kind in new[]{D.Patrol,D.Camp})
+        {
+            var e=NewDistrictIncident(kind,rng.Next(),1,6);
+            e.name=kind==D.Patrol?"支援 · 巡逻队":"支援 · 野怪营地";
+            e.guards=BuildDistrictGuards(e,home,rng);
+            board.Add(e,rng);
+            e.column=7;
+            e.row=kind==D.Patrol?3:6;
+            var troop=Company();
+            if(!guard.TryAddUnit(troop))
+                troop=guard.Members.First(u=>ReadyUnit(u) && !board.orders.Any(o=>o.units.Contains(u)));
+            var plan=new DistrictOrder{goal=e,lord=home.ownerFactionId,units={troop}};
+            plan.Schedule(Today);
+            board.orders.Add(plan);
+            if(kind==D.Patrol)
+            {
+                var call=CreateLordOrder(board,LordKind.战役支援,1,1,rng);
+                offers.Add(call);
+                IssueSummons(call);
+            }
+        }
+        foreach(LordKind kind in Enum.GetValues(typeof(LordKind)))
+        {
+            var m=CreateLordOrder(board,kind,1,1,rng);
+            if(m==null)continue;
+            offers.Add(m);
+            foreach(var n in m.commission.needs)
+            {
+                if(n.goal==LordGoal.物资)
+                    inventory.Receive(ItemRegistry.CreateInstance(n.id).ToInventoryItem(n.amount));
+                if(n.goal!=LordGoal.装备)continue;
+                for(int i=0;i<n.amount;i++)
+                {
+                    var item=(n.AnyGear ? EquipmentRegistry.Definitions.First(d=>d.rank==n.rank) : EquipmentRegistry.Find(n.id)).CreateInstance();
+                    item.SetQuality(EquipmentQuality.Fine);
+                    inventory.Receive(item.ToInventoryItem());
+                }
+            }
+        }
+    }
+
     // 只在测试剧本开局调用，之后仍按正常回合更新、交易、交战和过期。
     private void PopulateDistrictShowcase()
     {
@@ -88,6 +175,8 @@ public sealed partial class GamePlaceholder
         board.orders.Clear();
         var rng=new Rng(317021);
         ledger.openingGold=gold=100000;
+        if(TradeSample){PopulateTradeSample(board,rng);return;}
+        if(LordSample){PopulateLordSample(board,rng);return;}
         foreach(var site in VisitingSites) AddDistrictVisit(board,site,rng);
         for(int i=0;i<DungeonThemes.Count;i++)
         {

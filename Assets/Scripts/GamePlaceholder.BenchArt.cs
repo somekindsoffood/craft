@@ -248,7 +248,12 @@ public sealed partial class GamePlaceholder
         else DrawBenchIcon(PartySkin.Inset(icon,icon.width*.16f),job.function);
         float badge=icon.width*.34f;
         var left=new Rect(icon.x-1,icon.yMax-badge,badge,badge);
-        if(job.options.relic!=null) DrawResource(left,job.options.relic.id);
+        if(job.salvage)
+        {
+            PartySkin.Fill(left,Walnut,5);
+            GUI.Label(left,"收",partySkin.onJade);
+        }
+        else if(job.options.relic!=null) DrawResource(left,job.options.relic.id);
         else if(job.function==BlacksmithFunction.Socketing && job.consumedMaterials.Count>0)
             DrawResource(left,job.consumedMaterials[0].item?.definitionId);
         else if(job.runes!=null && job.runes.Count>0) DrawResource(left,job.runes[0]?.definitionId);
@@ -276,6 +281,8 @@ public sealed partial class GamePlaceholder
         var job=stack.first;
         string text=job.DisplayName+(stack.count>1 ? $"  ×{stack.count}" : "");
         text+=$"\n队列第 {stack.position} 件    {job.ProgressLabel}    产能 {job.elapsedSeconds:0.#}/{job.durationSeconds:0.#}";
+        if(job.salvage && job.salvageDrops!=null)
+            text+="\n等待入库 · "+EquipmentSalvage.Contents(job.salvageDrops);
         if(job.processingPlan!=null) text+="\n"+job.processingPlan.main;
         if(job.IsGemBlueprintJob && job.gem!=null)
             text+=$"\n{job.gem.gemAttributes?.Format()}\n产出 ×{job.OutputCount}   ·   入库需要 {job.OutputCount} 个空位";

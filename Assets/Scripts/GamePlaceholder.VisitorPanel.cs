@@ -18,6 +18,7 @@ public sealed partial class GamePlaceholder
         demandIndex=Math.Max(0,v.deal?.units.FindIndex(x=>!x.closed)??0);
         demandMode="";
         visitCap=EquipmentQuality.Excellent;
+        selectedWare=null;
         allowFinished=showVisitCap=showVisitorWares=visitHeroDetails=false;
         visitorHeroScroll=visitScroll=Vector2.zero;
         visitMessage="";
@@ -282,6 +283,7 @@ public sealed partial class GamePlaceholder
 
     private void OpenGuestRecipe(VisitorLine line,BlacksmithFunction station,EquipmentDefinition gear)
     {
+        ResetSalvage();
         visitorRecipe=line.id;
         taskFilter=taskPlans.ContainsKey(line.id) ? null : false;
         selectedBlacksmithFunction=(int)station;
@@ -327,34 +329,48 @@ public sealed partial class GamePlaceholder
         }
     }
 
+    private GuildLot selectedWare;
+
     private void DrawVisitWares(Visitor v)
     {
         partySkin.Panel(new Rect(312,57,656,418),true);
         GUI.Label(new Rect(335,68,310,32),"随身商品",partySkin.heading);
         DrawPlotMark(new Rect(808,67,34,34),PlotMark.Coins);
         GUI.Label(new Rect(845,68,102,32),gold.ToString("N0"),partySkin.strong);
-        float height=v.wares.Sum(x=>Math.Max(76,10+54*x.goods.Count));
-        visitScroll=GUI.BeginScrollView(new Rect(326,107,628,348),visitScroll,new Rect(0,0,604,height));
-        float y=0;
-        foreach(var lot in v.wares)
+        var lots=v.wares.Where(l=>l.goods.Count>0 && !l.OwnedPlan(inventory)).ToList();
+        if(!lots.Contains(selectedWare)) selectedWare=null;
+        const int columns=5;
+        float height=Mathf.Max(155,Mathf.CeilToInt(lots.Count/(float)columns)*151+8);
+        visitScroll=GUI.BeginScrollView(new Rect(326,103,628,302),visitScroll,new Rect(0,0,604,height));
+        var grid=new InventorySystem.SlotGrid(new Rect(0,0,604,height));
+        for(int i=0;i<lots.Count;i++)
         {
-            float rowHeight=Math.Max(76,10+54*lot.goods.Count);
-            PartySkin.Fill(new Rect(3,y,600,1),PartySkin.Rule);
-            for(int i=0;i<lot.goods.Count;i++)
+            var lot=lots[i];
+            var cell=grid.Cell(i/grid.columns,i%grid.columns);
+            var art=InventorySystem.SlotGrid.Art(cell);
+            bool hover=art.Contains(Event.current.mousePosition);
+            partySkin.Tile(art,lot==selectedWare,hover,!lot.sold);
+            if(Event.current.type==EventType.Repaint)
             {
-                var product=lot.goods[i];
-                GuildIcon(new Rect(8,y+10+54*i,49,49),product);
-                GUI.Label(new Rect(68,y+9+54*i,395,52),Describe(product,product.quantity),partySkin.body);
+                DrawShelfGoods(cell,art,lot,false);
+                if(lot.sold) partySkin.OutlinedValue(art.center,22,"已购买",CountdownInk);
+                else ItemPrice(art,lot.price.ToString("N0"));
             }
-            var button=new Rect(463,y+16,134,39);
-            if(!lot.sold && !lot.OwnedPlan(inventory))
-            {
-                if(partySkin.Button(button,$"买入 {lot.price:N0}")) VisitFeedback(BuyVisitorLot(v,lot));
-            }
-            else GUI.Label(button,lot.sold?"已购买":"已学习",partySkin.center);
-            y+=rowHeight;
+            if(hover) craftTip=Bundle(lot);
+            if(!lot.sold && GUI.Button(art,GUIContent.none,GUIStyle.none)) selectedWare=lot;
         }
         GUI.EndScrollView();
+        if(selectedWare==null)
+            GUI.Label(new Rect(335,416,600,36),"选择商品后确认买入。",partySkin.hint);
+        else
+        {
+            TradeAmount(new Rect(651,417,155,36),selectedWare.price,"合计");
+            if(partySkin.Button(new Rect(812,415,134,39),"确认买入",true))
+            {
+                VisitFeedback(BuyVisitorLot(v,selectedWare));
+                if(selectedWare.sold) selectedWare=null;
+            }
+        }
     }
 
     private void DrawVisitRewards(Rect panel,Visitor v,DeliveryBatch batch,bool recruit=false,string title="奖励")

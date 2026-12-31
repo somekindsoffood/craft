@@ -218,15 +218,15 @@ public static class CampRegistry
         {
             return new List<ItemType>
             {
-                ItemType.Mineral, ItemType.BuildingMaterial, ItemType.Bone, ItemType.MagicStone
+                ItemType.Mineral, ItemType.Wood, ItemType.Bone, ItemType.MagicStone
             };
         }
 
         if (race == UnitRace.Human)
         {
             return rank <= 4
-                ? new List<ItemType> { ItemType.Mineral, ItemType.BuildingMaterial, ItemType.Leather }
-                : new List<ItemType> { ItemType.Mineral, ItemType.BuildingMaterial, ItemType.MagicStone };
+                ? new List<ItemType> { ItemType.Mineral, ItemType.Wood, ItemType.Leather }
+                : new List<ItemType> { ItemType.Mineral, ItemType.Wood, ItemType.MagicStone };
         }
 
         return rank switch
@@ -926,10 +926,12 @@ public sealed partial class CampManager
         bool primary, bool secondary, bool sameRankPrimary)
     {
         var allAtRank = new List<ItemDefinition>();
+        int materialRank = ItemRegistry.MaterialTier(rank);
         foreach (ItemDefinition definition in ItemRegistry.Definitions)
         {
-            if (IsCampMaterial(definition) && definition.rank ==
-                (CitySupply.Basic(definition.type) ? ItemRegistry.MaterialTier(rank) : rank))
+            // 这里只按单价折算基础材料。宝箱等独立奖励不能参与预算分配。
+            if (definition == null || definition.value <= 0) continue;
+            if (CitySupply.Basic(definition.type) && definition.rank == materialRank)
                 allAtRank.Add(definition);
         }
         if (!primary && !secondary && !sameRankPrimary) return allAtRank;
@@ -941,12 +943,6 @@ public sealed partial class CampManager
             if ((primary || sameRankPrimary) ? isPrimary : !isPrimary) filtered.Add(definition);
         }
         return filtered.Count > 0 ? filtered : allAtRank;
-    }
-
-    private static bool IsCampMaterial(ItemDefinition definition)
-    {
-        if (definition == null || definition.IsTool || definition.rank < 1 || definition.rank > 7) return false;
-        return definition.type != ItemType.ProcessingSupply && CraftRelic.Tier(definition.id) == 0;
     }
 
     private static ItemDefinition PickPreferUnused(List<ItemDefinition> candidates,

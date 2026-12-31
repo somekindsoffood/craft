@@ -51,7 +51,7 @@ public sealed partial class GamePlaceholder
         Troop("dwarf_hammerer", 3);
         Troop("human_battle_angel", 2);
 
-        // 驻军仍由原城市持有，征用要在大厅付款，伤兵和已派遣的兵牌不能借出。
+        // 同时提供驻军和贡献点，便于对比征兵前后的两方兵力。
         if (SwearOath(home))
         {
             fealty.Credit = 100000;

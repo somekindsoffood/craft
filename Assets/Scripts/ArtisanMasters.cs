@@ -50,7 +50,7 @@ public sealed partial class MainMenuController
             var card=new Rect(area.x+(w+12)*i,area.y+64,w,area.height-124);
             skin.Panel(card,true);
             if(chosenMaster==id) PartySkin.Fill(new Rect(card.x+5,card.y+2,card.width-10,4),PartySkin.Teal);
-            float h=Mathf.Clamp(card.height-320,60,182);
+            float h=Mathf.Clamp(card.height-354,44,182);
             GamePlaceholder.DrawGuildSprite(new Rect(card.center.x-h/2,card.y+6,h,h),m.portrait);
             float x=card.x+18,y=card.y+h+9;
             GUI.Label(new Rect(x,y,w-36,32),m.name,center);
@@ -58,6 +58,8 @@ public sealed partial class MainMenuController
             GUI.Label(new Rect(x,y+68,w-36,87),m.story,text);
             PartySkin.Fill(new Rect(x,y+154,w-36,1),PartySkin.Rule);
             GUI.Label(new Rect(x,y+164,w-36,102),m.effect,text);
+            GUI.Label(new Rect(x,card.yMax-82,w-36,28),
+                $"初始 · {ArtisanActions.For(id,false)}     10 级 · {ArtisanActions.For(id,true)}",skin.section);
             if(skin.Button(new Rect(x,card.yMax-48,w-36,36),chosenMaster==id?"已选择":"选择",chosenMaster==id)
                 || (Event.current.type==EventType.MouseDown && Event.current.button==0 && card.Contains(Event.current.mousePosition)))
             {

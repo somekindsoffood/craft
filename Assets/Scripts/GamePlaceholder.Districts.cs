@@ -439,11 +439,12 @@ public sealed partial class GamePlaceholder
         GUI.matrix=original;
     }
 
-    // 政治边界只出现在地区总览，相邻地区共用同一条边。
+    // 总览另加地区底色与选区金边。
     private void DrawDistrictOverlay(Rect map)
     {
         if (Event.current.type != EventType.Repaint) return;
         EnsureDistrictHex();
+        DrawDistrictBorders(map);
         float scale=map.width/world.texture.width;
         for (int i=0;i<world.regionOwner.Length;i++)
         {
@@ -458,14 +459,14 @@ public sealed partial class GamePlaceholder
             Color fill=active ? new Color(1,.83f,.32f,.35f) : new Color(tint.r,tint.g,tint.b,.13f);
             GUI.DrawTexture(new Rect(center.x-29.3333f*scale,center.y-17*scale,58.6667f*scale,34*scale),
                 districtHex,ScaleMode.StretchToFill,true,0,fill,0f,0f);
+            if (!active) continue;
             var neighbors=ProceduralWorldGenerator.GetRegionNeighbors(p.x);
             for (int s=0;s<6;s++)
             {
                 Vector2Int n=p+neighbors[s];
                 if ((uint)n.x >= world.width || (uint)n.y >= world.height) continue;
                 int other=world.regionOwner[n.y*world.width+n.x];
-                if (other==r || (!active && (other<0 || other==selectedRegionIndex || other<r))) continue;
-                DrawPlotEdge(center,s,scale,active ? new Color(1,.89f,.44f) : new Color(.14f,.12f,.08f,.65f),active ? 2f : 1f);
+                if (other!=r && Explored(n)) DrawPlotEdge(center,s,scale,new Color(1,.89f,.44f),2f);
             }
         }
     }

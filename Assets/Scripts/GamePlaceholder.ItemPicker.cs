@@ -5,12 +5,14 @@ using System.Linq;
 public sealed partial class GamePlaceholder
 {
     private MissionInstance deliveryMission;
+    private LordNeed deliveryLordNeed;
+    private InventoryItem deliveryStack;
     private GuildOrder guildDelivery;
     private GuildOffice deliveryOffice;
     private EquipmentQuality deliveryLimit;
     private bool DeliveryOpen => deliveryMission != null || guildDelivery != null || visitorDelivery != null;
-    private int NeedDelivery => guildDelivery != null ? guildDelivery.target - guildDelivery.done :
-        deliveryMission.requestedQuantity - deliveryMission.submittedQuantity;
+    private int NeedDelivery => deliveryLordNeed?.Due ?? (guildDelivery != null ? guildDelivery.target - guildDelivery.done :
+        deliveryMission.requestedQuantity - deliveryMission.submittedQuantity);
     private EquipmentQuality DeliveryMinimum => guildDelivery?.spec.quality ?? deliveryMission.minimumQuality;
 
     private void OpenGuildDelivery(GuildOffice issuer, GuildOrder order)
@@ -31,6 +33,7 @@ public sealed partial class GamePlaceholder
     // 城内和图纸页共用顶层窗口。打开期间，底层只重绘，不接收点击和滚轮。
     private void DrawGameplayWithPicker()
     {
+        RefreshLearnedPlans();
         if (!DeliveryOpen && relicPickerRecipe == null)
         {
             DrawGameplay();
@@ -65,11 +68,12 @@ public sealed partial class GamePlaceholder
         finally { GUI.matrix = previous; }
     }
 
-    private void OpenDelivery(MissionInstance mission)
+    private void OpenDelivery(MissionInstance mission, LordNeed lordNeed = null)
     {
         deliveryMission = mission;
+        deliveryLordNeed = lordNeed;
         deliveryLimit = EquipmentQuality.Holy;
-        deliveryBag = playerTeams.AtBase(activeTeam) ? inventory : TeamBag;
+        deliveryBag = lordNeed != null || playerTeams.AtBase(activeTeam) ? inventory : TeamBag;
         deliveryItems.Clear();
         deliveryBag.OpenAtFirstPage();
         deliveryError = missionNotice = null;
@@ -79,13 +83,16 @@ public sealed partial class GamePlaceholder
     {
         visitorDelivery = null;
         deliveryMission = null;
+        deliveryLordNeed = null;
+        deliveryStack = null;
         guildDelivery = null;
         deliveryOffice = null;
         deliveryBag = null;
         deliveryItems.Clear();
     }
 
-    private bool DeliveryActive() => guildDelivery != null ?
+    private bool DeliveryActive() => deliveryLordNeed != null ? CanHandLord(deliveryMission, deliveryLordNeed) :
+        guildDelivery != null ?
         guildHall && deliveryOffice == office && guildDelivery.accepted && deliveryOffice.board.Contains(guildDelivery) &&
         guilds.day < guildDelivery.end && NeedDelivery > 0 : deliveryMission != null && deliveryBag != null &&
         (deliveryBag == TeamBag || deliveryBag == inventory && playerTeams.AtBase(activeTeam)) && cityInterfaceOpen && activeBuildingIndex == 2 &&
@@ -96,11 +103,9 @@ public sealed partial class GamePlaceholder
     private bool DeliveryCandidate(InventoryItem item)
     {
         if (visitorDelivery!=null) return VisitLineFor(visitorDelivery,item)!=null;
-        if (deliveryMission?.project is not CityProject project)
-            return item.equipment != null && item.equipment.quality <= deliveryLimit &&
-                (guildDelivery?.FitsGear(item.equipment) ?? MissionManager.MatchesDelivery(deliveryMission, item.equipment));
-        return item.item?.IsConsumableItem == true &&
-            (item.item.definitionId == project.First.id || item.item.definitionId == project.Second.id);
+        if (deliveryLordNeed != null) return LordItem(deliveryLordNeed, item, EquipmentQuality.Holy, false);
+        return item.equipment != null && item.equipment.quality <= deliveryLimit &&
+            (guildDelivery?.FitsGear(item.equipment) ?? MissionManager.MatchesDelivery(deliveryMission, item.equipment));
     }
 
     private int SelectedAmount(string id = null)
@@ -130,6 +135,21 @@ public sealed partial class GamePlaceholder
     {
         if (!DeliveryActive() || deliveryItems.Count == 0) return;
         var order = deliveryMission;
+        if (deliveryLordNeed != null)
+        {
+            int count = SelectedAmount();
+            if (!HandLord(order, deliveryLordNeed, EquipmentQuality.Holy, false, deliveryItems))
+            {
+                deliveryError = "库存或需求已变化，请重新选择。";
+                deliveryItems.Clear();
+                deliveryStack = null;
+                return;
+            }
+            missionNotice = $"已交付 {count} 件。";
+            CloseDelivery();
+            CloseLordChoice();
+            return;
+        }
         foreach (var pair in deliveryItems)
         {
             if (!deliveryBag.ContainsItem(pair.Key) || !DeliveryCandidate(pair.Key) ||
@@ -154,13 +174,7 @@ public sealed partial class GamePlaceholder
             CloseDelivery();
             return;
         }
-        if (order.project != null)
-        {
-            if (!order.project.Start(world, WorldDays, deliveryBag, ConstructionReduction,
-                out deliveryError, deliveryItems)) return;
-            order.expiresDay = Mathf.CeilToInt(SiteTime + order.project.durationDays);
-            missionNotice = deliveryError;
-        }
+        if (order?.project != null) return;
         else
         {
             int quantity = SelectedAmount();
@@ -186,8 +200,7 @@ public sealed partial class GamePlaceholder
         var project = order?.project;
         bool selected = deliveryItems.TryGetValue(entry, out int amount);
         int needed = visitorDelivery!=null ? VisitStillNeeded(visitorDelivery,entry) :
-            project == null ? NeedDelivery - SelectedAmount() :
-            project.Amount - SelectedAmount(entry.item?.definitionId);
+            NeedDelivery - SelectedAmount();
         if (!selected && (needed <= 0 || !DeliveryCandidate(entry)))
         {
             PartySkin.Fill(cell, new Color32(54, 43, 29, 78), 5);
@@ -196,6 +209,7 @@ public sealed partial class GamePlaceholder
         deliveryBag.DrawItemFrame(cell, selected ? PartySkin.Teal : PartySkin.Gold);
         if (selected)
         {
+            RequirementCheck(cell);
             var badge = new Rect(cell.x + 4, cell.y + 4, 68, 21);
             PartySkin.Fill(badge, PartySkin.Teal, 4);
             GUI.Label(badge, $"已选 ×{amount}", partySkin.level);
@@ -204,8 +218,16 @@ public sealed partial class GamePlaceholder
             Guide(cell, $"选择要交给领主的{order.targetName}。", 12);
         var ev = Event.current;
         if (!GUI.enabled || ev.type != EventType.MouseDown || ev.button != 0 || !cell.Contains(ev.mousePosition)) return;
-        if (selected) deliveryItems.Remove(entry);
-        else deliveryItems.Add(entry, Mathf.Min(needed, entry.quantity));
+        if (selected)
+        {
+            deliveryItems.Remove(entry);
+            if (entry == deliveryStack) deliveryStack = deliveryItems.Keys.LastOrDefault(x => x.quantity > 1);
+        }
+        else
+        {
+            deliveryItems.Add(entry, Mathf.Min(needed, entry.quantity));
+            if (deliveryLordNeed != null && entry.quantity > 1) deliveryStack = entry;
+        }
         deliveryError = null;
         ev.Use();
     }
@@ -226,10 +248,12 @@ public sealed partial class GamePlaceholder
         var order = deliveryMission;
         var project = order?.project;
         int remaining = NeedDelivery;
-        var panel = partySkin.Page(screen, PartySkin.Scene.Inventory, "物品", "任务交付  ·  " + (guildDelivery?.title ?? order.title));
+        bool lord = deliveryLordNeed != null;
+        string title = lord ? "领主委托  ·  " : "任务交付  ·  ";
+        var panel = partySkin.Page(screen, PartySkin.Scene.Inventory, "物品", title + (guildDelivery?.title ?? order.title));
         partySkin.Panel(panel);
         float left = panel.x + 22;
-        if (guildDelivery == null && playerTeams.AtBase(activeTeam) && TeamBag != inventory &&
+        if (!lord && guildDelivery == null && playerTeams.AtBase(activeTeam) && TeamBag != inventory &&
             GUI.Button(new Rect(left, panel.y + 12, 190, 32), deliveryBag == inventory ? "基地仓库 · 切换背包" : "队伍背包 · 切换仓库", buttonStyle))
         {
             deliveryItems.Clear();
@@ -239,8 +263,8 @@ public sealed partial class GamePlaceholder
         }
         var bag = deliveryBag;
         var body = panel;
-        body.yMax -= project == null ? 122 : 77;
-        if (project == null)
+        body.yMax -= lord || project != null ? 77 : 122;
+        if (!lord && project == null)
         {
             float y = body.yMax + 3;
             int level = (int)deliveryLimit;
@@ -267,20 +291,28 @@ public sealed partial class GamePlaceholder
             CloseDelivery();
             return;
         }
+        if (lord && deliveryStack != null && deliveryItems.TryGetValue(deliveryStack, out int amount))
+        {
+            int max = Mathf.Min(deliveryStack.quantity, remaining - SelectedAmount() + amount);
+            var area = new Rect(panel.xMax - 590, panel.yMax - 56, 378, 34);
+            if (max > 1)
+            {
+                GUI.Label(new Rect(area.x, area.y - 24, area.width, 24), deliveryStack.displayName + " · 交付数量", partySkin.center);
+                if (AmountButtons(area, max, ref amount)) deliveryItems[deliveryStack] = amount;
+            }
+        }
         int count = SelectedAmount();
-        bool ready = project == null ? count > 0 && count <= remaining :
-            SelectedAmount(project.First.id) == project.Amount && SelectedAmount(project.Second.id) == project.Amount;
-        string progress = project == null ? $"本次已选 {count} / {remaining} 件" :
-            $"{project.First.displayName} {SelectedAmount(project.First.id)}/{project.Amount}    " +
-            $"{project.Second.displayName} {SelectedAmount(project.Second.id)}/{project.Amount}";
-        GUI.Label(new Rect(left, panel.yMax - 77, panel.width - 230, 32),
-            deliveryError ?? project?.Requirements ?? guildDelivery?.Requirement ?? order.RequirementLabel, partySkin.hint);
+        bool ready = count > 0 && count <= remaining;
+        string progress = $"本次已选 {count} / {remaining} 件";
+        if (lord) progress += $"    已交付 {deliveryLordNeed.done} / {deliveryLordNeed.amount} 件";
+        GUI.Label(new Rect(left, panel.yMax - 77, panel.width - (deliveryStack != null ? 624 : 230), 32),
+            deliveryError ?? deliveryLordNeed?.Label ?? guildDelivery?.Requirement ?? order.RequirementLabel, partySkin.hint);
         GUI.Label(new Rect(left, panel.yMax - 44, panel.width - 230, 34), progress, partySkin.body);
         var confirm = new Rect(panel.xMax - 196, panel.yMax - 58, 174, 38);
         bool enabled = GUI.enabled;
         GUI.enabled = enabled && ready;
         if (order != null && order == lessonOrder && ready) Guide(confirm, "确认交付选中的装备。", 12);
-        bool clicked = partySkin.Button(confirm, project == null ? $"确认交付 {count} 件" : "交付并开工", true);
+        bool clicked = partySkin.Button(confirm, $"确认交付 {count} 件", true);
         GUI.enabled = enabled;
         if (clicked) ConfirmDelivery();
         bag.DrawTooltipOverlay();

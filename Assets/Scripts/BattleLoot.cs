@@ -114,13 +114,25 @@ public static class BattleLoot
         return whole + (rng.NextDouble() < value - whole ? 1 : 0);
     }
 
+    // 每场只用实际击败的最高位阶判定一次。单枚符文不受常规战利品数量加成。
+    internal static GameItem RollPlayerRune(int rank, Random rng)
+    {
+        if (rank<1 || rng.Next(100)>=6+2*rank) return null;
+        int magic=ChestRewards.RollRuneMagic(rank,rng);
+        RuneDefinition choice=null;
+        int n=0;
+        foreach(var rune in RuneRegistry.Definitions)
+            if(rune.magic==magic && rng.Next(++n)==0) choice=rune;
+        return choice?.CreateInstance();
+    }
+
     private static List<InventoryItem> Roll(BattleSystem battle, BattleTeam defeated, bool city, Random rng)
     {
         var drops = new List<InventoryItem>();
         var materials = new Dictionary<string, (double amount, double armament)>();
         var extras = new double[8];
         var relics = new List<(int tier, UnitRace race)>();
-        int successes = 0;
+        int successes = 0, highestDefeated = 0;
         foreach (var actor in battle.Actors)
         {
             if (actor.team != defeated || actor.StartingHealth <= 0) continue;
@@ -129,6 +141,7 @@ public static class BattleLoot
             var unit = actor.SourceFormation.unit;
             var hero = actor.SourceFormation.character;
             int tier = Mathf.Clamp(unit?.rank ?? 2 * hero.rank - 1, 1, 7);
+            highestDefeated = Math.Max(highestDefeated, tier);
             if (unit != null) SoldierRelics(unit, lost, relics, ref successes, rng);
             else
             {
@@ -177,13 +190,20 @@ public static class BattleLoot
         for (int tier = 1; tier <= 7; tier++)
         {
             if (extras[tier] == 0) continue;
-            int supplies = RoundCount(extras[tier] / 35, rng);
+            int supplies = RoundCount(extras[tier] / (city ? 35 : 25), rng);
             int decorations = RoundCount(extras[tier] / 70, rng);
-            if (supplies > 0) drops.Add(CitySupply.Pick(ItemType.ProcessingSupply, (tier + 1) / 2, rng)
-                .ToInventoryItem(supplies));
+            // 玩家获得多份时分散品种，NPC 仍按原来的数量单栈供货。
+            if (supplies > 0)
+            {
+                int rolls=city ? 1 : Math.Min(3,supplies);
+                for (int j=0;j<rolls;j++)
+                    drops.Add(CitySupply.Pick(ItemType.ProcessingSupply, (tier+1)/2, rng)
+                        .ToInventoryItem(supplies/rolls+(j<supplies%rolls?1:0)));
+            }
             if (decorations > 0) drops.Add(CitySupply.Pick(ItemType.Decoration, tier, rng)
                 .ToInventoryItem(decorations));
         }
+        if (!city && RollPlayerRune(highestDefeated,rng) is GameItem rune) drops.Add(rune.ToInventoryItem());
         return drops;
     }
 
@@ -235,7 +255,7 @@ public static class BattleLoot
             }
             var item = drop.item;
             if (item == null || (!CitySupply.Basic(item.type) &&
-                item.type is not (ItemType.ProcessingSupply or ItemType.Decoration or ItemType.BuildingMaterial))) continue;
+                item.type is not (ItemType.ProcessingSupply or ItemType.Decoration))) continue;
             int bonus = drop.quantity * rate;
             int extra = bonus / 100;
             if (bonus % 100 != 0 && rng.Next(100) < bonus % 100) extra++;
@@ -274,8 +294,8 @@ public static class BattleLoot
                 drop.equipment?.QualityLabel ?? drop.item.QualityLabel;
             string kind = relic != null ? "圣遗物" : drop.equipment != null ? "装备" : drop.item.type switch
             {
-                ItemType.ProcessingSupply => "加工品", ItemType.Decoration => "装饰品",
-                ItemType.BuildingMaterial => "建材", _ => "材料"
+                ItemType.ProcessingSupply => "加工品", ItemType.Decoration => "装饰品", ItemType.Rune => "符文",
+                _ => "材料"
             };
             totals.TryGetValue(kind, out int old);
             totals[kind] = old + drop.quantity;

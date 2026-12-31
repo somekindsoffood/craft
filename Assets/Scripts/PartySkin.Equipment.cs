@@ -130,8 +130,11 @@ internal sealed partial class PartySkin
     internal static EquipmentQuality ItemBackground(GameItem item)
     {
         if (InventorySystem.IsMaterial(item.type)) return MaterialBackground(item.quality);
-        return (EquipmentQuality)((int)EquipmentQuality.Qualified + Mathf.Clamp(item.rank-1, 0, 6));
+        return RankBackground(item.rank);
     }
+
+    internal static EquipmentQuality RankBackground(int rank) =>
+        (EquipmentQuality)((int)EquipmentQuality.Qualified + Mathf.Clamp(rank-1, 0, 6));
 
     internal static Color QualityLight(InventoryItem entry)
     {

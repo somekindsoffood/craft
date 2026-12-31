@@ -35,28 +35,38 @@ public static class CityBuildingChecks
         var delivery = new MarketGood { fromMine = true, definitionId = "iron_ore_001", quantity = 1 };
         city.marketGoods.Add(delivery);
         CitySupply.RefreshMaterials(city, 0, 1, 5, 7);
-        Check(city.nextMaterialDay == 2 && city.marketGoods.Count == 24, "initial stock with wonder");
+        Check(city.nextMaterialDay is >=3 and <=5 && city.marketGoods.Count == 47, "initial stock with wonder");
         var lots = city.marketGoods.Where(g => g.BatchMaterial).ToList();
         Check(lots.Select(g => ItemRegistry.Find(g.definitionId).type).Distinct().Count() == 8, "eight categories");
         foreach (var def in ItemRegistry.Definitions.Where(d => CitySupply.Basic(d.type) && d.rank == 3))
             Check(lots.Any(g => g.definitionId == def.id && g.quantity >= 10), "staple " + def.id);
         Check(lots.All(g => g.rank >= 2 && g.rank <= 3), "highest craft");
         Check(lots.Count(g => g.materialSource == mine.Name && g.quantity == 8) == 2, "mine supply");
-        Check(lots.Count(g => g.materialSource == "万国商会") == 2, "exchange supply");
+        Check(lots.Count(g => g.materialSource == "万国商会") == 4, "exchange supply");
         city.marketGoods.RemoveAll(g => g.BatchMaterial);
         mine.level = 2;
         CitySupply.RefreshMaterials(city, 1, 1, 7, 7);
         Check(city.marketGoods.Count == 1 && city.marketGoods[0] == delivery, "sold out until batch");
-        CitySupply.RefreshMaterials(city, 2, 1, 7, 7);
-        Check(city.nextMaterialDay == 5 && city.marketGoods.Count(g => g.materialSource == mine.Name && g.quantity == 12) == 2,
+        int next=city.nextMaterialDay;
+        CitySupply.RefreshMaterials(city, next, 1, 7, 7);
+        Check((city.nextMaterialDay-next) is >=3 and <=5 && city.marketGoods.Count(g => g.materialSource == mine.Name && g.quantity == 12) == 2,
             "upgrade applies once on next batch");
         city.prosperity = 7000;
         mine.level = 3;
         city.buildings.Add(new CityBuilding { city = city, kind = K.Mine, level = 3 });
-        CitySupply.RefreshMaterials(city, 5, 1, 1, 7);
-        Check(city.marketGoods.Count == 32 && city.marketGoods.Contains(delivery), "repeated buildings, no stale stock");
+        CitySupply.RefreshMaterials(city, city.nextMaterialDay, 1, 1, 7);
+        Check(city.marketGoods.Count == 63 && city.marketGoods.Contains(delivery), "repeated buildings, no stale stock");
         Check(city.marketGoods.Count(g => g.materialSource == mine.Name && g.quantity == 16) == 4, "tier 3");
-        foreach (var g in city.marketGoods.Where(g => g.BatchMaterial))
+        var batch=city.marketGoods.Where(g=>g.BatchMaterial).ToList();
+        // 材料货架在原批次末尾按顺序追加约三分之一，追加批次按原整组价格折算。
+        for(int i=0;i<31;i++)
+        {
+            var main=batch[i];var extra=batch[i+31];
+            Check(extra.definitionId==main.definitionId && extra.quality==main.quality &&
+                Math.Abs(3*extra.quantity-main.quantity)<=2 &&
+                extra.price==Math.Max(1,Mathf.RoundToInt((float)main.price*extra.quantity/main.quantity)), "market supplement");
+        }
+        foreach (var g in batch.Take(31))
         {
             Check(g.rank >= 3 && g.rank <= 4 && g.quantity is >= 6 and <= 16, "clamp and quantity");
             Check(ItemQualityRules.Qualities.Contains((ItemQuality)g.quality), "quality");
@@ -72,27 +82,18 @@ public static class CityBuildingChecks
         int[] days = { 3, 4, 5, 6, 7, 9, 10 };
         var defs = RecruitmentBuildingRegistry.FindByRace(SettlementRace.Human);
         var manual = new RecruitmentBuildingSystem(SettlementRace.Human);
-        var worker = CharacterRegistry.CreateInstance("character_004");
-        Check(ArtisanGrowth.Train(worker, RecruitmentBuildingSystem.BuildSkillId(1)),
-            "manual construction training");
-        var materials = InventorySystem.FieldBag();
-        var first = defs.First(b => b.rank == 1);
-        foreach (var need in first.materials)
-            materials.Receive(ItemRegistry.Find(need.materialId).CreateInstance().ToInventoryItem(need.amount));
-        Check(manual.Build(first.id, materials, worker, 0.5f, 30) && !manual.IsBuilt(first.id) &&
-            Mathf.Approximately(manual.FinishDay, 2.6f), "timed manual construction");
+        int gold=0;
+        var first=defs.First(d=>d.rank==1);
+        Check(!manual.Build(first,ref gold,0,0) && manual.Construction==null,"insufficient gold");
+        gold=first.GoldCost;
+        Check(manual.Build(first,ref gold,.5f,30) && gold==0 && !manual.IsBuilt(first.id) &&
+            Mathf.Approximately(manual.FinishDay, 2.6f),"gold-only construction");
         manual.FinishConstruction(2.6f);
-        Check(manual.IsBuilt(first.id) && first.materials.All(m => materials.GetQuantity(m.materialId) == 0),
-            "manual materials consumed");
-        worker.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(8));
-        Check(ArtisanGrowth.Train(worker, RecruitmentBuildingSystem.BuildSkillId(2)), "second rank training");
-        var guard = defs.First(b => b.rank == 2);
-        foreach (var need in guard.materials)
-            materials.Receive(ItemRegistry.Find(need.materialId).CreateInstance().ToInventoryItem(need.amount));
-        Check(!manual.Build(guard.id, materials, worker, 3, 0) && manual.Construction == null &&
-            guard.materials.All(m => materials.GetQuantity(m.materialId) == m.amount), "blocked rank consumes nothing");
-        manual.ForceBuild(defs.Last(b => b.rank == 1).id);
-        Check(manual.Build(guard.id, materials, worker, 3, 0), "same materials and skill after unlock");
+        var guard=defs.First(d=>d.rank==2);
+        gold=guard.GoldCost;
+        Check(!manual.Build(guard,ref gold,3,0) && gold==guard.GoldCost,"retain gold when blocked");
+        manual.ForceBuild(defs.Last(b=>b.rank==1).id);
+        Check(manual.Build(guard,ref gold,3,0) && gold==0,"can build after unlock");
         foreach (var race in new[] { SettlementRace.Human, SettlementRace.Elf, SettlementRace.Dwarf })
         {
             var training = new RecruitmentBuildingSystem(race);
@@ -136,7 +137,7 @@ public static class CityBuildingChecks
             work.deadline = start + work.Duration - 1;
             int prosperity = town.prosperity;
             var old = work.Upgrade;
-            Check(work.Start(world, start, null, 0, out _), "start project");
+            Check(work.Start(world, start), "start project");
             var site = work.site;
             Check(work.Valid(world) && work.durationDays == entry.Item3 && work.Progress(start) == 0, "valid site");
             Check(site.construction == work && site.building == old && town.prosperity == prosperity &&
@@ -244,42 +245,10 @@ public static class CityBuildingChecks
         var tiles = Enumerable.Range(1, 30).Select(i => new Vector2Int(i,0));
         Check(CityProject.Choose(w, city, 0, rng, tiles, 0) == null, "treasury");
         var project = city.project = CityProject.Choose(w, city, 0, rng, tiles, 5000);
-        project.StockMarket();
-        manager.PublishProject(project, 0, 3);
+        Check(project.Budget==project.Fee && project.Start(w,0),"NPC starts with gold only");
         manager.ProcessThroughDay(3);
-        var order = manager.GetAvailable(city).First(m => m.project == project);
-        Check(manager.Accept(order) && project.accepted, "project refresh");
-        manager.ProcessThroughDay(9);
-        Check(!project.Start(w, 9, null, 0, out _) && manager.IsAccepted(order), "reserved");
-        bag.Receive(project.First.CreateInstance().ToInventoryItem(project.Amount));
-        Check(!project.Start(w, 9, bag, 0, out _) && bag.GetQuantity(project.First.id) == project.Amount, "atomic");
-        bag.Receive(project.Second.CreateInstance().ToInventoryItem(project.Amount));
-        var spare = project.First.CreateInstance();
-        spare.SetQuality(ItemQuality.Fine);
-        bag.Receive(spare.ToInventoryItem(project.Amount));
-        var selected = new Dictionary<InventoryItem, int>();
-        selected.Add(bag.GetItems().First(i => i.item == spare), project.Amount);
-        Check(!project.Start(w, 9.5f, bag, 25, out _, selected) &&
-            bag.GetQuantity(project.First.id) == 2 * project.Amount, "incomplete selection safe");
-        selected.Add(bag.GetItems().First(i => i.item?.definitionId == project.Second.id), project.Amount);
-        Check(project.Start(w, 9.5f, bag, 25, out _, selected) &&
-            bag.GetQuantity(project.First.id) == project.Amount &&
-            bag.GetQuantity(project.First.id, ItemQuality.Fine) == 0 &&
-            !project.Start(w, 9.5f, bag, 25, out _) && !manager.Abandon(order, out _), "deliver once");
-        Check(project.durationDays == project.Duration * 0.75f && project.Complete(w, 10, out _) == null &&
-            project.Complete(w, 9.5f + project.durationDays, out _) != null, "timed player build");
-        project = city.project = CityProject.Choose(w, city, 10, rng, tiles, 5000);
-        manager.PublishProject(project, 10, 3);
-        order = manager.GetAvailable(city).First(m => m.project == project);
-        Check(manager.Accept(order) && manager.Abandon(order, out _) && !project.accepted, "abandon");
-        Check(project.Start(w, 11, null, 0, out _) && project.Complete(w, 21, out _) != null && city.project == null, "npc completion");
-        project = city.project = CityProject.Choose(w, city, 10, rng, tiles, 5000);
-        manager.PublishProject(project, 10, 3);
-        order = manager.GetAvailable(city).First(m => m.project == project);
-        Check(manager.Accept(order), "accept for expiry");
-        manager.ProcessThroughDay(order.expiresDay + 1);
-        Check(!project.accepted && !manager.IsAccepted(order), "release expired project");
-        Check(project.Start(w, 30, null, 0, out _) && project.Complete(w, 40, out _) != null, "automatic construction after expiry");
+        Check(manager.GetAvailable(city).All(m=>m.type!=MissionType.Construction),"no public contracts");
+        Check(project.Complete(w,12,out _)!=null && city.project==null,"automatic construction");
         var full = InventorySystem.FieldBag();
         full.Receive(material.ToInventoryItem(14));
         for (int i = 1; i < full.Capacity; i++) full.Receive(EquipmentRegistry.Definitions[0].CreateInstance().ToInventoryItem());

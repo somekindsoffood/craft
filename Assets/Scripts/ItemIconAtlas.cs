@@ -137,3 +137,48 @@ internal static class ItemIconAtlas
         new(30,487,213,175), new(262,489,212,173), new(494,487,213,175), new(726,488,209,174), new(954,487,211,175), new(1188,486,213,176), new(1418,487,215,175),
         new(15,691,230,225), new(249,693,231,223), new(482,686,230,230), new(715,691,227,225), new(946,699,228,217), new(1179,692,227,224), new(1410,690,235,227));
 }
+
+// 类别放左下，左上给需求标记，右下给数量。格子里已有名称时由调用方先扣除标题高度。
+internal static class ItemKinds
+{
+    internal enum Kind { 无=-1, 基础材料, 加工品, 装备, 符文, 装饰品, 原石, 宝石, 图纸 }
+    private static Texture2D sheet;
+    private static readonly Dictionary<string,Kind> byId=new();
+    internal static Kind Identify(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return Kind.无;
+        if (byId.TryGetValue(id,out var known)) return known;
+        if (BlueprintOffer.Find(id)!=null) return byId[id]=Kind.图纸;
+        if (EquipmentRegistry.Find(id)!=null) return byId[id]=Kind.装备;
+        if (RuneRegistry.Find(id)!=null) return byId[id]=Kind.符文;
+        if (GemRegistry.Find(id)!=null) return byId[id]=Kind.宝石;
+        return byId[id]=ItemRegistry.Find(id)?.type switch
+        {
+            ItemType.ProcessingSupply=>Kind.加工品,
+            ItemType.Rune=>Kind.符文,
+            ItemType.Decoration=>Kind.装饰品,
+            ItemType.RawGem=>Kind.原石,
+            ItemType.Gem=>Kind.宝石,
+            ItemType t when CitySupply.Basic(t)=>Kind.基础材料,
+            _=>Kind.无
+        };
+    }
+
+    internal static string Hover(string id,string name) =>
+        Identify(id)==Kind.基础材料 ? $"{name}  ·  {ItemRegistry.Find(id).TypeLabel}" : name;
+
+    internal static void Draw(Rect rect,string id)
+    {
+        if (Event.current.type==EventType.Repaint) Draw(rect,Identify(id));
+    }
+    internal static void Draw(Rect rect,Kind kind)
+    {
+        float size=Mathf.Min(rect.width,rect.height);
+        if (Event.current.type!=EventType.Repaint || kind==Kind.无 || size<26) return;
+        if (!sheet) sheet=Resources.Load<Texture2D>("UI/ItemKinds");
+        if (!sheet) return;
+        float side=Mathf.Clamp(Mathf.Round(size*.29f),12,25);
+        var badge=new Rect(rect.x+1,rect.yMax-side-1,side,side);
+        GUI.DrawTextureWithTexCoords(badge,sheet,new Rect((int)kind/8f,0,1f/8,1));
+    }
+}

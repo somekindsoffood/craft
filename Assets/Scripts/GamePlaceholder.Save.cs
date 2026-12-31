@@ -25,6 +25,7 @@ public sealed partial class GamePlaceholder
         nameof(pan), nameof(zoom), nameof(centeredOnPlayer), nameof(quickMinArmament),
         nameof(quickHighFirst), nameof(blacksmithMaterialQualityMasks), nameof(blacksmithPreferHighQualityMaterials), nameof(guilds), nameof(activities), nameof(arena), nameof(playerUpkeepHundredths),
         nameof(favoritePlans), nameof(watchedPlans), nameof(autoSell), nameof(fealty), nameof(pendingPactDay), nameof(industries), nameof(districtEvents), nameof(ledger), nameof(visitors), nameof(quickMaxArmament), nameof(progression),
+        nameof(watchedRefinements),
     };
 
     private sealed class SharedState
@@ -95,7 +96,8 @@ public sealed partial class GamePlaceholder
                     ((CampaignProgress)values[nameof(campaign)])?.tutorial?.practice?.UpgradeLegacyTasks();
                     continue;
                 }
-                if ((field.Name == nameof(favoritePlans) || field.Name == nameof(watchedPlans) || field.Name == nameof(autoSell)) &&
+                if ((field.Name == nameof(favoritePlans) || field.Name == nameof(watchedPlans) ||
+                     field.Name == nameof(watchedRefinements) || field.Name == nameof(autoSell)) &&
                     reader.BaseStream.Position == reader.BaseStream.Length)
                 {
                     values.Add(field.Name, field.Name == nameof(autoSell) ? (object)false : new HashSet<string>());
@@ -199,7 +201,7 @@ public sealed partial class GamePlaceholder
         playerTeams.TechnologyTree.UpgradeGuildCapacity();
         inventory.Blueprints.LearnLegacyCopies();
         world.districts=DistrictMode;
-        districtShowcase=settings.testScenario==DistrictShowcaseId;
+        districtShowcase=settings.testScenario==(int)DistrictSample.All || TradeSample || LordSample;
         AllocateEstate();
         ProceduralWorldGenerator.RenderSavedWorld(world);
         InitializeExploration();
@@ -216,14 +218,24 @@ public sealed partial class GamePlaceholder
         lowerTeam = activeTeam.IsBase ? (playerTeams.TeamCount > 0 ? playerTeams.FirstTeam : null) : playerTeams.Base;
         void RestoreBag(InventorySystem bag)
         {
+            gold+=bag.RetireBuildingStock();
             BindStorage(bag);
             bag.UpgradeStorage();
             bag.CreateTextures();
             bag.EquipmentIconProvider = GetEquipmentIcon;
             bag.ItemIconProvider = GetItemIcon;
         }
-        guilds?.Restore();
+        missionManager.RetireOldOrders();
+        foreach(var city in world.regionCities)
+        {
+            city.marketGoods.RemoveAll(g=>g?.definitionId?.StartsWith("bm_",StringComparison.Ordinal)==true);
+            if(city.project is CityProject p){p.accepted=false;p.deadline=-1;}
+        }
+        foreach(var c in playerTeams.Teams.SelectMany(t=>t.Characters.Members).Append(blacksmithWorkshop?.Artisan))
+            c?.skills?.RemoveAll(s=>s?.id?.StartsWith("production_construction",StringComparison.Ordinal)==true);
+        guilds?.Restore(inventory);
         RestoreBag(inventory);
+        RestoreCampaigns();
         foreach (var team in playerTeams.Teams)
         {
             if (!team.IsBase) RestoreBag(team.Bag);
@@ -254,13 +266,15 @@ public sealed partial class GamePlaceholder
         visitors.board.RestoreExhibits(inventory);
         visitors.board.RestoreNotices(Today);
         RefreshVisitors();
+        reconciledPlanCount=-1;
+        RefreshLearnedPlans();
         OpenBooks();
     }
 
     internal void WriteSlot(int slot)
     {
         if (!readyToSave) throw new InvalidOperationException("世界尚未准备就绪");
-        string mode = VisitorShowcase ? "访客UI1" : districtShowcase ? "领地事件1" : TeamShowcase ? "队伍1" : StarterScenario ? "新手教程" : "自由世界";
+        string mode = VisitorShowcase ? "访客UI1" : TradeSample ? "领地事件交易类1" : LordSample ? "领主委托" : districtShowcase ? "领地事件1" : TeamShowcase ? "队伍1" : StarterScenario ? "新手教程" : "自由世界";
         string details = $"{mode}   ·   第 {Today} 天{(pendingPactDay>0 ? "（待交付）" : "")}   ·   {gold:N0} 金币";
         SaveSlots.Write(slot, playerName, details, writer => Session.Write(writer, this));
     }

@@ -189,6 +189,7 @@ public sealed partial class GamePlaceholder
         {
             GUI.DrawTexture(view,mapBackdropTexture);
             DrawMapLayers(map,view,false);
+            DrawDistrictBorders(map);
             DrawFog(map,view);
             DrawLastSeen(map,false,true);
             DrawPlotSelection(map,holdingPlot);

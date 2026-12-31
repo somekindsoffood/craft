@@ -21,6 +21,7 @@ internal sealed class CityAid
     internal AidKind kind;
     internal bool defense;
     internal int price;
+    internal DistrictOrder contingent; // 战役支援的混编援军。普通协作仍使用单一席位。
     internal GameUnit soldiers;
     internal GameCharacter hero;
     internal InventoryItem equipment;

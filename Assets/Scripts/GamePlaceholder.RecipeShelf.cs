@@ -5,9 +5,8 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private HashSet<string> favoritePlans = new(), watchedPlans = new();
+    private HashSet<string> favoritePlans = new(), watchedPlans = new(), watchedRefinements = new();
     private readonly HashSet<string> demand = new();
-    private readonly HashSet<string> taskMaterials = new();
     private readonly Dictionary<string,int> taskPlans = new(), recipeStock = new(), gemRequests = new();
     private bool? taskFilter;
     private bool TaskFilterActive => taskFilter ?? taskPlans.Count > 0;
@@ -17,14 +16,12 @@ public sealed partial class GamePlaceholder
     private void RefreshTaskDemand()
     {
         taskPlans.Clear();
-        taskMaterials.Clear();
         gemRequests.Clear();
         void Include(EquipmentDefinition d,int remaining)
         {
             if (d==null || remaining<=0) return;
             taskPlans.TryGetValue(d.id,out int prior);
             taskPlans[d.id]=prior+remaining;
-            if(prior==0) foreach(var part in d.materialRequirements) taskMaterials.Add(part.id);
         }
         void Orders(Fealty.Contract contract)
         {
@@ -71,6 +68,20 @@ public sealed partial class GamePlaceholder
             }
         if(missionManager!=null) foreach(var mission in missionManager.Accepted)
         {
+            if(mission.commission is LordCommission order && !mission.IsComplete)
+            {
+                foreach(var n in order.needs)
+                {
+                    if(n.Left<=0)continue;
+                    if(n.AnyGear)
+                    {
+                        foreach(var recipe in EquipmentRegistry.Definitions)
+                            if(recipe.rank==n.rank) Include(recipe,n.Due);
+                    }
+                    else if(n.goal==LordGoal.装备)Include(EquipmentRegistry.Find(n.id),n.Due);
+                }
+                continue;
+            }
             if(!mission.IsDelivery || mission.submittedQuantity>=mission.requestedQuantity) continue;
             int left=mission.requestedQuantity-mission.submittedQuantity;
             if(mission.type==MissionType.CraftOrder) Include(EquipmentRegistry.Find(mission.recipeId),left);
@@ -84,6 +95,15 @@ public sealed partial class GamePlaceholder
     private bool favoritesOnly, suppliesOnly, sortByStock;
     private int lastWorkshop = -1;
 
+    private static IReadOnlyList<EquipmentRefinementRequirement> RefinementSupplies(EquipmentDefinition gear) =>
+        EquipmentRefinementRules.GetRequirements(gear.category, gear.type, gear.rank);
+
+    private void ToggleRecipeWatch(HashSet<string> plans, string id)
+    {
+        if (!plans.Add(id)) plans.Remove(id);
+        RefreshDemand();
+    }
+
     private void RefreshDemand()
     {
         demand.Clear();
@@ -94,6 +114,9 @@ public sealed partial class GamePlaceholder
             else if (GemRegistry.Find(id) is GemDefinition g)
                 foreach (var p in g.materialRequirements) demand.Add(p.definitionId);
         }
+        foreach (var id in watchedRefinements)
+            if (EquipmentRegistry.Find(id) is EquipmentDefinition gear)
+                foreach (var part in RefinementSupplies(gear)) demand.Add(part.ItemId);
     }
     private bool TrackedSite(GatheringLocationDefinition site)
     {
@@ -105,37 +128,36 @@ public sealed partial class GamePlaceholder
     private void DemandMark(Rect area, string id)
     {
         if (Event.current.type!=EventType.Repaint || id==null) return;
-        bool task=taskMaterials.Contains(id), pinned=demand.Contains(id);
-        if(!task && !pinned) return;
-        float size=Mathf.Clamp(Mathf.Min(area.width,area.height)*.45f,14,28);
+        if(!demand.Contains(id)) return;
+        float size=Mathf.Clamp(Mathf.Min(area.width,area.height)*.45f,14,19);
         var r=new Rect(area.x,area.y,size,size);
-        if(task)
-        {
-            partySkin.Glow(r.center,size*1.55f,PartySkin.Gold);
-            HallGlyph(r,Seal.Commission);
-            if (r.Contains(Event.current.mousePosition)) craftTip="任务需求 · 制作委托装备所需的材料";
-            r.x+=size;
-        }
-        if(!pinned) return;
-        r.width=r.height=Mathf.Min(size,19);
-        DrawPin(r);
-        if (r.Contains(Event.current.mousePosition)) craftTip="已追踪的图纸需要此材料";
+        bool refinement=ItemRegistry.Find(id)?.type==ItemType.ProcessingSupply;
+        if (refinement) DrawBenchIcon(r,BlacksmithFunction.Processing);
+        else DrawPin(r);
+        if (r.Contains(Event.current.mousePosition))
+            craftTip=refinement ? "已追踪的装备精锻需要此加工品" : "已追踪的图纸需要此材料";
     }
     private void DrawPin(Rect r) => BenchGlyph(r,9);
 
     private void RecipeMarks(Rect card,string id)
     {
-        var fav=new Rect(card.x+6,card.y+5,31,31);
-        var pin=new Rect(card.xMax-38,card.y+5,31,31);
+        float size=Mathf.Clamp(Mathf.Round(card.width*.14f),22,31);
+        var fav=new Rect(card.x+6,card.y+5,size,size);
+        var pin=new Rect(card.xMax-size-7,card.y+5,size,size);
         if(RecipeSwitch(fav,8,favoritePlans.Contains(id),"收藏图纸 · 在工坊中优先显示"))
         {
             if (!favoritePlans.Add(id)) favoritePlans.Remove(id);
         }
         if(RecipeSwitch(pin,9,watchedPlans.Contains(id),"显示材料 · 在库存、货架和采集点标记所需材料"))
-        {
-            if (!watchedPlans.Add(id)) watchedPlans.Remove(id);
-            RefreshDemand();
-        }
+            ToggleRecipeWatch(watchedPlans,id);
+        if (EquipmentRegistry.Find(id) is not EquipmentDefinition gear) return;
+        var wheel=new Rect(pin.x-size-3,pin.y,size,size);
+        string tip="显示加工品 · 精锻所需";
+        if (GUI.enabled && wheel.Contains(Event.current.mousePosition))
+            foreach (var part in RefinementSupplies(gear))
+                tip+=$"\n{part.level}级 {part.DisplayName}    库存 {inventory.GetConsumableQuantity(part.ItemId)}";
+        if (IconToggle(wheel,watchedRefinements.Contains(id),tip,r=>DrawBenchIcon(r,BlacksmithFunction.Processing)))
+            ToggleRecipeWatch(watchedRefinements,id);
     }
     private bool Mini(Rect r,string symbol,bool selected,string description)
     {
@@ -268,7 +290,12 @@ public sealed partial class GamePlaceholder
         BeginWorkshopFilter(forge ? (int)station : 100 + (int)station * 16 + (int)selectedBlacksmithProcessingOption);
         partySkin.Panel(rect);
         var row = new Rect(rect.x + 10, rect.y + 8, rect.width - 20, 32);
-        if (forge || gems) RecipeToggles(row);
+        if (forge && !Teaching)
+        {
+            ForgePages(row);
+            RecipeToggles(new Rect(row.x+224,row.y,row.width-224,row.height));
+        }
+        else if (forge || gems) RecipeToggles(row);
         if (forge) row.y += 34;
         if (!gems) EquipmentCategories(row);
         rect.yMin = row.yMax + 4;
@@ -320,7 +347,7 @@ public sealed partial class GamePlaceholder
             float offset=p.amount>=10?digits*.53f:digits*.34f;
             DrawMapCount(new Vector2(Mathf.Min(icon.xMax,cell.xMax-offset),area.yMax-7),digits,p.amount,CountdownInk,"*");
             if(hover && cell.Contains(Event.current.mousePosition))
-                craftTip=$"{p.name}    持有 {p.held} / 需要 {p.amount}"+(p.held<p.amount?"    材料不足":"");
+                craftTip=$"{ItemKinds.Hover(p.id,p.name)}    持有 {p.held} / 需要 {p.amount}"+(p.held<p.amount?"    材料不足":"");
             x+=step;
         }
     }
@@ -383,18 +410,47 @@ public sealed partial class GamePlaceholder
         BlueprintArt.Draw(PartySkin.Inset(area,Mathf.Max(0,(size-165)*.12f)),icon,KnownTraits(id),limits);
     }
 
+    // 按锻造台的图样框比例等比排版，列距、名称和熟练度条不参与缩放。
+    private const float GearPictureHeightRatio=1.05f;
+    private static Rect GearPicture(Rect bounds)
+    {
+        float width=Mathf.Min(bounds.width,bounds.height/GearPictureHeightRatio);
+        return AtCenter(bounds.center,width,width*GearPictureHeightRatio);
+    }
+
+    private void DrawGearPicture(Rect picture,EquipmentDefinition gear) =>
+        DrawPlanArt(PartySkin.Inset(picture,picture.width*.05f),GetEquipmentIcon(gear),gear.id,picture);
+
+    // 名称和熟练度独立占行，选中底色和图纸点击区都只覆盖图样。
+    private const float RecipeCaptionHeight = InventorySystem.SlotGrid.CaptionHeight + 14;
+    private void RecipeCaption(Rect picture,string name,string id,float target,bool pointerInList)
+    {
+        var cell=picture;
+        cell.yMax+=InventorySystem.SlotGrid.CaptionHeight;
+        partySkin.ItemCaption(cell,name);
+        var meter=new Rect(picture.x+16,cell.yMax+1,picture.width-32,7);
+        float points=Mathf.Min(target,blacksmithWorkshop.GetBlueprintMasteryPoints(id));
+        if(pointerInList && meter.Contains(Event.current.mousePosition))
+            craftTip=$"熟练度  {points:0.##} / {target:0.#}";
+        PartySkin.Meter(meter,points,target,points>=target ? new Color32(206,132,32,255) : PartySkin.Teal);
+    }
+
     // 从列表上下留白中各借出 7 像素给环饰，保持原图绘制尺寸和整行可见性。
     private const float RecipeRingPadding=7;
-    private Rect RecipeImage(Rect card,Texture2D icon,string id,int available,bool hover,float rimSpace=0)
+    private const float RecipeControlsHeight=141;
+    private static Rect WorkshopPicture(Rect card)
+    {
+        card.yMax-=RecipeControlsHeight+RecipeCaptionHeight;
+        return card;
+    }
+
+    private void RecipeAmounts(Rect card,string id,int available,bool hover)
     {
         recipeStock.TryGetValue(id,out int held);
         if(!taskPlans.TryGetValue(id,out int need)) gemRequests.TryGetValue(id,out need);
         float Width(string value)=>Mathf.Ceil(partySkin.strong.CalcSize(new GUIContent(value)).x)+3;
         float a=Width(held.ToString())+26,b=Width(need.ToString())+26,c=Width(available.ToString())+26;
-        float y=card.yMax-141;
-        var area=Rect.MinMaxRect(card.x+6,card.y+5+rimSpace,card.xMax-6,y-6-rimSpace);
-        DrawPlanArt(area,icon,id,Rect.MinMaxRect(card.x,card.y,card.xMax,y-4));
-        PartySkin.Fill(new Rect(card.x+8,y-4,card.width-16,1),PartySkin.Teal);
+        float y=card.yMax-RecipeControlsHeight;
         float x=card.center.x-(a+b+c+10)*.5f;
         void Amount(float width,int number,string hint,Action<Rect> draw)
         {
@@ -407,6 +463,5 @@ public sealed partial class GamePlaceholder
         Amount(a,held,"基地持有",BagGlyph);
         Amount(b,need,"任务剩余需求",r=>HallGlyph(r,Seal.Commission));
         Amount(c,available,"按当前选项可造",r=>DrawBenchIcon(r,BlacksmithFunction.Forging));
-        return area;
     }
 }

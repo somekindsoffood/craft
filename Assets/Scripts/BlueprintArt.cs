@@ -161,25 +161,4 @@ internal static class BlueprintArt
     }
 
     // 在小奖励图上按比例绘制图纸角标，避免固定大小的文字块盖住物品。
-    public static void Badge(Rect area,BlueprintTraits traits=default)
-    {
-        float side=Mathf.Min(25,Mathf.Min(area.width,area.height)*(traits.Count>0?.27f:.42f));
-        var box=new Rect(area.x,area.y,side,side);
-        // 最多三个特性，四个角至少有一个未被徽记占用。
-        if(traits.Level(BlueprintTrait.奢华)>=0)
-        {
-            if(traits.Level(BlueprintTrait.制式)<0) box.x=area.xMax-side;
-            else
-            {
-                box.y=area.yMax-side;
-                if(traits.Level(BlueprintTrait.闪耀)>=0) box.x=area.xMax-side;
-            }
-        }
-        PartySkin.Fill(box,new Color32(30,58,99,255),side*.12f);
-        PartySkin.Fill(PartySkin.Inset(box,side*.10f),new Color32(54,123,197,255),side*.08f);
-        Color ink=PartySkin.Cream;
-        for(int i=0;i<3;i++)
-            PartySkin.Fill(new Rect(box.x+side*.22f,box.y+side*(.24f+i*.22f),
-                side*(i==2?.34f:.56f),Mathf.Max(1,side*.09f)),ink);
-    }
 }

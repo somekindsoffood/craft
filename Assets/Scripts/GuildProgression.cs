@@ -107,7 +107,7 @@ internal sealed partial class GuildLeague
         t.minRank=level;
         if(t.Delivery)
         {
-            if(t.goal!=Masonry) t.minRank=ItemRegistry.MaterialTier(level);
+            t.minRank=ItemRegistry.MaterialTier(level);
             int n=t.Minimum==ItemQuality.Perfect ? 10+3*b : t.goal is PureOre or Masonry ? 20+5*b : 30+10*d+10*b;
             t.target=n*t.Products.Length;
             t.text=$"交付 ≥{t.minRank}阶、{ItemQualityRules.Label(t.Minimum)}以上 "+

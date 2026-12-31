@@ -63,7 +63,8 @@ public static class QuickEquipChecks
         Check(bag.TransferTo(warehouse, reserve), "入库");
         Check(warehouse.SetEquipmentLocked(reserve, true), "仓库装备上锁");
         Check(warehouse.TransferTo(bag, reserve) && Equip(null) == 0, "存取后仍上锁");
-        var site = new AdventureSite(SiteKind.Wanderer, 1, 42);
+        var site = new AdventureSite(SiteKind.Caravan, 1, 42);
+        site.wanted.Add(reserve.equipment.category);
         int gold = 0;
         Check(site.Quote(reserve) == 0 && !site.Sell(reserve, 1, bag, ref gold, out _) && gold == 0, "野外商人");
         var saved = PlayerTeamSystem.Snapshot.Deserialize(teams.Capture(team.Number, 0).Serialize());

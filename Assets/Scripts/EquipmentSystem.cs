@@ -413,6 +413,7 @@ public sealed partial class BlueprintProficiencyTracker
         copies.Clear();
     }
 
+    internal int LearnedCount => unlockedBlueprints.Count;
     public bool HasBlueprint(string id) => IsUnlocked(id);
 
     public bool Grant(string id, int amount = 1) =>
@@ -429,17 +430,23 @@ public sealed partial class BlueprintProficiencyTracker
         return levels;
     }
 
-    public bool TryUpgrade(string id, BlueprintTrack track, int level, InventorySystem inventory)
+    public bool TryUpgrade(string id, BlueprintTrack track, int level, InventorySystem inventory) =>
+        UpgradeNode(id,track,level,inventory,false);
+
+    internal bool TryUpgradeFree(string id, BlueprintTrack track, int level) =>
+        UpgradeNode(id,track,level,null,true);
+
+    private bool UpgradeNode(string id, BlueprintTrack track, int level, InventorySystem inventory, bool free)
     {
         if (track < BlueprintTrack.Material || track > BlueprintTrack.ThirdTrait) return false;
         id = EquipmentRegistry.CanonicalId(id);
         EquipmentDefinition definition = EquipmentRegistry.Find(id);
         if (definition == null || !IsUnlocked(id)) return false;
         BlueprintUpgrades current = GetUpgrades(id);
-        if (level < 1 || level > 3 || level != current.Level(track) + 1) return false;
+        if ((int)track >= current.TrackCount || level < 1 || level > 3 || level != current.Level(track) + 1) return false;
         int cost = EquipmentBlueprintItemRules.ScrollCost(definition.rank);
-        if (inventory == null ||
-            !inventory.TryConsumeItem(EquipmentBlueprintItemRules.ScrollId, cost, out _)) return false;
+        if (!free && (inventory == null ||
+            !inventory.TryConsumeItem(EquipmentBlueprintItemRules.ScrollId, cost, out _))) return false;
 
         switch (track)
         {
@@ -1066,6 +1073,7 @@ public sealed class EquipmentItem
     public int GemBoost => traits.Shine + HolyBonus +
         ((processMarks&ProcessMark.Crown)!=0 ? 10 : 0) + ((processMarks&ProcessMark.Setting)!=0 ? 15 : 0);
     [System.Runtime.Serialization.OptionalField] internal MagicPlan runeTools;
+    [System.Runtime.Serialization.OptionalField] internal ForgeInputs forgeInputs;
     [System.Runtime.Serialization.OptionalField] internal int styleBonus;
     public int DecorationBoost => traits.Style + HolyBonus / 2 + styleBonus;
     public int RepairCost => EquipmentQualityRules.Price(value, quality, saleBonus);
@@ -2177,6 +2185,7 @@ public static class EquipmentCraftingSystem
             materialScore, options, blessing?.ActiveForgeBonus ?? 0f);
         equipment = CreateOutput(definition, upgrades, score.totalScore, materialScore,
             score.proficiencyScore, out bool doubleOutput, CraftBonusRules.Snapshot(crafter), out string bonusResult);
+        equipment.forgeInputs = new ForgeInputs(consumedMaterials,doubleOutput ? 2 : 1,false);
         if (!StoreOutput(inventory, equipment, doubleOutput, blessing))
         {
             RefundConsumedMaterials(consumedMaterials, inventory);
@@ -2186,7 +2195,7 @@ public static class EquipmentCraftingSystem
         }
 
         if (blessing?.Reserve() == true) blessing.Release(true);
-        bonusResult += BlacksmithWorkshopSystem.ThriftyBonus(crafter, consumedMaterials, inventory);
+        bonusResult += BlacksmithWorkshopSystem.ThriftyBonus(crafter, consumedMaterials, inventory,equipment.forgeInputs);
         proficiency.RegisterCraft(definition.id, equipment.quality, doubleOutput);
         message = $"已打造：{definition.displayName}{(doubleOutput ? " ×2" : "")}（{equipment.QualityLabel}品质，" +
             $"评分 {EquipmentCraftQualityRules.FormatScore(score.totalScore)}）。原材料已消耗。{bonusResult}";

@@ -18,31 +18,28 @@ public sealed partial class GamePlaceholder
             for (int i = 0; i < list.Count; i++)
             {
                 var m = list[i];
-                string note = m.IsComplete ? "可以领奖" : m.project?.Building == true ? "施工中" :
-                    m.expiresDay == int.MaxValue ? "长期有效" : m.expiresDay <= BuildingDay ? "本回合截止" :
+                string note = m.IsComplete ? "可以领奖" : m.expiresDay == int.MaxValue ? "长期有效" : m.expiresDay <= BuildingDay ? "本回合截止" :
                     $"剩余 {m.expiresDay - BuildingDay} 回合";
                 if (m.type == MissionType.DistrictAid && !m.IsComplete && CommissionTarget(m) is DistrictIncident goal &&
                     districtEvents.At(city).Plan(goal) is DistrictOrder order)
                     note = $"驻军 {order.Left(Today)} 回合后出发";
+                if(m.commission is LordCommission job)
+                    note=m.IsComplete?"可以领奖":m.IsAccepted?$"完成 {job.Finished}/{job.Required} · 第 {m.expiresDay+1} 回合截止":
+                        (job.operation?.Timing(Today) ?? $"{job.Days} 回合 · 贡献 {job.credit}");
+                if(m.commission?.Staged==true && !m.IsComplete)
+                    note=$"{m.commission.Finished}/{m.commission.Total} 档 · 第{m.commission.operation.executeDay}回合";
                 if (HallRow(i, 91, width, selectedMission == m, m.title, note, Seal.Commission, m))
                 {
+                    CloseLordChoice();
                     selectedMission = m;
                     missionNotice = null;
                 }
             }
             GUI.EndScrollView();
         }
-        DrawMissionDetail(new Rect(HallStep * 2, 0, w - HallStep * 2, h));
-    }
-
-    private bool AcceptHallMission(MissionInstance mission)
-    {
-        var goal = mission.IsDistrict ? CommissionTarget(mission) : null;
-        if (mission.IsDistrict && goal == null) return false;
-        if (!missionManager.Accept(mission)) return false;
-        if (goal != null && mission.type != MissionType.DistrictAid)
-            goal.until = Mathf.Max(goal.until, mission.expiresDay + 2);
-        return true;
+        var detail=new Rect(HallStep*2,0,w-HallStep*2,h);
+        if(selectedMission?.commission!=null) DrawLordOrder(detail,selectedMission);
+        else DrawMissionDetail(detail);
     }
 
     private void DrawHallReward(float y, float width, MissionReward reward)

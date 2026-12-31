@@ -44,6 +44,8 @@ public sealed partial class GamePlaceholder
     private void EndOath(bool penalize, bool defaulted=false)
     {
         if (fealty.realm == null) return;
+        foreach(var m in missionManager.Accepted.Where(x=>x.IsSummons && !x.IsComplete).ToArray())
+            EndLordOrder(m,true);
         if (penalize) fealty.Lord?.LoseReputation(Fealty.LeaveReputation);
         foreach (var loan in fealty.loans) loan.recalled = true;
         fealty.ResetTerms();
@@ -54,7 +56,7 @@ public sealed partial class GamePlaceholder
         RefreshPactRelations();
         SettleReturns();
         string end = defaulted ? "贡献点已达 −100 或更低，契约解除，扣除声望并强制归还租兵。" :
-            penalize ? "已解除效忠，租兵归还原势力。" : "效忠势力已灭亡，契约终止。";
+            penalize ? "已解除效忠，收回征用编队。" : "效忠势力已灭亡，契约终止。";
         fealty.statement = defaulted ? fealty.statement+"  "+end : end;
         AlertPlayer(fealty.statement);
     }
@@ -66,31 +68,30 @@ public sealed partial class GamePlaceholder
 
     private bool SuppliesFrom(MapWarband force) => force != null && force.faction == fealty.Lord &&
         force.homeLocation?.IsSettlement == true && (force.isFieldArmy || force.isGarrison) && !force.isPatrolSquad;
-    private bool CanLend(MapWarband force, GameUnit unit) => SuppliesFrom(force) && !ReservedForCity(unit) && force.Members.Contains(unit) &&
-        unit.formationCount > 0 && unit.IsAlive && !unit.IsInjured && !unit.OnLoan &&
-        missionManager?.HasOrder(unit) != true &&
-        (force.Members.Any(u=>u!=unit && u.formationCount>0 && u.IsAlive && !u.IsInjured) || force.Characters.Any(h=>h.CanFight));
 
-    private bool BorrowStack(WorldLocation city, MapWarband source, GameUnit unit, PlayerTeam recipient)
+    // 贡献征兵与训练场共享兵种解锁，独立于金币招募名额和 NPC 的实际兵牌。
+    private GameUnit RecruitWithCredit(WorldLocation city, string buildingId, PlayerTeam recipient)
     {
-        if (!OwnLord(city) || !IsPlayerAtLocation(city) || !CanReceiveLoan(city,recipient) ||
-            fealty.loans.Any(l=>l.recalled) || !mapWarbands.Contains(source) ||
-            !CanLend(source,unit)) return false;
-        int power = LoanPrice(unit);
-        if (power < 1 || power > fealty.Credit) return false;
-        if (!recipient.Units.AddUnit(unit)) return false;
-        source.RemoveUnitAt(source.Members.ToList().IndexOf(unit));
+        if (!OwnLord(city) || !IsPlayerAtLocation(city) || !CanReceiveLoan(city, recipient) ||
+            fealty.loans.Any(l => l.recalled)) return null;
+        var plan = RecruitmentBuildingRegistry.Find(buildingId);
+        if (plan == null || plan.race != city.race || !plan.IsBuilt(GetOrCreateCityBuildingSystem(city))) return null;
+        var unit = UnitRegistry.CreateInstance(plan.unitId);
+        if (unit == null) return null;
+        int price = LoanPrice(unit);
+        if (price < 1 || price > fealty.Credit) return null;
         unit.PlayerFormationKey = "loan:" + Guid.NewGuid().ToString("N");
-        fealty.Credit -= power;
-        fealty.loans.Add(new Fealty.Loan { unit=unit, power=power, originalCount=unit.TotalUnitCount, origin=source.id, realm=fealty.realm });
+        if (!recipient.Units.AddUnit(unit)) return null;
+        fealty.Credit -= price;
+        fealty.loans.Add(new Fealty.Loan { unit=unit, power=price, originalCount=unit.TotalUnitCount, realm=fealty.realm });
         PracticeAction(PracticeEvent.Borrow);
-        return true;
+        return unit;
     }
 
     private PlayerTeam Holder(Fealty.Loan loan) =>
         playerTeams.Teams.FirstOrDefault(t=>t.Units.Members.Contains(loan.unit));
 
-    // 原队满员或已被消灭时，优先送往同势力驻军。全军无空位就保留在待归队名单。
+    // 只有旧存档中从领主军队借出的兵牌有来源部队，需要将幸存者归队。
     private void SettleReturns()
     {
         for (int i=fealty.loans.Count-1; i>=0; i--)
@@ -102,10 +103,11 @@ public sealed partial class GamePlaceholder
             if(DistrictMode && districtEvents.At(playerTeams.BaseCity) is CityAgenda board)
                 foreach(var e in board.entries)
                     if(e.dispatch?.units.Contains(loan.unit)==true) CancelDispatch(board,e,"租兵归还");
+            ReleaseRecalledSupport(loan.unit);
             fealty.loans.RemoveAt(i);
             if (holder == null || !holder.Units.Remove(loan.unit)) continue;
             loan.unit.PlayerFormationKey = null;
-            if (loan.unit.TotalUnitCount > 0) fealty.reserves.Add(loan);
+            if (!string.IsNullOrEmpty(loan.origin) && loan.unit.TotalUnitCount > 0) fealty.reserves.Add(loan);
             if (!holder.IsBase && !holder.IsDeployed)
             {
                 holder.CancelMovement();

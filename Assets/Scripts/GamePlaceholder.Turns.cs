@@ -114,10 +114,15 @@ public sealed partial class GamePlaceholder
     {
         if (pendingPactDay!=0 || battleEncounters.Count>0 || decision!=null || MapOverlayOpen ||
             activeBottomTab>=0 || skipExitSave) return false;
+        if(DistrictMode)
+        {
+            var history=missionManager.lordPower??=new();
+            history.Add(LordPower());
+            if(history.Count>10)history.RemoveAt(0);
+        }
         BeginTurnSummary();
         ClearMapSelection();
         inventory.CollectPending();
-        BranchPlans();
         blacksmithWorkshop.FinishDay(inventory);
         selectedRequest=null;
         blacksmithWorkshop.CollectFinished(inventory);

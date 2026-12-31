@@ -15,7 +15,7 @@ public sealed partial class GamePlaceholder
 
     private void DrawActionOrbs(Rect map)
     {
-        int red=playerTeams.TechnologyTree.MilitaryLimit, blue=playerTeams.TechnologyTree.ArtisanLimit;
+        int red=playerTeams.TechnologyTree.MilitaryLimit, blue=ResponseArtisanLimit;
         int width=19+27*(red+blue);
         var strip=new Rect(map.xMax-width-6,map.y+5,width,30);
         PartySkin.Fill(strip,new Color32(25,37,40,213),15);
@@ -66,6 +66,11 @@ public sealed partial class GamePlaceholder
 
     private bool BackFromIncident()
     {
+        if(selectedIncident?.Visit?.site.IsMerchant==true)
+        {
+            if(openTradeFilter!=null) { openTradeFilter=null;return true; }
+            if(tradeMenuSide!=0) { tradeMenuSide=0;return true; }
+        }
         if(aidChoice!=null) { aidChoice=null;return true; }
         if(assembling) { ClearResponseSelection(selectedIncident);return true; }
         if(showingGarrison || selectedIncident!=null) { ClearResponseSelection();return true; }
@@ -98,6 +103,19 @@ public sealed partial class GamePlaceholder
             return;
         }
 
+        if(selectedIncident?.Visit is WorldLocation stop)
+        {
+            if(board.city!=playerTeams.BaseCity || selectedIncident.until<=Today || SiteTime>=stop.site.Expires)
+            {
+                ClearResponseSelection();
+                responseNotice="该地点已离开本城。";
+            }
+            else if(stop.site.IsMerchant)
+            {
+                DrawSiteWindow(rect,selectedIncident);
+                return;
+            }
+        }
         var map=EventArea(rect);
         bool detail=selectedIncident!=null;
         PartySkin.Fill(PartySkin.Inset(map,-2),PartySkin.Ink,4);
@@ -125,12 +143,7 @@ public sealed partial class GamePlaceholder
         }
         if(selectedIncident.Visit!=null)
         {
-            if(board.city!=playerTeams.BaseCity || selectedIncident.until<=Today || SiteTime>=selectedIncident.Visit.site.Expires)
-            {
-                ClearResponseSelection();
-                responseNotice="该地点已离开本城。";
-            }
-            else DrawSiteWindow(map,selectedIncident);
+            DrawSiteWindow(map,selectedIncident);
             return;
         }
         OpenDistrictDungeon(selectedIncident);

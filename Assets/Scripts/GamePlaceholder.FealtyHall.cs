@@ -74,48 +74,7 @@ public sealed partial class GamePlaceholder
         if (new Rect(x, y, 92, 82).Contains(Event.current.mousePosition)) craftTip = tip ?? label;
     }
 
-    // 右上角留给达标勾，避开原料追踪与右下角数量。
-    private static Texture2D requirementBadge;
-    private static void RequirementCheck(Rect item)
-    {
-        if(Event.current.type!=EventType.Repaint) return;
-        float side=Mathf.Clamp(item.width*.56f,22,50);
-        var center=new Vector2(item.xMax-side*.4f,item.height<32 ? item.center.y : item.y+side*.52f);
-        DrawGreenCheck(AtCenter(center,side,side));
-    }
-
-    private static void DrawGreenCheck(Rect rect)
-    {
-        if(!requirementBadge) requirementBadge=MakeRequirementBadge();
-        GUI.DrawTexture(rect,requirementBadge);
-    }
-
-    // 交易勾选和委托达标共用透明勾，浅色纸张和深色物品上都保留清晰轮廓。
-    private static Texture2D MakeRequirementBadge()
-    {
-        const int size=64;
-        var icon=new Texture2D(size,size,TextureFormat.RGBA32,true) {
-            name="Requirement met",hideFlags=HideFlags.HideAndDontSave,wrapMode=TextureWrapMode.Clamp
-        };
-        float Stroke(Vector2 p,Vector2 a,Vector2 b)
-        {
-            Vector2 v=b-a;
-            return Vector2.Distance(p,a+v*Mathf.Clamp01(Vector2.Dot(p-a,v)/v.sqrMagnitude));
-        }
-        var joint=new Vector2(25,16);
-        for(int y=0;y<size;y++) for(int x=0;x<size;x++)
-        {
-            Vector2 p=new(x+.5f,y+.5f);
-            float stroke=Mathf.Min(Stroke(p,new Vector2(10,32),joint),Stroke(p,joint,new Vector2(54,50)));
-            Color color=Color.Lerp(new Color32(18,183,66,255),new Color32(140,255,89,255),y/60f);
-            color=Color.Lerp(color,new Color32(225,255,174,255),stroke-4.6f);
-            color=Color.Lerp(color,new Color32(12,72,32,255),stroke-6.2f);
-            color.a=Mathf.Clamp01(9.4f-stroke);
-            icon.SetPixel(x,y,color);
-        }
-        icon.Apply(true,true);
-        return icon;
-    }
+    private static void RequirementCheck(Rect item) => PartySkin.CheckMark(item);
 
     private bool PactButton(Rect r, string text, bool enabled, bool primary = true)
     {
@@ -129,6 +88,7 @@ public sealed partial class GamePlaceholder
     private void ResetHallPage(int page)
     {
         lordPage = page;
+        CloseLordChoice();
         confirmOath = viewingBenefits = false;
         shortSelection = null;
         oathMessage = missionNotice = null;
@@ -180,9 +140,9 @@ public sealed partial class GamePlaceholder
         GUI.EndGroup();
         string hint = lordPage switch
         {
-            0 => "效忠后可在契约页交付军需，在单位征用页调遣驻军。",
+            0 => "效忠后可在契约页交付军需，在单位征用页用贡献点招募新兵。",
             1 => "达标的补给可任选一份。贡献点、声望和履约报酬自动入账。",
-            2 => "领地事件中的信封表示可领取委托，红色叹号旗表示已领取委托。完成后返回大厅结算。",
+            2 => missionNotice ?? $"每 5 回合发布 · 自选限一单，休整两回合 · 强制支援不占名额 · 下次发布第 {missionManager.nextLordWave+1} 回合",
             _ => "归还单位不返还征用费用。伤员照常计费，阵亡后按比例减费。"
         };
         GUI.Label(new Rect(16, h - 43, w - 32, 38), oathMessage ?? hint, partySkin.strong);
@@ -213,8 +173,10 @@ public sealed partial class GamePlaceholder
         Rect icon = new(6, r.center.y - s / 2, s, s);
         if (unit != null) GUI.DrawTexture(icon, GetUnitPortrait(unit), ScaleMode.ScaleToFit);
         else if (hero != null) GUI.DrawTexture(icon, HeroPortrait(hero), ScaleMode.ScaleToFit);
+        else if (mission?.commission!=null) HallGlyph(icon,LordSeal(mission.commission));
         else if (mission != null) QuestArt.Mission(icon, mission, mission == lessonOrder);
         else HallGlyph(icon, seal);
+        if(mission?.IsSummons==true) LordMandatory(new Rect(icon.x+4,icon.yMax-17,48,22));
         Rect label = new(icon.xMax + 2, r.center.y - 32, width - icon.xMax - 7, 41);
         string shown = title;
         if (mission != null)

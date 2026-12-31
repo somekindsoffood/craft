@@ -146,11 +146,14 @@ internal sealed class ProcessingPlan
     }
 
     private static bool Hit(int percent) => percent>=100 || percent>0 && Rng.Range(0,100)<percent;
-    internal string Process(BlacksmithJob job)
+    internal string Process(BlacksmithJob job, ArtisanActions actions=null)
     {
         var gear=job.equipment;
         bool polish=job.processingOption==O.Polish;
-        bool success=Hit(Chance(job.worker,gear,polish,job.guaranteedPolish));
+        int chance=Chance(job.worker,gear,polish,job.guaranteedPolish);
+        bool success=Hit(chance);
+        bool retry=polish && !success && chance>0 && actions?.TakeRetry()==true;
+        if(retry) success=Hit(chance);
         bool keep=Hit(success?keepSuccess:keepFailure);
         int before=gear.SocketLevel;
         string result=polish?"品质未提升":"凹槽未升级";
@@ -194,7 +197,7 @@ internal sealed class ProcessingPlan
             }
         }
         job.waived=Hit(free);
-        return result+(job.waived?"，辅料免耗":"");
+        return (retry?"回火复锻 · ":"")+result+(job.waived?"，辅料免耗":"");
     }
 
     internal void FinishGem(BlacksmithJob job)

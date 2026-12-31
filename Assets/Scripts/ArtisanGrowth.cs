@@ -62,7 +62,7 @@ public static class ArtisanGrowth
         if (node == null) return 0;
         if (id == Ingenuity) return 3;
         if (node.branchId == GemCare) return LevelsPerTier;
-        if (node.IsBase || node.tree == ProductionSkillTreeType.Construction) return 1;
+        if (node.IsBase) return 1;
         return node.branchId switch
         {
             "equipment_specialization" => EquipmentSpecializationRules.MaxLevel,
@@ -96,7 +96,7 @@ public static class ArtisanGrowth
 
     public static int RequiredLevel(ProductionSkillTreeNode node, int target)
     {
-        if (node.IsBase || node.tree == ProductionSkillTreeType.Construction) return TierLevel(node.tier);
+        if (node.IsBase) return TierLevel(node.tier);
         if (node.branchId == TreasureBranch) return target;
         if (node.branchId == "equipment_specialization" || node.tree == ProductionSkillTreeType.Gathering) return target * 2;
         var parent = Prerequisite(node, target);
@@ -150,8 +150,6 @@ public static class ArtisanGrowth
         if (IsProcessingTalent(node) && id != Precision)
             return $"打造时有机会额外获得{CraftBonusRules.Label(id)}";
         if (node.branchId == "equipment_specialization") return "提高该类各阶装备的制造品质";
-        if (node.tree == ProductionSkillTreeType.Construction)
-            return $"协建工期减少 {node.tier * CityProject.SkillReduction}%";
         return id switch
         {
             Ingenuity => $"可获得 1–{level+1} 阶风格，失败率 {DecorationOdds.Failure(level)}%" + (level == 3 ? "，每种 1/9" : ""),

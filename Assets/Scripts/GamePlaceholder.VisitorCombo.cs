@@ -59,8 +59,14 @@ public sealed partial class GamePlaceholder
                 },new[]{"","Ⅰ","Ⅱ","Ⅲ","Ⅳ"}[part.tier]));
             }
         }
-        if(entries.Count==0) return;
-        const int width=68,height=76;
+        RewardPopover(row,anchor,entries);
+    }
+
+    private void RewardPopover(Rect row,float anchor,List<(Action<Rect> draw,string amount)> entries)
+    {
+        if(entries.Count==0 || Event.current.type!=EventType.Repaint) return;
+        const int height=76;
+        float width=Mathf.Min(68,(row.width-14)/entries.Count);
         float w=entries.Count*width+14;
         float x=Mathf.Clamp(anchor-w/2,row.x,row.xMax-w);
         var box=new Rect(x,row.y-height-7,w,height);
@@ -80,7 +86,11 @@ public sealed partial class GamePlaceholder
     private void DrawDealProgress(Rect r,Visitor v)
     {
         var d=v.deal;
-        int combo=d.Combo,total=d.Total;
+        ComboStrip(r,d.Combo,d.Total,d.ShowGift(Today),(x,step,gift)=>DrawComboRewards(r,v,x,step,gift));
+    }
+
+    private void ComboStrip(Rect r,int combo,int total,bool showGift,Action<float,int,bool> onHover)
+    {
         if(total==0) return;
         comboCount??=PartySkin.Label(17,PartySkin.Cream,true,true);
         comboDigit??=PartySkin.Label(14,PartySkin.Cream,true,true);
@@ -90,7 +100,6 @@ public sealed partial class GamePlaceholder
         PartySkin.Fill(r,Brass,r.height/2);
         PartySkin.Fill(PartySkin.Inset(r,2),new Color32(48,29,20,250),r.height/2-2);
         GUI.Label(new Rect(r.x+5,r.y,130,r.height),$"Combo  {combo}/{total}",comboCount);
-        bool showGift=d.ShowGift(Today);
         float left=r.x+139;
         float span=(r.width-(showGift?201:157))/total;
         int step=Math.Min(total,combo+1);
@@ -116,6 +125,6 @@ public sealed partial class GamePlaceholder
             partySkin.Glow(gift.center,68,new Color(1,.69f,.12f,overGift?.85f:.5f));
             GUI.DrawTexture(gift,visitorGiftIcon,ScaleMode.ScaleToFit);
         }
-        if(hover) DrawComboRewards(r,v,overGift?gift.center.x:mouse.x,step,overGift);
+        if(hover) onHover(overGift?gift.center.x:mouse.x,step,overGift);
     }
 }

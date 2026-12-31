@@ -7,9 +7,9 @@ public sealed partial class GamePlaceholder
 {
     private CityAid aidChoice;
     private Vector2 aidScroll;
-    private bool AssignedHero(GameCharacter h)=>ledger.aid.Exists(a=>a.hero==h) ||
+    private bool AssignedHero(GameCharacter h)=>ledger.aid.Exists(a=>a.hero==h || a.contingent?.heroes.Contains(h)==true) ||
         districtEvents.At(playerTeams.BaseCity)?.entries.Any(e=>e.dispatch?.heroes.Contains(h)==true)==true;
-    private bool AssignedUnit(GameUnit u)=>ledger.aid.Exists(a=>a.soldiers==u) ||
+    private bool AssignedUnit(GameUnit u)=>ledger.aid.Exists(a=>a.soldiers==u || a.contingent?.units.Contains(u)==true) ||
         districtEvents.At(playerTeams.BaseCity)?.entries.Any(e=>e.dispatch?.units.Contains(u)==true)==true;
     private static string AidName(AidKind k)=>k switch {
         AidKind.Attack=>"加入进攻",AidKind.Defend=>"协助防守",AidKind.Hero=>"英雄支援",
@@ -54,7 +54,7 @@ public sealed partial class GamePlaceholder
 
     private bool PledgeAid(CityAid a)
     {
-        if(!AidAvailable(a.order) || Incoming(a.order)!=a.defense || ledger.aid.Any(x=>x.order==a.order) ||
+        if(LordSupport(a.order)!=null || !AidAvailable(a.order) || Incoming(a.order)!=a.defense || ledger.aid.Any(x=>x.order==a.order) ||
            playerTeams.Base.encounter!=null || !CanSend(a)) return false;
         if(a.kind==AidKind.Funds)
         {
@@ -74,6 +74,31 @@ public sealed partial class GamePlaceholder
         return true;
     }
 
+    // 强制召回发生在计划执行前时，撤回兵牌并允许重新指派，保留同一行动的英雄。
+    private void ReleaseRecalledSupport(GameUnit unit)
+    {
+        var aid = ledger.aid.Find(a => a.soldiers == unit || a.contingent?.units.Contains(unit)==true);
+        if (aid == null) return;
+        var job = LordSupport(aid.order);
+        var commission = job?.commission;
+        if (commission?.escort != aid)
+        {
+            ReturnAid(aid);
+            return;
+        }
+        var force=aid.contingent;
+        force.units.Remove(unit);
+        commission.RecordPower(force.Power);
+        if(commission.PowerNeed.Earned==0)
+        {
+            ReturnAid(aid);
+            commission.escort=null;
+            commission.RecordPower(0);
+        }
+        commission.Update(job);
+        AlertPlayer($"{unit.displayName} 已被召回，当前战力支援 {commission.PowerNeed.Earned}/3 档，可在领主大厅补派。");
+    }
+
     private void ReturnAid(CityAid a)
     {
         if(!ledger.aid.Remove(a)) return;
@@ -86,6 +111,18 @@ public sealed partial class GamePlaceholder
     {
         var a=ledger.aid.Find(x=>x.order==o);
         if(a==null) return null;
+        if(a.contingent is DistrictOrder force)
+        {
+            var m=LordSupport(o);
+            if(m?.commission.escort!=a || !ValidReinforcements(m.commission,force,false) ||
+                side.CombatFormationCount+force.units.Count+force.heroes.Count>side.maxCombatFormationCount ||
+                side.HeroCount+force.heroes.Count>WarbandLimits.Heroes) return null;
+            // 记录入场时的实际战力，战后伤亡不再倒扣已赢得的档位。
+            m.commission.RecordPower(force.Power);
+            foreach(var h in force.heroes) side.AddCharacter(h);
+            foreach(var troop in force.units) side.AddUnit(troop,troop.formationCount,troop.formationCount);
+            return a;
+        }
         if(a.hero!=null && (!a.hero.CanFight || !playerTeams.Base.Characters.Members.Contains(a.hero) ||
             !side.AddCharacter(a.hero))) return null;
         if(a.soldiers is GameUnit u && (!ReadyUnit(u) || !playerTeams.Base.Units.Members.Contains(u) ||
@@ -96,7 +133,12 @@ public sealed partial class GamePlaceholder
     {
         if(a==null || a.kind is not (AidKind.Funds or AidKind.Arms)) return;
         float scale=a.kind==AidKind.Funds?1.08f:1.15f;
-        foreach(var actor in fight.Actors.Where(x=>x.team==(a.defense?BattleTeam.Right:BattleTeam.Left)))
+        ScaleSupport(fight,a.defense?BattleTeam.Right:BattleTeam.Left,scale);
+    }
+
+    private static void ScaleSupport(BattleSystem fight,BattleTeam side,float scale)
+    {
+        foreach(var actor in fight.Actors.Where(x=>x.team==side))
         {
             actor.attackPower=Mathf.CeilToInt(actor.attackPower*scale);
             actor.magicPower=Mathf.CeilToInt(actor.magicPower*scale);
@@ -107,13 +149,12 @@ public sealed partial class GamePlaceholder
 
     private void SettleAid(CityAid a,bool victory,BattleSystem fight)
     {
-        if(a==null || !ledger.aid.Remove(a)) return;
+        if(a==null || !ledger.aid.Remove(a) || LordSupport(a.order)?.commission.escort==a) return;
         var e=a.order.goal;
         var board=districtEvents.At(playerTeams.BaseCity);
         if(victory)
         {
             guilds.Record(GuildGoal.Journey);
-            AdvanceLordMission(e, MissionType.DistrictAid);
         }
         int coins=victory?AidGold(a):0;
         int fame=LocationFaction(board.city).GainReputation(victory?AidFame(a.kind):1);

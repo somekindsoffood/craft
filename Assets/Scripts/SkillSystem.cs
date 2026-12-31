@@ -236,10 +236,6 @@ public static class ProductionSkillTreeRegistry
         pages.Add(CreateForgingPage());
         pages.Add(CreateProcessingPage());
         pages.Add(CreateGatheringPage());
-        pages.Add(CreateSingleBranchPage(
-            ProductionSkillTreeType.Construction, "建造", "建造",
-            new[] { "洞穴居所", "树屋村落", "砖石城市", "钢铁要塞", "宏伟都市", "恢宏圣地", "地上天国" },
-            "production_construction"));
         foreach (var page in pages)
             foreach (var branch in page.branches)
                 foreach (var node in branch.nodes)
@@ -399,7 +395,7 @@ public sealed class GameSkill
     public string displayName;
     public SkillType type;
     public int level = 1;
-    // 基础技能、专精和建造可能是旧档中赠送的，只记录实际投入的点数。
+    // 基础技能和专精可能是旧档中赠送的，只记录实际投入的点数。
     [System.Runtime.Serialization.OptionalField] public int trainingPoints;
 
     [System.Runtime.Serialization.OnDeserialized]
@@ -490,7 +486,6 @@ public static class SkillRegistry
         RegisterCombat("combat_guard", "守护");
         RegisterCombat("combat_melee_counter", "近战反击");
         RegisterCombat("combat_ranged_counter", "远程反击");
-        Register(new GameSkill("production_construction", "建造", SkillType.Production));
 
         RegisterHumanCombatSkills();
         foreach (var skill in HeroSkills.All) Register(skill.Create(skill.tier));

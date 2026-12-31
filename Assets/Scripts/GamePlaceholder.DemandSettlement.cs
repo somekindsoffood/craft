@@ -293,6 +293,7 @@ public sealed partial class GamePlaceholder
         if(!v.AwaitingRecruitment || v.deal==null || v.deal.finished ||
             (!visitors.Waiting(v) && !visitors.accepted.Contains(v))) return "尚未满足全部条件";
         if(recruit && playerTeams.Recruit(playerTeams.Base,v.hero)==null) return "无法招募，请检查基地";
+        if(recruit) visitors.introHeroes=VisitorBook.IntroLimit;
         v.deal.finished=true;
         visitors.Remove(v);
         return recruit?v.hero.displayName+" 加入驻军":"英雄已离开，报酬已保留";

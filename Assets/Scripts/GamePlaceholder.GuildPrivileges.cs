@@ -34,7 +34,7 @@ public sealed partial class GamePlaceholder
                 var icon=new Rect(x,y+9,43,43);
                 var old=GUI.color;
                 if(empty) GUI.color*=new Color(1,1,1,.28f);
-                if(sample>=0 && sample<office.lots.Count && office.lots[sample].goods.Count>0)
+                if(sample>=0 && sample<office.lots.Count && office.lots[sample].goods.Count>0 && !office.lots[sample].OwnedPlan(inventory))
                     GuildIcon(icon,office.lots[sample].goods[0]);
                 else DrawGuildSymbol(icon,symbol);
                 GUI.color=old;

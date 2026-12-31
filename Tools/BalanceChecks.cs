@@ -199,7 +199,6 @@ public static class BalanceChecks
 
         var meter = new CraftBlessing();
         var goods = new InventorySystem(1, false);
-        var vendor = new AdventureSite(SiteKind.Wanderer, 0, 42);
         int cash = 0;
         for (int i = 0; i < 9; i++)
         {
@@ -207,7 +206,8 @@ public static class BalanceChecks
             gear.quality = (EquipmentQuality)i;
             Check(EquipmentCraftingSystem.StoreOutput(goods, gear, i == 4, meter), "store gear " + i);
             var item = goods.GetItems()[0];
-            if (i == 4) item.quantity = 2;
+            var vendor = new AdventureSite(SiteKind.Caravan, 0, 42);
+            vendor.wanted.Add(gear.category);
             Check(vendor.Sell(item, 0, goods, ref cash, out _, meter) &&
                 !vendor.Sell(item, 0, goods, ref cash, out _, meter) &&
                 meter.ChargeFor(BlessingKind.Abundance) == 0, "non-visitor sale excluded " + i);
@@ -1077,7 +1077,7 @@ public static class BalanceChecks
         }
 
         Open(2, new ChestRolls(0,false,50), gemPlans:false);
-        Open(2, new ChestRolls(0,false,50,69,99), gemPlans:true);
+        Open(2, new ChestRolls(0,false,50,66,99), gemPlans:true);
         foreach (var (roll, limit) in new[] { (0,7), (2920,5), (7920,3), (9720,1), (9920,1), (9990,1) })
         {
             var gear = Open(4, new ChestRolls(roll, true, 50,12,0));
@@ -1125,13 +1125,16 @@ public static class BalanceChecks
                 x.equipment.rank == tier), "gear floor");
             foreach (bool upper in new[] {false,true})
             {
+                var scrolls = Open(tier,new ChestRolls(0,upper,50,72));
+                Check(scrolls.Count==1 && scrolls[0].item.definitionId==EquipmentBlueprintItemRules.ScrollId &&
+                    scrolls[0].quantity==3*tier*(upper?8:5),"three scroll draws");
                 int stat = upper ? high[tier-1] : low[tier-1];
-                var gems = Open(tier,new ChestRolls(0,upper,50,68,99));
+                var gems = Open(tier,new ChestRolls(0,upper,50,65,99));
                 Check(gems.Count == 3 && gems.TrueForAll(x => x.item.gemAttributes.quality == stat &&
                     x.item.gemAttributes.luster == stat && x.item.gemAttributes.pattern == stat &&
                     x.item.gemAttributes.sourceStoneCount == x.item.rank), "chest gem range");
             }
-            var raw = Open(tier,new ChestRolls(0,true,50,69,99),true);
+            var raw = Open(tier,new ChestRolls(0,true,50,66,99),true);
             Check(raw.Count == 3 && raw.TrueForAll(x => x.quantity == 1 && x.item.type == ItemType.RawGem &&
                 x.item.quality == ItemQuality.None && x.item.rawGemAttributes.quality == 125+tier*25),
                 "learned gem blueprint fallback");
@@ -1401,6 +1404,19 @@ public static class BalanceChecks
 
     private static void VictoryLoot()
     {
+        Check(BattleLoot.RollPlayerRune(0,new LootRolls(0))==null,"no kills, no rune");
+        for(int rank=1;rank<=7;rank++)
+        {
+            int hits=0;
+            for(int i=0;i<100;i++)
+            {
+                var drop=BattleLoot.RollPlayerRune(rank,new LootRolls(i));
+                if(drop==null) continue;
+                Check(drop.type==ItemType.Rune && drop.runeAttributes!=null,"rune registry");
+                hits++;
+            }
+            Check(hits==6+2*rank,"one independent rune roll per victory");
+        }
         for (int rank = 1; rank <= 7; rank++)
         {
             using var winner = new GameWarband("winner", "A");
@@ -1497,10 +1513,15 @@ public static class BalanceChecks
             {
                 var site = new AdventureSite(kind, 0, 52, () => 3, () => rank);
                 if (!site.IsMerchant || kind == SiteKind.Caravan) continue;
-                Check(site.offers.Count == 6, "merchant inventory");
+                Check(site.Period == 2 && site.offers.Count >= 6, "merchant inventory");
                 foreach (var offer in site.offers)
                 {
                     var item = offer.item;
+                    if (offer.Part != null)
+                    {
+                        Check(kind == SiteKind.BlackMarket && offer.price > 0, "black market part");
+                        continue;
+                    }
                     if (offer.blueprint is BlueprintOffer listing)
                     {
                         Check(item == null && ItemRegistry.Find(listing.listingId) == null, "plan outside inventory");
@@ -1518,7 +1539,11 @@ public static class BalanceChecks
                     }
                     int r = item.equipment?.rank ?? item.item.rank;
                     if (item.item?.definitionId == EquipmentBlueprintItemRules.ScrollId) continue;
-                    if (item.item?.type == ItemType.RawGem) Check(rank == 1 ? r == 1 : r >= 2, "raw tier");
+                    if (item.item?.type == ItemType.ProcessingSupply)
+                        Check(r == ItemRegistry.MaterialTier(rank) || r == ItemRegistry.MaterialTier(rank)-1, "processing tier");
+                    else if (CraftRelic.Find(item.item?.definitionId) != null)
+                        Check(kind == SiteKind.BlackMarket && r <= CraftRelic.MaxTier, "black market relic");
+                    else if (item.item?.type == ItemType.RawGem) Check(rank == 1 ? r == 1 : r >= 2, "raw tier");
                     else if (item.item?.type == ItemType.Gem)
                         Check(rank == 1 ? r <= 2 : r >= 4, "gem tier");
                     else if (item.item != null && CitySupply.Basic(item.item.type))
@@ -2349,14 +2374,14 @@ public static class BalanceChecks
         Check(!ArtisanGrowth.Train(learner, second) && ArtisanGrowth.Points(learner) == 6, "tier 2 needs level 5");
         learner.AddProductionExperience(250);
         Check(ArtisanGrowth.Train(learner, second) && !ArtisanGrowth.Train(learner, second) &&
-            ArtisanGrowth.Train(learner, "production_construction") &&
-            ArtisanGrowth.Train(learner, "production_construction_construction_2") &&
-            ArtisanGrowth.Points(learner) == 5, "manual building and base costs");
+            !ArtisanGrowth.Train(learner, "production_construction") &&
+            !ArtisanGrowth.Train(learner, "production_construction_construction_2") &&
+            ArtisanGrowth.Points(learner) == 7, "removed construction skill costs nothing");
         var save = new PlayerTeamSystem.Snapshot();
         save.rosters.Add(new PlayerTeamSystem.Roster { people = new() { learner }, units = new() });
         var restored = PlayerTeamSystem.Snapshot.Deserialize(save.Serialize()).rosters[0].people[0];
         restored.Normalize();
-        Check(ArtisanGrowth.Points(restored) == 5 && restored.skills.Count == 4, "manual skill costs on reload");
+        Check(ArtisanGrowth.Points(restored) == 7 && restored.skills.Count == 2, "manual skill costs on reload");
 
         for (int i = 0; i < ArtisanGrowth.GemSkillIds.Length; i++)
         {
@@ -2907,7 +2932,7 @@ public static class BalanceChecks
             Check(relic.race == races[variant] && sample.item.type == ItemType.Special &&
                 sample.equipment == null && sample.item.quality == ItemQuality.None &&
                 sample.item.value == EconomyRules.RewardValue(i) &&
-                merchant.Quote(sample) == Mathf.RoundToInt(relic.Value * 0.75f), "relic race, type and trade value");
+                merchant.Quote(sample) == 0, "relic race, type and trade value");
             var old = ItemRegistry.CreateInstance(variant == 0 ? "craft_relic_" + i : relic.id).ToInventoryItem(10);
             old.displayName = old.item.displayName = $"圣遗物 · {i}级";
             old.item.type = ItemType.Miscellaneous;

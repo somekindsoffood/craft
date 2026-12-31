@@ -78,7 +78,7 @@ internal sealed class GuildOrder
         Essence=>new[]{GuildProduct.Crystal,GuildProduct.Soul},
         PerfectHide=>new[]{GuildProduct.Hide},
         Arms or FineArms=>new[]{GuildProduct.Gear},
-        Masonry=>new[]{GuildProduct.Building},
+        Masonry=>new[]{GuildProduct.Ore},
         Timber=>new[]{GuildProduct.Timber},
         _=>new[]{GuildProduct.Ore}
     };
@@ -164,7 +164,7 @@ internal sealed partial class GuildLeague
             (FineArms,"精锐武装"),(Champion,"骑士授勋"),(Elite,"精英讨伐"),(Inferior,"以少胜多"),(Victories,"荣耀远征"),(Slayer,"屠龙者")},
         new[]{(Sites,"初次远行"),(Survey,"地图测绘"),(Camps,"营地清剿"),(Floors,"地下探险"),
             (Clear,"遗迹调查"),(Journey,"跨境远征"),(Opened,"宝藏猎人"),(Themes,"未知领域"),(Deep,"绝境探索"),(Abyss,"深渊挑战")},
-        new[]{(Masonry,"城墙修缮"),(Timber,"木料征集"),(Arms,"军需补给"),(Camps,"边境清剿"),
+        new[]{(Minerals,"矿料征集"),(Timber,"木料征集"),(Arms,"军需补给"),(Camps,"边境清剿"),
             (FineArms,"近卫换装"),(Hides,"冬季储备"),(Elite,"边境威胁"),(Styled,"卫队礼装"),(Victories,"王国远征"),(Epic,"领主珍藏")}
     };
     // 每个新栏位先独立判定交货订单，其余从行业模板抽取。

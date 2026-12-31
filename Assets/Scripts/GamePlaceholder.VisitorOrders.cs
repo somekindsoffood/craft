@@ -9,7 +9,7 @@ public sealed partial class GamePlaceholder
     private static readonly GuildProduct[][] tradeGoods={
         new[]{Ore,Crystal,GuildProduct.Kit}, new[]{Hide,Fur,Bone,Blood,Decor},new[]{GuildProduct.Kit,Star,Plan},
         new[]{Raw,Stone},new[]{Rune,Crystal,Soul},new[]{Gear,Plan,GuildProduct.Kit},
-        new[]{Chest,Raw,Stone},new[]{GuildProduct.Building,Ore,Timber,Gear,Plan}
+        new[]{Chest,Raw,Stone},new[]{GuildProduct.Kit,Ore,Timber,Gear,Plan}
     };
     private GuildLot VisitorLot(Visitor v,GuildProduct p,Random rng,bool sale)
     {
@@ -29,8 +29,8 @@ public sealed partial class GamePlaceholder
     // 宝箱和部分特殊物品的交易区标价为零。按位阶设置底价。
     private static int VisitorPriceFloor(GuildLot lot)=>lot.product switch {
         Chest=>GuildOffice.Scale(TreasureChest.SizeLabel(lot.goods[0].item.definitionId)=="小型"?350:650,lot.tier),
-        Relic=>GuildOffice.Scale(600,lot.tier), Plan=>GuildOffice.Scale(100,lot.tier),
-        Star=>GuildOffice.Scale(80,lot.tier), _=>1
+        Relic=>GuildOffice.Scale(600,lot.tier),
+        Plan or GemPlan or Star=>lot.goods.Sum(x=>GuildBranch.Value(x)*x.quantity), _=>1
     };
 
     private void StockVisitor(Visitor v,Random rng,ShopOffer offer)
@@ -277,6 +277,7 @@ public sealed partial class GamePlaceholder
         {
             if(v.hero==null) return "无法招募";
             if(playerTeams.Recruit(playerTeams.Base,v.hero)==null) return "无法招募，请检查基地";
+            visitors.introHeroes=VisitorBook.IntroLimit;
 
         }
         visitors.Remove(v);

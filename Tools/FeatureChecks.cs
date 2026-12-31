@@ -175,12 +175,13 @@ public sealed partial class GamePlaceholder
         long initial=fealty.Credit;
         Check(initial==3000 && fealty.daily==120,"fixed starting balance and income");
         long payroll=PlayerPayroll();
-        var source=armies[0];
-        var unit=source.Members.First(u=>CanLend(source,u));
-        int power=Fealty.Power(unit);
+        var enlistment=UnlockedTroops(city,GetOrCreateCityBuildingSystem(city)).First();
+        var originalSoldiers=mapWarbands.SelectMany(a=>a.Members).ToArray();
+        int power=Fealty.Power(UnitRegistry.CreateInstance(enlistment.unitId));
         campaign.tutorial=new TutorialProgress{step=Lesson.Complete,practice=new PracticeProgress{stage=Practice.Allegiance}};
-        Check(BorrowStack(city,source,unit,activeTeam) && unit.OnLoan && !source.Members.Contains(unit) &&
-            PlayerPayroll()==payroll && fealty.Credit==initial-power,"borrow existing without gold maintenance");
+        var unit=RecruitWithCredit(city,enlistment.id,activeTeam);
+        Check(unit!=null && unit.OnLoan && originalSoldiers.SequenceEqual(mapWarbands.SelectMany(a=>a.Members)) &&
+            PlayerPayroll()==payroll && fealty.Credit==initial-power,"credit recruits without gold maintenance");
         Check(PracticeState.stage==Practice.Camp && practiceDialogs.Count==1 &&
             PracticeState.Reward((int)Practice.Allegiance).Contains("升星卷轴"),"tutorial follows a real loan");
         campaign.tutorial=null;
@@ -212,11 +213,11 @@ public sealed partial class GamePlaceholder
         Check(pact.daily==120 && loan.originalCount==original && pact.CostBasis==reduced,"saved rent basis");
         Check(game.Holder(loan)==game.activeTeam && loan.unit.OnLoan && pact.Find(0).Delivered==1 &&
             pact.Credit==initial-power && game.PlayerPayroll()==payroll,"save restores single real card");
-        var home=game.mapWarbands.First(a=>a.id==loan.origin);
+        var npcCards=game.mapWarbands.SelectMany(a=>a.Members).ToArray();
         long before=pact.Credit;
         loan.recalled=true;
         game.SettleReturns();
-        Check(pact.Credit==before && pact.loans.Count==0 && home.Members.Contains(loan.unit) &&
+        Check(pact.Credit==before && pact.loans.Count==0 && npcCards.SequenceEqual(game.mapWarbands.SelectMany(a=>a.Members)) &&
             !loan.unit.OnLoan && !game.activeTeam.Units.Members.Contains(loan.unit),"return no refund");
         Check(pact.Find(0).pendingQuality[(int)EquipmentQuality.Fine]==1,"pending supply survives reload");
         var town=game.playerTeams.BaseCity;
@@ -246,13 +247,14 @@ public sealed partial class GamePlaceholder
         foreach (var part in pact.Find(0).orders) Deliver(part,30);
         Check(pact.Find(0).Fulfilled && pact.Find(0).Penalty==0 && owner.PlayerReputation==rep+20,"once only success");
         pact.Credit=10000;
-        Check(game.BorrowStack(town,home,loan.unit,game.activeTeam),"second loan");
+        var secondLoan=game.RecruitWithCredit(town,enlistment.id,game.activeTeam);
+        Check(secondLoan!=null && secondLoan!=loan.unit,"second loan");
         pact.Credit=pact.Maintenance-pact.daily-49;
         game.TickFealty(11);
         Check(pact.Credit==-49 && pact.loans.Count==1,"negative warning only");
         pact.Credit=pact.Maintenance-pact.daily-50;
         game.TickFealty(12);
-        Check(pact.Credit==-50 && pact.loans.Count==0 && pact.Lord==owner && home.Members.Contains(loan.unit),"recall at -50");
+        Check(pact.Credit==-50 && pact.loans.Count==0 && pact.Lord==owner && !game.mapWarbands.Any(a=>a.Members.Contains(secondLoan)),"recall at -50");
         owner.GainReputation(300);
         rep=owner.PlayerReputation;
         baseline=Issued(game);
@@ -268,10 +270,11 @@ public sealed partial class GamePlaceholder
         Check(!Dispatch(null) && funds==90 && Dispatch(pact.realm) && funds==0,"remote discount and stale quote");
         Check(pact.Find(0).Delivered==0 && pact.Find(0).deadline==30,"fresh contract after delivery");
         pact.Credit=10000;
-        Check(game.BorrowStack(town,home,loan.unit,game.activeTeam),"loan before nonpayment");
+        var final=game.RecruitWithCredit(town,enlistment.id,game.activeTeam);
+        Check(final!=null,"loan before nonpayment");
         pact.Credit=pact.Find(0).Penalty-100-pact.daily+pact.Maintenance;
         game.TickFealty(30);
-        Check(pact.loans.Count==0 && home.Members.Contains(loan.unit),"return even when penalty skips -50");
+        Check(pact.loans.Count==0 && !game.mapWarbands.Any(a=>a.Members.Contains(final)),"return even when penalty skips -50");
         Check(game.MarketPrice(shipment)==100,"price restored");
         Check(pact.realm==null && owner.PlayerReputation==rep-150,"forfeit at -100");
         Check(game.SwearOath(town) && pact.Credit==-100,"no repeated signing bonus");

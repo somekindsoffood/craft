@@ -17,12 +17,16 @@ public sealed partial class GamePlaceholder
     private void ClearResponseSelection(DistrictIncident selection=null)
     {
         aidChoice=null;
-        if(selectedIncident?.Visit!=null) siteSales.Clear();
+        if(selectedIncident?.Visit!=null)
+        {
+            siteSales.Clear();
+            if(selectedIncident.Visit.site.IsMerchant) ResetVisitMarket();
+        }
         selectedIncident=selection;
         if(selection?.Visit is WorldLocation visitor)
         {
             siteNotice=null;
-            SetSiteMode(visitor.site.kind==SiteKind.Caravan);
+            ResetSiteSelection();
         }
         assembling=false;
         sortieUnits.Clear();
@@ -32,10 +36,13 @@ public sealed partial class GamePlaceholder
         responseNotice=null;
     }
 
+    private int ResponseArtisanLimit => TradeSample && Today==1
+        ? VisitingSites.Count(AdventureSite.IsMerchantKind) : playerTeams.TechnologyTree.ArtisanLimit;
+
     private void ResetResponsePoints()
     {
         districtEvents.military=playerTeams.TechnologyTree.MilitaryLimit;
-        districtEvents.artisan=playerTeams.TechnologyTree.ArtisanLimit;
+        districtEvents.artisan=ResponseArtisanLimit;
     }
     private static int RedPrice(DistrictIncident e)=>e.Combat?1:0;
     private static int BluePrice(DistrictIncident e)=>!e.Combat?1:0;
@@ -53,7 +60,7 @@ public sealed partial class GamePlaceholder
     private void RefundPoint(DistrictIncident e)
     {
         districtEvents.military=Math.Min(playerTeams.TechnologyTree.MilitaryLimit,districtEvents.military+RedPrice(e));
-        districtEvents.artisan=Math.Min(playerTeams.TechnologyTree.ArtisanLimit,districtEvents.artisan+BluePrice(e));
+        districtEvents.artisan=Math.Min(ResponseArtisanLimit,districtEvents.artisan+BluePrice(e));
     }
 
     private DistrictIncident DistrictBattle(BattleEncounter b) =>
@@ -63,6 +70,7 @@ public sealed partial class GamePlaceholder
     {
         if(board==null || e==null || board.city!=playerTeams.BaseCity || !board.entries.Contains(e) ||
             e.done || e.owner==Claim.City || e.kind is D.War or D.Visit) return "不可单独响应";
+        if(LordAssignment(e) is MissionInstance m && m.commission.operation!=null) return m.IsSummons?"强制战役支援请前往领主大厅":"战役支援请前往领主大厅";
         if(e.dispatch!=null) return "已确认派遣";
         if(playerTeams.Base.encounter!=null || pendingPactDay!=0) return "当前无法出发";
         if(e.Pending is LocationEventKind.Cache or LocationEventKind.Seam) return "请先处理发现";

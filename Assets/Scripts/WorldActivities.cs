@@ -95,7 +95,7 @@ public sealed partial class GamePlaceholder
                 if (supply.Left > 0 && supply.Matches(e)) return true;
         if (missionManager != null)
             foreach (var m in missionManager.Accepted)
-                if (m.state == MissionState.Accepted && MissionManager.MatchesDelivery(m,e)) return true;
+                if (m.state == MissionState.Accepted && (MissionManager.MatchesDelivery(m,e) || m.commission?.needs.Any(n=>n.Left>0 && n.Matches(e))==true)) return true;
         if (guilds != null)
             foreach (var g in guilds.offices)
                 foreach (var t in g.board)

@@ -70,7 +70,16 @@ internal sealed class WorldArchive
             {
                 // 仅接受明确支持的上一版字段布局。
                 if (t == typeof(Visitor) || t == typeof(VisitorLine) || t == typeof(VisitorBook))
-                    fields=fields.Where(f=>f.Name is not ("deal" or "service" or "target" or "serviceDebt" or "charge" or "board" or "arrivalSeed" or "lastBellDay") ||
+                    fields=fields.Where(f=>f.Name is not ("deal" or "service" or "target" or "serviceDebt" or "charge" or "board" or "arrivalSeed" or "lastBellDay" or "introHeroes") ||
+                        saved.Contains("|"+f.Name+":")).ToArray();
+                else if (t == typeof(MissionInstance))
+                    fields=fields.Where(f=>f.Name!="commission" || saved.Contains("|commission:")).ToArray();
+                else if (t == typeof(LordCommission))
+                    fields=fields.Where(f=>f.Name!="summons" || saved.Contains("|summons:")).ToArray();
+                else if (t == typeof(LordNeed))
+                    fields=fields.Where(f=>f.Name is not ("stageSize" or "rank") || saved.Contains("|"+f.Name+":")).ToArray();
+                else if (t == typeof(MissionManager))
+                    fields=fields.Where(f=>f.Name is not ("nextLordWave" or "nextLordAccept" or "lordPower") ||
                         saved.Contains("|"+f.Name+":")).ToArray();
                 else if (t == typeof(ShopBoard))
                     fields=fields.Where(f=>f.Name!="positions" || saved.Contains("|positions:")).ToArray();
@@ -84,11 +93,11 @@ internal sealed class WorldArchive
                 else if (t == typeof(VisitUnit))
                     fields=fields.Where(f=>f.Name!="repeated").ToArray();
                 else if (t == typeof(BlacksmithWorkshopSystem))
-                    fields = fields.Where(f => f.Name is not ("processingSpent" or "magicSpent" or "forgeSpent" or "designs" or "forgeRack" or "processingRack" or "magicRack")
+                    fields = fields.Where(f => f.Name is not ("processingSpent" or "magicSpent" or "forgeSpent" or "designs" or "forgeRack" or "processingRack" or "magicRack" or "masterActions")
                         || saved.Contains("|" + f.Name + ":")).ToArray();
                 else if (t == typeof(BlacksmithJob))
                     fields = fields.Where(f => f.Name is not ("materialQualityMask" or "preferHighQuality" or
-                        "decorationTier" or "designOrder" or "decorationFailed" or "design" or "copies" or "waived" or "keptRelic" or "processingPlan" or "magicPlan")
+                        "decorationTier" or "designOrder" or "decorationFailed" or "design" or "copies" or "waived" or "keptRelic" or "processingPlan" or "magicPlan" or "salvage" or "salvageDrops")
                         || saved.Contains("|" + f.Name + ":")).ToArray();
                 else if (t == typeof(CraftOptions))
                     fields=fields.Where(f=>f.Name!="plan" || saved.Contains("|plan:")).ToArray();
@@ -99,7 +108,7 @@ internal sealed class WorldArchive
                     fields=fields.Where(f=>f.Name!=nameof(DistrictOrder.started) &&
                         f.Name!=nameof(DistrictOrder.executeDay)).ToArray();
                 else if (t == typeof(CityAid))
-                    fields=fields.Where(f=>f.Name!=nameof(CityAid.pledgedDay)).ToArray();
+                    fields=fields.Where(f=>f.Name is not ("pledgedDay" or "contingent") || saved.Contains("|"+f.Name+":")).ToArray();
                 else if (t == typeof(ShortContract))
                     fields=fields.Where(f=>f.Name!=nameof(ShortContract.term)).ToArray();
                 else if (t == typeof(TutorialProgress))
@@ -122,7 +131,7 @@ internal sealed class WorldArchive
                 else if (t == typeof(BlueprintUpgrades))
                     fields = fields.Where(f => f.Name != nameof(BlueprintUpgrades.traits)).ToArray();
                 else if (t == typeof(EquipmentItem) || t == typeof(UnitEquipmentSlot))
-                    fields = fields.Where(f => f.Name is not ("traits" or "currentEfficiency" or "processMarks" or "runeTools" or "styleBonus")
+                    fields = fields.Where(f => f.Name is not ("traits" or "currentEfficiency" or "processMarks" or "runeTools" or "styleBonus" or "forgeInputs")
                         || saved.Contains("|"+f.Name+":")).ToArray();
                 else if (t == typeof(Faction))
                     fields = fields.Where(f => f.Name != nameof(Faction.mobilizeDay)).ToArray();
@@ -137,7 +146,9 @@ internal sealed class WorldArchive
                             f.Name != nameof(BattleActor.luckUsed) && f.Name != nameof(BattleActor.calmCredit)).ToArray();
                 }
                 else if (t == typeof(AdventureSite))
-                    fields = fields.Where(f => f.Name != nameof(AdventureSite.supplies)).ToArray();
+                    fields = fields.Where(f => f.Name is not ("supplies" or "marketStage") || saved.Contains("|"+f.Name+":")).ToArray();
+                else if (t == typeof(AdventureSite.Offer))
+                    fields = fields.Where(f => f.Name != nameof(AdventureSite.Offer.partId)).ToArray();
                 else if (t == typeof(GuildOrder))
                     fields = fields.Where(f => f.Name != nameof(GuildOrder.openingGold) &&
                         (f.Name != nameof(GuildOrder.spec) || saved.Contains("|spec:"))).ToArray();
@@ -289,8 +300,19 @@ internal sealed class WorldArchive
             if (value is GameItem item) item.RestoreItemData();
             if (value is InventoryItem stackItem && CraftRelic.Find(stackItem.item?.definitionId) != null)
                 stackItem.displayName = stackItem.item.displayName;
+            // 旧版访客和公会交易货位按原报价换成同阶加工品，不再出售建材。
+            if(value is GuildLot lot && lot.product==GuildProduct.Building)
+            {
+                var kit=ItemRegistry.Definitions.First(d=>d.type==ItemType.ProcessingSupply &&
+                    d.rank==ItemRegistry.MaterialTier(Math.Max(1,lot.tier)));
+                int count=Math.Max(1,lot.goods.Sum(x=>x.quantity));
+                lot.goods.Clear();
+                lot.product=GuildProduct.Kit;
+                lot.goods.Add(ItemRegistry.CreateInstance(kit.id).ToInventoryItem(count));
+            }
+            if (value is AdventureSite site) site.RestoreTradeValues();
             if (value is MarketGood listing) listing.RestoreListingData();
-            if (value is MissionInstance mission && mission.IsDistrict && mission.reward!=null)
+            if (value is MissionInstance mission && mission.commission==null && mission.IsDistrict && mission.reward!=null)
                 mission.reward.gold=DistrictCalendar.LordGold(mission.type,mission.rank);
             // 保留已结算的连单记录。旧单未完成的两类附加条件在读档时移除。
             if(value is VisitUnit unitOrder && unitOrder.Open)
@@ -315,6 +337,8 @@ internal sealed class WorldArchive
             // 旧版当天已经自动到店，即使交完了全部订单也不能再补一批。
             if(value is VisitorBook oldBook && !fields.Any(f=>f.Name=="lastBellDay"))
                 oldBook.lastBellDay=oldBook.lastDay;
+            if(value is VisitorBook previous && !fields.Any(f=>f.Name=="introHeroes") && previous.lastHero>=3)
+                previous.introHeroes=VisitorBook.IntroLimit;
             if(value is VisitorBook guests && !fields.Any(f=>f.Name=="charge"))
             {
                 guests.board=new ShopBoard();

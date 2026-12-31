@@ -47,17 +47,24 @@ public sealed partial class GamePlaceholder
             marketPage=tradeBagPage=0;
         }
         if (openTradeFilter != null && Event.current.type == EventType.MouseDown) TradeFilterPopup();
-        if (tradeMenuSide==0 || Event.current.type!=EventType.MouseDown) return;
-        if (tradePopup.Contains(Event.current.mousePosition))
+        int side=tradeMenuSide;
+        if(TradeMenuInput() is bool confirm)
         {
-            if (Event.current.button==0 && Event.current.mousePosition.y<tradePopup.y+46)
-            {
-                if (tradeMenuSide==1) SellBatch(); else BuyBatch();
-            }
-            else { tradeSales.Clear(); tradeBuys.Clear(); selectedTradingGood=null; }
-            Event.current.Use();
+            if(!confirm) { tradeSales.Clear(); tradeBuys.Clear(); selectedTradingGood=null; }
+            else if(side==1) SellBatch();
+            else BuyBatch();
         }
+    }
+
+    private bool? TradeMenuInput()
+    {
+        var e=Event.current;
+        if(!GUI.enabled || tradeMenuSide==0 || e.type!=EventType.MouseDown) return null;
         tradeMenuSide=0;
+        if(!tradePopup.Contains(e.mousePosition)) return null;
+        bool confirm=e.button==0 && e.mousePosition.y<tradePopup.y+46;
+        e.Use();
+        return confirm;
     }
     private void TradeMenu(Rect panel)
     {
@@ -66,16 +73,23 @@ public sealed partial class GamePlaceholder
         int n=sell ? tradeSales.chosen.Count : tradeBuys.chosen.Count;
         if(n==0) {tradeMenuSide=0;return;}
         int price=sell?tradeSales.chosen.Sum(CalculateSellPrice):tradeBuys.chosen.Sum(BuyQuote);
+        TradePopup(panel,sell?"出售":"购买",n,price);
+    }
+
+    private void TradePopup(Rect panel,string action,int n,int? price)
+    {
         tradePopup.x=Mathf.Clamp(tradePopup.x,panel.x,panel.xMax-tradePopup.width);
         tradePopup.y=Mathf.Clamp(tradePopup.y,panel.y,panel.yMax-tradePopup.height);
         partySkin.Panel(tradePopup);
         var row=new Rect(tradePopup.x+6,tradePopup.y+6,tradePopup.width-12,36);
-        TradeAmount(row,price,$"{(sell?"出售":"购买")} {n} 组");
+        string label=$"{action} {n} 组";
+        if(price.HasValue) TradeAmount(row,price.Value,label);
+        else GUI.Label(row,label,partySkin.strong);
         row.y+=39;
         GUI.Label(row,"清空选择",partySkin.small);
     }
 
-    private void TradeClick<T>(List<T> list, TradeSelection<T> selection,T entry,bool sell) where T:class
+    private bool TradeClick<T>(List<T> list, TradeSelection<T> selection,T entry,bool sell) where T:class
     {
         var e=Event.current;
         bool right=e.button==1 && !Teaching;
@@ -88,10 +102,7 @@ public sealed partial class GamePlaceholder
             tradePopup=new Rect(e.mousePosition,new Vector2(218,88));
         }
         e.Use();
-        if (quick && entry!=null)
-        {
-            if(sell) SellBatch(); else BuyBatch();
-        }
+        return quick && entry!=null;
     }
     // 一个货格可由多次补货组成。保留原批次的售价、来源和下架日期。
     private readonly Dictionary<MarketGood,List<MarketGood>> marketLots=new();
@@ -104,7 +115,7 @@ public sealed partial class GamePlaceholder
         var groups=new Dictionary<(string,int),MarketGood>();
         foreach(var g in cityInterfaceLocation.marketGoods)
         {
-            if(!g.Tradable) continue;
+            if(!g.Tradable || BlueprintOffer.Find(g.definitionId) is BlueprintOffer plan && inventory.Blueprints.HasBlueprint(plan.id)) continue;
             var key=(g.definitionId,g.quality);
             if(!g.isEquipment && g.soldGem==null && ItemRegistry.Find(g.definitionId)?.IsStackable==true)
             {
@@ -133,15 +144,23 @@ public sealed partial class GamePlaceholder
     }
     private int StockMax(MarketGood row)
     {
-        int high=StockCount(row),low=0;
+        int high=StockCount(row);
         if(high==1) return 1;
         var item=row.Purchase();
         if(item==null || MarketBag==null) return 0;
+        return TradeLimit(MarketBag,item,high,n=>StockCost(row,n));
+    }
+
+    // 检查数量时只改临时物品，不能改动商人的实际库存。
+    private int TradeLimit(InventorySystem bag,InventoryItem item,int high,Func<int,int> price)
+    {
+        int low=0;
+        var probe=new InventoryItem(item.id,item.displayName,1,item.color,item.item);
         while(low<high)
         {
             int mid=high-(high-low)/2;
-            item.quantity=mid;
-            if(StockCost(row,mid)<=gold && MarketBag.CanStoreBatch(new[]{item})) low=mid;
+            probe.quantity=mid;
+            if(price(mid)<=gold && bag.CanStoreBatch(new[]{probe})) low=mid;
             else high=mid-1;
         }
         return low;
@@ -152,7 +171,17 @@ public sealed partial class GamePlaceholder
 
     private void ChooseAmount(Rect area,MarketGood g)
     {
-        if(StockCount(g)<=1) return;
+        if(AmountButtons(area,StockCount(g),ref buyAmount))
+        {
+            int max=StockMax(g);
+            buyAmount=Mathf.Clamp(buyAmount,1,Math.Max(1,max));
+            tradingNotice=max==0?"金币或储物空间不足。":null;
+        }
+    }
+
+    private bool AmountButtons(Rect area,int limit,ref int buyAmount)
+    {
+        if(limit<=1) return false;
         int previous=buyAmount;
         float w=Math.Min(54,area.width/7);
         if(partySkin.Button(new Rect(area.x,area.y,w,34),"−10")) buyAmount-=10;
@@ -160,13 +189,9 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(area.x+2*w,area.y,w*1.5f,34),buyAmount.ToString(),partySkin.strong);
         if(partySkin.Button(new Rect(area.x+3.5f*w,area.y,w,34),"+")) buyAmount++;
         if(partySkin.Button(new Rect(area.x+4.5f*w,area.y,w,34),"+10")) buyAmount+=10;
-        if(partySkin.Button(new Rect(area.x+5.5f*w,area.y,w*1.5f,34),"最大")) buyAmount=StockCount(g);
-        if(previous!=buyAmount)
-        {
-            int max=StockMax(g);
-            buyAmount=Mathf.Clamp(buyAmount,1,Math.Max(1,max));
-            tradingNotice=max==0?"金币或储物空间不足。":null;
-        }
+        if(partySkin.Button(new Rect(area.x+5.5f*w,area.y,w*1.5f,34),"最大")) buyAmount=limit;
+        buyAmount=Mathf.Clamp(buyAmount,1,limit);
+        return previous!=buyAmount;
     }
 
     private void BuyBatch()
@@ -206,12 +231,12 @@ public sealed partial class GamePlaceholder
         if(focus!=null) marketPage=Mathf.Max(0,left.IndexOf(focus))/Mathf.Max(1,marketSlots);
         if(rows.Count>1) tradingNotice=$"买入 {count}/{rows.Count} 组，花费 {before-gold} 金币"+(count<rows.Count?"，余下未成交":"");
     }
-    private void StackBadge(Rect r,int count)=>partySkin.StackCount(r,count);
+    private void StackBadge(Rect r,int count)=>partySkin.StackCount(r,"*"+count);
 
-    private void TradeAmount(Rect rect,int price,string label="")
+    private void TradeAmount(Rect rect,double price,string label="")
     {
         if(Event.current.type!=EventType.Repaint) return;
-        var text=price.ToString("N0");
+        var text=price.ToString("#,0.##");
         float title=label.Length==0 ? 0 : partySkin.strong.CalcSize(new GUIContent(label)).x+6;
         float side=Mathf.Min(rect.height,26);
         float size=Mathf.Min(24,side);
@@ -243,21 +268,36 @@ public sealed partial class GamePlaceholder
         if(rows.Count>1) tradingNotice=$"卖出 {rows.Count-tradeSales.chosen.Count}/{rows.Count} 组，获得 {gold-before} 金币";
     }
 
-    private void TradeQuality(Rect r,EquipmentQuality quality,bool chosen,ItemQuality? material)
+    // 图片右上角是单价或兑换代价，右下角单独显示库存。左上角留给物品状态。
+    private void TradeDetails(Rect cell, bool chosen, double? price, int count = 0, string paymentId = null)
     {
-        if (Event.current.type!=EventType.Repaint) return;
-        Color color=material.HasValue ? MaterialQualityColor(material.Value) : quality switch {
-            EquipmentQuality.Damaged=>new Color(.37f,.3f,.25f),EquipmentQuality.Poor=>Color.gray,
-            EquipmentQuality.Qualified=>PartySkin.Cream,EquipmentQuality.Fine=>new Color(.25f,.87f,.42f),
-            EquipmentQuality.Excellent=>new Color(.24f,.61f,1),EquipmentQuality.Epic=>new Color(.76f,.4f,1),
-            EquipmentQuality.Legendary=>new Color(1,.65f,.13f),EquipmentQuality.Mythic=>new Color(1,.28f,.31f),
-            _=>new Color(1,1,.63f)};
-        PartySkin.Fill(new Rect(r.x+2,r.yMax-5,r.width-4,4),color,2);
-        if(chosen)
+        if (Event.current.type != EventType.Repaint) return;
+        var art = InventorySystem.SlotGrid.Art(cell);
+        if (chosen) RequirementCheck(art);
+        if (count > 0) partySkin.StackCount(art, count.ToString());
+        if (paymentId != null) ItemPrice(art, "3", paymentId);
+        else if (price.HasValue) ItemPrice(art, price.Value.ToString("#,0.##"));
+    }
+
+    private void ItemPrice(Rect art, string text, string paymentId = null, bool contribution = false)
+    {
+        if (Event.current.type != EventType.Repaint) return;
+        float available = Mathf.Max(1, art.width - 12);
+        float size = Mathf.Min(24, art.height * .26f);
+        while (size > 15 && size + 1 + partySkin.NumberWidth(text, size) > available) size--;
+        float width = partySkin.NumberWidth(text, size);
+        var anchor = new Vector2(art.xMax - 4, art.y + 3 + size / 2);
+        float scale = Mathf.Min(1, available / (size + 1 + width));
+        var old = GUI.matrix;
+        if (scale < 1) GameUi.ScaleAt(scale, anchor);
+        try
         {
-            // 留出顶部报价和底部数量、装备名称的位置。
-            float side=Mathf.Min(46,Mathf.Min(r.width,r.height)*.46f);
-            DrawGreenCheck(new Rect(r.x+1,r.yMax-side-22,side,side));
+            var icon = new Rect(anchor.x - width - size - 1, anchor.y - size / 2, size, size);
+            if (contribution) DrawGuildCoin(icon);
+            else if (paymentId != null) inventory.TryDrawItemIcon(icon, paymentId, false);
+            else HallGlyph(icon, Seal.Gold);
+            partySkin.OutlinedValue(new Vector2(anchor.x - width / 2, anchor.y), size, text, new Color32(255, 216, 116, 255));
         }
+        finally { if (scale < 1) GUI.matrix = old; }
     }
 }

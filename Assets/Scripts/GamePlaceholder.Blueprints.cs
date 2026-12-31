@@ -44,6 +44,8 @@ public sealed partial class GamePlaceholder
     {
         if (hoveredMaterialId == null || Event.current.type != EventType.Repaint) return;
         var lines = MaterialSources.For(hoveredMaterialId, out string title);
+        title=ItemKinds.Hover(hoveredMaterialId,title);
+        craftTip=null;
         if (lines.Count == 0) return;
         float w = Mathf.Min(GameUi.Width - 16, 512);
         var content = new GUIContent(string.Join("\n",lines));
@@ -121,15 +123,24 @@ public sealed partial class GamePlaceholder
             DrawBlueprintRequirements(inner,gear,default,gear.craftTimeSeconds,ref catalogGearScroll,true);
             return;
         }
-        if (partySkin.Button(new Rect(inner.xMax - 168, inner.y + 17, 80, 36),
-            blueprintCraftOpen ? "返回配方" : "制造"))
-            ToggleBlueprintCraft();
-        if (partySkin.Button(new Rect(inner.xMax - 80, inner.y + 17, 80, 36), "详情", true))
-            OpenBlueprintUpgradePanel(gear);
+        if (BlueprintAction!=ArtisanAction.None)
+        {
+            if (partySkin.Button(new Rect(inner.xMax-164,inner.y+17,164,36),
+                BlueprintAction==ArtisanAction.神来一笔 ? "选择免费升级项" : "查看研习效果",true))
+                OpenBlueprintUpgradePanel(gear);
+        }
+        else
+        {
+            if (partySkin.Button(new Rect(inner.xMax - 168, inner.y + 17, 80, 36),
+                blueprintCraftOpen ? "返回配方" : "制造"))
+                ToggleBlueprintCraft();
+            if (partySkin.Button(new Rect(inner.xMax - 80, inner.y + 17, 80, 36), "详情", true))
+                OpenBlueprintUpgradePanel(gear);
+        }
 
         inner.yMin = icon.yMax + 12;
         var book=blacksmithWorkshop.BlueprintProficiency.designs;
-        if(book!=null && book.Available(gear.rank))
+        if(BlueprintAction==ArtisanAction.None && book!=null && book.Available(gear.rank))
         {
             if(partySkin.Button(new Rect(inner.x,inner.y,inner.width,32),$"灵感迸发   ·   {gear.rank} 阶升级图纸   ·   "+(book.Picked(gear.rank)==0?"选择特性":"使用图纸")))
             { OpenBlueprintUpgradePanel(gear);designMode=true;confirmDesign=false; }
@@ -301,6 +312,12 @@ public sealed partial class GamePlaceholder
             return;
         }
 
+        if (BlueprintAction==ArtisanAction.触类旁通)
+        {
+            DrawStudyDialog(viewport,definition);
+            return;
+        }
+        bool free=BlueprintAction==ArtisanAction.神来一笔;
         upgradeTitleStyle ??= new GUIStyle(labelStyle)
             { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = 15 };
         upgradeTextStyle ??= new GUIStyle(smallStyle)
@@ -321,12 +338,12 @@ public sealed partial class GamePlaceholder
         GUI.BeginGroup(window);
         Rect frame = new Rect(0, 0, width, height);
         partySkin.Panel(frame);
-        GUI.Label(new Rect(24, 14, 140, 30), "图纸升级", headingStyle);
+        GUI.Label(new Rect(24, 14, 140, 30), free ? "神来一笔" : "图纸升级", headingStyle);
         if (GUI.Button(new Rect(855, 14, 86, 32), "关闭", mapInfoButtonStyle))
             blueprintUpgradeOpen = false;
 
         BlueprintProficiencyTracker tracker = blacksmithWorkshop.BlueprintProficiency;
-        if(tracker.designs!=null)
+        if(!free && tracker.designs!=null)
         {
             if(partySkin.Button(new Rect(166,13,94,34),designMode?"返回升级":"升级图纸",designMode))
             { designMode=!designMode; confirmDesign=false; }
@@ -401,18 +418,20 @@ public sealed partial class GamePlaceholder
         int cost = EquipmentBlueprintItemRules.ScrollCost(definition.rank);
         bool done = upgrades.Level(track) >= level;
         bool locked = upgrades.Level(track) + 1 < level;
-        bool enough = scrolls >= cost;
+        bool enough = free || scrolls >= cost;
         GUI.Label(new Rect(26, 442, 912, 26), selectedNode.detail, labelStyle);
         string hint = done ? "此项已解锁，后续制造自动生效。" : locked ? "请先解锁本路线左侧的升级。" :
+            free ? $"免费解锁当前节点，节省 {cost} 张升星卷轴。确认后技能进入冷却。" :
             $"本次消耗    升星卷轴 × {cost}    （{definition.rank} 阶 × 5）";
         GUI.Label(new Rect(26, 481, 660, 26), hint, labelStyle);
         bool enabled = GUI.enabled;
         GUI.enabled = enabled && !locked && !done && enough;
         string action = done ? "已解锁" : locked ? "前置未解锁" :
-            !enough ? "材料不足" : $"升级 · {selectedNode.name}";
+            free ? $"免费升级 · {selectedNode.name}" : !enough ? "材料不足" : $"升级 · {selectedNode.name}";
         if (GUI.Button(new Rect(727, 472, 211, 42), action, mapInfoButtonStyle))
         {
-            if (tracker.TryUpgrade(definition.id, track, level, inventory)) SavePlayerTeams();
+            if (free) CommitAction(gear:definition,track:track,level:level);
+            else if (tracker.TryUpgrade(definition.id, track, level, inventory)) SavePlayerTeams();
         }
         GUI.enabled = enabled;
         GUI.EndGroup();

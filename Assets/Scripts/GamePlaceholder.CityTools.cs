@@ -115,14 +115,21 @@ public sealed partial class GamePlaceholder
     private void DrawShopShortcuts(Rect view)
     {
         TownBagShortcut(new Rect(TownRailWidth+12,view.yMax-85,70,70));
-        BudgetShortcut(new Rect(TownRailWidth+90,view.yMax-79,215,58));
+        bool hasActions=blacksmithWorkshop.Artisan is { master: not ArtisanMaster.None };
+        BudgetShortcut(new Rect(TownRailWidth+90,view.yMax-79,hasActions ? 141 : 215,58));
+        if (hasActions) DrawArtisanActions(new Rect(TownRailWidth+235,view.yMax-69,47,47));
         void Shortcut(int index,AtelierIcon icon,string help,ShopOverlay overlay,CityTool tool=CityTool.None)
         {
-            var cell=new Rect(view.xMax-335+index*46,15,40,40);
+            // 左侧保留城内导航。工匠按钮与柜台访客使用相同的肖像尺寸。
+            const float side=60, step=66;
+            var cell=icon==AtelierIcon.Artisan
+                ? new Rect(view.x+TownRailWidth+12,view.y+10,142,142)
+                : new Rect(view.xMax-14-side-(5-index)*step,view.y+12,side,side);
             bool hover=GUI.enabled && cell.Contains(Event.current.mousePosition);
             var art=PartySkin.Inset(cell,hover?0:2);
             if(icon==AtelierIcon.Artisan && selectedCraftsman!=null)
             {
+                if(hover) partySkin.Glow(cell.center,198,PartySkin.Gold);
                 DrawGuildSprite(art,ArtisanPortraitIndex(selectedCraftsman));
                 if(hover)
                 {
@@ -132,6 +139,7 @@ public sealed partial class GamePlaceholder
                     {
                         var spec=MasterRoster.Get(person.master);
                         help+="\n"+spec.talent+"   "+spec.effect;
+                        help+=$"\n初始 · {ArtisanActions.For(person.master,false)}    10 级 · {ArtisanActions.For(person.master,true)}";
                     }
                     if(person.trait.id!=TraitId.None) help+="\n"+person.trait.Label+"   "+person.trait.Effect;
                 }
@@ -140,7 +148,7 @@ public sealed partial class GamePlaceholder
             if(hover) craftTip=help;
             if(icon==AtelierIcon.Artisan)
             {
-                SkillMark(new Rect(cell.xMax-12,cell.y-4,17,17),selectedCraftsman);
+                SkillMark(new Rect(cell.xMax-28,cell.y+5,24,24),selectedCraftsman);
             }
             if(icon==AtelierIcon.Research && Step is Lesson.Counter or Lesson.Processing)
                 Guide(cell,"打开科技，选择工坊科技。",9);
@@ -153,8 +161,8 @@ public sealed partial class GamePlaceholder
         Shortcut(2,AtelierIcon.Collection,"收藏室",ShopOverlay.Collection);
         Shortcut(3,AtelierIcon.Research,"科技",ShopOverlay.None,CityTool.Technology);
         Shortcut(4,AtelierIcon.Plans,"图纸",ShopOverlay.None,CityTool.Blueprints);
-        Shortcut(5,AtelierIcon.Artisan,"工匠",ShopOverlay.None,CityTool.Artisan);
-        Shortcut(6,AtelierIcon.Divine,"神灵技能",ShopOverlay.Blessings);
+        Shortcut(5,AtelierIcon.Divine,"神灵技能",ShopOverlay.Blessings);
+        Shortcut(0,AtelierIcon.Artisan,"工匠",ShopOverlay.None,CityTool.Artisan);
     }
 
     private bool BackFromBlueprint()
@@ -220,6 +228,7 @@ public sealed partial class GamePlaceholder
         {
             if(gemPicker!=null) gemPicker=null;
             else if(forgeToolsOpen) forgeToolsOpen=false;
+            else if(BackFromSalvage()) return true;
             else if(blueprintUpgradeOpen) blueprintUpgradeOpen=false;
             else if(selectedRequest!=null) BackFromVisit();
             else if(shopOverlay==ShopOverlay.Board && boardPicker!=BoardPicker.None) CloseBoardPicker();
@@ -246,7 +255,8 @@ public sealed partial class GamePlaceholder
         {
             case TeamInfoSlot: return BackFromRoster();
             case 2:
-                if(confirmOath) confirmOath=false;
+                if(BackFromLordChoice()) return true;
+                else if(confirmOath) confirmOath=false;
                 else if(viewingBenefits) viewingBenefits=false;
                 else return false; // 顶栏页签与栏内选择保留，只有弹窗由 Esc 收起。
                 break;

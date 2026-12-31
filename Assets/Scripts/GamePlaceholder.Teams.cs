@@ -1092,7 +1092,7 @@ public sealed partial class GamePlaceholder
             {
                 tech = Technology.Construction;
                 title = "协同营造";
-                detail = $"每级缩短协建工期 {CityProject.TechReduction}%，与工匠的建造减时相加。";
+                detail = $"每级缩短城内招募建筑的工期 {CityProject.TechReduction}%。";
             }
             else if (technologyGroup == 4)
             {

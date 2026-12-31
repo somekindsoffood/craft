@@ -19,7 +19,7 @@ internal sealed class GuildLot
     internal bool sold, secondary;
     internal List<InventoryItem> goods = new();
     internal bool OwnedPlan(InventorySystem bag) =>
-        product is GuildProduct.Plan or GuildProduct.GemPlan &&
+        goods.Count>0 && product is GuildProduct.Plan or GuildProduct.GemPlan &&
         BlueprintOffer.Find(goods[0].item?.definitionId) is BlueprintOffer plan && bag.Blueprints.HasBlueprint(plan.id);
     internal string Label => string.Join("、",goods.Select(i=>$"{i.displayName} ×{i.quantity}"));
 }
@@ -43,9 +43,9 @@ internal static class GuildSupply
     internal static readonly string[] Labels = {"矿物","木材","皮革","毛皮","骨骼","血液","魔石","灵魂","建材","装备图纸",
         "宝石图纸","升星卷轴","加工品","装饰","原石","宝石","符文","装备","圣遗物","宝箱"};
     private static readonly ItemType[] Types = { ItemType.Mineral,ItemType.Wood,ItemType.Leather,ItemType.Fur,
-        ItemType.Bone,ItemType.Blood,ItemType.MagicStone,ItemType.Soul,ItemType.BuildingMaterial };
+        ItemType.Bone,ItemType.Blood,ItemType.MagicStone,ItemType.Soul };
     internal static bool Offers(Guild g,GuildProduct p) =>
-        Map[(int)p,0]==g || Map[(int)p,1]==g || Map[(int)p,2]==g || Map[(int)p,3]==g;
+        p!=Building && (Map[(int)p,0]==g || Map[(int)p,1]==g || Map[(int)p,2]==g || Map[(int)p,3]==g);
 
     internal static GuildProduct? Product(InventoryItem x)
     {
@@ -68,13 +68,13 @@ internal static class GuildSupply
     }
 
     internal static readonly string[][] Choices = {
-        new[]{"矿物","魔石","建材"}, new[]{"木材","皮革","毛皮","骨骼","血液"},
+        new[]{"矿物","魔石","加工品"}, new[]{"木材","皮革","毛皮","骨骼","血液"},
         EquipmentRegistry.Definitions.Select(d=>d.category).Distinct().ToArray(),
         Enumerable.Range(1,7).Select(n=>ItemRegistry.Find("raw_gem_"+n).displayName).ToArray(),
         Enum.GetValues(typeof(RuneType)).Cast<RuneType>().Select(t=>"类型·"+RuneRules.TypeLabel(t))
             .Concat(Enum.GetValues(typeof(RuneOrigin)).Cast<RuneOrigin>().Select(o=>"起源·"+RuneRules.OriginLabel(o))).ToArray(),
         EquipmentRegistry.Definitions.Select(d=>d.category).Distinct().ToArray(),
-        new[]{"主题一","主题二","主题三"}, new[]{"军需","建设","宝箱"}
+        new[]{"主题一","主题二","主题三"}, new[]{"军需","加工品","宝箱"}
     };
     internal static int FocusRank(Guild kind) => kind switch {Mine or Forest or Knight or Explorer=>3, _=>1};
     internal static int Shift(int quality, int roll) => quality switch {
@@ -101,9 +101,9 @@ internal static class GuildSupply
             if (index==11) return kind switch {Mine=>Crystal,Forest=>Fur,Forge=>Plan,Jewel=>GemPlan,
                 Magic=>Rune,Knight=>Relic,Explorer=>Chest,_=>Gear};
             if (index==5 && kind==Explorer) return Chest;
-            if (focus && index==0) return kind switch {Mine=>new[]{Ore,Crystal,Building}[g.focus-1],
+            if (focus && index==0) return kind switch {Mine=>new[]{Ore,Crystal,Kit}[g.focus-1],
                 Forest=>(GuildProduct)g.focus, Forge=>Plan,Jewel=>Raw,Magic=>Rune,Knight=>Gear,Explorer=>Chest,
-                _=>new[]{Gear,Building,Chest}[g.focus-1]};
+                _=>new[]{Gear,Kit,Chest}[g.focus-1]};
         }
         var main=new List<GuildProduct>();
         var other=new List<GuildProduct>();
@@ -115,7 +115,7 @@ internal static class GuildSupply
             var pool=Map[i,0]==kind ? main : other;
             pool.Add(p);
             if (p is Gear or Plan or Raw or Rune or Ore && pool==main) pool.Add(p);
-            // 领主府只有次供，军需、矿产、战利品占大头，避免建材等小池子反超主供。
+            // 领主府只有次供，军需、矿产、战利品占大头，避免小池子反超主供。
             if (kind==Lord && p is Gear or Ore or Plan or Chest) { pool.Add(p); pool.Add(p); }
         }
         var selected=main.Count>0 && (other.Count==0 || rng.Next(100)<(kind==Explorer ? 67 : 75)) ? main : other;
@@ -125,9 +125,12 @@ internal static class GuildSupply
     internal static GuildLot Roll(GuildOffice g,int index,InventorySystem bag,Random rng,bool gold=false,int race=-1, GuildProduct? requested=null, int? fixedTier=null)
     {
         GuildProduct p=requested ?? Choose(g,index,rng,gold);
+        if (p==Building) p=Kit; // 兼容旧档货位
         int grade=gold ? 0 : GuildOffice.Quality(index);
         bool secondary=Map[(int)p,0]!=g.kind;
         int tier=fixedTier ?? Mathf.Clamp(g.supplyTier+Shift(grade,rng.Next(100)),1,7);
+        // 同阶和允许的低阶都已学齐时，保留货位的价格档，不再从已学池回抽。
+        GuildLot ScrollLot()=>Roll(g,index,bag,rng,gold,race,Star,tier);
         var lot=new GuildLot{product=p,tier=tier,secondary=secondary};
         int focus=!gold && g.Level>=FocusRank(g.kind) ? g.focus-1 : -1;
         int Count(int n) => secondary ? Mathf.Max(1,n/2) : n;
@@ -142,7 +145,7 @@ internal static class GuildSupply
                 if (p==Plan)
                 {
                     var missing=all.FindAll(d=>!bag.Blueprints.HasBlueprint(d.id));
-                    if(!gold && g.kind==Forge && index==2 && g.lots.Count>=2 && g.lots[1].product==Plan)
+                    if(!gold && g.kind==Forge && index==2 && g.lots.Count>=2 && g.lots[1].product==Plan && g.lots[1].goods.Count>0)
                     {
                         string prior=g.lots[1].goods[0].item.definitionId;
                         missing.RemoveAll(d=>EquipmentBlueprintItemRules.GetItemId(d.id)==prior);
@@ -150,13 +153,14 @@ internal static class GuildSupply
                             !bag.Blueprints.HasBlueprint(d.id) && EquipmentBlueprintItemRules.GetItemId(d.id)!=prior)
                             .OrderBy(d=>Math.Abs(d.rank-tier)).Take(10).ToList();
                     }
-                    if (missing.Count==0 && g.kind==Forge && (index==7 || index==11))
+                    if (missing.Count==0 && !gold && requested==null)
                     {
                         var lower=EquipmentRegistry.Definitions.Where(d=>d.rank<tier && !bag.Blueprints.HasBlueprint(d.id))
                             .OrderByDescending(d=>d.rank).ToList();
                         if (lower.Count>0) missing=lower.FindAll(d=>d.rank==lower[0].rank);
                     }
-                    if (missing.Count>0) all=missing;
+                    if (missing.Count==0) return ScrollLot();
+                    all=missing;
                 }
                 if (!gold && p==Gear && g.kind==Knight && grade==2 && g.heroGear!=null)
                 {
@@ -199,7 +203,8 @@ internal static class GuildSupply
                     if (bag.Blueprints.HasBlueprint(id))
                     {
                         var missing=GemRegistry.Definitions.Where(d=>d.rank==level && !bag.Blueprints.HasBlueprint(d.id)).ToList();
-                        if (missing.Count>0) id=Pick(missing,rng).id;
+                        if (missing.Count==0) return ScrollLot();
+                        id=Pick(missing,rng).id;
                     }
                     Add(Paper(GemBlueprintItemRules.GetItemId(id)));
                     price=level==5 ? 480 : 90;
@@ -258,7 +263,7 @@ internal static class GuildSupply
                 break;
             case Star:
                 Add(ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId),
-                    Count(grade==2 ? rng.Next(50,81) : grade==1 ? rng.Next(20,41) : rng.Next(5,16)));
+                    Count(grade==2 ? rng.Next(75,121) : grade==1 ? rng.Next(30,61) : rng.Next(10,21)));
                 price=grade==2 ? 400 : grade==1 ? 190 : 80;
                 break;
             case Decor:
@@ -280,12 +285,12 @@ internal static class GuildSupply
                 price=new[]{70,130,260,480}[size];
                 break;
             default:
-                var mat=CitySupply.Pick(Types[(int)p],p==Building ? tier : material,rng);
+                var mat=CitySupply.Pick(Types[(int)p],material,rng);
                 mat.SetQuality(gold ? ItemQuality.Normal : grade>0 ? ItemQuality.Perfect : ItemQuality.Fine);
-                int amount=p==Building ? rng.Next(10,21) : grade==2 ? rng.Next(40,61) :
+                int amount=grade==2 ? rng.Next(40,61) :
                     grade==1 ? rng.Next(20,36) : p==Ore ? rng.Next(30,51) : rng.Next(25,46);
                 Add(mat,Count(amount));
-                price=p==Building ? 60 : grade==2 ? 320 : grade==1 ? 150 : g.kind==Forest ? 75 : 80;
+                price=grade==2 ? 320 : grade==1 ? 150 : g.kind==Forest ? 75 : 80;
                 break;
         }
         lot.price=gold ? lot.goods.Sum(x=>GuildBranch.Value(x)*x.quantity)*5/4 :

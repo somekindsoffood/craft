@@ -38,7 +38,7 @@ public sealed partial class GamePlaceholder
         if (districtEvents.day!=0)
         {
             districtEvents.military=Math.Min(districtEvents.military,playerTeams.TechnologyTree.MilitaryLimit);
-            districtEvents.artisan=Math.Min(districtEvents.artisan,playerTeams.TechnologyTree.ArtisanLimit);
+            districtEvents.artisan=Math.Min(districtEvents.artisan,ResponseArtisanLimit);
             // 旧档已派遣的地下城队伍也按出发后一天就绪，保留已经加速到期的日期。
             foreach(var board in districtEvents.cities)
                 foreach(var e in board.entries)
