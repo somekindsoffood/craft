@@ -8,13 +8,6 @@ using Object = UnityEngine.Object;
 // 让原地图的迷雾、地区高亮、队伍、鼠标拾取都沿用同一个像素坐标系。
 internal sealed partial class MapScene3D : IDisposable
 {
-    private const string Preference = "Craft.Map3D";
-    internal static bool Enabled
-    {
-        get => PlayerPrefs.GetInt(Preference,0) == 1;
-        set => PlayerPrefs.SetInt(Preference,value ? 1 : 0);
-    }
-
     private const int PatchSize = 6;
     private const float Step = .8660254f;
     private const float PX = ProceduralWorldGenerator.HexHorizontalStep / Step;

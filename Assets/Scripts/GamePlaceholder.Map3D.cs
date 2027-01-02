@@ -42,7 +42,6 @@ public sealed partial class GamePlaceholder
 
     private bool DrawWorld3D(Rect map, Rect viewport)
     {
-        if (!MapScene3D.Enabled) return false;
         if (mapScene?.World != world)
         {
             mapScene?.Dispose();

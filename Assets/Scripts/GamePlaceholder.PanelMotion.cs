@@ -11,61 +11,49 @@ public sealed partial class GamePlaceholder
     {
         private PanelKind kind;
         private int page;
-        private float openedAt;
+        private float elapsed, lastPaint;
 
         internal PanelMotion BeginPanelMotion(PanelKind next, int id, Rect bounds)
         {
+            // 首次真正画出页面才开始计时，布局与鼠标事件不推进动画。
+            if (Event.current.type != EventType.Repaint) return default;
+            float now = Time.unscaledTime;
             if (next != kind || id != page)
             {
                 kind = next;
                 page = id;
-                openedAt = Time.unscaledTime;
+                elapsed = 0f;
+                lastPaint = now;
             }
             if (kind == PanelKind.Closed) return default;
 
             bool dialog = kind is PanelKind.Picker or PanelKind.ShopDialog;
-            float elapsed = Time.unscaledTime - openedAt;
-            float duration = dialog ? .15f : .19f;
+            float duration = dialog ? .16f : .21f;
             if (elapsed >= duration) return default;
-            float remaining = 1f - Mathf.Clamp01(elapsed / duration);
-            return new PanelMotion(bounds, dialog, remaining * remaining * remaining);
+
+            // 首帧加载图集较慢时也保留中间帧，避免从最暗直接跳到最亮。
+            elapsed += Mathf.Clamp(now - lastPaint, 0f, 1f / 30f);
+            lastPaint = now;
+            float opacity = Mathf.SmoothStep(dialog ? .18f : .26f, 0f, elapsed / duration);
+            return new PanelMotion(bounds, opacity);
         }
     }
 
-    // 输入、布局和绘制经过同一个变换，退出作用域即恢复，避免影响导航和悬浮信息。
+    // 只在内容画完后统一渐亮。字体、描边、图标和点击区域始终使用最终像素坐标。
     private readonly struct PanelMotion : System.IDisposable
     {
-        private readonly Matrix4x4 matrix;
-        private readonly Color color;
         private readonly Rect bounds;
-        private readonly float remaining;
-        private readonly bool dialog;
+        private readonly float opacity;
 
-        internal PanelMotion(Rect bounds, bool dialog, float remaining)
+        internal PanelMotion(Rect bounds, float opacity)
         {
             this.bounds = bounds;
-            this.dialog = dialog;
-            this.remaining = remaining;
-            matrix = GUI.matrix;
-            color = GUI.color;
-            if (dialog)
-            {
-                GameUi.ScaleAt(1f - .037f * remaining, bounds.center);
-                GUI.color = new Color(color.r, color.g, color.b, color.a * (1f - .55f * remaining));
-            }
-            else
-            {
-                // 整页由略大过渡至原尺寸，四边始终铺满。统一压暗可避免多层背景相互透出。
-                GameUi.ScaleAt(1f + .018f * remaining, bounds.center);
-            }
+            this.opacity = opacity;
         }
 
         public void Dispose()
         {
-            if (remaining <= 0) return;
-            GUI.matrix = matrix;
-            GUI.color = color;
-            if (!dialog) PartySkin.Fill(bounds, new Color(.055f, .035f, .025f, .34f * remaining));
+            if (opacity > 0f) PartySkin.Fill(bounds, new Color(.06f, .04f, .025f, opacity));
         }
     }
 

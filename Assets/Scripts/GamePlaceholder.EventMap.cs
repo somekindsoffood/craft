@@ -120,13 +120,12 @@ public sealed partial class GamePlaceholder
             if(model.HasModel) eventModels.Add((IncidentTile(entry),model));
         }
         // 单独持有本页的渲染缓存，避免污染大地图的可见性、模型和选区。
-        if(MapScene3D.Enabled)
-        {
-            eventScene??=new MapScene3D(eventTerrain);
-            eventScene.Begin();
-            foreach(var (tile,model) in eventModels) eventScene.Place(tile,model);
-            if(eventScene.Draw(view.map,view.area)) return;
-        }
+        eventScene??=new MapScene3D(eventTerrain);
+        eventScene.Begin();
+        foreach(var (tile,model) in eventModels) eventScene.Place(tile,model);
+        if(eventScene.Draw(view.map,view.area)) return;
+
+        // 仅当设备无法渲染立体地形时使用备用地表，避免地图空白。
         if(!eventTerrain.groundTexture)
             eventTerrain.groundTexture=ProceduralWorldGenerator.RenderGround(eventTerrain,(int)view.pixels.x,(int)view.pixels.y);
         eventTerrain.foreground.Clear();

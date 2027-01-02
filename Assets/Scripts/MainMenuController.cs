@@ -18,7 +18,6 @@ public sealed partial class MainMenuController : MonoBehaviour
     private float volume = 0.8f;
     private bool fastMode;
     private bool fullscreen = true;
-    private bool map3D;
     private const string WidthKey = "Craft.ResolutionWidth", HeightKey = "Craft.ResolutionHeight";
     private List<Vector2Int> resolutions;
     private int resolutionIndex;
@@ -155,7 +154,6 @@ public sealed partial class MainMenuController : MonoBehaviour
         {
             resolutions = DisplaySizes();
             resolutionIndex = Mathf.Max(0, resolutions.IndexOf(SavedSize));
-            map3D = MapScene3D.Enabled;
             page = Page.Settings;
         }
         if (skin.MenuButton(new Rect(left, y + 178, 224, 46), "退出", secondary))
@@ -357,7 +355,7 @@ public sealed partial class MainMenuController : MonoBehaviour
 
     private void DrawSettings(float width, float height)
     {
-        var area = Dialog(width, height, 608, 754, "游戏设置");
+        var area = Dialog(width, height, 608, 700, "游戏设置");
         float nextVolume = Slider(new Rect(area.x, area.y + 66, area.width, 44), "主音量", volume, 0, 1, true);
         if (volume != nextVolume)
         {
@@ -381,15 +379,10 @@ public sealed partial class MainMenuController : MonoBehaviour
             $"当前画面 {Screen.width} × {Screen.height}　选择后点击应用", skin.body);
         fullscreen = nextFullscreen;
         y += 92;
-        GUI.Label(new Rect(area.x, y, 102, 40), "地图模式", skin.section);
-        float optionWidth = (area.width - 124) / 2;
-        if (skin.Button(new Rect(area.x + 112, y, optionWidth, 40), "2D 地图", !map3D)) map3D = false;
-        if (skin.Button(new Rect(area.xMax - optionWidth, y, optionWidth, 40), "3D 地图", map3D)) map3D = true;
-        skin.ThemeChooser(new Rect(area.x,y+54,area.width,98));
-        WorkshopCards.Chooser(new Rect(area.x,y+159,area.width,205),skin);
+        skin.ThemeChooser(new Rect(area.x,y,area.width,98));
+        WorkshopCards.Chooser(new Rect(area.x,y+105,area.width,205),skin);
         if (skin.MenuButton(new Rect(area.center.x - 100, area.yMax - 44, 200, 44), "应用并返回", primary))
         {
-            MapScene3D.Enabled = map3D;
             PlayerPrefs.SetInt(WidthKey, size.x);
             PlayerPrefs.SetInt(HeightKey, size.y);
             PlayerPrefs.SetInt("Craft.Fullscreen", fullscreen ? 1 : 0);

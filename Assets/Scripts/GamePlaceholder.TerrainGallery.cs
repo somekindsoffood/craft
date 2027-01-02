@@ -227,7 +227,7 @@ public sealed partial class GamePlaceholder
         for(int i=0;i<TerrainGallery.Sections.Length;i++)
             if (partySkin.Button(new Rect(146+i*144,13,136,38),TerrainGallery.Sections[i],!gallery.originals && gallery.section==i))
                 FocusGallery(i);
-        if (partySkin.Button(new Rect(722,13,136,38),MapScene3D.Enabled ? "2D 原图" : "完整地块",gallery.originals))
+        if (partySkin.Button(new Rect(722,13,136,38),"地块原图",gallery.originals))
             gallery.originals=!gallery.originals;
         if (!gallery.originals)
         {
