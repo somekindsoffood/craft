@@ -3,17 +3,19 @@ using UnityEngine;
 internal enum Cue
 {
     Click, City, Tavern, Forge, Lord, Drill, Market, Build, Guild, Move,
-    Battle, Customer, Work, Sold, Reward
+    Battle, Customer, Work, Sold, Reward,
+    FinishEquipment, FinishGem, FinishRune, FinishDecoration, ChestReveal, CommissionReward
 }
 
 // 主菜单和游戏共享播放器，切换场景时继续当前乐段。独立限流避免多队同帧移动时叠音。
 internal static class CraftAudio
 {
     private static AudioSource music, effects;
-    private static readonly AudioClip[] clips = new AudioClip[(int)Cue.Reward+1];
+    private static readonly AudioClip[] clips = new AudioClip[(int)Cue.CommissionReward+1];
     private static readonly float[] next = new float[clips.Length];
-    private static readonly float[] levels = { .24f,.52f,.54f,.5f,.52f,.48f,.44f,.48f,.54f,.28f,.67f,.54f,.4f,.48f,.54f };
+    private static readonly float[] levels = { .24f,.52f,.54f,.5f,.52f,.48f,.44f,.48f,.54f,.28f,.67f,.54f,.4f,.48f,.54f, .81f,.42f,.32f,.44f,.46f,.54f };
     private static int step;
+    private static int rewardFrame=-1;
     internal static AudioClip LoadMusic()
     {
         var march = Resources.Load<AudioClip>("Audio/AnvilMarch");
@@ -39,10 +41,14 @@ internal static class CraftAudio
     internal static void Play(Cue cue)
     {
         if (effects == null) return;
+        // 领奖、揭晓时屏蔽同次点击的普通按键声。教学和委托可能在同一帧一起完成。
+        if (cue==Cue.Click && rewardFrame==Time.frameCount) return;
         int i = (int)cue;
         float now = Time.unscaledTime;
         if (now < next[i]) return;
+        if(cue is Cue.CommissionReward or Cue.ChestReveal) rewardFrame=Time.frameCount;
         next[i] = now + (cue switch { Cue.Click => .055f, Cue.Move => .18f, Cue.Work => .45f,
+            Cue.CommissionReward => .45f, Cue.ChestReveal => .075f,
             Cue.Customer => 1f, Cue.Battle => 1f, _ => .22f });
         if (clips[i] == null) clips[i] = Resources.Load<AudioClip>("Audio/"+cue);
         if (clips[i] != null)

@@ -35,7 +35,7 @@ internal static class LandIndustry
         { I.Leather, I.Fur, I.Bone, I.Blood },
         { I.MagicStone, I.Soul, I.Leather, I.Fur },
         { I.RawGem, I.ProcessingSupply, I.Mineral, I.MagicStone },
-        { I.Decoration, I.Special, I.Rune, I.Soul },
+        { I.Decoration, I.Special, I.ManaShard, I.Soul },
     };
     private static readonly int[,] marketYield = { {4,2}, {6,3}, {9,4}, {12,6} };
     private static readonly int[,] normalYield = { {10,5}, {15,8}, {22,11}, {30,15} };
@@ -137,12 +137,13 @@ internal static class LandIndustry
         (!RequiresFeature(plan.kind) || Feature(w,tile)==plan.kind);
 
     // 以百分之一件计算，整件直接发，余数按百分比补一件。小批量产物也能获得加成。
-    public static int YieldHundredths(K kind,int level,int tier,int slot,bool bonus,int fair,bool market=false)
+    public static int YieldHundredths(K kind,int level,int tier,int slot,bool bonus,int fair,bool market=false,int industryBonus=0)
     {
-        // 特殊产业只增加基础材料副产，原石、加工品、卷轴及符文不增发。
+        // 特殊产业只增加基础材料副产，原石、加工品、卷轴及魔力残片不增发。
         int count=Special(kind) ? (slot < 2 ? 2+(level-1)/2 : !market && CitySupply.Basic(Product(kind,slot)) ? 3 : 1)
             : (market ? marketYield : normalYield)[level-tier,slot<2 ? 0 : 1];
-        return count*(100+(bonus && !Special(kind) && slot<2 ? 60 : 0)+10*fair);
+        int total=count*(100+(bonus && !Special(kind) && slot<2 ? 60 : 0)+10*fair);
+        return market ? total : (total*(100+industryBonus)+50)/100;
     }
 
     public static string ProductName(I type) => type switch
@@ -150,13 +151,13 @@ internal static class LandIndustry
         I.Mineral=>"矿物", I.Wood=>"木材", I.Leather=>"皮革", I.Fur=>"毛皮",
         I.Bone=>"骨骼", I.Blood=>"血液", I.MagicStone=>"魔石", I.Soul=>"灵魂",
         I.RawGem=>"原石", I.ProcessingSupply=>"加工材料", I.Decoration=>"装饰品",
-        I.Special=>"升星卷轴", I.Rune=>"符文", _=>throw new ArgumentException(nameof(type))
+        I.Special=>"升星卷轴", I.ManaShard=>"魔力残片", _=>throw new ArgumentException(nameof(type))
     };
 
     public static int Rank(I type,int tier) => type switch
     {
         I.RawGem=>Math.Min(3,tier), I.Decoration=>ItemRegistry.EquipmentTier(tier),
-        I.Special or I.Rune=>1, _=>tier
+        I.Special=>1, _=>tier
     };
 
     private static ItemQuality Quality(int level,Rng random)
@@ -169,20 +170,19 @@ internal static class LandIndustry
         return roll<normal ? ItemQuality.Normal : roll<fine ? ItemQuality.Fine : ItemQuality.Perfect;
     }
 
-    // 每批独立结算。原石和符文逐件生成，保留各自的词条。
-    public static void Produce(CityBuilding b,int tier,bool bonus,Rng rng,Action<GameItem,int> add,int fair=0,bool market=false)
+    // 每批独立结算。原石和魔力残片逐件生成，保留各自的词条。
+    public static void Produce(CityBuilding b,int tier,bool bonus,Rng rng,Action<GameItem,int> add,int fair=0,bool market=false,int industryBonus=0)
     {
         for (int i=0;i<4;i++)
         {
             var type=Product(b.kind,i);
-            int yield=YieldHundredths(b.kind,b.level,tier,i,bonus,fair,market);
+            int yield=YieldHundredths(b.kind,b.level,tier,i,bonus,fair,market,industryBonus);
             int amount=yield/100;
             if (yield%100>0 && rng.Next(100)<yield%100) amount++;
             int rank=Rank(type,tier);
-            if (type is I.RawGem or I.Rune)
+            if (type is I.RawGem or I.ManaShard)
             {
-                for (int j=0;j<amount;j++) add(type==I.Rune ?
-                    RuneRegistry.Definitions[rng.Next(RuneRegistry.Definitions.Count)].CreateInstance() : CitySupply.Pick(type,rank,rng),1);
+                for (int j=0;j<amount;j++) add(CitySupply.Pick(type,rank,rng),1);
                 continue;
             }
             var item=type switch

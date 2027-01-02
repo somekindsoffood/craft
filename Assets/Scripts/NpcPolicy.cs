@@ -85,9 +85,7 @@ public static class NpcPolicy
 
     public static long Power(MapWarband army)
     {
-        long result = 0;
-        foreach (var unit in army.Members)
-            result += unit.EstimateFormationPower(unit.formationCount);
+        long result = GameUnit.EstimateGroupPower(army.Members);
         foreach (var hero in army.Characters)
             result += hero.CombatPower;
         return result;

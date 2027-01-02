@@ -27,23 +27,97 @@ public sealed partial class GamePlaceholder
 
     private void PreviousGuestChoices()
     {
-        demandMode=demandMode is "品质" or "跳过条件" ? "交付" : "";
+        if(demandMode is "品质" or "跳过条件") demandPopup=false;
+        demandMode="";
     }
+
+    // 直接绑定本行，切换、滚动和多笔同名委托都不依赖上一次点开的菜单。
+    private bool DrawDeliveryActions(Rect row,Visitor v,int index)
+    {
+        var u=v.deal.units[index];
+        var order=u.order;
+        float y=row.yMax-51;
+        if(u.closed)
+        {
+            GUI.Label(new Rect(row.x,y,row.width,40),UnitStatus(u),guestStatus??=PartySkin.Label(16,PaperInk,true,true));
+            return false;
+        }
+        if(u.kind==DemandKind.加工 && !u.Active)
+        {
+            var accept=AtCenter(new Vector2(row.center.x,y+20),164,40);
+            if(!ChoiceBubble(accept,new GuestChoice("接取委托",Seal.Commission,null,TermTip(u,null),0,true,0),u.Editable))
+                return false;
+            demandPopup=false;
+            VisitFeedback(AcceptUnit(v,u));
+            return true;
+        }
+        bool gear=u.Line.Gear!=null;
+        float width=Mathf.Min(156,(row.width-30-(gear?84:0))*.5f);
+        float quickWidth=row.width>400?192:width;
+        float x=row.center.x-(width+8+quickWidth+(gear?84:0))*.5f;
+        var manual=new Rect(x,y,width,40);
+        var quick=new Rect(manual.xMax+8,y,quickWidth,40);
+        Mark(Hint.Manual,manual);
+        Mark(Hint.Deliver,quick);
+        if(ChoiceBubble(manual,new GuestChoice("手动交付",Seal.Reserve,null,
+            $"已交 {u.Line.delivered}/{u.Line.amount} · 打开背包选择交付物品",0,false,0),true))
+        {
+            demandPopup=false;
+            demandMode="";
+            demandIndex=index;
+            OpenVisitDelivery(order);
+            return true;
+        }
+        void Show(string mode)
+        {
+            demandIndex=index;
+            demandPopup=true;
+            demandMode=mode;
+            craftTip=null;
+            visitMessage="";
+        }
+        var batch=PreviewVisit(order,visitCap,allowFinished,previewStock:visitorStock);
+        bool ready=batch.Ready && (!u.Design || MatchingDesign(u)!=null);
+        var earned=ready?Earnable(u,batch).ToList():null;
+        int quote=ready?UnitQuote(v,u,earned):0;
+        string tip=quick.Contains(Event.current.mousePosition)?DemandSummary(u,batch)+
+            (ready?$"\n结算 {quote:N0} 金币":gear?"\n可检查品质上限和加工品保护，或手动交付。":""):null;
+        if(ChoiceBubble(quick,new GuestChoice("一键交付",Seal.Requisition,null,tip,0,true,quickWidth>=190?quote:0),ready))
+        {
+            if(v.hero!=null && !u.done && earned.Count<u.extras.Count(e=>e.kind!=ExtraKind.追加))
+                Show("跳过条件");
+            else
+            {
+                demandPopup=false;
+                demandMode="";
+                VisitFeedback(SubmitUnit(v,u,visitCap,allowFinished));
+            }
+            return true;
+        }
+        if(!gear) return false;
+        var cap=new Rect(quick.xMax+8,y+2,36,36);
+        var protect=new Rect(cap.xMax+4,cap.y,36,36);
+        bool open=demandPopup && demandIndex==index && demandMode=="品质";
+        if(VisitDeliveryOptions(cap,protect,open))
+        {
+            if(open) PreviousGuestChoices();
+            else Show("品质");
+            return true;
+        }
+        return false;
+    }
+    private GUIStyle guestStatus;
 
     private Rect DrawUnitActions(Visitor v,VisitUnit u,DealLayout layout)
     {
         var choices=GuestChoices(v,u);
-        bool group=demandMode=="交付" && !u.closed && u.Line?.Gear!=null;
-        Rect menu=layout.Choices(demandIndex,choices.Count,group,visitScroll.y);
-        if(group)
-        {
-            var frame=new Rect(menu.x,menu.y,menu.width,160);
-            ChoiceGroup(frame);
-        }
+        Rect menu=layout.Choices(demandIndex,choices.Count,visitScroll.y);
         for(int i=0;i<choices.Count;i++)
         {
-            Rect button=group && i<3 ? new Rect(menu.x+8,menu.y+8+49*i,menu.width-16,45):
-                new Rect(menu.x,menu.y+53*i+(group?9:0),menu.width,46);
+            Rect button=new Rect(menu.x,menu.y+53*i,menu.width,46);
+            if(choices[i].text=="讲价") Mark(Hint.Bargain,button);
+            if(choices[i].text=="接取委托") Mark(Hint.Accept,button);
+            if(demandMode=="讲价" && i==0) Mark(Hint.Price,button);
             if(ChoiceBubble(button,choices[i]))
             {
                 craftTip=null;
@@ -98,8 +172,10 @@ public sealed partial class GamePlaceholder
         }
         else
         {
-            HallGlyph(new Rect(r.x+10,r.y+8,30,30),c.sign);
-            var label=new Rect(r.x+41,r.y,r.width-(c.cost>0?112:51),r.height);
+            bool compact=r.width<140;
+            float side=compact?22:30;
+            HallGlyph(new Rect(r.x+(compact?6:10),r.center.y-side/2,side,side),c.sign);
+            var label=new Rect(r.x+(compact?29:41),r.y,r.width-(compact?36:c.cost>0?112:51),r.height);
             style.fontSize=Mathf.Clamp(Mathf.FloorToInt(label.width/Math.Max(1,c.text.Length)),13,17);
             GUI.Label(label,c.text,style);
             if(c.cost>0) ChargeMark(r.xMax-72,r.y+10,-c.cost);
@@ -161,7 +237,7 @@ public sealed partial class GamePlaceholder
             for(int i=0;i<9;i++)
             {
                 var grade=(Q)i;
-                Add(EquipmentQualityRules.Label(grade),Seal.Rank,()=>{visitCap=grade;Go("交付");},
+                Add(EquipmentQualityRules.Label(grade),Seal.Rank,()=>{visitCap=grade;PreviousGuestChoices();},
                     "一键交付时允许使用的最高品质",accent:visitCap==grade);
             }
             Back();
@@ -177,6 +253,7 @@ public sealed partial class GamePlaceholder
         if(demandMode=="结束")
         {
             string warning="已发报酬保留，暂存物品退还。";
+            if(!u.done && u.Line?.Gear!=null) warning+="\n影响该项基础要求对应的店铺口碑。";
             if(u.kind==DemandKind.加工 && u.Active && !u.done) warning+="未归还的来料需按价值的 120% 赔付。";
             if(v.hero!=null) warning+="放弃后无法招募该英雄。";
             if(u.Active && !u.done && v.office!=null) warning+="声望 −"+VisitPenalty(o);
@@ -184,30 +261,6 @@ public sealed partial class GamePlaceholder
             Back();
             return choices;
         }
-        if(demandMode=="交付")
-        {
-            var batch=PreviewVisit(o,visitCap,allowFinished);
-            var earned=Earnable(u,batch).ToList();
-            string summary=$"已交 {u.Line.delivered}/{u.Line.amount} · "+DemandSummary(u,batch);
-            void Deliver()
-            {
-                if(v.hero!=null && !u.done && earned.Count<u.extras.Count(x=>x.kind!=ExtraKind.追加))
-                    Go("跳过条件");
-                else HandIn();
-            }
-            Add("一键交付",Seal.Requisition,batch.Ready?Deliver:null,summary,accent:true,
-                coins:batch.Ready?UnitQuote(v,u,earned):0);
-            if(u.Line.Gear!=null)
-            {
-                Add("上限 · "+EquipmentQualityRules.Label(visitCap),Seal.Rank,()=>Go("品质"),"设置一键交付的品质上限");
-                Add(allowFinished?"允许额外加工":"保护额外加工",Seal.Equipment,()=>allowFinished=!allowFinished,
-                    "切换一键交付时是否允许交出带有额外加工的装备。",accent:!allowFinished);
-            }
-            Add("手动选择",Seal.Reserve,()=>OpenVisitDelivery(o),summary);
-            Back();
-            return choices;
-        }
-
         if(u.Selling)
         {
             Add("买入 "+SaleCost(u)+" 金币",Seal.Market,()=>Report(PurchaseUnit(v,u)),
@@ -222,28 +275,14 @@ public sealed partial class GamePlaceholder
                 Add("另购 "+u.more.price+" 金币",Seal.Chest,()=>Report(PurchaseUnit(v,u,true)),
                     "单独购买求购物品\n"+Bundle(u.more));
         }
-        else
-        {
-            if(!u.Active && !u.done)
-                Add("接取委托",Seal.Commission,()=>Report(AcceptUnit(v,u)),
-                    $"第 {Today+o.duration} 回合结束前交付\n"+TermTip(u,null),accent:true);
-            if(u.Active || u.kind!=DemandKind.加工)
-            {
-                if(u.Design)
-                {
-                    var design=MatchingDesign(u);
-                    Add("交付设计图",Seal.Contract,design==null?null:HandIn,
-                        design?.title??"需要同族未使用的设计图",accent:true);
-                }
-                else Add("交付",Seal.Requisition,()=>Go("交付"),
-                    $"已交 {u.Line.delivered}/{u.Line.amount} · 一键交付或手动选取",accent:u.Active || u.done);
-            }
-        }
+        else if(!u.Active && !u.done)
+            Add("接取委托",Seal.Commission,()=>Report(AcceptUnit(v,u)),
+                $"第 {Today+o.duration} 回合结束前交付\n"+TermTip(u,null),accent:true);
         if(u.Editable)
         {
             if(!u.haggled) Add("讲价",Seal.Gold,()=>Go("讲价"),"选择讲价幅度，查看充能消耗和失败风险。");
-            if(u.extras.Exists(x=>!x.changed)) Add("协商",Seal.Contract,()=>Go("协商"),"选择一项附加需求进行更换。");
-            if(d.CanRefresh(u))
+            if(!LessonGuest(v) && u.extras.Exists(x=>!x.changed)) Add("协商",Seal.Contract,()=>Go("协商"),"选择一项附加需求进行更换。");
+            if(!LessonGuest(v) && d.CanRefresh(u))
                 Add("推荐商品",Seal.Loot,()=>Report(Recommend(v,u)),"刷新本项及附加需求。",d.RefreshCost(u));
             if(u.Selling && !u.asked)
                 Add("求购",Seal.Market,()=>Report(AskForGoods(v,u)),"询问访客是否还有其他货物。",d.AskCost(u));

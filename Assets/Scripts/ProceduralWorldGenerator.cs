@@ -138,6 +138,7 @@ public sealed class MarketGood
     {
         if (isEquipment) return;
         quality = (int)ItemQualityRules.Normalize((ItemQuality)quality);
+        if (ManaShard.Find(definitionId) is ManaShard shard) displayName=shard.item.displayName;
         if (definitionId != CraftRelic.CanonicalId(definitionId) && CraftRelic.Find(definitionId) is CraftRelic relic)
         {
             definitionId = relic.id;

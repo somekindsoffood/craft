@@ -86,8 +86,8 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(26, 342, w, 30), hint, smallStyle);
         bool enabled = GUI.enabled;
         GUI.enabled = enabled && owner && (confirmRetire || arenaLineup.Count == series.size);
-        bool start = GUI.Button(new Rect(26, height-136, w*.61f, 48),
-            confirmRetire ? "返回选择" : $"挑战第 {match} 场  ·  {series.Format}", buttonStyle);
+        bool start = WorkshopChoice(new Rect(26, height-136, w*.61f, 48),
+            confirmRetire ? "返回选择" : $"挑战第 {match} 场  ·  {series.Format}");
         if (start && confirmRetire)
         {
             start = false;
@@ -95,8 +95,8 @@ public sealed partial class GamePlaceholder
         }
         GUI.enabled = enabled && owner;
         string claim = hasPrize ? $"领取 {series.wins} 胜奖励" : "放弃本届";
-        if (GUI.Button(new Rect(36+w*.61f, height-136, w*.39f-10, 48),
-            confirmRetire ? "确认" + claim : claim, mapInfoButtonStyle))
+        if (WorkshopChoice(new Rect(36+w*.61f, height-136, w*.39f-10, 48),
+            confirmRetire ? "确认" + claim : claim))
         {
             if (confirmRetire) serviceNotice = FinishArena(activeTeam, hasPrize ? "提前领奖" : "已放弃本届");
             else confirmRetire = true;
@@ -169,8 +169,9 @@ public sealed partial class GamePlaceholder
             var rng = activities.rng;
             var chest = TreasureChest.Create(rng.Next(3), (ChestSize)(wins-1), tier, rng);
             int pending = team.Bag.Pending.Count;
-            prize = "获得 " + TreasureChest.Award(team.Bag, chest, craftBlessing, rng);
-            AlertPlayer("竞技场奖励",new(){(chest.item.definitionId,prize.Contains("×2") ? 2 : 1)});
+            var icons = new System.Collections.Generic.List<(string,int)>();
+            prize = "获得 " + TreasureChest.Award(team.Bag, chest, craftBlessing, icons);
+            AlertPlayer("竞技场奖励",icons);
             if (team.Bag.Pending.Count > pending) prize += "（溢出待领取）";
         }
         return $"{reason} · 结算 {wins} 胜档，{prize}";

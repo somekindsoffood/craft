@@ -8,12 +8,11 @@ public sealed partial class GamePlaceholder
 
     private bool DrawEquipmentCollection(Rect panel)
     {
-        partySkin.Panel(panel);
-        GUI.Label(new Rect(panel.x + 20, panel.y + 12, 135, 32), "装备收藏室", headingStyle);
-        if (PageCloseButton(panel)) return false;
-        if (panel.width > 690)
-            GUI.Label(new Rect(panel.x + 168, panel.y + 17, panel.width - 295, 25),
-                "每张图纸的每种品质首次制成时得分，重复制造只累计件数。", smallStyle);
+        StockLedger.Board(panel,panel.y+122,panel.yMax-16);
+        LedgerHeading(new Rect(panel.x,panel.y,244,56),AtelierIcon.Collection,"装备收藏室",null);
+        if(WorkshopCards.CloseButton(LedgerCloseArea(panel,60))) return false;
+        GUI.Label(new Rect(panel.x+221,panel.y+14,panel.width-330,30),
+            "每种品质首次制成时获得收藏点，重复制造只累计件数。",partySkin.body);
 
         var collection = blacksmithWorkshop.BlueprintProficiency.Collection;
         float left = panel.x + 20;
@@ -24,14 +23,11 @@ public sealed partial class GamePlaceholder
             var progress = collection.ForRank(rank);
             Rect tab = new Rect(left + (rank - 1) * step, panel.y + 53, step - 5, 61);
             bool selected = rank == collectionRank;
-            partySkin.Tile(tab, selected, tab.Contains(Event.current.mousePosition));
-            GUI.Label(new Rect(tab.x, tab.y + 3, tab.width, 24), $"{rank} 阶", selected ? activeTabStyle : tabStyle);
-            GUI.Label(new Rect(tab.x, tab.y + 25, tab.width, 20),
-                $"{progress.Completion * 100f:0.##}%", partySkin.caption);
-            Rect track = new Rect(tab.x + 10, tab.yMax - 11, tab.width - 20, 4);
-            ShopFill(track, PartySkin.Rule);
-            if (progress.Points > 0)
-                ShopFill(new Rect(track.x, track.y, Mathf.Max(1, track.width * progress.Completion), 4), PartySkin.Teal);
+            partySkin.ChoiceFrame(tab,selected,tab.Contains(Event.current.mousePosition));
+            GUI.Label(new Rect(tab.x,tab.y+3,tab.width,24),$"{rank} 阶",selected?partySkin.onJade:partySkin.strong);
+            GUI.Label(new Rect(tab.x,tab.y+24,tab.width,20),
+                $"{progress.Completion*100f:0.##}%",selected?partySkin.bright:partySkin.caption);
+            partySkin.MasteryBar(new Rect(tab.x+16,tab.yMax-15,tab.width-32,9),progress.Completion);
             if (GUI.Button(tab, GUIContent.none, GUIStyle.none) && !selected)
             {
                 collectionRank = rank;
@@ -40,7 +36,7 @@ public sealed partial class GamePlaceholder
         }
 
         var tier = collection.ForRank(collectionRank);
-        GUI.Label(new Rect(left, panel.y + 121, width, 25),
+        GUI.Label(new Rect(left, panel.y + 126, width, 25),
             $"{collectionRank} 阶  ·  {tier.Blueprints.Count} 张图纸    制成 {tier.Produced:N0} 件    " +
             $"收藏 {tier.Points:N0} / {tier.TotalPoints:N0} 点", labelStyle);
         GUI.Label(new Rect(left, panel.y + 147, width, 22),
@@ -80,7 +76,7 @@ public sealed partial class GamePlaceholder
         GUI.EndScrollView();
 
         GUI.BeginGroup(new Rect(left, panel.y + 174, width, 42));
-        ShopFill(new Rect(0, 0, width, 42), PartySkin.Teal);
+        DrawChoiceBackground(new Rect(0,0,width,42),true,false);
         float x = -collectionScroll.x;
         GUI.Label(new Rect(x, 0, nameWidth, 42), "装备图纸", partySkin.onJade);
         GUI.Label(new Rect(x + nameWidth, 0, column, 42), "总数", partySkin.bright);

@@ -9,7 +9,7 @@ internal static class ChestRewards
 {
     internal enum Reward { Materials, Gear, Blueprint, Rune, Raw, Gem, GemPlan, Scroll, Supplies, Decoration, Relic, Module, Tool }
     private static readonly string[] labels =
-        { "制造材料", "成品装备", "装备图纸", "符文", "原石", "成品宝石", "宝石图纸", "升星卷轴", "加工品", "装饰材料", "圣遗物", "工具模块", "主工具" };
+        { "制造材料", "成品装备", "装备图纸", "魔力残片", "原石", "成品宝石", "宝石图纸", "升星卷轴", "加工品", "装饰材料", "圣遗物", "工具模块", "主工具" };
     // 行与 ChestType 一致，列与 Reward 一致。
     private static readonly int[][] weights =
     {
@@ -27,19 +27,19 @@ internal static class ChestRewards
         public readonly Reward reward;
         public readonly int weight;
         public readonly string label;
-        public readonly Func<RuneDefinition, bool> rune;
+        public readonly Func<int,Random,int> affinity;
         public readonly EquipmentQuality minimum;
         public readonly Func<EquipmentDefinition, bool> equipment;
         public readonly int? family;
 
         public Option(Reward reward, int weight, string label = null,
-            Func<RuneDefinition, bool> rune = null, EquipmentQuality minimum = EquipmentQuality.Fine,
+            Func<int,Random,int> affinity = null, EquipmentQuality minimum = EquipmentQuality.Fine,
             Func<EquipmentDefinition, bool> equipment = null, int? family = null)
         {
             this.reward = reward;
             this.weight = weight;
             this.label = label ?? labels[(int)reward];
-            this.rune = rune;
+            this.affinity = affinity;
             this.minimum = minimum;
             this.equipment = equipment;
             this.family = family;
@@ -47,10 +47,17 @@ internal static class ChestRewards
     }
 
     private static Option ByType(int weight, RuneType type) =>
-        new(Rune, weight, RuneRules.TypeLabel(type) + "符文", d => d.runeType == type);
+        new(Rune, weight, RuneRules.TypeLabel(type) + "倾向魔力残片", (_,_) => (int)type);
     private static Option ByOrigin(int weight, RuneOrigin origin) =>
-        new(Rune, weight, RuneRules.OriginLabel(origin) + "符文", d => d.origin == origin);
-    private static bool Dragon(RuneDefinition d) => d.displayName is "龙牙" or "龙息" or "逆鳞" or "龙珠" or "霜龙";
+        new(Rune, weight, RuneRules.OriginLabel(origin) + "倾向魔力残片", (_,_) => Origin(origin));
+    private static int Origin(RuneOrigin origin) => ManaShard.OriginAffinity(origin);
+    // 延续龙骨宝箱原来的龙牙、龙息/逆鳞、霜龙、龙珠所属类型。
+    private static int DragonAffinity(int tier,Random rng) => (int)(tier switch
+    {
+        1=>RuneType.Battle,
+        2=>rng.Next(2)==0 ? RuneType.Destruction : RuneType.Guardian,
+        _=>RuneType.Element
+    });
 
     private static bool Ranged(EquipmentDefinition d) => d.category is "弓" or "弩" or "火枪" or "大炮";
     private static bool Armor(EquipmentDefinition d) =>
@@ -78,34 +85,34 @@ internal static class ChestRewards
         },
         {
             new(ChestType.Supplies, "黑铁", new(Materials,20), new(Gear,30,"防具",equipment:Armor), new(Blueprint,20,"防具图纸",equipment:Armor), ByOrigin(15,RuneOrigin.Earth), new(Module,15,"加工模块"))
-                { gear = d => d.category is "铠甲" or "装甲" or "盾牌" or "战锤", race = DecorationRace.Dwarf, rune = d => d.runeType == RuneType.Guardian },
+                { gear = d => d.category is "铠甲" or "装甲" or "盾牌" or "战锤", race = DecorationRace.Dwarf, affinities = new[]{(int)RuneType.Guardian} },
             new(ChestType.Arsenal, "战旗", new(Gear,35), ByType(20,RuneType.Battle), ByType(15,RuneType.Guardian), new(Blueprint,20,"制式图纸",equipment:d=>BlueprintCatalog.For(d.id).Level(BlueprintTrait.制式)>=0), new(Module,10,"锻造模块"))
                 { gear = d => d.category is "剑" or "战斧" or "长矛" or "护手", race = DecorationRace.Human },
             new(ChestType.Runes, "符文", new(Rune,65), new(Scroll,10), new(Module,20,"符文模块"), new(Tool,5,"魔法主工具")) { gear = d => d.category is "法杖" or "戒指" or "护身符" }
         },
         {
             new(ChestType.Jewels, "冰霜", new(Raw,30,"霜蓝原石",family:1), ByType(25,RuneType.Element), new(Gem,15,"霜蓝宝石",family:1), new(GemPlan,15), new(Module,15,"宝石模块"))
-                { gear = d => d.category is "法杖" or "法袍" or "戒指", series = new[] {1}, rune = d => d.origin == RuneOrigin.Void },
+                { gear = d => d.category is "法杖" or "法袍" or "戒指", series = new[] {1}, affinities = new[]{Origin(RuneOrigin.Void)} },
             new(ChestType.Dungeon, "黄金", new(Raw,25,"曜金原石",family:4), new(Gear,25,"精良以上装备",minimum:EquipmentQuality.Excellent), new(Decoration,15), new(Module,20,"装饰模块"), new(Tool,5), new(Scroll,10))
                 { gear = d => d.category is "戒指" or "护身符" or "铠甲", series = new[] {4}, race = DecorationRace.Human,
-                  rune = d => d.origin is RuneOrigin.StarSea or RuneOrigin.Creation },
+                  affinities = new[]{Origin(RuneOrigin.StarSea),Origin(RuneOrigin.Creation)} },
             new(ChestType.Workshop, "秘匠", new(Blueprint,35), new(Scroll,25), new(Supplies,10), new(Module,20), new(Tool,10))
                 { gear = d => d.category is "科学部件" or "强化石", race = DecorationRace.Dwarf }
         },
         {
-            new(ChestType.Supplies, "龙骨", new(Materials,20), new(Rune,25,"龙族符文",Dragon), new(Gear,20,"重型装备",equipment:Heavy), new(Blueprint,20,"重型图纸",equipment:Heavy), new(Module,15,"锻造模块"))
+            new(ChestType.Supplies, "龙骨", new(Materials,20), new(Rune,25,"龙族魔力残片",DragonAffinity), new(Gear,20,"重型装备",equipment:Heavy), new(Blueprint,20,"重型图纸",equipment:Heavy), new(Module,15,"锻造模块"))
                 { gear = Heavy, series = new[] {0}, race = DecorationRace.Dwarf },
             new(ChestType.Runes, "血月", ByType(30,RuneType.Curse), ByType(25,RuneType.Destruction), new(Raw,15,"暮紫原石",family:3), new(Module,20,"符文模块"), new(Relic,10))
-                { gear = d => d.category is "匕首" or "剑" or "法杖", series = new[] {3,5}, rune = d => d.origin == RuneOrigin.Underworld },
+                { gear = d => d.category is "匕首" or "剑" or "法杖", series = new[] {3,5}, affinities = new[]{Origin(RuneOrigin.Underworld)} },
             new(ChestType.Jewels, "星辉", new(Raw,25), new(GemPlan,30), new(Gem,15), new(Module,20,"宝石模块"), new(Tool,10,"加工主工具"))
-                { gear = d => d.category is "法杖" or "戒指" or "护身符", series = new[] {5,4}, race = DecorationRace.Elf, rune = d => d.origin == RuneOrigin.StarSea }
+                { gear = d => d.category is "法杖" or "戒指" or "护身符", series = new[] {5,4}, race = DecorationRace.Elf, affinities = new[]{Origin(RuneOrigin.StarSea)} }
         },
         {
             new(ChestType.Runes, "深渊", ByOrigin(25,RuneOrigin.Void), ByOrigin(25,RuneOrigin.Chaos), new(Raw,15,"虚空原石",family:6), new(Relic,15), new(Module,20,"魔法模块"))
                 { gear = d => d.category is "匕首" or "法杖" or "法袍", series = new[] {6} },
             new(ChestType.Arsenal, "王冠", new(Gear,30,"精良以上装备",minimum:EquipmentQuality.Excellent), new(Decoration,15), new(Blueprint,25,"特殊图纸",equipment:d=>BlueprintCatalog.For(d.id).Count>0), new(Module,20,"装饰模块"), new(Tool,10))
                 { gear = d => d.category is "头盔" or "戒指" or "护身符", race = DecorationRace.Human,
-                  rune = d => d.origin == RuneOrigin.Creation || d.runeType == RuneType.Guardian },
+                  affinities = new[]{Origin(RuneOrigin.Creation),(int)RuneType.Guardian} },
             new(ChestType.Dungeon, "万象", new(Blueprint,25), new(Rune,20), new(GemPlan,20), new(Scroll,15), new(Module,15), new(Tool,5))
         },
         {
@@ -154,7 +161,7 @@ internal static class ChestRewards
     private static readonly (int min, int max)[] gemStats =
         { (40,90), (55,110), (70,135), (90,155), (110,180), (130,200), (150,220) };
 
-    internal static int RollRuneMagic(int rank, Random rng) => 1 + Pick(magic[rank-1],rng);
+    internal static int RollShardTier(int rank, Random rng) => 1 + Pick(magic[rank-1],rng);
 
     private static int Pick(int[] row, Random rng, int total = 100)
     {
@@ -174,7 +181,7 @@ internal static class ChestRewards
         public Func<EquipmentDefinition, bool> gear;
         public int[] series;
         public DecorationRace? race;
-        public Func<RuneDefinition, bool> rune;
+        public int[] affinities = Array.Empty<int>();
 
         public Pool(ChestType type, string name = null, params Option[] themes)
         {
@@ -186,7 +193,11 @@ internal static class ChestRewards
                 throw new InvalidOperationException($"宝箱权重合计错误 {name}");
         }
 
-        private int ThemeDraws(ChestSize size) => themes.Length == 0 ? 0 : themeCounts[(int)size];
+        internal int ThemeCount => themes.Length;
+        internal int CommonCount => common.Length;
+        internal (string label,int weight) Chance(bool themed,int index) => themed
+            ? (themes[index].label,themes[index].weight) : (labels[index],common[index]);
+        internal int ThemeDraws(ChestSize size) => themes.Length == 0 ? 0 : themeCounts[(int)size];
 
         public void Describe(ChestSize size, List<string> lines)
         {
@@ -222,18 +233,21 @@ internal static class ChestRewards
                 case Materials:
                     int count = rng.Next(4,6);
                     var bundle = MaterialBundle(rank,count,rng);
+                    // 先按配方合并同种材料，再整批放大。每批至少给 5 个，补足用量很少的辅料。
+                    int batches = MaterialBatches(size);
                     var details = new List<string>();
                     foreach (var pair in bundle)
                     {
                         GameItem mat = ItemRegistry.CreateInstance(pair.Key);
                         mat.SetQuality(rng.Next(100) < 5 + rank * 5 ? ItemQuality.Perfect : ItemQuality.Fine);
-                        items.Add(mat.ToInventoryItem(pair.Value));
-                        string text = $"{mat.QualityLabel}{mat.displayName} ×{pair.Value}";
+                        int quantity = Math.Max(5, pair.Value) * batches;
+                        items.Add(mat.ToInventoryItem(quantity));
+                        string text = $"{mat.QualityLabel}{mat.displayName} ×{quantity}";
                         if (details.Count > 0 && details[details.Count-1].Length < 18)
                             details[details.Count-1] += "    " + text;
                         else details.Add("    " + text);
                     }
-                    return prefix + $"{rank}阶制造材料（{count} 件配方）\n" + string.Join("\n",details);
+                    return prefix + $"{rank}阶制造材料（{count} 种配方各 {batches} 份）\n" + string.Join("\n",details);
                 case Supplies:
                     var recipe = One(Recipes(rank),rng);
                     var supplies = EquipmentRefinementRules.GetRequirements(recipe.category, recipe.type, recipe.rank);
@@ -273,8 +287,9 @@ internal static class ChestRewards
                     for (int i = 1; i < copies; i++) items.Add(item.Duplicate().ToInventoryItem());
                     return prefix + $"{rank}阶{item.QualityLabel}{item.displayName} ×{copies} · 强化点 {item.processingPoints}";
                 case Rune:
-                    items.Add(ChooseRune(rank,option,rng).CreateInstance().ToInventoryItem());
-                    break;
+                    var shard=ChooseShard(rank,option,rng);
+                    items.Add(shard.ToInventoryItem());
+                    return prefix+$"{shard.displayName} ×1";
                 case Raw:
                 case Gem:
                 case GemPlan:
@@ -330,22 +345,16 @@ internal static class ChestRewards
             return One(preferred.Count == 0 ? all : preferred,rng);
         }
 
-        private RuneDefinition ChooseRune(int rank, Option option, Random rng)
+        private GameItem ChooseShard(int rank,Option option,Random rng)
         {
-            int cost = RollRuneMagic(rank,rng);
-            if (option.rune != null)
+            int tier=RollShardTier(rank,rng);
+            int? affinity=option.affinity?.Invoke(tier,rng);
+            if(!affinity.HasValue && rng.Next(100)<60)
             {
-                var matches = RuneRegistry.Definitions.Where(option.rune).ToList();
-                int delta = matches.Min(d => Math.Abs(d.magic-cost));
-                return One(matches.FindAll(d => Math.Abs(d.magic-cost) == delta),rng);
+                var preferred=affinities.Concat(themes.Where(t=>t.affinity!=null).Select(t=>t.affinity(tier,rng))).ToList();
+                if(preferred.Count>0) affinity=One(preferred,rng);
             }
-            var all = RuneRegistry.Definitions.Where(d => d.magic == cost).ToList();
-            if (rng.Next(100) < 60)
-            {
-                var preferred = all.FindAll(d => rune?.Invoke(d) == true || themes.Any(t => t.rune?.Invoke(d) == true));
-                if (preferred.Count > 0) return One(preferred,rng);
-            }
-            return One(all,rng);
+            return ManaShard.Roll(tier,rng,affinity);
         }
 
         private GameItem Stone(int tier, int rank, Option option, Func<string,bool> unavailable, Random rng, out string plan)
@@ -389,6 +398,15 @@ internal static class ChestRewards
                 { quality = Stat(), luster = Stat(), pattern = Stat(), sourceStoneCount = level });
             return gem;
         }
+
+        private static int MaterialBatches(ChestSize size) => size switch
+        {
+            ChestSize.Small => 2,
+            ChestSize.Medium => 3,
+            ChestSize.Large => 4,
+            ChestSize.Huge => 5,
+            _ => throw new ArgumentOutOfRangeException(nameof(size))
+        };
 
         // 优先分散装备类别，保留完整配方的用量。最多重抽三次，避免集中到单一主材。
         private static Dictionary<string,int> MaterialBundle(int rank, int count, Random rng)

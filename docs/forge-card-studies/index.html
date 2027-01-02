@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>图纸卡面 · 工坊设计对照</title>
+<style>
+:root{color-scheme:dark;--gold:#f4d5a0;--ink:#ede6d5;--muted:#afbbb9;--line:#9db9ac32;--back:#101b1d;--serif:STZhongsong,"Songti SC",SimSun,serif}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 46% 0,#213738 0,#142426 39%,#0d181b 84%) fixed;color:var(--ink);font:15px/1.5 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{width:min(1232px,94vw);margin:auto;padding:34px 0 26px}
+button,a,select{font:inherit;color:inherit;cursor:pointer;transition:color .16s,background .16s,box-shadow .16s,border-color .16s}
+a{text-underline-offset:4px}button,select{outline-offset:4px;border:0;background:none;padding:0}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #fdde96}
+button:hover,a:hover{color:#ffe9ae}
+header,.bar,.title,.picker,.tabs,.crest,footer,.choice .name,.nav{display:flex;align-items:center}
+header,.bar,footer{justify-content:space-between;gap:16px;flex-wrap:wrap}
+header{padding:0 8px 22px;border-bottom:1px solid var(--line)}
+.title{gap:15px}
+.crest{color:var(--gold);height:56px;width:48px;justify-content:center}
+.crest svg{width:100%}
+h1,h2,p{margin:0}
+h1,h2{font-family:var(--serif);color:#ffebc8}
+h1{font-size:clamp(24px,2.4vw,32px);letter-spacing:.08em;line-height:1.4}
+h2{font-size:22px;letter-spacing:.04em}
+.sub{margin-top:5px;color:var(--muted);font-size:13px;letter-spacing:.025em}
+.picker{gap:10px}
+.picker label{font-size:14px;color:#c9d3cf}
+.nav{height:40px;border-radius:6px;border:1px solid #d0b9816b;overflow:hidden;background:#0e191bd1}
+.nav button{display:grid;place-items:center;width:38px;height:100%;color:var(--gold);font-family:serif;font-size:26px;line-height:1}
+.nav button:hover,.tabs button:hover{background:#f5dcab12}
+.nav select{width:197px;font-size:15px;padding:4px 10px 4px 13px;letter-spacing:.01em;outline-offset:-2px;border-right:1px solid var(--line);border-left:1px solid var(--line)}
+optgroup,option{background:#1b2829}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(12px,2vw,35px);padding:18px 1.6% 28px;max-width:1150px;margin:auto}
+.choice{width:100%;text-align:center;outline-offset:8px;position:relative}
+.choice .name{justify-content:center;gap:12px;font:600 clamp(17px,1.43vw,21px)/1.4 var(--serif);letter-spacing:.05em;margin:0 auto 12px}
+.letter{font:600 16px/25px Georgia,serif;color:var(--gold);height:26px;width:26px;display:inline-block;border-radius:50%;background:#112022;border:1px solid #dcbc7d7a}
+.choice img{display:block;width:100%;height:auto;aspect-ratio:8/15;border-radius:7px;box-shadow:0 9px 18px #0005;transition:box-shadow .2s}
+.choice:hover img {box-shadow:0 0 0 2px #ffefc95e,0 9px 25px #0006}
+.choice[aria-pressed=true] .name{color:var(--gold)}
+.choice[aria-pressed=true] .letter{color:#182421;background:var(--gold);border-color:var(--gold)}
+.choice[aria-pressed=true] img{box-shadow:0 0 0 3px #101c1d,0 0 0 5px #e3bc74,0 9px 26px #0007}
+.choice[aria-pressed=true]:after{content:"";display:block;width:10px;height:10px;background:#efcb89;box-shadow:0 0 0 2px #392d1f;position:absolute;left:calc(50% - 5px);bottom:-9px;transform:rotate(45deg)}
+.bar{padding:22px 8px 16px;border-top:1px solid var(--line)}
+.tabs{gap:4px;border:1px solid var(--line);background:#0e181bb0;border-radius:6px;padding:4px}
+.tabs button{padding:7px 18px;border-radius:4px;color:#c8d0c8;font-size:14px}
+.tabs button[aria-pressed=true]{background:#edcf96;color:#192320;font-weight:600}
+#scene{width:100%;display:block;cursor:zoom-in;border-radius:8px;overflow:hidden;background:#111d21;box-shadow:0 4px 20px #0003}
+#scene img{width:100%;height:auto;display:block}
+#note{font-size:14px;margin:13px 6px;color:#bccac6}
+footer{color:var(--muted);font-size:13px;border-top:1px solid var(--line);margin-top:22px;padding:20px 5px 0}
+footer a{color:var(--gold);margin-left:14px}
+dialog{padding:0;max-width:98vw;width:max-content;max-height:94vh;border:0;background:none;overflow:auto;cursor:zoom-out}
+dialog::backdrop{background:#040809ec}
+dialog img{display:block;max-width:none}
+dialog button{background:#0e191be0;color:white;font-size:26px;position:fixed;right:16px;top:12px;width:40px;height:40px;border-radius:50%}
+@media(max-width:950px){main{padding-top:20px}.cards{gap:17px;padding-left:1%;padding-right:1%}.choice .name{font-size:16px;gap:5px}.title{gap:9px}.nav select{width:175px}.picker label{display:none}.tabs button{padding:6px 10px}.crest{width:34px}}
+@media(max-width:720px){.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 9%;padding:16px 4% 24px}.nav,.picker,.tabs{width:100%}.nav select,.tabs button{flex:1}.tabs button{white-space:nowrap;font-size:13px;padding:7px 5px}.bar{padding:18px 0 12px}header{gap:10px;padding:0 0 14px}.title{padding-left:6px}.choice .name{font-size:16px}.sub{font-size:12px}footer a{margin-left:0;margin-right:14px}footer{gap:9px}dialog img{max-width:230vw}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="title">
+<span class="crest" aria-hidden="true"><svg viewBox="0 0 48 56" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M24 2 44 12V36L24 53 4 36V12Z"/><path d="m7 14 17-8 17 8M7 35l17 14 17-14" opacity=".48"/><path d="m24 10 1.8 5.1L31 17l-5.2 1.7L24 24l-1.8-5.3L17 17l5.2-1.9Z" fill="currentColor" stroke="none"/><path d="M10 24h10l2 3h16c0 4-5 5-8 5-3 4 2 5 2 7H17l4-5-2-4c-5 0-8-3-9-6Z" fill="currentColor" stroke="none"/></svg></span>
+<div><h1>工坊图纸卡面</h1><p class="sub">早期四稿对照　<a href="production/index.html">查看新版镶边和 3 秒制作动画</a></p></div>
+</div>
+<div class="picker"><label for="item">对照图纸</label><div class="nav">
+<button id="prev" title="上一张图纸" aria-label="上一张图纸">‹</button>
+<select id="item" aria-label="选择图纸"></select>
+<button id="next" title="下一张图纸" aria-label="下一张图纸">›</button>
+</div></div>
+</header>
+<section class="cards" aria-label="四种卡牌设计" id="cards"></section>
+<section>
+<div class="bar">
+<div><h2 id="title" aria-live="polite"></h2><p class="sub" id="desc"></p></div>
+<div class="tabs" id="tabs" aria-label="预览场景">
+<button aria-pressed="true">一至七阶</button>
+<button aria-pressed="false">装备制造</button>
+<button aria-pressed="false">宝石加工</button>
+</div>
+</div>
+<button type="button" id="scene" title="查看原始尺寸"><img id="strip" alt="选中设计的预览"></button>
+<p id="note"></p>
+</section>
+<footer><span>Unity 测试场景 · 点击下方预览图可放大，按 Esc 关闭。</span>
+<div><a href="screens/compare.png" target="_blank">四款对照图</a><a id="blank" target="_blank">查看无字底图</a></div></footer>
+</main>
+<dialog id="zoom" aria-label="原始尺寸预览"><img alt=""><button aria-label="关闭预览">×</button></dialog>
+<script>
+const $ = id => document.getElementById(id);
+const styles = [
+ ['forge','炉火铜铸','暗铁、黄铜与红皮横幅，底纹取自铁砧。'],
+ ['grove','月桂手札','月桂枝条包住画面，深绿横幅衬着浅色叶纹。'],
+ ['orrery','星辰仪轨','靛蓝珐琅搭配金色星轨，浅色星图托住配方。'],
+ ['kiln','白瓷龙纹','白瓷双龙环抱金边，孔雀青横幅下铺着浅色鳞纹。']
+];
+const names = ['铁剑','雾影短匕','战弓','星语','秘银铠甲','誓约胜利之剑','诸神黄昏','星织兜帽','星陨','大法师之杖','余烬','冰川之泪','翡翠摇篮','黄昏舞会','诸王失落的太阳'];
+const ranks = [1,2,3,4,5,6,7,5,7,7,1,2,3,4,5];
+const scenes = ['tiers','shop','gemshop'];
+const notes = [
+ '从左到右依次为一至七阶。左上角显示阶位，圆框内的底色随阶位变化，框上的纹样和徽记代表图纸特性。',
+ '装备制造预览中已选中战弓。收藏、精锻追踪和材料追踪保留在横幅两侧，工艺选项和下单按钮在右栏。',
+ '宝石加工预览中已选中黄昏舞会。宝石与装备沿用同一套卡面尺寸，技能说明和选料按钮在右栏。'
+];
+const chooser = $('item'), cards = $('cards'), tabs = $('tabs'), zoom = $('zoom');
+let index=6, style=0, scene=0;
+for(const [caption,first,end] of [['装备 · 一至七阶',0,7],['更多双特性图纸',7,10],['宝石 · 一至五阶',10,15]]){
+  const group = document.createElement('optgroup');
+  group.label = caption;
+  for(let i=first;i<end;i++) group.append(new Option(ranks[i]+' 阶  ·  '+names[i],i));
+  chooser.append(group);
+}
+styles.forEach(([key,name],i)=>{
+ const b=document.createElement('button');
+ b.className='choice';
+ b.innerHTML='<span class="name"><span class="letter">'+'ABCD'[i]+'</span>'+name+'</span><img width="384" height="720" alt="">';
+ b.addEventListener('click',()=>{style=i;refreshScene()});
+ cards.appendChild(b);
+});
+function showItem(n){
+ index=(n+names.length)%names.length;
+ chooser.value=String(index);
+ styles.forEach(([key,name],i)=>{
+  const image=cards.children[i].querySelector('img');
+  image.src='cards/'+key+'-'+index+'.png';
+  image.alt=name+' · '+names[index];
+ });
+}
+function refreshScene(){
+ const [key,name,desc]=styles[style];
+ $('title').textContent='ABCD'[style]+'　'+name;
+ $('desc').textContent=desc;
+ $('strip').src='screens/'+key+'-'+scenes[scene]+'.png';
+ $('strip').alt=name+' · '+tabs.children[scene].textContent;
+ $('note').textContent=notes[scene];
+ $('blank').href='frames/'+key+'.png';
+ [...cards.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===style)));
+ [...tabs.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===scene)));
+}
+[...tabs.children].forEach((b,i)=>b.onclick=()=>{scene=i;refreshScene()});
+chooser.onchange=()=>showItem(+chooser.value);
+$('next').onclick=()=>showItem(index+1);
+$('prev').onclick=()=>showItem(index-1);
+$('scene').onclick=()=>{
+ const image=zoom.querySelector('img');
+ image.src=$('strip').src;image.alt=$('strip').alt;
+ zoom.showModal();zoom.scrollLeft=0;zoom.scrollTop=0;
+};
+zoom.onclick=()=>zoom.close();
+document.addEventListener('keydown',e=>{
+ if(zoom.open || e.target===chooser || e.ctrlKey || e.altKey || e.metaKey) return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();showItem(index+(e.key==='ArrowRight'?1:-1))}
+ const i='abcd'.indexOf(e.key.toLowerCase());
+ if(i>=0 && e.key.length===1) {style=i;refreshScene()}
+});
+showItem(index);refreshScene();
+</script>
+</body>
+</html>

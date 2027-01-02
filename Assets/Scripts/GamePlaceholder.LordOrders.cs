@@ -83,20 +83,54 @@ public sealed partial class GamePlaceholder
                 Mathf.Clamp((e.rank+1)/2,1,4),rng,army.id+"_extra"+army.Characters.Count);
             if(h==null || !army.TryAddCharacter(h))break;
         }
-        int safety=0;
-        while(NpcPolicy.Power(army)<job.referencePower && safety++<20)
-        {
-            var u=army.Members[rng.Next(army.Members.Count)].Copy();
-            if(!army.TryAddUnit(u))break;
-        }
-        int remaining=job.referencePower-army.Characters.Sum(x=>x.CombatPower);
-        foreach(var u in army.Members)
-        {
-            int full=Math.Max(1,(int)u.EstimateFormationPower(u.maxFormationCount));
-            u.formationCount=Math.Clamp(Mathf.RoundToInt((float)remaining*u.maxFormationCount/full),1,u.maxFormationCount);
-            remaining-=(int)u.EstimateFormationPower(u.formationCount);
-        }
+        FitBountyFormations(army,job.referencePower,rng);
         job.needs[0].name=$"悬赏敌军 · 实际战力 {NpcPolicy.Power(army):N0}";
+    }
+
+    // 按满编战力决定所需队数，再按比例分配兵力。英雄先占预算，避免末尾堆积单人队。
+    private static void FitBountyFormations(MapWarband army,int target,Rng rng)
+    {
+        if(army.Members.Count==0) return;
+        long budget=Math.Max(0L,(long)target-army.Characters.Sum(h=>(long)h.CombatPower));
+        long Full(GameUnit u)=>u.EstimateFormationPower(u.maxFormationCount);
+        int Minimum(GameUnit u)=>Math.Min(2,u.maxFormationCount);
+        long capacity=army.Members.Sum(Full);
+        int templates=army.Members.Count;
+        while(capacity<budget && army.FreeCombatSlots>0)
+        {
+            var extra=army.Members[rng.Next(templates)].Copy();
+            if(!army.TryAddUnit(extra)) break;
+            capacity+=Full(extra);
+        }
+        long reserve=army.Members.Sum(u=>(long)u.EstimateFormationPower(Minimum(u)));
+        while(army.Members.Count>1)
+        {
+            int last=army.Members.Count-1;
+            var unit=army.Members[last];
+            long full=Full(unit);
+            if(capacity-full<budget && reserve<=budget) break;
+            capacity-=full;
+            reserve-=unit.EstimateFormationPower(Minimum(unit));
+            army.RemoveUnitAt(last);
+        }
+        foreach(var unit in army.Members)
+        {
+            int min=Minimum(unit);
+            reserve-=unit.EstimateFormationPower(min);
+            long full=Full(unit);
+            long share=Math.Min(budget-reserve,budget*full/Math.Max(1,capacity));
+            int best=army.Members.Count==1 ? 1 : min;
+            int power=unit.EstimateFormationPower(best);
+            for(int n=best+1;n<=unit.maxFormationCount;n++)
+            {
+                int value=unit.EstimateFormationPower(n);
+                if(Math.Abs(share-value)<Math.Abs(share-power)) { best=n; power=value; }
+                if(value>=share) break;
+            }
+            unit.formationCount=best;
+            budget=Math.Max(0,budget-power);
+            capacity-=full;
+        }
     }
 
     private void AdvanceLordMission(DistrictIncident e,MissionType type,GatheringResult result=null)
@@ -181,7 +215,7 @@ public sealed partial class GamePlaceholder
             return n.Matches(x.equipment) && x.equipment.quality<=cap &&
                 (!protect || !EquipmentSalvage.Modified(x.equipment) && x.equipment.socketedGems.Count==0 && x.equipment.socketedRunes.Count==0);
         return x.item!=null && (n.goal switch{
-            G.物资=>x.item.definitionId==n.id,G.符文=>x.item.type==ItemType.Rune,G.宝石=>x.item.type==ItemType.Gem,_=>false});
+            G.物资=>x.item.definitionId==n.id,G.符文=>x.item.type==ItemType.ManaShard,G.宝石=>x.item.type==ItemType.Gem,_=>false});
     }
 
     private bool ValidReinforcements(LordCommission j,DistrictOrder force,bool checkAssignments)
@@ -208,14 +242,14 @@ public sealed partial class GamePlaceholder
         if(!missionManager.IsAccepted(m) || m.IsComplete || j.PowerNeed is not {Left:>0} || m.expiresDay<BuildingDay ||
             m.publisher.ownerFactionId!=j.issuer || j.summons && !CanSummon(m.publisher) || !AidAvailable(o) ||
             playerTeams.Base.encounter!=null || ledger.aid.Any(a=>a.order==o && a!=j.escort) ||
-            j.escort==null && MissingPoint(o.goal)!=null || !ValidReinforcements(j,force,true)) return false;
+            !ValidReinforcements(j,force,true)) return false;
         if(j.escort==null)
         {
             j.escort=new CityAid{order=o,kind=AidKind.Attack,pledgedDay=Today};
             ledger.aid.Add(j.escort);
-            SpendPoint(o.goal);
         }
         j.escort.contingent=new DistrictOrder {goal=o.goal,heroes=force.heroes.ToList(),units=force.units.ToList()};
+        foreach(var h in force.heroes) MarkDeployed(h);
         j.RecordPower(force.Power);
         FinishLordStep(m);
         return true;
@@ -304,6 +338,8 @@ public sealed partial class GamePlaceholder
         var j=m.commission;
         if(!m.IsComplete || j.claimed || missionManager.IsAccepted(m))return;
         j.claimed=true;
+        CraftAudio.Play(Cue.CommissionReward);
+        CommissionPaid(j.kind==K.战役支援?0:m.reward.gold);
         var lord=FactionRegistry.Find(j.issuer);
         if(m.reward.gold>0 && j.kind!=K.战役支援) EarnGold(m.reward.gold);
         lord?.GainReputation(m.reward.reputation);
@@ -321,7 +357,7 @@ public sealed partial class GamePlaceholder
             }
             else if(TreasureChest.IsChest(x.item?.definitionId))
             {
-                labels.Add(TreasureChest.Award(inventory,x,craftBlessing,guilds.rng));continue;
+                labels.Add(TreasureChest.Award(inventory,x,craftBlessing));continue;
             }
             else inventory.Receive(x);
             labels.Add(p.Label);

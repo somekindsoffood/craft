@@ -492,6 +492,7 @@ public sealed class GameUnit
         AttackRules.Normalize(ref attackMethod, ref attackType, attackRange, attackPower, magicPower);
         if (equipmentSlots != null)
             foreach (var slot in equipmentSlots) slot?.RestoreEfficiency();
+        UnitRegistry.RefreshFormationLimit(this);
         // 旧档缺少暴击伤害，不能把缺失字段当作玩家主动设置的 0% 回复率。
         if (criticalDamage != 0) return;
         morale = maxMorale = 100;
@@ -513,10 +514,31 @@ public sealed class GameUnit
     public bool IsInjured => isInjured;
     public int CombatPower => EstimateFormationPower(1);
 
-    public int EstimateFormationPower(int count)
+    public int EstimateFormationPower(int count, int sameTypeCount = 0)
     {
         if (count <= 0 || !IsAlive || IsInjured) return 0;
-        return BattleActor.FromUnitStack(this, BattleTeam.Left, 0, count).EstimateCombatPower();
+        return BattleActor.FromUnitStack(this, BattleTeam.Left, 0, count).EstimateCombatPower(sameTypeCount);
+    }
+
+    // 地图、出征预览和 NPC 决策均按实际参战的同兵种总数估算。
+    internal static long EstimateGroupPower(IReadOnlyList<GameUnit> units)
+    {
+        if (units.Count == 0) return 0;
+        var counts = new Dictionary<string, int>();
+        foreach (var u in units)
+        {
+            if (!u.IsAlive || u.IsInjured || u.formationCount <= 0 || string.IsNullOrEmpty(u.id)) continue;
+            counts.TryGetValue(u.id, out int count);
+            counts[u.id] = count + u.formationCount;
+        }
+        long power = 0;
+        foreach (var u in units)
+        {
+            int count = 0;
+            if (!string.IsNullOrEmpty(u.id)) counts.TryGetValue(u.id, out count);
+            power += u.EstimateFormationPower(u.formationCount, count);
+        }
+        return power;
     }
     /// <summary>
     /// 单个单位的招募价格。若未显式指定，则按位阶自动推导：
@@ -828,7 +850,7 @@ public static class UnitRegistry
         RegisterDwarfUnits();
     }
 
-    // 满编人数与基础攻击效率成对配置，装备和技能加成在战斗入场时计算。
+    // 基准人数与攻击效率同时用作旧档迁移的标尺。实际满编上限统一由 FormationLimit 计算。
     private static readonly Dictionary<string, (int count, int efficiency)> Formations = new()
     {
         ["human_militia"] = (32, 105),
@@ -925,6 +947,34 @@ public static class UnitRegistry
         Register(CreateDragonKnight());     // case21 龙骑士
     }
 
+    private static int FormationLimit(int rank, int count) => rank >= 3 ? count + 1 : count;
+
+    // 高阶多一人相当于额外增加 13%～33% 兵力。适当降低单兵生命和攻击效率。
+    private static float EliteScale(int rank, int count) => rank switch
+    {
+        6 => .94f,
+        7 => count == 3 ? .8f : .85f,
+        _ => 1f
+    };
+
+    // 仅迁移旧上限的编队，保留实际人数、伤员和已配发装备。
+    internal static void RefreshFormationLimit(GameUnit unit)
+    {
+        if (unit.rank < 3 || unit.id == null || !Formations.TryGetValue(unit.id, out var old)
+            || unit.maxFormationCount != old.count) return;
+        float scale = EliteScale(unit.rank, old.count);
+        if (scale != 1f)
+        {
+            int oldLife = Mathf.Max(1, unit.maxHealth);
+            unit.maxHealth = Mathf.Max(1, Mathf.RoundToInt(oldLife * scale));
+            if (unit.health > 0)
+                unit.health = Mathf.Clamp(Mathf.RoundToInt(unit.health * (float)unit.maxHealth / oldLife), 1, unit.maxHealth);
+            unit.attackEfficiency += Mathf.RoundToInt(old.efficiency * scale) - old.efficiency;
+        }
+        unit.restoredFormationLimit = FormationLimit(unit.rank, old.count);
+        unit.maxFormationCount = Mathf.Max(unit.restoredFormationLimit, unit.TotalUnitCount);
+    }
+
     private static GameUnit CreateUnit(string id, string name, int rank, int health,
         AttackMethod method, AttackType attackType, int attackPower,
         int magicPower, int physicalDefense, int magicDefense, int shield, int speed,
@@ -936,6 +986,8 @@ public static class UnitRegistry
         UnitRace unitRace = UnitRace.Human, int recruitCost = 0)
     {
         var formation = Formations[id];
+        float scale = EliteScale(rank, formation.count);
+        health = Mathf.RoundToInt(health * scale);
         var unit = new GameUnit
         {
             id = id,
@@ -959,7 +1011,7 @@ public static class UnitRegistry
             attackType = attackType,
             attackCount = 1,
             attackTargetCount = 1,
-            attackEfficiency = formation.efficiency,
+            attackEfficiency = Mathf.RoundToInt(formation.efficiency * scale),
             meleeCounterCount = meleeCounterCount,
             meleeCounterEfficiency = meleeCounterEfficiency,
             rangedCounterCount = rangedCounterCount,
@@ -970,7 +1022,7 @@ public static class UnitRegistry
             attackRange = attackRange,
             accentColor = color
         };
-        unit.maxFormationCount = formation.count;
+        unit.maxFormationCount = FormationLimit(rank, formation.count);
         unit.formationCount = unit.maxFormationCount;
         unit.Normalize();
         return unit;
@@ -1002,7 +1054,7 @@ public static class UnitRegistry
     {
         var template = registeredUnits.Find(candidate => candidate.id == unit.id);
         if (template == null || !Formations.TryGetValue(unit.id, out var original)) return;
-        unit.attackEfficiency += template.attackEfficiency - original.efficiency;
+        unit.attackEfficiency += template.attackEfficiency - Mathf.RoundToInt(original.efficiency * EliteScale(template.rank, original.count));
         unit.skills = template.skills.ConvertAll(skill => skill.Copy());
     }
 

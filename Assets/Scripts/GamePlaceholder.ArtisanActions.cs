@@ -7,19 +7,39 @@ public sealed partial class GamePlaceholder
     private Skill pendingAction;
     private Skill BlueprintAction => cityTool == CityTool.Blueprints && blacksmithInterfaceOpen &&
         pendingAction is Skill.神来一笔 or Skill.触类旁通 ? pendingAction : Skill.None;
-    private Texture2D artisanActionArt;
+    private static Texture2D artisanActionArt;
+    private static readonly RectInt[] actionCells =
+    {
+        new(24,36,453,432), new(546,9,423,479), new(1038,16,488,470),
+        new(47,507,412,494), new(522,517,459,481), new(1021,515,505,485)
+    };
     private GUIStyle actionClock;
 
-    private void DrawActionMedal(Rect r, Skill skill)
+    internal static void DrawActionMedal(Rect r, Skill skill)
     {
-        if (Event.current.type!=EventType.Repaint) return;
-        artisanActionArt ??= Resources.Load<Texture2D>("UI/ArtisanActions");
-        int index=(int)skill-1;
-        float side=artisanActionArt.width/3f;
-        DrawCutout(r,artisanActionArt,new Rect(index%3*side,index/3*side,side,side));
+        if (Event.current.type!=EventType.Repaint || skill==Skill.None) return;
+        if (!artisanActionArt) artisanActionArt=Resources.Load<Texture2D>("UI/ArtisanActions");
+        PartySkin.DrawCutout(r,artisanActionArt,actionCells[(int)skill-1]);
     }
 
-    private void DrawArtisanActions(Rect first)
+    // 选择工匠和工匠简介使用相同的图标顺序和解锁说明。
+    internal static Skill DrawMasterSkills(Rect row,ArtisanMaster master,GUIStyle label)
+    {
+        float width=row.width/2;
+        var hovered=Skill.None;
+        for(int slot=0;slot<2;slot++)
+        {
+            var skill=ArtisanActions.For(master,slot==1);
+            var cell=new Rect(row.x+width*slot,row.y,width,row.height);
+            DrawActionMedal(new Rect(cell.x,cell.y,cell.height,cell.height),skill);
+            if(GUI.enabled && cell.Contains(Event.current.mousePosition)) hovered=skill;
+            cell.xMin+=cell.height+3;
+            GUI.Label(cell,(slot==0?"初始 · ":$"{ArtisanActions.UnlockLevel} 级 · ")+skill,label);
+        }
+        return hovered;
+    }
+
+    private void DrawArtisanActions(Rect portrait)
     {
         var smith=blacksmithWorkshop.Artisan;
         if (smith==null || smith.master==ArtisanMaster.None) return;
@@ -27,11 +47,11 @@ public sealed partial class GamePlaceholder
         for (int slot=0;slot<2;slot++)
         {
             var skill=ArtisanActions.For(smith.master,slot==1);
-            var cell=new Rect(first.x+slot*(first.width+5),first.y,first.width,first.height);
+            var cell=ArtisanSkillSlot(portrait,slot);
             bool locked=slot==1 && smith.level<ArtisanActions.UnlockLevel;
             int cd=actions.Remaining(skill);
             bool ready=actions.Ready(smith,skill);
-            bool hover=GUI.enabled && cell.Contains(Event.current.mousePosition);
+            bool hover=GUI.enabled && (Event.current.mousePosition-cell.center).sqrMagnitude<cell.width*cell.width*.226f;
             string active=actions.ActiveLabel(skill);
             if (hover)
             {
@@ -43,16 +63,16 @@ public sealed partial class GamePlaceholder
                 partySkin.Glow(cell.center,cell.width*1.65f,active==null?PartySkin.Gold:PartySkin.Teal);
             var tint=GUI.color;
             if (!ready && active==null) GUI.color*=new Color(.45f,.45f,.49f,.91f);
-            DrawActionMedal(PartySkin.Inset(cell,hover && ready ? -2 : 0),skill);
+            DrawActionMedal(PartySkin.Inset(cell,hover && ready ? 6 : 8),skill);
             GUI.color=tint;
             if (!ready)
             {
                 actionClock??=PartySkin.Label(14,CountdownInk,true,true);
-                var tag=new Rect(cell.xMax-29,cell.yMax-15,30,18);
+                var tag=AtCenter(new Vector2(cell.center.x,cell.yMax-10),38,18);
                 ShopFill(tag,active!=null ? PartySkin.Teal : Walnut,6);
                 GUI.Label(tag,locked ? "Lv10" : active!=null ? "生效" : cd.ToString(),actionClock);
             }
-            if (!ready || !GUI.Button(cell,GUIContent.none,GUIStyle.none)) continue;
+            if (!ready || !ClickPart(cell,hover)) continue;
             if (skill is Skill.神来一笔 or Skill.触类旁通)
             {
                 OpenCityTool(CityTool.Blueprints);
@@ -82,7 +102,7 @@ public sealed partial class GamePlaceholder
     private void DrawActionDialog(Rect view)
     {
         var panel=AtCenter(view.center,594,272);
-        partySkin.Panel(panel);
+        StockLedger.Board(panel,panel.y+112,panel.yMax-98);
         if (PageCloseButton(panel)) {pendingAction=Skill.None;shopOverlay=ShopOverlay.None;return;}
         DrawActionMedal(new Rect(panel.x+28,panel.y+25,88,88),pendingAction);
         GUI.Label(new Rect(panel.x+136,panel.y+32,315,34),pendingAction.ToString(),partySkin.heading);
@@ -113,7 +133,7 @@ public sealed partial class GamePlaceholder
             && tracker.GetMasteryPoints(d.id)<BlueprintProficiencyTracker.MasteryLimit);
         var panel=AtCenter(view.center,556,290);
         ShopFill(view,new Color(0,0,0,.58f));
-        partySkin.Panel(panel);
+        StockLedger.Board(panel,panel.y+83,panel.yMax-80);
         if (PageCloseButton(panel)) {blueprintUpgradeOpen=false;return;}
         DrawActionMedal(new Rect(panel.x+24,panel.y+16,65,65),Skill.触类旁通);
         GUI.Label(new Rect(panel.x+105,panel.y+30,304,32),"触类旁通  ·  "+gear.displayName,partySkin.heading);

@@ -34,12 +34,89 @@ public sealed partial class GamePlaceholder
     private InventorySystem lastTradeBag;
     private WorldLocation lastMarket;
 
+    // 左键详情与右键批量菜单分开，市集和交易事件使用同一套定位及关闭规则。
+    private int tradeInfoSide;
+    private Vector2 tradePoint,tradeInfoScroll;
+    private Rect tradeInfoBox;
+    private GUIStyle tradeInfoText;
+
+    private void OpenTradeInfo(bool sell)
+    {
+        tradeInfoSide=sell ? 1 : 2;
+        tradePoint=Event.current.mousePosition;
+        tradeInfoScroll=Vector2.zero;
+        tradeInfoBox=default;
+        tradeMenuSide=0;
+        GUI.FocusControl(null);
+    }
+
+    private bool BeginTradeGrid()
+    {
+        bool enabled=GUI.enabled;
+        var e=Event.current;
+        if(tradeInfoSide==0 || !enabled) return enabled;
+        bool inside=tradeInfoBox.Contains(e.mousePosition);
+        if(!inside && e.type==EventType.MouseDown) tradeInfoSide=0;
+        // 点击弹窗内的数量、确认和滚动条时，不能同时选中底下的格子。
+        if(inside && (e.isMouse || e.type==EventType.ScrollWheel)) GUI.enabled=false;
+        return enabled;
+    }
+
+    private bool TradeHover(Rect area) => GUI.enabled && area.Contains(Event.current.mousePosition) &&
+        !(tradeInfoSide!=0 && tradeInfoBox.Contains(Event.current.mousePosition)) &&
+        !(openTradeFilter!=null && tradeOptions.Contains(Event.current.mousePosition));
+
+    private Rect TradeWindow(Rect bounds,string title,string details,EquipmentItem gear=null,bool action=true,bool amounts=false)
+    {
+        tradeInfoText??=new GUIStyle(partySkin.body) {wordWrap=true,alignment=TextAnchor.UpperLeft,richText=true};
+        PartySkin.Tint(tradeInfoText,PartySkin.Ink);
+        // 为底部的返回、余额和交易提示保留空间。
+        bounds.yMax-=48;
+        var summary=gear==null ? null : new PartySkin.EquipmentTip(partySkin,gear,GetItemIcon,InventorySystem.EquipmentDetailsHeld);
+        var text=new GUIContent(details ?? "");
+        float w=Mathf.Min(bounds.width-16,amounts?534:gear!=null?450:396);
+        float inner=w-46;
+        float gearHeight=summary?.TradeContents(new Rect(0,0,inner,0)) ?? 0;
+        float textHeight=string.IsNullOrEmpty(details) ? 0 : Mathf.Ceil(tradeInfoText.CalcHeight(text,inner))+5;
+        float textY=gearHeight+(gearHeight>0 && textHeight>0 ? 8 : 0);
+        float full=textY+textHeight;
+        float footer=action ? 60 : 13;
+        float height=Mathf.Min(bounds.height-16,Mathf.Max(40,full)+45+footer);
+        float x=tradePoint.x+10,y=tradePoint.y+8;
+        if(x+w>bounds.xMax-8) x=tradePoint.x-w-10;
+        if(y+height>bounds.yMax-8) y=tradePoint.y-height-8;
+        x=Mathf.Clamp(x,bounds.x+8,bounds.xMax-w-8);
+        y=Mathf.Clamp(y,bounds.y+8,bounds.yMax-height-8);
+        var box=tradeInfoBox=new Rect(Mathf.Round(x),Mathf.Round(y),w,height);
+        if(box.Contains(Event.current.mousePosition)) { craftTip=null;ItemKinds.ClearHover(); }
+        partySkin.HoverPaper(box,true);
+        GUI.Label(new Rect(box.x+14,box.y+4,w-58,28),title,partySkin.onJade);
+        if(GUI.Button(new Rect(box.xMax-40,box.y+3,36,30),"×",partySkin.onJade)) tradeInfoSide=0;
+        var body=new Rect(box.x+15,box.y+43,w-28,height-footer-43);
+        bool scroll=full>body.height;
+        if(scroll) tradeInfoScroll=GUI.BeginScrollView(body,tradeInfoScroll,new Rect(0,0,inner,full));
+        else { tradeInfoScroll=Vector2.zero; GUI.BeginGroup(body); }
+        if(Event.current.type==EventType.Repaint)
+        {
+            if(gearHeight>0) summary.TradeContents(new Rect(0,0,inner,gearHeight));
+            if(textHeight>0) GUI.Label(new Rect(0,textY,inner,textHeight),text,tradeInfoText);
+        }
+        if(scroll) GUI.EndScrollView(); else GUI.EndGroup();
+        if(action) PartySkin.Fill(new Rect(box.x+12,box.yMax-55,w-24,1),PartySkin.Rule);
+        return new Rect(box.x+14,box.yMax-46,w-28,34);
+    }
+
+    private static Rect TradeAction(Rect row,bool amounts=false) =>
+        new(row.x,row.y,amounts ? 166 : row.width,row.height);
+    private static Rect TradeQuantity(Rect row) =>
+        new(row.x+174,row.y,row.width-174,row.height);
+
     private void BeginTradeInput()
     {
         if (lastTradeBag!=MarketBag || lastMarket!=cityInterfaceLocation)
         {
             quantityFocus=null;
-            tradeMenuSide=0;
+            tradeInfoSide=tradeMenuSide=0;
             openTradeFilter=null;
             lastTradeBag=MarketBag; lastMarket=cityInterfaceLocation;
             tradeBuys.Clear();tradeSales.Clear();
@@ -82,6 +159,7 @@ public sealed partial class GamePlaceholder
         tradePopup.y=Mathf.Clamp(tradePopup.y,panel.y,panel.yMax-tradePopup.height);
         partySkin.Panel(tradePopup);
         var row=new Rect(tradePopup.x+6,tradePopup.y+6,tradePopup.width-12,36);
+        if(tradeMenuSide==2) Mark(Hint.Buy,row);
         string label=$"{action} {n} 组";
         if(price.HasValue) TradeAmount(row,price.Value,label);
         else GUI.Label(row,label,partySkin.strong);
@@ -96,6 +174,8 @@ public sealed partial class GamePlaceholder
         bool quick=(e.control || e.command) && !right && !Teaching;
         selection.Pick(list,entry,!Teaching && e.shift,right);
         tradingNotice=null;
+        tradeInfoSide=0;
+        if(!right && !quick && selection.current!=null) OpenTradeInfo(sell);
         if(right && entry!=null)
         {
             tradeMenuSide=sell?1:2;
@@ -171,7 +251,9 @@ public sealed partial class GamePlaceholder
 
     private void ChooseAmount(Rect area,MarketGood g)
     {
-        if(AmountButtons(area,StockCount(g),ref buyAmount))
+        int stock=StockCount(g);
+        bool suggest=LessonNeeds(g.definitionId) && stock<=lessonShortages[g.definitionId] && StockCost(g,stock)<=gold;
+        if(AmountButtons(area,stock,ref buyAmount,suggest))
         {
             int max=StockMax(g);
             buyAmount=Mathf.Clamp(buyAmount,1,Math.Max(1,max));
@@ -179,7 +261,7 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private bool AmountButtons(Rect area,int limit,ref int buyAmount)
+    private bool AmountButtons(Rect area,int limit,ref int buyAmount,bool suggestMax=false)
     {
         if(limit<=1) return false;
         int previous=buyAmount;
@@ -189,6 +271,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(area.x+2*w,area.y,w*1.5f,34),buyAmount.ToString(),partySkin.strong);
         if(partySkin.Button(new Rect(area.x+3.5f*w,area.y,w,34),"+")) buyAmount++;
         if(partySkin.Button(new Rect(area.x+4.5f*w,area.y,w,34),"+10")) buyAmount+=10;
+        if(suggestMax && buyAmount<limit) Mark(Hint.Amount,new Rect(area.x+5.5f*w,area.y,w*1.5f,34));
         if(partySkin.Button(new Rect(area.x+5.5f*w,area.y,w*1.5f,34),"最大")) buyAmount=limit;
         buyAmount=Mathf.Clamp(buyAmount,1,limit);
         return previous!=buyAmount;
@@ -196,6 +279,7 @@ public sealed partial class GamePlaceholder
 
     private void BuyBatch()
     {
+        tradeInfoSide=0;
         var visible=OrderedGoods();
         var rows=visible.Where(tradeBuys.chosen.Contains).ToList();
         int before=gold,count=0;
@@ -261,6 +345,7 @@ public sealed partial class GamePlaceholder
 
     private void SellBatch()
     {
+        tradeInfoSide=0;
         int before=gold;
         var rows=OrderedStock().Where(tradeSales.chosen.Contains).ToList();
         foreach(var item in rows) SellInventoryItem(item);
@@ -268,12 +353,11 @@ public sealed partial class GamePlaceholder
         if(rows.Count>1) tradingNotice=$"卖出 {rows.Count-tradeSales.chosen.Count}/{rows.Count} 组，获得 {gold-before} 金币";
     }
 
-    // 图片右上角是单价或兑换代价，右下角单独显示库存。左上角留给物品状态。
     private void TradeDetails(Rect cell, bool chosen, double? price, int count = 0, string paymentId = null)
     {
         if (Event.current.type != EventType.Repaint) return;
         var art = InventorySystem.SlotGrid.Art(cell);
-        if (chosen) RequirementCheck(art);
+        if (chosen) PartySkin.SelectionMark(art);
         if (count > 0) partySkin.StackCount(art, count.ToString());
         if (paymentId != null) ItemPrice(art, "3", paymentId);
         else if (price.HasValue) ItemPrice(art, price.Value.ToString("#,0.##"));
@@ -282,12 +366,14 @@ public sealed partial class GamePlaceholder
     private void ItemPrice(Rect art, string text, string paymentId = null, bool contribution = false)
     {
         if (Event.current.type != EventType.Repaint) return;
-        float available = Mathf.Max(1, art.width - 12);
+        float available = Mathf.Max(1, art.width - (art.width>=110 ? 42 : 12));
         float size = Mathf.Min(24, art.height * .26f);
         while (size > 15 && size + 1 + partySkin.NumberWidth(text, size) > available) size--;
         float width = partySkin.NumberWidth(text, size);
-        var anchor = new Vector2(art.xMax - 4, art.y + 3 + size / 2);
-        float scale = Mathf.Min(1, available / (size + 1 + width));
+        float totalWidth = size + 1 + width;
+        float scale = Mathf.Min(1, available / totalWidth);
+        float right = art.xMax - 4;
+        var anchor = new Vector2(right, art.y + 3 + size / 2);
         var old = GUI.matrix;
         if (scale < 1) GameUi.ScaleAt(scale, anchor);
         try

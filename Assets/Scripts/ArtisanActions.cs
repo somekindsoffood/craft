@@ -136,7 +136,8 @@ public sealed partial class BlacksmithWorkshopSystem
             BlacksmithFunction.Enchanting => MagicTools.Capacity,
             _ => 0
         };
-        return BaseCapacity + ArtisanGrowth.CapacityBonus(Artisan) + 120 * TechnologyTree[GlobalTechnology.Station(station)] + tools;
+        int talent = ArtisanGrowth.CapacityBonus(Artisan, station);
+        return BaseCapacity + 120 * TechnologyTree[GlobalTechnology.Station(station)] + tools + talent;
     }
 }
 

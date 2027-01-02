@@ -39,7 +39,7 @@ public sealed partial class GamePlaceholder
         if (hallUnit == null)
         {
             HallGlyph(new Rect(w / 2 - 70, h / 2 - 129, 140, 140), Seal.Requisition);
-            GUI.Label(new Rect(18, h / 2 + 28, w - 36, 32), member ? "当前没有可征用的单位" : "签署基础效忠契约后，可用贡献点招募本城兵种。", partySkin.strong);
+            GUI.Label(new Rect(18, h / 2 + 28, w - 36, 32), member ? "当前没有可征用的单位" : $"签署{Fealty.Titles[0]}后，可用贡献点招募本城兵种。", partySkin.strong);
             if (!member && partySkin.Button(new Rect(w / 2 - 95, h / 2 + 83, 190, 42), "查看效忠契约", true)) ResetHallPage(0);
             GUI.EndGroup();
             return;

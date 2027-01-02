@@ -101,9 +101,9 @@ internal sealed class ArenaSeries
             gear.socketedCount = gear.GetUsedSocketCount();
 
             var runes = i % 3 == 1 ? defense : hero.attackType == AttackType.Magic ? magical : physical;
-            gear.runeSlotCount = kit.RuneCount(order[i]);
-            gear.magicCapacity = gear.runeSlotCount * 3;
-            for (int j = 0; j < gear.runeSlotCount; j++)
+            int count = Math.Min(gear.runeSlotCount,kit.RuneCount(order[i]));
+            gear.magicCapacity = Math.Min(EquipmentProcessingRules.MaxMagicValue,count * 3);
+            for (int j = 0; j < count; j++)
             {
                 var rune = RuneRegistry.Find("rune_" + runes[j]).CreateInstance();
                 if (!RuneSocketSystem.TrySocketRuneDirect(gear, rune, out var error))

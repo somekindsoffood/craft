@@ -10,16 +10,12 @@ public enum Technology
     BattleUses, BattlePower, BattleCharge,
     AbundanceDuration, AbundancePrice, AbundanceCharge,
     LuckDuration, LuckChance, LuckCharge,
-    Construction, GuildContracts, GuildBoard, MaterialStacks, WarehouseSlots, Logistics,
-    MilitaryPoints, ArtisanPoints
+    Construction, GuildContracts, GuildBoard, MaterialStacks, WarehouseSlots, Logistics
 }
 
 public sealed class GlobalTechnology
 {
-    public const int Count = (int)Technology.ArtisanPoints + 1;
-    internal System.Action<Technology> PointResearched;
-    internal int MilitaryLimit => DistrictCalendar.BaseMilitary + this[Technology.MilitaryPoints];
-    internal int ArtisanLimit => DistrictCalendar.BaseArtisan + this[Technology.ArtisanPoints];
+    public const int Count = (int)Technology.Logistics + 1;
     public const int DivineCount = (int)Technology.LuckCharge - (int)Technology.ForgeQuality + 1;
     public static Technology ChargeTech(BlessingKind kind) => kind switch
     {
@@ -152,7 +148,6 @@ public sealed class GlobalTechnology
             Technology.GuildContracts => current switch { 1 => 2_000, 2 => 5_000, 3 => 20_000, _ => 50_000 },
             Technology.GuildBoard => current == 3 ? 20_000 : 50_000,
             Technology.Logistics => logisticsCosts[current],
-            Technology.MilitaryPoints or Technology.ArtisanPoints => current == 0 ? 5_000 : 20_000,
             Technology.Counter => counterCosts[current],
             Technology.MaterialStacks or Technology.WarehouseSlots => storageCosts[current],
             _ when tech >= Technology.ForgeQuality => current == 0 ? 20_000 : 50_000,
@@ -174,7 +169,6 @@ public sealed class GlobalTechnology
             case Technology.Craftsmen: team.CraftsmanCapacity += gain; break;
             default: capacity[(int)tech] += gain; break;
         }
-        if (tech is Technology.MilitaryPoints or Technology.ArtisanPoints) PointResearched?.Invoke(tech);
         return true;
     }
 

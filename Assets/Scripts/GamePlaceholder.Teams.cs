@@ -928,7 +928,6 @@ public sealed partial class GamePlaceholder
     private BlessingKind divineTab;
     private static readonly string[] researchTabs = { "队伍编制", "铁匠铺", "神明赐福", "营造", "行会", "仓储" };
     private bool counterResearch;
-    private const float ResearchRowHeight = 100f;
 
     private static (string title, string detail) DivineResearch(Technology tech)
     {
@@ -944,8 +943,8 @@ public sealed partial class GamePlaceholder
             Technology.AbundanceDuration => ("长夏之歌", "丰饶赐福作用于接下来完成的 1 → 2 → 3 单访客任务。"),
             Technology.AbundancePrice => ("金穗满仓", "访客任务的金币、谢礼、贡献和声望 ×2 → ×2.5 → ×3。"),
             Technology.AbundanceCharge => ("丰饶之角", charge),
-            Technology.LuckDuration => ("星夜未央", "幸运持续时间 1 → 2 → 3 回合。"),
-            Technology.LuckChance => ("命运双星", "额外获得同类宝箱的概率 5% → 10% → 15%。"),
+            Technology.LuckDuration => ("星夜未央", "每次幸运赐福作用于接下来获得的 1 → 2 → 3 个宝箱，跨回合保留。"),
+            Technology.LuckChance => ("命运双星", "每次触发额外获得同主题、同位阶宝箱，大小为小型 → 中型 → 大型。"),
             Technology.LuckCharge => ("许愿之泉", charge),
             _ => throw new System.ArgumentOutOfRangeException(nameof(tech))
         };
@@ -959,45 +958,72 @@ public sealed partial class GamePlaceholder
         // 旧档的非整档战斗容量也要有当前节点，之后按实际购买步长排列。
         int before = (level - start + step - 1) / step;
         int after = (limit - level + step - 1) / step;
-        float spacing = Mathf.Min(76f, (area.width - 32f) / (before + after));
-        if (spacing < 32f)
+        int nodes=before+after+1;
+        float spacing=Mathf.Min(68,area.width/nodes);
+        if(spacing<34)
         {
-            DrawProgressBar(new Rect(area.x, area.center.y - 3, area.width, 6), level / (float)limit);
+            partySkin.MasteryBar(area,Mathf.InverseLerp(start,limit,level));
             return;
         }
-        var goldLine = PartySkin.Teal;
-        var darkLine = PartySkin.Rule;
-        var track = new Rect(area.x + 16f, area.center.y - 1, spacing * (before + after), 2);
-        ShopFill(track, darkLine);
-        track.width = spacing * before;
-        if (before > 0) ShopFill(track, goldLine);
-        for (int i = 0; i <= before + after; i++)
+        float side=Mathf.Min(42,spacing-6);
+        StockLedger.Seam(area.x+side/2,area.center.y,spacing*(nodes-1));
+        for(int i=0;i<nodes;i++)
         {
-            int amount = i < before ? start + i * step : Mathf.Min(limit, level + (i - before) * step);
-            Rect node = new Rect(area.x + i * spacing, area.y, 32, area.height);
-            ShopFill(node, i <= before ? goldLine : darkLine, 6);
-            ShopFill(ShopInset(node, 1.5f), i == before ? PartySkin.Gold :
-                i < before ? PartySkin.Teal : PartySkin.Cream, 5);
-            GUI.Label(node, amount.ToString(), i == before ? partySkin.onGold : i < before ? partySkin.onJade : partySkin.dim);
+            int amount=i<before?start+i*step:Mathf.Min(limit,level+(i-before)*step);
+            Rect node=new Rect(area.x+i*spacing,area.y,side,area.height);
+            DrawChoiceBackground(node,i<=before,false);
+            GUI.Label(node,amount.ToString(),i==before?partySkin.bright:i<before?partySkin.onJade:partySkin.strong);
         }
     }
 
-    private void DrawGlobalTechnology(Rect rect)
+    private void ResearchIcon(Rect icon,int index)
     {
-        var tree = playerTeams.TechnologyTree;
-        float tabWidth = Mathf.Min(142, rect.width / (researchTabs.Length + 1.5f));
-        for (int i = 0; i < researchTabs.Length; i++)
+        switch(index)
         {
-            if (Step is Lesson.Counter or Lesson.Processing && technologyGroup != 1 && i == 1)
-                Guide(new Rect(rect.x+i*tabWidth,rect.y,tabWidth-6,34),"打开工坊科技。");
-            if (partySkin.Button(new Rect(rect.x + i * tabWidth, rect.y, tabWidth - 6, 34),
-                DistrictMode && i==0 ? "驻军" : researchTabs[i],
-                false, technologyGroup == i) && technologyGroup != i)
-            {
-                technologyGroup = i;
-                technologyScroll = Vector2.zero;
-            }
+            case 0: HallGlyph(icon,DistrictMode ? Seal.Army : Seal.Team); break;
+            case 1: DrawBenchIcon(icon,BlacksmithFunction.Forging); break;
+            case 2: AtelierGlyph(icon,AtelierIcon.Divine); break;
+            case 3: RosterGlyph(icon,RosterIcon.Build); break;
+            case 4: HallGlyph(icon,Seal.Credit); break;
+            default: BagGlyph(icon); break;
         }
+    }
+
+    private void DrawGlobalTechnology(Rect view)
+    {
+        var tree=playerTeams.TechnologyTree;
+        const float sidebar=184,header=92,footer=56;
+        float split=view.x+sidebar,top=view.y+header,bottom=view.yMax-footer;
+        StockLedger.Board(view,top,bottom,split,true);
+        AtelierGlyph(new Rect(view.x+18,view.y+18,54,54),AtelierIcon.Research);
+        GUI.Label(new Rect(view.x+75,view.y+16,96,58),"全局科技",partySkin.heading);
+        var close=LedgerCloseArea(view,header);
+        if(cityTool==CityTool.Technology && Teaching && Step is not (Lesson.Processing or Lesson.Counter))
+            Guide(close,"关闭科技，返回铁匠铺。",12);
+        if(WorkshopCards.CloseButton(close))
+        {
+            if(cityTool!=CityTool.None) CloseCityTool();
+            else SetActiveBottomTab(-1);
+            return;
+        }
+        float pitch=Mathf.Min(95,(bottom-top-12)/researchTabs.Length);
+        for(int i=0;i<researchTabs.Length;i++)
+        {
+            var tab=new Rect(view.x+15,top+5+i*pitch,sidebar-25,pitch-8);
+            bool selected=technologyGroup==i;
+            if(Step is Lesson.Counter or Lesson.Processing && !selected && i==1) Guide(tab,"打开工坊科技。");
+            bool clicked=WorkshopChoice(tab,"",selected);
+            float side=Mathf.Min(55,tab.height-10);
+            ResearchIcon(new Rect(tab.x+9,tab.center.y-side/2,side,side),i);
+            GUI.Label(new Rect(tab.x+61,tab.y,tab.width-66,tab.height),
+                DistrictMode && i==0 ? "驻军" : researchTabs[i],selected?partySkin.onJade:partySkin.strong);
+            if(clicked && !selected){technologyGroup=i;technologyScroll=Vector2.zero;}
+        }
+        string labelGroup=DistrictMode && technologyGroup==0 ? "驻军" : researchTabs[technologyGroup];
+        GUI.Label(new Rect(split+26,view.y+21,134,49),labelGroup,partySkin.heading);
+        Rect rect=new Rect(split+153,view.y+18,close.x-split-185,53);
+        GUI.Label(new Rect(split+20,bottom+6,view.xMax-split-255,38),"绿色节点表示当前进度，右侧显示下一级研究费用。",partySkin.body);
+        GoldBalance(new Rect(view.xMax-200,bottom+6,168,38));
         bool divine = technologyGroup == 2;
         if (technologyGroup == 0 && !DistrictMode)
         {
@@ -1008,7 +1034,7 @@ public sealed partial class GamePlaceholder
             {
                 var team = number <= playerTeams.TeamCount
                     ? playerTeams.Teams[number - (playerTeams.Base == null ? 1 : 0)] : null;
-                Rect tab = new Rect(rect.x + cell * (number - 1), rect.y + 44, cell - 6, 38);
+                Rect tab = new Rect(rect.x + cell * (number - 1),rect.y,cell-6,rect.height);
                 string caption = team == null
                     ? $"队伍{number} · {(number <= playerTeams.TeamCapacity ? "未组建" : "未解锁")}"
                     : team.Name + (team == activeTeam ? " · 指挥中" : "");
@@ -1018,14 +1044,13 @@ public sealed partial class GamePlaceholder
                     researchTeam = team;
                 GUI.enabled = enabled;
             }
-            rect.yMin += 48;
         }
         else if (technologyGroup == 1)
         {
             float cell = Mathf.Min(204f, rect.width / 2);
             for (int i = 0; i < 2; i++)
             {
-                Rect tab = new Rect(rect.x + i * cell, rect.y + 44, cell - 6, 38);
+                Rect tab=new Rect(rect.x+i*cell,rect.y,cell-8,rect.height);
                 bool counterTab = i == 1;
                 if (Step is Lesson.Counter or Lesson.Processing && counterTab == (Step == Lesson.Counter) && counterTab != counterResearch)
                     Guide(tab,counterTab ? "切换到商店柜台。" : "切换到工艺工位。");
@@ -1036,30 +1061,41 @@ public sealed partial class GamePlaceholder
                     technologyScroll = Vector2.zero;
                 }
             }
-            rect.yMin += 48;
         }
         else if (divine)
         {
-            float cell = rect.width / BlessingKinds.Length;
+            float cell=Mathf.Min(210,rect.width/BlessingKinds.Length);
             foreach (var kind in BlessingKinds)
             {
-                Rect tab = new Rect(rect.x + cell * (int)kind, rect.y + 44, cell - 6, 38);
-                if (partySkin.Button(tab, BlessingName(kind) + "之神", divineTab == kind))
+                Rect tab=new Rect(rect.x+cell*(int)kind,rect.y,cell-8,rect.height);
+                bool selected=divineTab==kind;
+                if(WorkshopChoice(tab,"",selected))
                 {
                     divineTab = kind;
                     technologyScroll = Vector2.zero;
                 }
-                DrawBlessingIcon(new Rect(tab.x + 6, tab.y + 1, 36, 36), kind);
+                DrawBlessingIcon(new Rect(tab.x+10,tab.y+4,45,45),kind);
+                GUI.Label(new Rect(tab.x+48,tab.y,tab.width-58,tab.height),
+                    BlessingName(kind)+"之神",selected?partySkin.onJade:partySkin.strong);
             }
-            rect.yMin += 48;
         }
-        Rect viewport = new Rect(rect.x, rect.y + 46f, rect.width, Mathf.Max(1f, rect.height - 48f));
-        partySkin.Panel(viewport);
-        viewport = PartySkin.Inset(viewport, 10);
+        else
+        {
+            string summary=technologyGroup switch
+            {
+                0=>"军需统筹",
+                3=>"缩短招募建筑工期",
+                4=>"扩大委托规模与接取上限",
+                _=>"提升材料堆叠与仓库容量"
+            };
+            GUI.Label(rect,summary,partySkin.body);
+        }
+        var viewport=Rect.MinMaxRect(split+16,top+9,view.xMax-16,bottom-9);
         bool stations = technologyGroup == 1 && !counterResearch;
-        int count = technologyGroup == 0 ? (DistrictMode ? 3 : technologyNames.Length + 1) :
+        int count = technologyGroup == 0 ? (DistrictMode ? 1 : technologyNames.Length + 1) :
             stations ? BlacksmithFunctionRules.Stations.Length : divine ? 3 : technologyGroup >= 4 ? 2 : 1;
-        Rect content = new Rect(0, 0, viewport.width - 18f, count * ResearchRowHeight);
+        float pitchY=Mathf.Clamp(Mathf.Floor(viewport.height/Mathf.Max(3,count)),130,166);
+        Rect content=new Rect(0,0,viewport.width-18,count*pitchY);
         technologyScroll = GUI.BeginScrollView(viewport, technologyScroll, content);
         for (int index = 0; index < count; index++)
         {
@@ -1074,16 +1110,7 @@ public sealed partial class GamePlaceholder
                 : technologyGroup == 0 ? technologyDetails[index] : stations
                 ?  $"当前 {blacksmithWorkshop.DailyCapacity(function)} 产能 / 天。每级增加 120，只影响该工艺。"
                 : "增加一个柜台并扩充委托簿。下次摇铃时接待新访客。";
-            if (technologyGroup==0 && DistrictMode && index>0)
-            {
-                bool combat=index==1;
-                tech=combat ? Technology.MilitaryPoints : Technology.ArtisanPoints;
-                title=combat ? "军事动员" : "工匠调度";
-                string kind=combat ? "军事点" : "工匠点";
-                int max=combat ? tree.MilitaryLimit : tree.ArtisanLimit;
-                detail=$"每回合 {kind} {max} 点。每级上限 +1，研究后立即获得 1 点。";
-            }
-            else if (divine)
+            if (divine)
             {
                 tech = GlobalTechnology.ChargeTech(divineTab) - (2 - index);
                 (title, detail) = DivineResearch(tech);
@@ -1115,41 +1142,61 @@ public sealed partial class GamePlaceholder
             int limit = GlobalTechnology.Limit(tech);
             int cost = tree.ResearchCost(tech, target);
             bool maxed = value >= limit;
-            Rect row = new Rect(0, index * ResearchRowHeight, content.width, 94f);
-            if (index > 0) PartySkin.Fill(new Rect(4, row.y - 3, row.width - 8, 1), PartySkin.Rule);
-            Rect symbol = new Rect(12, row.y + 12, 70, 70);
-            if (divine) DrawBlessingIcon(PartySkin.Inset(symbol, -5f), divineTab);
-            else if (stations) DrawBenchIcon(symbol,function);
-            else if (tech is Technology.MilitaryPoints or Technology.ArtisanPoints)
+            var row=new Rect(0,index*pitchY,content.width,pitchY);
+            if(index>0) StockLedger.Seam(12,row.y,row.width-24);
+            var symbol=new Rect(18,row.center.y-49,98,98);
+            StockLedger.Slot(symbol,hover:GUI.enabled && symbol.Contains(Event.current.mousePosition));
+            symbol=PartySkin.Inset(symbol,7);
+            if(divine)
             {
-                bool red=tech==Technology.MilitaryPoints;
-                partySkin.DrawEmblem(symbol,red ? PartySkin.Emblem.Swords : PartySkin.Emblem.Forge);
-                PointOrb(symbol.xMax-21,symbol.yMax-21,red ? MartialRed : CraftBlue);
+                DrawBlessingIcon(PartySkin.Inset(symbol,-5),divineTab);
+                var mark=new Rect(symbol.xMax-26,symbol.yMax-28,36,36);
+                if(index==2) HallGlyph(mark,Seal.Time);
+                else if(index==0) HallGlyph(mark,divineTab switch
+                {
+                    BlessingKind.Battle=>Seal.Army,BlessingKind.Luck=>Seal.Daily,
+                    BlessingKind.Abundance=>Seal.Commission,_=>Seal.Rank
+                });
+                else HallGlyph(mark,divineTab switch
+                {
+                    BlessingKind.Battle=>Seal.Attack,BlessingKind.Luck=>Seal.Chest,
+                    BlessingKind.Abundance=>Seal.Gold,_=>Seal.Equipment
+                });
             }
+            else if (stations) DrawBenchIcon(symbol,function);
             else
             {
-                var emblem = technologyGroup switch
+                switch(tech)
                 {
-                    0 => index switch { 0 => PartySkin.Emblem.Banner, 1 => PartySkin.Emblem.Swords,
-                        2 => PartySkin.Emblem.Shield, _ => PartySkin.Emblem.Forge },
-                    4 => PartySkin.Emblem.Book,
-                    1 => PartySkin.Emblem.Book,
-                    _ => PartySkin.Emblem.Build
-                };
-                partySkin.DrawEmblem(symbol, emblem);
+                    case Technology.Counter: AtelierGlyph(symbol,AtelierIcon.Orders); break;
+                    case Technology.GuildContracts: HallGlyph(symbol,Seal.Contract); break;
+                    case Technology.GuildBoard: HallGlyph(symbol,Seal.Commission); break;
+                    case Technology.Construction: RosterGlyph(symbol,RosterIcon.Build); break;
+                    case Technology.WarehouseSlots: HallGlyph(symbol,Seal.Chest); break;
+                    case Technology.MaterialStacks: BagGlyph(symbol); break;
+                    case Technology.Logistics: HallGlyph(symbol,Seal.Reserve); break;
+                    case Technology.Heroes: HallGlyph(symbol,Seal.Recruit); break;
+                    case Technology.Combat: HallGlyph(symbol,Seal.Army); break;
+                    default: HallGlyph(symbol,Seal.Team); break;
+                }
             }
-            GUI.Label(new Rect(98, row.y + 6f, row.width - 315f, 25f),
-                $"{title}    {value} / {limit}", partySkin.section);
-            GUI.Label(new Rect(98, row.y + 30f, row.width - 315f, 28f),
-                detail, smallStyle);
-            DrawTechnologyLevels(new Rect(98, row.y + 61f, row.width - 325f, 23f), tech, value);
+            float y=row.center.y-54;
+            GUI.Label(new Rect(142,y,row.width-360,29),$"{title}     {value} / {limit}",partySkin.heading);
+            GUI.Label(new Rect(142,y+31,row.width-360,35),detail,partySkin.body);
+            DrawTechnologyLevels(new Rect(142,y+74,row.width-370,32),tech,value);
+            var action=new Rect(row.xMax-194,row.center.y-3,168,45);
+            if(!maxed)
+            {
+                HallGlyph(new Rect(action.x+18,action.y-44,36,36),Seal.Gold);
+                GUI.Label(new Rect(action.x+54,action.y-44,action.width-64,36),cost.ToString("N0"),partySkin.strong);
+            }
+            else action.center=new Vector2(action.center.x,row.center.y);
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && !maxed && gold >= cost;
-            string label = maxed ? "已达上限" : gold < cost ? $"金币不足 · 需 {cost:N0}" :
-                stations ? $"+120  ·  {cost:N0} 金币" : $"研究 +{tree.ResearchGain(tech, target)}  ·  {cost:N0} 金币";
-            if (Step == Lesson.Counter && tech == Technology.Counter || Step == Lesson.Processing && tech == Technology.Processing)
-                Guide(new Rect(row.xMax-202,row.y+24,182,44),Step == Lesson.Counter ? "研究第二个柜台。" : "解锁加工工艺。");
-            if (partySkin.Button(new Rect(row.xMax - 202f, row.y + 24f, 182f, 44f), label, true))
+            string label=maxed?"已达上限":gold<cost?"金币不足":stations?"研究  +120 产能":$"研究  +{tree.ResearchGain(tech,target)}";
+            if(Step==Lesson.Counter && tech==Technology.Counter || Step==Lesson.Processing && tech==Technology.Processing)
+                Guide(action,Step==Lesson.Counter?"研究第二个柜台。":"解锁加工工艺。");
+            if(WorkshopChoice(action,label,GUI.enabled))
                 if (tree.Research(tech, ref gold, target))
                 {
                     if (technologyGroup == 5)

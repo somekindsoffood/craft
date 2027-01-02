@@ -13,6 +13,7 @@ internal sealed class DistrictIncident
     public bool elite,guarded,done;
     public bool commissionIssued;
     public int guardGrade;
+    public int entryPower;
     public string CommissionKey => $"district-{created}-{seed}-{(int)kind}";
     public string name;
     public Claim owner;
@@ -67,7 +68,7 @@ internal sealed class DistrictOrder
     // 引用真实驻军成员，不在世界地图创建第二支军队。
     public List<GameUnit> units=new();
     public List<GameCharacter> heroes=new();
-    public long Power => units.Sum(u=>(long)u.EstimateFormationPower(u.formationCount))+
+    public long Power => GameUnit.EstimateGroupPower(units)+
         heroes.Where(h=>h.CanFight).Sum(h=>(long)h.CombatPower);
 }
 
@@ -104,8 +105,6 @@ internal sealed class CityAgenda
 
 internal sealed class DistrictCalendar
 {
-    public const int BaseMilitary=2, BaseArtisan=1;
-
     // 委托和清剿统一沿用行会的七阶倍率。日期只影响事件刷新，不参与计价。
     internal static int LordGold(MissionType type,int rank) =>
         GuildOffice.Scale(type==MissionType.DistrictVictory ? 800 : 650,rank);
@@ -126,7 +125,9 @@ internal sealed class DistrictCalendar
         _ => 120
     };
 
-    public int day, military, artisan;
+    public int day;
+    // 保留旧档字段，不再参与行动判定。
+    public int military, artisan;
     public List<CityAgenda> cities=new();
     public CityAgenda At(WorldLocation city)=>cities.Find(d=>d.city==city);
 }

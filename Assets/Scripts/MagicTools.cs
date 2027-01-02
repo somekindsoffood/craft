@@ -12,7 +12,7 @@ public sealed partial class BlacksmithWorkshopSystem
     private ForgeRack magicRack;
     internal ForgeRack MagicTools => magicRack ??= new ForgeRack();
     internal bool CanChangeMagic => magicSpent<=0 && QueueFor(F.Enchanting).Count==0;
-    internal MagicPlan MagicFor(EquipmentItem gear=null) => new MagicPlan(MagicTools,gear);
+    internal MagicPlan MagicFor(EquipmentItem gear=null) => new MagicPlan(MagicTools,gear,Artisan);
     internal int StyleCost(EquipmentItem gear, DecorationDesign design) =>
         MagicFor(gear).MaterialCost(DecorationCost(gear.rank,NextWorker(F.Decoration)),design,gear.rank);
     internal float DrawingCost => DesignCapacity*MagicFor().Factor(F.Decoration,Op.None,true);
@@ -25,8 +25,15 @@ internal sealed class MagicPlan
     internal ForgeId main;
     private ForgeId[] modules;
     private bool plain, legion, arcane, court, spirit;
-    internal MagicPlan(ForgeRack rack, EquipmentItem gear)
+    // 与工具一起冻结下单时的专长，后续升级不改变待选符文或在制设计图。
+    internal readonly int runeRank, affinity, engraving, drafting, focus;
+    internal MagicPlan(ForgeRack rack, EquipmentItem gear, GameCharacter worker=null)
     {
+        runeRank=ArtisanGrowth.Skill(worker,ArtisanGrowth.RuneRank);
+        affinity=ArtisanGrowth.Skill(worker,ArtisanGrowth.Affinity);
+        engraving=ArtisanGrowth.Skill(worker,ArtisanGrowth.Engraving);
+        drafting=ArtisanGrowth.Skill(worker,ArtisanGrowth.Drafting);
+        focus=ArtisanGrowth.Skill(worker,ArtisanGrowth.Focus);
         main=rack.main;
         modules=(ForgeId[])rack.modules.Clone();
         if(gear==null) return;
@@ -81,6 +88,7 @@ internal sealed class MagicPlan
         string text=main==空 ? "未装配主工具" : main+" · "+ForgePart.Get(main).text;
         foreach(var id in modules)
             if(id!=空) text+="\n"+id+" · "+ForgePart.Get(id).text;
+        if(engraving>0) text+=$"\n聚魔刻印 · {engraving * ArtisanGrowth.EngravingPerLevel}% 概率额外增加 1 点魔力";
         return text;
     }
 
@@ -92,29 +100,29 @@ internal sealed class MagicPlan
         int mana=RollMagic();
         if(main==星轨法阵) mana=Math.Max(mana,RollMagic());
         if(main==秘银刻刀 || (Has(紫铜刻针)&&mana==1)) mana=Math.Max(3,mana);
-        int slots=main==双环铭刻仪 ? (Hit(30)?3:2) : Rng.Range(EquipmentProcessingRules.EngraveMinRuneSlots,EquipmentProcessingRules.EngraveMaxRuneSlots+1);
-        if(main==双环铭刻仪) mana--;
+        if(main==双环铭刻仪) mana+=Hit(30)?2:1;
         if(main==万象魔典) mana+=2;
-        if(first && (main==万象魔典 || main==秘银刻刀 && Hit(50))) slots++;
-        if(first && legion){mana+=2;slots++;}
+        if(first && (main==万象魔典 || main==秘银刻刀 && Hit(50))) mana++;
+        if(first && legion) mana+=3;
         if(Has(聚魔透镜)) mana++;
-        if(Has(分叉刻针) && Hit(25)) slots++;
-        if(Has(空间刻刀) && gear.runeSlotCount<=3){slots++;mana--;}
-        mana=Math.Max(1,mana);
-        if(Has(深渊魔眼) && Hit(25)){mana*=2;slots*=2;}
+        if(Has(分叉刻针) && Hit(25)) mana++;
+        if(Has(空间刻刀) && gear.runeSlotCount<=3) mana++;
+        if(Has(深渊魔眼) && Hit(25)) mana*=2;
+        if(Hit(engraving*ArtisanGrowth.EngravingPerLevel)) mana++;
         mana=Math.Min(mana,EquipmentProcessingRules.MaxMagicValue-gear.magicCapacity);
-        slots=Math.Min(slots,EquipmentProcessingRules.MaxRuneSlotCount-gear.runeSlotCount);
         gear.magicCapacity+=mana;
-        gear.runeSlotCount+=slots;
         bool keep=Has(回旋刻轮)&&Hit(15);
         if(first && spirit && Hit(50)) keep=true;
         if(!keep) gear.processingPoints--;
-        return $"魔力上限+{mana}、符文槽+{slots}（{gear.magicCapacity}魔力，{gear.runeSlotCount}槽）"+(keep?"，保留加工点":"");
+        return $"魔力上限+{mana}（当前 {gear.magicCapacity}）"+(keep?"，保留加工点":"");
     }
 
     internal int ExtraUses => (main==大师绘图台?2:main==彩羽画笔?1:0)+(Has(加厚羊皮纸)?1:0);
     internal bool ExtraSheet()=>Has(万彩图册)&&Hit(20);
-    internal int Specialty => (main==大师绘图台?50:25)+(Has(专注墨水)?15:0);
+    // 绘图工具只增强抽到的词条，不替换圣遗物的数量分布或强抽未解锁风格。
+    internal int DrawingBonus(int index,int rank) =>
+        (index==0 ? (main==大师绘图台?6:0)+(Has(专注墨水)?3:0) : 0)
+        +(rank>=3 && Has(灵感画架)?4:0);
     internal int FailureCut => (main==彩羽画笔?20:0)+(Has(柔毛笔尖)?10:0);
     internal int HighRank => (main==百花织机?15:0)+(Has(流金丝线)?10:0);
     internal int Primary => (main==神彩天工台?12:0)+(Has(神来之笔)?8:0)+(court?6:0);
@@ -186,7 +194,7 @@ internal sealed class MagicPlan
     }
 
     // 按百分之一属性累加全部同类来源，最后统一取整，避免小数加成逐枚丢失。
-    internal EquipmentCombatStats Bonuses(EquipmentItem gear,bool resonance,int blueprint)
+    internal EquipmentCombatStats Bonuses(EquipmentItem gear,bool resonance,int blueprint,bool hero)
     {
         var sum=new EquipmentCombatStats();
         if(resonance)
@@ -203,7 +211,7 @@ internal sealed class MagicPlan
             foreach(var item in gear.socketedRunes)
                 if(item?.runeAttributes is RuneDefinition r)
                 {
-                    sum.Add(r.Bonuses,100+blueprint+RuneBoost(r,!seen.Add(r.id),origins));
+                    sum.Add(hero ? r.HeroBonuses : r.Bonuses,100+blueprint+RuneBoost(r,!seen.Add(r.id),origins));
                 }
         }
         return sum.DividedBy(100);

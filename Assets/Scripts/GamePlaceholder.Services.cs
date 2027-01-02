@@ -33,7 +33,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(26, 405, 270, 42), $"已选 {siteSales.Count} 组 · 待领取 {bag.Pending.Count} 组", siteCaption);
         bool enabled = GUI.enabled;
         GUI.enabled = enabled && ready && siteSales.Count > 0;
-        if (GUI.Button(new Rect(300, 405, 202, 42), "送回所选", buttonStyle))
+        if (WorkshopChoice(new Rect(300, 405, 202, 42), "送回所选"))
         {
             int sent = 0;
             foreach (var entry in siteSales) if (bag.TransferTo(inventory, entry)) sent++;
@@ -43,7 +43,7 @@ public sealed partial class GamePlaceholder
             bag.CollectPending();
         }
         GUI.enabled = enabled && ready && (bag.Used > 0 || bag.Pending.Count > 0);
-        if (GUI.Button(new Rect(518, 405, 245, 42), "全部送回（含待领取）", buttonStyle))
+        if (WorkshopChoice(new Rect(518, 405, 245, 42), "全部送回（含待领取）"))
         {
             bool all = bag.DepositAll(inventory);
             siteSales.Clear();
@@ -124,7 +124,7 @@ public sealed partial class GamePlaceholder
             GUI.Label(new Rect(350, 202, 395, 65), effect, siteText);
         }
         bool enabled = GUI.enabled;
-        GUI.enabled = enabled && CanUseVisit(site) && price > 0 && price <= gold;
+        GUI.enabled = enabled && price > 0 && price <= gold;
         string action = price > gold ? "金币不足" : refine ? "确认精炼" : "确认治疗";
         CityStat(new Rect(350,393,165,40),Seal.Gold,price.ToString("N0"),"费用");
         if (partySkin.Button(new Rect(520,393,228,40), action, true))
@@ -144,7 +144,7 @@ public sealed partial class GamePlaceholder
         string text = target == null ? "在附近寻找野兽，击败标记目标后可额外获得材料。" :
             $"{target.displayName}   ·   {target.tile.x}, {target.tile.y}    ·    {GatheringLocationSystem.ResourceLabel(site.HuntMaterial)}";
         GUI.Label(new Rect(38, 195, 714, 80), text, tabStyle);
-        if (target == null && GUI.Button(new Rect(267, 306, 256, 50), "追踪野兽", buttonStyle))
+        if (target == null && WorkshopChoice(new Rect(267, 306, 256, 50), "追踪野兽"))
         {
             var tiles = new List<Vector2Int>();
             foreach (var candidate in SiteTiles(visitedSite.tile, 6))
@@ -159,7 +159,7 @@ public sealed partial class GamePlaceholder
             siteNotice = $"已在地图标记 {beast.displayName}。";
         }
         else if (target != null && mapWarbands.Contains(target) &&
-            GUI.Button(new Rect(267, 306, 256, 50), "前往狩猎", buttonStyle))
+            WorkshopChoice(new Rect(267, 306, 256, 50), "前往狩猎"))
         {
             CloseSite();
             BeginWarbandContextAction(target, ContextActionType.AttackWarband);

@@ -21,15 +21,10 @@ public sealed partial class GamePlaceholder
         SceneManager.LoadScene("Game");
     }
 
-    // 同一处临时地点仅首次成交消耗工匠点。查看、交易失败、再次进入都不重复扣点。
-    private bool CanUseVisit(AdventureSite site) => selectedIncident?.Visit?.site!=site ||
-        selectedIncident.lastDay>0 || MissingPoint(selectedIncident)==null;
-
     private void CompleteVisit(DistrictIncident e)
     {
         if(e.lastDay==0)
         {
-            SpendPoint(e);
             e.lastDay=Today;
         }
         VisitIncident(e);
@@ -103,7 +98,6 @@ public sealed partial class GamePlaceholder
                 inventory.Receive(recipe.CreateInstance().ToInventoryItem());
             }
         }
-        ResetResponsePoints();
     }
 
     private void PopulateLordSample(CityAgenda board,Rng rng)
@@ -254,7 +248,7 @@ public sealed partial class GamePlaceholder
             order.Schedule(Today);
             board.orders.Add(order);
         }
-        // 从上至下分区放置商人、地下城、采集和战斗样本，避开右上角行动点及箭头目标。
+        // 从上至下分区放置商人、地下城、采集和战斗样本，避开箭头目标。
         var positions=new[]{ "68","6789","6789","568","6789","5678","678","679","68","579" }
             .SelectMany((columns,y)=>columns.Select(c=>new Vector2Int(c-'0',y))).ToList();
         var samples=board.entries.Where(e=>!plans.Contains(e)).ToList();

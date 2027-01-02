@@ -40,9 +40,20 @@ public static class HeroGrowth
         return a.experience.CompareTo(b.experience);
     }
 
-    // 只计算当前职业的升级次数。转职从新模板 1 级开始。
-    internal static void ApplyGrowth(GameCharacter hero, int points)
+    // 每级增加当前职业 1 级基础生命与攻击效率的 2%。按累计差值取整，逐级和跨级成长相同。
+    internal static void ApplyGrowth(GameCharacter hero, int points, CharacterStatTemplate template)
     {
+        if (points <= 0) return;
+        int after = hero.level - 1, before = after - points;
+        int GainFrom(int current, int? baseline)
+        {
+            int initial = baseline ?? Mathf.RoundToInt(current * 50f / (50 + before));
+            return Mathf.RoundToInt(initial * after / 50f) - Mathf.RoundToInt(initial * before / 50f);
+        }
+        int life = GainFrom(hero.maxHealth, template?.health);
+        hero.maxHealth += life;
+        if (hero.health > 0) hero.health += life;
+        hero.attackEfficiency += GainFrom(hero.attackEfficiency, template?.attackEfficiency);
         if (hero.attackType == AttackType.Magic) hero.magicPower += points;
         else hero.attackPower += points;
         hero.physicalDefense += points;
@@ -68,7 +79,7 @@ public static class HeroGrowth
             hero.level++;
             hero.experience = 0;
         }
-        ApplyGrowth(hero, hero.level - start);
+        ApplyGrowth(hero, hero.level - start, CharacterRegistry.GrowthBase(hero.professionId));
         return amount - remaining;
     }
 }

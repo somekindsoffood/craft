@@ -40,6 +40,59 @@ internal sealed partial class PartySkin
     private static readonly int[] ButtonRows={125,332,546,757,975};
     private static readonly int[] ButtonEnds={295,514,719,933,1134};
 
+    internal bool MenuFeedback { get; set; }
+    private Rect pressedButton;
+    private int pressedControl;
+    private readonly GUIContent menuLabel=new();
+
+    internal bool MenuButton(Rect rect,string label,GUIStyle style,bool gold=false)
+    {
+        // 保留原生按钮的点击、拖出取消和音效事件。仅绘制时改变按钮外观。
+        int before=GUIUtility.hotControl;
+        bool clicked=GUI.Button(rect,GUIContent.none,GUIStyle.none);
+        int owner=GUIUtility.hotControl;
+        if(owner!=before)
+        {
+            pressedControl=owner;
+            pressedButton=rect;
+        }
+        if(Event.current.type!=EventType.Repaint) return clicked;
+
+        bool captured=owner!=0 && owner==pressedControl && pressedButton==rect;
+        bool over=GUI.enabled && (owner==0 || captured) && rect.Contains(Event.current.mousePosition);
+        bool down=over && captured;
+        Rect face=rect;
+        if(down) face.yMin+=3;
+        if(gold || rect.width<76)
+        {
+            Paint(face,down?well:over?hover:gold?focus:pale);
+            GUI.Label(face,label,gold && !over?onGold:center);
+            return clicked;
+        }
+        var previous=GUI.backgroundColor;
+        try
+        {
+            if(down) GUI.backgroundColor*=new Color(.73f,.68f,.62f,1);
+            menuLabel.text=label;
+            style.Draw(face,menuLabel,over,down,false,false);
+        }
+        finally { GUI.backgroundColor=previous; }
+        if(over && face.width>style.CalcSize(menuLabel).x+78)
+        {
+            void Accent(float x)
+            {
+                var point=new Vector2(x,face.center.y);
+                Glow(point,32,new Color(1f,.78f,.32f,.65f));
+                Tint(Around(point,13),DiamondMask,Dark);
+                Tint(Around(point,10),DiamondMask,Gold);
+                Tint(Around(point,5),DiamondMask,Cream);
+            }
+            Accent(face.x+22);
+            Accent(face.xMax-22);
+        }
+        return clicked;
+    }
+
     // 按钮原图按常用的 40 逻辑像素高度取样，供 IMGUI 原生按钮分段绘制。
     private void ButtonArt(GUIStyle style,bool primary)
     {
@@ -76,29 +129,14 @@ internal sealed partial class PartySkin
     }
 
     // 直接绘制的按钮和页签沿用高分辨率图集。两侧按高度等比缩放，中间单独铺开。
-    private void DrawPlaque(Rect r,bool primary,bool over)
+    internal static Rect PixelBounds(Rect r)
     {
-        var sheet=plaques;
-        if(!sheet) { Paint(r,over?hover:primary?jade:pale); return; }
-        float y=ButtonRows[ThemeId], h=ButtonEnds[ThemeId]-y;
-        float edge=Mathf.Min(r.width*.32f,r.height*148/h);
-        float start=primary?2:630;
-        var old=GUI.color;
-        if(over) GUI.color*=new Color(1.19f,1.14f,1.08f,1f);
-        void Part(float x,float w,float u,float width)
-        {
-            GUI.DrawTextureWithTexCoords(new Rect(x,r.y,w,r.height),
-                sheet,new Rect((start+u)/sheet.width,1-(y+h)/sheet.height,width/sheet.width,h/sheet.height));
-        }
-        // IMGUI 会把每一块的起点和宽度各自取整。中段向两端各多铺两个屏幕像素，
-        // 延伸对应的纹理坐标，再盖上端头，避免非整数缩放下透出背景。
-        float middle=r.width-2*edge;
-        float bleed=Mathf.Min(edge*.2f,2f/Mathf.Max(.01f,GUI.matrix.m00));
-        float extra=326*bleed/middle;
-        Part(r.x+edge-bleed,middle+2*bleed,148-extra,326+2*extra);
-        Part(r.x,edge,0,148);
-        Part(r.xMax-edge,edge,474,148);
-        GUI.color=old;
+        // 先对齐共用端点，再求宽高。非整数缩放时分片也不会留缝或重复叠加透明像素。
+        var m=GUI.matrix;
+        if(m.m00<=0 || m.m11<=0 || m.m01!=0 || m.m10!=0) return r;
+        float X(float v)=>(Mathf.Round(m.m00*v+m.m03)-m.m03)/m.m00;
+        float Y(float v)=>(Mathf.Round(m.m11*v+m.m13)-m.m13)/m.m11;
+        return Rect.MinMaxRect(X(r.x),Y(r.y),X(r.xMax),Y(r.yMax));
     }
 
     internal static void SelectTheme(int index)
@@ -130,7 +168,6 @@ internal sealed partial class PartySkin
         bool primary=surface==Surface.Primary;
         // 各级面板共用主题边框，内嵌区只改变底色。
         bool panel=surface==Surface.Panel || surface==Surface.Inset;
-        bool light=surface==Surface.Light;
         bool disabled=surface==Surface.Disabled;
         bool selected=surface==Surface.Selected;
         Color top=p.paper,bottom=Color.Lerp(p.wash,p.paper,.46f);
@@ -168,7 +205,7 @@ internal sealed partial class PartySkin
             else if(d<2) fill=shine;
             else if(panel && d<3.3f) fill=p.metal;
             else if((panel||primary) && d<4 && theme==3) fill=shine;
-            else if(primary||panel||light)
+            else if(primary||panel)
             {
                 float a=Mathf.Abs(x-8),b=Mathf.Abs(y-8);
                 bool ornament=theme switch{
@@ -176,7 +213,7 @@ internal sealed partial class PartySkin
                     2=>x+y<14 && x+y>12, 3=>x*x+y*y<126 && x*x+y*y>99,
                     _=>a+b<2.2f || Mathf.Max(a,b)<3.1f && Mathf.Min(a,b)<.6f
                 };
-                if(ornament && (!light || theme==3)) fill=primary?p.glint:p.metal;
+                if(ornament) fill=primary?p.glint:p.metal;
             }
             fill.a=Mathf.Clamp01(d+.5f);
             pixels[j*64+i]=fill;
@@ -224,14 +261,18 @@ internal sealed partial class PartySkin
 
     internal bool IconTab(Rect cell, string label, bool current, out Rect icon)
     {
-        icon = new Rect(cell.x + 16, cell.center.y - 30, 60, 60);
+        bool narrow=cell.width<TabWidth;
+        icon = narrow ? new Rect(cell.x+9,cell.center.y-27,54,54) :
+            new Rect(cell.x+16,cell.center.y-30,60,60);
         bool over = GUI.enabled && cell.Contains(Event.current.mousePosition);
         bool pressed = GUI.Button(cell, GUIContent.none, GUIStyle.none);
         if (Event.current.type == EventType.Repaint)
         {
             var plateRect = new Rect(cell.x, cell.y + 3, cell.width, cell.height - 6);
-            DrawPlaque(plateRect,current,over);
-            GUI.Label(new Rect(cell.x + 77, cell.y, cell.width - 96, cell.height),
+            GamePlaceholder.DrawChoiceBackground(plateRect,current,over);
+            var text = narrow ? new Rect(cell.x+63,cell.y,cell.width-75,cell.height) :
+                new Rect(cell.x+77,cell.y,cell.width-96,cell.height);
+            GUI.Label(text,
                 label, current ? menuCurrent : menuCaption);
         }
         return pressed && !current;
@@ -239,8 +280,7 @@ internal sealed partial class PartySkin
 
     internal void ChoiceFrame(Rect r, bool current, bool over)
     {
-        if (current) Banner(r);
-        else Tile(r, false, over);
+        GamePlaceholder.DrawChoiceBackground(r,current,GUI.enabled && over);
     }
 
     internal void Panorama(Rect rect,float opacity=1,int index=-1,bool crop=false,bool trimHeight=false)

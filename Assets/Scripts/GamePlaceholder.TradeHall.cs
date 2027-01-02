@@ -87,7 +87,7 @@ public sealed partial class GamePlaceholder
     }
 
     // 两本账簿的内部坐标保留原有滚动区，居中时只计算移除页头后的实际纸面。
-    private void BeginTownLedger(float scale,float header)
+    private Vector2 BeginTownLedger(float scale,float header)
     {
         var paper=new Rect(((GameUi.Width+TownRailWidth)/scale-1140)/2,
             (GameUi.Height/scale-660+header)/2,1140,660-header);
@@ -95,6 +95,7 @@ public sealed partial class GamePlaceholder
         RoomPainting(paper, guildHall ? Room.Guild : Room.Market);
         paper.yMin-=header;
         GUI.BeginGroup(paper);
+        return paper.position*scale;
     }
 
     private void DrawTradeHall()
@@ -103,7 +104,7 @@ public sealed partial class GamePlaceholder
         var prev = GUI.matrix;
         float scale = Mathf.Min((GameUi.Width - TownRailWidth) / 1160f, GameUi.Height / 680f);
         GUIUtility.ScaleAroundPivot(Vector2.one * scale, Vector2.zero);
-        BeginTownLedger(scale,36);
+        var origin=BeginTownLedger(scale,36);
         GUI.Label(new Rect(26,52,1100,26),$"友善及以上外城可远程采购，每城独立冷却 5 天{(fealty.Tier>0 ? $"，效忠势力 {5-fealty.Tier} 天" : "")}。车队在日结时运输，到达后自动入库。",smallStyle);
         var home = playerTeams.BaseCity;
         if (remoteCity != null && !TradeConvoy.Eligible(remoteCity, home))
@@ -149,6 +150,49 @@ public sealed partial class GamePlaceholder
         GUI.EndScrollView();
         GUI.EndGroup();
         GUI.matrix=prev;
+        // 账簿按窗口额外缩放。离开账簿分组后再绘制货架，避免内层滚动条被外层裁剪。
+        if(remoteCity!=null) DrawSupplierGoods(new Rect(origin.x+340*scale,origin.y+122*scale,774*scale,306*scale));
+    }
+
+    private void DrawSupplierGoods(Rect view)
+    {
+        var goods=remoteCity.marketGoods;
+        StockLedger.Shelf(view);
+        var layout=new InventorySystem.SlotGrid(new Rect(0,0,view.width-20,view.height));
+        int rows=Mathf.Max(1,Mathf.CeilToInt(goods.Count/(float)layout.columns));
+        var content=new Rect(0,0,view.width-20,8+rows*InventorySystem.SlotGrid.RowPitch);
+        var grid=new InventorySystem.SlotGrid(content);
+        remoteStockScroll=GUI.BeginScrollView(view,remoteStockScroll,content);
+        for(int i=0;i<goods.Count;i++)
+        {
+            var cell=grid.Cell(i/grid.columns,i%grid.columns);
+            if(cell.yMax<remoteStockScroll.y || cell.y>remoteStockScroll.y+view.height) continue;
+            var good=goods[i];
+            var art=InventorySystem.SlotGrid.Art(cell);
+            bool chosen=remoteCart.ContainsKey(good);
+            bool hover=cell.Contains(Event.current.mousePosition);
+            int quote=RemotePrice(good);
+            StockLedger.Slot(art,chosen,hover);
+            DrawMarketStockCell(cell,good,chosen,quote,good.quantity);
+            if(hover)
+            {
+                string grade=good.isEquipment ? EquipmentQualityRules.Label((EquipmentQuality)good.quality) :
+                    ItemQualityRules.Label((ItemQuality)good.quality);
+                string attributes=good.soldGem?.rawGemAttributes is RawGemAttributes raw
+                    ? $"\n强化点 {good.soldGem.StonePoints}   质量 {raw.quality}   光泽 {raw.luster}   花纹 {raw.pattern}"
+                    : good.soldGem?.gemAttributes is GemAttributes gem
+                        ? $"\n质量 {gem.quality}   光泽 {gem.luster}   花纹 {gem.pattern}" : "";
+                craftTip=$"{good.soldEquipment?.DecoratedName??good.displayName}    {good.rank}阶 {grade}{attributes}\n"+
+                    $"整组 {good.quantity} 件   {quote:N0} 金币  "+(quote<good.price ? Fealty.Discounts[fealty.Tier] : "");
+            }
+            if(GUI.Button(cell,GUIContent.none,GUIStyle.none))
+            {
+                if(chosen) remoteCart.Remove(good);
+                else remoteCart.Add(good,(quote,good.quantity));
+                orderNotice=null;
+            }
+        }
+        GUI.EndScrollView();
     }
 
     private int RemotePrice(MarketGood good) => CitySupply.PurchasePrice(remoteCity,good,fealty.realm,fealty.Tier);
@@ -170,44 +214,14 @@ public sealed partial class GamePlaceholder
         }
         string route = routeLength < 0 ? "无陆路" : $"{routeLength} 格  ·  预计 {TravelTime(routeLength*TradeConvoy.SecondsPerTile)}";
         GUI.Label(new Rect(346,87,770,26),$"{remoteCity.name}  ·  {LocationFaction(remoteCity).displayName}    {route}",labelStyle);
-        remoteStockScroll = GUI.BeginScrollView(new Rect(340,122,774,306),remoteStockScroll,new Rect(0,0,750,goods.Count*48));
-        for (int i=0; i<goods.Count; i++)
-        {
-            var good = goods[i];
-            var row = new Rect(0,i*48,748,46);
-            bool chosen = remoteCart.ContainsKey(good);
-            int quote = RemotePrice(good);
-            if (chosen || row.Contains(Event.current.mousePosition)) GUI.DrawTexture(row,navigationActiveTexture);
-            if (GUI.Button(row,GUIContent.none,GUIStyle.none))
-            {
-                if (chosen) remoteCart.Remove(good);
-                else remoteCart.Add(good,(quote,good.quantity));
-                orderNotice = null;
-            }
-            var icon = new Rect(6,row.y+2,42,42);
-            if (good.isEquipment) DrawMarketEquipment(icon, good);
-            else DrawTradingItemIcon(icon,good.definitionId,good.displayName,Color.white);
-            DemandMark(icon,good.definitionId);
-            string grade = good.isEquipment ? EquipmentQualityRules.Label((EquipmentQuality)good.quality) :
-                ItemQualityRules.Label((ItemQuality)good.quality);
-            string attributes = good.soldGem?.rawGemAttributes is RawGemAttributes raw
-                ? $"质量 {raw.quality}   光泽 {raw.luster}   花纹 {raw.pattern}"
-                : good.soldGem?.gemAttributes is GemAttributes gem
-                    ? $"质量 {gem.quality}   光泽 {gem.luster}   花纹 {gem.pattern}" : null;
-            GUI.Label(new Rect(53,row.y+(attributes == null ? 9 : 0),355,25),good.soldEquipment?.DecoratedName ?? good.displayName, labelStyle);
-            if (attributes != null) GUI.Label(new Rect(53,row.y+22,355,22),attributes,smallStyle);
-            GUI.Label(new Rect(410,row.y+10,170,25),$"{good.rank}阶 {grade} ×{good.quantity}",smallStyle);
-            GUI.Label(new Rect(580,row.y+10,160,25),$"{quote:N0} 金 {(quote<good.price ? Fealty.Discounts[fealty.Tier] : "")} {(chosen ? "已选" : "")}",smallStyle);
-        }
-        GUI.EndScrollView();
         long price=0;
         foreach (var item in remoteCart.Values) price+=item.price;
         GUI.Label(new Rect(346,447,408,30),$"已选 {remoteCart.Count} 组    共 {price:N0} 金币",labelStyle);
-        if (GUI.Button(new Rect(775,442,120,40),"清空选择",mapInfoButtonStyle)) remoteCart.Clear();
+        if (WorkshopChoice(new Rect(775,442,120,40),"清空选择")) remoteCart.Clear();
         bool enabled=GUI.enabled;
         bool cooling = remoteCity.nextRemoteOrder > TradeDay;
         GUI.enabled = enabled && !cooling && routeLength>0 && remoteCart.Count>0 && price<=gold;
-        if (GUI.Button(new Rect(910,442,194,40),cooling ? "采购冷却中" : price > gold ? "金币不足" : "确认采购",mapInfoButtonStyle)
+        if (WorkshopChoice(new Rect(910,442,194,40),cooling ? "采购冷却中" : price > gold ? "金币不足" : "确认采购",true)
             && !DistrictMode && TradeConvoy.Dispatch(remoteCity,playerTeams.BaseCity,TradeDay,remoteCart,ref gold,FindPath,convoys,out orderNotice,fealty.realm,fealty.Tier))
         {
             remoteCart.Clear();

@@ -47,7 +47,9 @@ public static class EquipmentProcessingRules
         var nodes = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing)
             .branches.Find(b => b.id == "craftsmanship").nodes;
         for (int i = nodes.Count - 1; i >= 0; i--)
-            if (worker.GetSkillLevel(nodes[i].id, SkillType.Production) > 0) return chance + 2 * i + (worker.master==ArtisanMaster.Bruen ? 7 : 0);
+            if (worker.GetSkillLevel(nodes[i].id, SkillType.Production) > 0)
+                return chance + 2 * i + (worker.master==ArtisanMaster.Bruen ? 7 : 0)
+                    + ArtisanGrowth.PolishPerLevel * ArtisanGrowth.Skill(worker, ArtisanGrowth.Polish);
         return 0;
     }
 
@@ -60,8 +62,8 @@ public static class EquipmentProcessingRules
     // 刻印随机收益区间（含端点）。
     public const int EngraveMinMagic = 1;
     public const int EngraveMaxMagic = 5;
-    public const int EngraveMinRuneSlots = 1;
-    public const int EngraveMaxRuneSlots = 2;
+    public static int RuneSlots(int rank, BlueprintTraits traits) =>
+        Mathf.Min(MaxRuneSlotCount, EquipmentQualityRules.ClampRank(rank) + 1 + (traits.Level(BlueprintTrait.魔法) >= 0 ? 1 : 0));
 
     public static int RollInitialSocketLevel()
     {
@@ -378,6 +380,7 @@ public struct BlueprintUpgrades
     public void ApplyTo(EquipmentItem item, float pointRoll)
     {
         item.traits = traits;
+        item.RefreshRuneSlots();
         if (traits.Level(BlueprintTrait.潜力) >= 0)
             traits.ApplyPotential(item, UnityEngine.Random.Range(0, 100), UnityEngine.Random.Range(0, 100));
         item.reducedBreakage = material >= 3;
@@ -394,6 +397,7 @@ public sealed partial class BlueprintProficiencyTracker
 {
     public const string SaveKey = "Craft.BlueprintProficiency";
     public const int MasteryLimit = 100;
+    public const int GemMasteryLimit = 30;
     public EquipmentCollection Collection { get; } = new();
 
     private readonly HashSet<string> unlockedBlueprints = new();
@@ -414,6 +418,33 @@ public sealed partial class BlueprintProficiencyTracker
     }
 
     internal int LearnedCount => unlockedBlueprints.Count;
+
+    // 同阶装备和宝石图纸共用一个分母。满 30% 确立阶段，零星越阶图纸只折算部分进度。
+    internal double DevelopmentStage()
+    {
+        Span<int> total = stackalloc int[8];
+        Span<int> known = stackalloc int[8];
+        total.Clear();
+        known.Clear();
+        foreach (var d in EquipmentRegistry.Definitions)
+        {
+            total[d.rank]++;
+            if (unlockedBlueprints.Contains(d.id)) known[d.rank]++;
+        }
+        foreach (var d in GemRegistry.Definitions)
+        {
+            total[d.rank]++;
+            if (unlockedBlueprints.Contains(d.id)) known[d.rank]++;
+        }
+        int anchor = 1;
+        for (int tier = 2; tier <= 7; tier++)
+            if (total[tier] > 0 && known[tier] * 10 >= total[tier] * 3) anchor = tier;
+        double stage = anchor;
+        for (int tier = anchor + 1; tier <= 7; tier++)
+            if (total[tier] > 0)
+                stage = Math.Max(stage, anchor + (tier - anchor) * (known[tier] * 10d / (total[tier] * 3)));
+        return stage;
+    }
     public bool HasBlueprint(string id) => IsUnlocked(id);
 
     public bool Grant(string id, int amount = 1) =>
@@ -568,7 +599,10 @@ public sealed partial class BlueprintProficiencyTracker
     private float AddMastery(string id, float amount)
     {
         float before = GetMasteryPoints(id);
-        float after = Mathf.Min(MasteryLimit, before + amount);
+        // 制作和旧存档导入都从这里写入，避免满级后继续累计点数。
+        var gem = GemRegistry.Find(id);
+        float limit = gem == null ? MasteryLimit : GetGemMasteryPointTarget(gem);
+        float after = Mathf.Min(limit, before + amount);
         masteryPoints[id] = after;
         return after - before;
     }
@@ -663,7 +697,7 @@ public sealed partial class BlueprintProficiencyTracker
         return EquipmentRegistry.Find(blueprintId) != null || GemRegistry.Find(blueprintId) != null;
     }
 
-    internal static float GetGemMasteryPointTarget(GemDefinition definition) => MasteryLimit;
+    internal static float GetGemMasteryPointTarget(GemDefinition definition) => GemMasteryLimit;
 
     private static float CalculateGemProficiencyScore(float points, GemDefinition definition)
     {
@@ -1125,8 +1159,16 @@ public sealed class EquipmentItem
         magicValue = RuneMagicCost;
     }
 
+    // 旧存档超出新上限的已嵌符文仍有效，回收后空位立即按新规则收回。
+    internal void RefreshRuneSlots()
+    {
+        runeSlotUsed = socketedRunes?.Count ?? 0;
+        runeSlotCount = Mathf.Max(runeSlotUsed, EquipmentProcessingRules.RuneSlots(rank, traits));
+    }
+
     internal void RestoreEfficiency()
     {
+        RefreshRuneSlots();
         if (DecorationStyle is { } style) decorationLevel = decorationStyleRank = style.rank;
         if (percentageHealth && currentEfficiency) return;
         var definition = EquipmentRegistry.Find(definitionId);
@@ -1201,7 +1243,7 @@ public sealed class EquipmentItem
         if (isBroken) return new EquipmentCombatStats();
         var result = (baseCombatStats ?? new EquipmentCombatStats()).Scaled(BodyMultiplier(hero));
         int extra = hero ? HolyBonus : 0;
-        result.Add(RuneStats(false, extra));
+        result.Add(RuneStats(false, extra, hero));
         result.Add(RuneStats(true, extra));
         return result;
     }
@@ -1209,13 +1251,15 @@ public sealed class EquipmentItem
     public EquipmentCombatStats RuneCombatStats => RuneStats(false, 0);
     public EquipmentCombatStats ResonanceCombatStats => RuneStats(true, 0);
 
-    private EquipmentCombatStats RuneStats(bool resonance, int extra)
+    private EquipmentCombatStats RuneStats(bool resonance, int extra, bool hero = false)
     {
         if (isBroken || socketedRunes == null || socketedRunes.Count == 0) return new EquipmentCombatStats();
-        if(runeTools!=null) return runeTools.Bonuses(this,resonance,traits.Magic+extra);
+        if(runeTools!=null) return runeTools.Bonuses(this,resonance,traits.Magic+extra,hero);
         var result = resonance ? RuneResonanceRules.SumBonuses(ActiveResonances) : new EquipmentCombatStats();
         if (!resonance)
-            foreach (GameItem rune in socketedRunes) rune?.runeAttributes?.ApplyTo(result);
+            foreach (GameItem rune in socketedRunes)
+                if (rune?.runeAttributes is RuneDefinition def)
+                    result.Add(hero ? def.HeroBonuses : def.Bonuses);
         int boost = traits.Magic + extra;
         return boost == 0 ? result : result.Scaled(1f + boost / 100f);
     }
@@ -1255,9 +1299,7 @@ public sealed class EquipmentItem
         magicValue = Mathf.Clamp(Mathf.Max(0, definition.magicValue), 0,
             EquipmentProcessingRules.MaxMagicValue);
         magicCapacity = Mathf.Clamp(definition.magicCapacity, 0, EquipmentProcessingRules.MaxMagicValue);
-        runeSlotCount = Mathf.Clamp(Mathf.Max(0, definition.runeSlotCount), 0,
-            EquipmentProcessingRules.MaxRuneSlotCount);
-        runeSlotUsed = Mathf.Clamp(Mathf.Max(0, definition.runeSlotUsed), 0, runeSlotCount);
+        RefreshRuneSlots();
         runeFragments = definition.runeFragments;
         decorationPart = definition.decorationPart;
         craftTimeSeconds = definition.craftTimeSeconds > 0
@@ -1278,9 +1320,7 @@ public sealed class EquipmentItem
         copy.socketedGems = new List<GameItem>();
         copy.socketCount = Mathf.Clamp(copy.socketCount, 0,
             EquipmentProcessingRules.MaxSocketLevel);
-        copy.runeSlotCount = Mathf.Clamp(copy.runeSlotCount, 0,
-            EquipmentProcessingRules.MaxRuneSlotCount);
-        copy.runeSlotUsed = Mathf.Clamp(copy.runeSlotUsed, 0, copy.runeSlotCount);
+        copy.RefreshRuneSlots();
         if (socketedGems != null)
         {
             foreach (GameItem gem in socketedGems)

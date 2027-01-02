@@ -4,19 +4,19 @@ using UnityEngine;
 using static HeroRole;
 using static HeroFocus;
 
-// 生命按每阶约 +57% 独立成长，其余基线取三族九个同阶兵种的单兵均值。
+// 1～3 阶提高前期生存和转职起点，4 阶沿用原模板。
 public enum HeroRole { 坦克, 输出, 刺客, 射手, 法师, 治疗, 指挥 }
 public enum HeroFocus { 均衡, 坚阵, 耐力, 反击, 冲锋, 迅捷, 精准, 强攻, 重击, 信念, 号令 }
 
 public static class HeroBalance
 {
-    public const int Version = 4;
+    public const int Version = 5;
     public const int Reduction = 10;
     private static readonly (int life, int power, int armor, int ward, int speed, int efficiency, int guard, int pierce)[] tiers =
     {
-        (222, 41, 26, 24, 7, 125, 33, 31),
-        (350, 49, 30, 27, 8, 136, 31, 46),
-        (550, 57, 41, 33, 8, 148, 73, 77),
+        (240, 43, 26, 24, 7, 125, 33, 31),
+        (385, 54, 32, 29, 8, 136, 31, 46),
+        (595, 62, 44, 36, 8, 148, 73, 77),
         (865, 76, 67, 70, 9, 143, 196, 178)
     };
 
@@ -154,12 +154,18 @@ public static class HeroBalance
         // 同一定位的职业保留种族差异，再按专属技能的用途重新分配部分预算。
         if (p.race == UnitRace.Elf) { b.speed++; b.pierce += 6; b.hp -= 4; b.def -= 3; }
         if (p.race == UnitRace.Dwarf) { b.speed--; b.def += 6; b.hp += 4; b.pierce -= 7; }
-        int counters = 1;
+        // 保留职业原有的反击距离和效率。专精反击与决斗的职业能应付更多次围攻。
+        int counters = role switch
+        {
+            治疗 or 指挥 => 2,
+            _ when focus == 反击 || p.id == "human_duel_master" => 4,
+            _ => 3
+        };
         switch (focus)
         {
             case 坚阵: b.def += 8; b.guard += 15; b.pierce -= 10; b.speed--; break;
             case 耐力: b.hp += 9; b.atk -= 3; b.speed--; break;
-            case 反击: counters = 2; b.near -= 15; b.eff -= 5; break;
+            case 反击: b.near -= 15; b.eff -= 5; break;
             case 冲锋: b.pierce += 22; b.guard -= 12; b.speed++; b.def -= 5; break;
             case 迅捷: b.speed += 2; b.hp -= 5; b.crit += 2; break;
             case 精准: b.crit += 5; b.critDamage += 10; b.eff -= 5; break;
@@ -185,7 +191,7 @@ public static class HeroBalance
             attackEfficiency = NearestFive(t.efficiency + b.eff),
             meleeCounterCount = b.near > 0 ? counters : 0,
             meleeCounterEfficiency = b.near,
-            rangedCounterCount = b.far > 0 ? 1 : 0,
+            rangedCounterCount = b.far == 0 ? 0 : ranged ? counters : 2,
             rangedCounterEfficiency = b.far,
             attackType = magic ? AttackType.Magic : AttackType.Physical,
             attackMethod = ranged ? AttackMethod.Ranged : AttackMethod.Melee,

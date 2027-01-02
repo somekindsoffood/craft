@@ -53,10 +53,7 @@ public sealed partial class GamePlaceholder
                 var part=ForgePart.Get(id);
                 if(blacksmithWorkshop.RackFor(part.Station).owned.Contains(id))
                     Scrolls(WorkshopLoot.ScrollCount(part.Main,part.tier));
-                else entries.Add((r=>{
-                    if(part.Main) DrawBenchIcon(r,part.Station);
-                    else WorkshopGlyph(r,3);
-                },new[]{"","Ⅰ","Ⅱ","Ⅲ","Ⅳ"}[part.tier]));
+                else entries.Add((r=>DrawToolPart(r,part),new[]{"","Ⅰ","Ⅱ","Ⅲ","Ⅳ"}[part.tier]));
             }
         }
         RewardPopover(row,anchor,entries);

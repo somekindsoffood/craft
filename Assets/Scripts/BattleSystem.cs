@@ -241,13 +241,13 @@ public sealed partial class BattleActor
     public float MoraleFactor => Mathf.Clamp(morale, 0, 150) / 100f;
 
     // 使用入场快照，装备、已解锁被动与战斗完全同源。只用于比较兵力，不修改伤害。
-    public int EstimateCombatPower()
+    public int EstimateCombatPower(int sameTypeCount = 0)
     {
         if (!IsActive || isInjured || RemainingStackCount == 0) return 0;
         const int referenceDefense = 50;
         const float referenceAttack = 35f;
-        int attack = attackType == AttackType.Magic ? magicPower : attackPower;
-        float damage = BattleSystem.ComputeBaseDamage(attack, referenceDefense, RemainingStackCount);
+        int attack = ActivePower(attackType == AttackType.Magic ? magicPower : attackPower);
+        float damage = BattleSystem.ComputeBaseDamage(attack, referenceDefense, RemainingStackCount, sameTypeCount);
         int strikes = attackCount + (attackMethod == AttackMethod.Melee
             ? EffectiveMeleeAttackCountBonus : EffectiveRangedAttackCountBonus);
         // 反击受对手攻击方式和选中目标限制，按每次可用反击 1/4 的机会折算。
@@ -830,7 +830,7 @@ public sealed partial class BattleSystem : IDisposable
         foreach (var actor in actors)
         {
             actor.ActiveGuard = Mathf.Max(0, actor.guardEfficiency) / 2;
-            actor.StartingPower = actor.EstimateCombatPower();
+            actor.StartingPower = actor.EstimateCombatPower(SameTypeCount(actor));
             var entry = actor.SourceFormation;
             actor.StartingArmament = entry.unit?.TotalArmamentPercent ?? entry.character.TotalArmamentPercent;
         }
@@ -1435,7 +1435,7 @@ public sealed partial class BattleSystem : IDisposable
             defense = Int(defense * (1 + bonus / 100));
         }
         defense = Mathf.RoundToInt(defense * (1f + GuardDefenseBonus(target.ActiveGuard, BreakPower(attacker))));
-        float baseDamage = ComputeBaseDamage(attack, defense, survivors);
+        float baseDamage = ComputeBaseDamage(attack, defense, survivors, SameTypeCount(attacker));
         float finalDamage = baseDamage * TroopTactics.DamageFactor(attacker, target, Round);
         finalDamage *= Mathf.Max(0f, efficiencyScale);
         finalDamage *= 1f - Mathf.Clamp(typeReduction, 0, 100) / 100f;
@@ -1456,12 +1456,34 @@ public sealed partial class BattleSystem : IDisposable
         return result <= 0 && !skill ? rules.minimumDamage : result;
     }
 
-    public static float ComputeBaseDamage(int totalAttack, int defense, int survivors)
+    // 按同阵营、同兵种的实际存活人数分摊收益，分队不会重置满额攻击名额。
+    private int SameTypeCount(BattleActor source)
+    {
+        if (source.isCharacter) return 1;
+        var id = source.SourceFormation?.unit?.id;
+        if (string.IsNullOrEmpty(id)) return source.RemainingStackCount;
+        int count = 0;
+        foreach (var a in actors)
+            if (a.team == source.team && a.IsActive && !a.isCharacter && a.SourceFormation?.unit?.id == id)
+                count += a.RemainingStackCount;
+        return count;
+    }
+
+    // 各段每名新增士兵的输出贡献依次为 100%、80%、65%、50%。生命、护盾和损失仍按实际人数计算。
+    internal static float AttackWeight(int count)
+    {
+        if (count <= 6) return 1f;
+        float effective = 6f + .8f * Mathf.Min(6, count - 6)
+            + .65f * Mathf.Clamp(count - 12, 0, 8) + .5f * Mathf.Max(0, count - 20);
+        return effective / count;
+    }
+
+    public static float ComputeBaseDamage(int totalAttack, int defense, int survivors, int sameTypeCount = 0)
     {
         if (totalAttack <= 0 || survivors <= 0) return 0f;
-        // 输入已是存活者总攻击力。等价于按单体攻防结算后乘存活人数，避免再次取整。
+        // 先按单兵攻防结算，再对合计输出衰减一次，防御不重复放大人数惩罚。
         float denominator = totalAttack + Mathf.Max(0, defense) * (float)survivors;
-        return totalAttack * (float)totalAttack / denominator * 2f;
+        return totalAttack * (float)totalAttack / denominator * 2f * AttackWeight(Mathf.Max(survivors, sameTypeCount));
     }
 
     internal int ApplySkillDamage(BattleActor attacker, BattleActor target, float damageCoefficient)

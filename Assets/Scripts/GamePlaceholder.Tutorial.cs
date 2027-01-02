@@ -238,7 +238,7 @@ public sealed partial class GamePlaceholder
     private Lesson Step => LessonState?.step ?? Lesson.Complete;
     private MissionInstance lessonOrder;
     private bool Kit(EquipmentItem e) => e?.instanceId != null && LessonState?.kitIds?.Contains(e.instanceId) == true;
-    private bool GuaranteedPolish(EquipmentItem e) => Step == Lesson.Polish && Kit(e);
+    private bool GuaranteedPolish(EquipmentItem e) => LessonPolish(e) || Step == Lesson.Polish && Kit(e);
     private bool Stationed(BlacksmithFunction f, string id) => blacksmithWorkshop.GetWorkers(f).Any(c => c.id == id);
     private bool InBase(string id) => playerTeams.Base.Characters.Members.Any(c => c.id == id);
     private string RecruitId => Step == Lesson.Hero ? CaptainId : null;
@@ -497,39 +497,61 @@ public sealed partial class GamePlaceholder
         int control = CraftAudio.BeginClick();
         try
         {
+            BeginProductionPaint();
+            ItemKinds.ClearHover();
             craftTip = null;
+            workshopHover = null;
+            if(openingLine>0)
+            {
+                EnsureStyles();
+                DrawOpeningStory(new Rect(0,0,GameUi.Width,GameUi.Height));
+                return;
+            }
             if(demandFrame!=Time.frameCount)
             {
                 RefreshTaskDemand();
                 demandFrame=Time.frameCount;
             }
             if (gallery!=null) { DrawTerrainGallery(GetMapViewport()); return; }
+            if(handoffFrom>0) { PaintHandoff(new Rect(0,0,GameUi.Width,GameUi.Height)); return; }
             if(reportOpen) { DrawTurnSummary(); return; }
             if (pendingPactDay!=0) { DrawPactHandoff(); return; }
-            if (CompletionOpen)
+            var opening=OpeningBag;
+            var choice=RunePrompt;
+            if(opening!=null || choice!=null || CompletionOpen)
             {
-                if (Event.current.type == EventType.Repaint)
+                // 开箱与符文选择都在屏幕坐标下绘制。底层只重绘，不处理输入。
+                if(Event.current.type==EventType.Repaint)
                 {
-                    bool enabled = GUI.enabled;
-                    GUI.enabled = false;
-                    DrawGuidedGame();
-                    GUI.enabled = enabled;
-                    craftTip = null;
+                    bool enabled=GUI.enabled;
+                    GUI.enabled=false;
+                    try { DrawGuidedGame(); }
+                    finally { GUI.enabled=enabled; }
+                    craftTip=null;
                 }
-                DrawCompletion();
+                if(opening!=null)
+                {
+                    opening.DrawChestStage(new Rect(0,0,GameUi.Width,GameUi.Height),partySkin,ShopBagTarget());
+                    return;
+                }
+                if(choice!=null) DrawRuneChoice(choice);
+                else DrawCompletion();
             }
             else
             {
+                BeginLessonPaint();
                 DrawGuidedGame();
                 DrawAlerts();
+                ShowLesson(new Rect(0,0,GameUi.Width,GameUi.Height));
             }
+            if(!gameSettingsOpen) DrawCraftEffects();
             DrawRecipeTip();
         }
         finally { GUI.matrix = previous; CraftAudio.EndClick(control); }
     }
 
     internal static bool StartWithLesson;
-    private const int StarterId=0x545531;
+    private const int StarterId=WorldGenerationSettings.ApprenticeScenario;
     private bool StarterScenario => settings?.testScenario==StarterId;
     private void DrawGuidedGame()
     {
@@ -597,18 +619,9 @@ public sealed partial class GamePlaceholder
 
     }
 
-    private Lesson inspectedRecipe;
-    private string RecipeHint(string name) => Step switch
-    {
-        Lesson.Bows => "领主追加了一把猎弓的订单。点击猎弓图纸。",
-        Lesson.Stock => "为柜台备货，点击铁剑图纸，再锻造三把。",
-        Lesson.Practice => "点击铁剑图纸，再锻造一把，让初始工匠升到 2 级。",
-        _ => $"核对材料与工时，点击{name}图纸。"
-    };
-
     private void GuideCraft(Rect rect, EquipmentDefinition def)
     {
-        if (def.id != Recipe || inspectedRecipe != Step || Assigning || selectedBlacksmithFunction != (int)LessonStation) return;
+        if (def.id != Recipe || Assigning || selectedBlacksmithFunction != (int)LessonStation) return;
         int done = LessonState.count, queued = Queued;
         if (done + queued < Goal) Guide(rect,$"点击 +1 制造{def.displayName}。已完成 {done}/{Goal}，排队 {queued} 件。");
         else Guide(default,$"{def.displayName}已排产，请等待工匠完成（{done}/{Goal}）。");

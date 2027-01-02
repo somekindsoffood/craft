@@ -2,7 +2,7 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private enum ShopOverlay { None, Progress, Orders, Collection, Blessings, Board, Rewards, Master }
+    private enum ShopOverlay { None, Progress, Orders, Collection, Blessings, Board, Rewards, Master, EndTurn }
 
     private Texture2D workshopInterior, counterArt, bellArt;
     private Texture2D stationArt;
@@ -31,7 +31,7 @@ public sealed partial class GamePlaceholder
     {
         CraftAudio.Play(Cue.Forge);
         forgeToolsOpen = false;
-        gemPicker=null;
+        ResetGemTarget();
         shopFromShortcut = fromShortcut;
         shopOverlay = ShopOverlay.None;
         selectedRequest = null;
@@ -70,6 +70,8 @@ public sealed partial class GamePlaceholder
     private static readonly Color32 LitBrass = new(255, 222, 143, 255);
     private static readonly Color32 Walnut = new(40, 22, 14, 235);
 
+    private static float ShopViewScale(float width,float height) => Mathf.Min(width/1280f,height/720f);
+
     private void DrawBlacksmithShop(Rect screen)
     {
         if (screen.width <= 0 || screen.height <= 0) return;
@@ -82,7 +84,7 @@ public sealed partial class GamePlaceholder
             normal = { textColor = new Color32(255, 234, 193, 255) }
         };
         shopCaptionStyle ??= new GUIStyle(shopNameStyle) { fontSize = 13, clipping = TextClipping.Clip };
-        float scale = Mathf.Min(screen.width / 1280f, screen.height / 720f);
+        float scale = ShopViewScale(screen.width,screen.height);
         Rect view = new Rect(Vector2.zero, screen.size / scale);
         Matrix4x4 previous = GUI.matrix;
         bool enabled = GUI.enabled;
@@ -94,7 +96,11 @@ public sealed partial class GamePlaceholder
             GUI.enabled = enabled;
             if (shopOverlay != ShopOverlay.None || selectedRequest != null)
                 ShopFill(view, new Color(0f, 0f, 0f, 0.62f));
+            int dialog = selectedRequest != null ? -1 : (int)shopOverlay;
+            using var entrance = shopEntrance.BeginPanelMotion(
+                dialog == 0 ? PanelKind.Closed : PanelKind.ShopDialog, dialog, view);
             if (shopOverlay == ShopOverlay.Master) DrawActionDialog(view);
+            else if (shopOverlay == ShopOverlay.EndTurn) DrawShopTurnConfirm(view);
             else if (shopOverlay == ShopOverlay.Blessings) DrawBlessingPanel(view,true);
             else if (shopOverlay == ShopOverlay.Progress)
             {
@@ -164,8 +170,8 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(panel.x + 26f, panel.y + 110f, 508f, 40f),
             moving ? "铁匠铺随基地搬迁，保留工艺进度、到访顾客和已接委托。"
                    : "设为基地后，可从地图左下角随时进入这间铁匠铺。", labelStyle);
-        if (GUI.Button(new Rect(panel.center.x - 100f, panel.yMax - 72f, 200f, 44f),
-            moving ? "搬迁至此" : "设为基地", mapInfoButtonStyle)) SetBaseHere();
+        if (WorkshopChoice(new Rect(panel.center.x - 100f, panel.yMax - 72f, 200f, 44f),
+            moving ? "搬迁至此" : "设为基地")) SetBaseHere();
     }
 
     private void DrawWorkstations(Rect view)
@@ -190,7 +196,8 @@ public sealed partial class GamePlaceholder
         // 两行分别为普通和升级工位，避开相邻格的火星及烛光。
         var source=new Rect(512*column+3,level>=2?507:2,506,level>=2?509:495);
         Vector2 mouse=Event.current.mousePosition;
-        bool hover=GUI.enabled && (plaque.Contains(mouse) || badge.Contains(mouse) ||
+        bool locked=LessonStationLocked(function);
+        bool hover=!locked && GUI.enabled && (plaque.Contains(mouse) || badge.Contains(mouse) ||
             hit.Contains(mouse) && stationArt.GetPixelBilinear(
                 (source.x+(mouse.x-hit.x)*source.width/size)/stationArt.width,
                 1-(source.y+(mouse.y-hit.y)*source.height/size)/stationArt.height).a>(mouse.y>hit.yMax-size*.32f?.89f:.24f));
@@ -207,15 +214,27 @@ public sealed partial class GamePlaceholder
             Graphics.DrawTexture(hit,stationArt,uv,0,0,0,0,Color.white,material);
         }
         DrawStationSign(plaque,badge,column,function,name,hover);
+        if(locked)
+        {
+            ShopFill(plaque,new Color(.08f,.05f,.03f,.6f),10);
+            LessonLock(new Rect(plaque.x+2,plaque.y,44,plaque.height));
+            if(GUI.enabled && plaque.Contains(mouse)) craftTip=column==1?"第六步开放精锻":"完成引导后开放";
+            return;
+        }
+        Mark(column==0?Hint.Forge:Hint.Polish,plaque);
         if (Teaching && LessonTab == BlacksmithShortcut && Step is not (Lesson.List or Lesson.Sell or Lesson.Hammer or Lesson.Processing or Lesson.Counter) && function == LessonStation)
             Guide(hit, "进入" + name + "工作台。");
         if (ClickPart(button, hover))
         {
             visitorRecipe=null;
+            steadyForgePlans=null;
+            guidedForgePlan=null;
             ResetSalvage();
             if(function==BlacksmithFunction.Forging)
             {
-                taskFilter=null;
+                taskFilter=false;
+                recentFilter=!Learning;
+                favoritesOnly=suppliesOnly=sortByStock=false;
                 workshopCategory=null;
             }
             selectedBlacksmithFunction = (int)function;
@@ -279,16 +298,17 @@ public sealed partial class GamePlaceholder
         DrawHangingSign(view);
         int visible=visitors.DisplaySlots(counter.OpenSlots);
         bool fullRow=visible>=6;
-        step=Mathf.Min(step,view.width*.65f/visible);
+        // 预留回合按钮和摇铃的位置，额外访客入座也不会压住操作区。
+        float right=view.xMax-183;
+        step=Mathf.Min(step,(right-view.width*.332f)/visible);
+        center=Mathf.Min(center,right-step*visible*.5f);
+        DrawShopTurnButton(view);
         DrawVisitorBell(new Vector2(center-visible*.5f*step-60,top+(fullRow?23:visible==5?38:44)));
-        var rewards=new Rect(TownRailWidth+17,view.yMax-135,fullRow?200:236,36);
-        if(progression.choices.Count>0)
-        {
-            if(partySkin.Button(rewards,$"领取成长奖励  ×{progression.choices.Count}",true)) shopOverlay=ShopOverlay.Rewards;
-        }
         if (Time.unscaledTime < shopNoticeUntil && !string.IsNullOrEmpty(shopNotice))
         {
-            var toast=AtCenter(new Vector2(Mathf.Max(686,view.center.x),view.yMax-31),520,31);
+            // 招牌下方留给短时反馈，避免技能生效提示与柜台名称重叠。
+            float width=Mathf.Clamp(shopCaptionStyle.CalcSize(new GUIContent(shopNotice)).x+54,212,520);
+            var toast=AtCenter(new Vector2(view.center.x,view.height*.255f),width,31);
             ShopFill(toast,Walnut,8);
             DrawVisitFeedback(toast,shopNotice,shopCaptionStyle);
         }
@@ -315,11 +335,17 @@ public sealed partial class GamePlaceholder
         else if(hover) partySkin.Glow(center,145,PartySkin.Gold);
         GUI.DrawTexture(bell,bellArt,ScaleMode.ScaleToFit);
         GUI.color=color;
-        bool rang=visitors.lastBellDay==Today;
-        ScenePlaque(label,ready?"摇铃迎客":rang?"今日已迎客":"柜台已满",ready && hover);
-        if(hover) craftTip=ready && IntroHeroDue?"本次摇铃必有英雄来访。柜台已满时会为英雄临时加座。":
-            ready?"每天可摇铃一次，只为当前空柜台迎接新访客。":
-            rang?"下一回合可以再次摇铃。":"腾出柜台后可迎接新访客。";
+        int left=visitors.RingsLeft(Today);
+        partySkin.OutlinedValue(center+new Vector2(29,18),30,$"{left}/{visitors.bellLimit}",left>0?CountdownInk:new Color32(239,192,159,255));
+        ScenePlaque(label,Learning && !ready && left>0 ? (ShopChapter<4?"尚未开放":"暂无新客") :
+            ready?"摇铃迎客":left==0?"次数用尽":"柜台已满",ready && hover);
+        if(Learning && ShopChapter<4) { LessonLock(bell); return; }
+        Mark(Hint.Bell,bell);
+        if(hover && Learning && !ready && left>0) craftTip="今天没有新的教学来客。";
+        else if(hover) craftTip=$"本回合剩余 {left} / {visitors.bellLimit} 次    ·    每回合恢复\n"+
+            (ready && IntroHeroDue?"本次摇铃必有英雄来访。柜台已满时会为英雄临时加座。":
+             ready?"只为当前空柜台迎接新访客。":
+             left==0?"下一回合可以再次摇铃。":"腾出柜台后可迎接新访客。");
         if(hover && ready && NoticeFeesDue>0)
             craftTip+=$"\n公告费 {NoticeFeesDue} 金币。金币不足的公告本回合暂停。";
         if(ready && GUI.Button(hit,GUIContent.none,GUIStyle.none) && RingVisitorBell()>0)
@@ -343,13 +369,14 @@ public sealed partial class GamePlaceholder
         bool hover = GUI.enabled && request != null && target.Contains(Event.current.mousePosition);
         if (request == null)
         {
-            ScenePlaque(new Rect(slot.center.x - 56, slot.yMax - 8, 112, 28),$"柜台 {index + 1}",false);
+            ScenePlaque(AtCenter(new Vector2(slot.center.x,slot.yMax+6),Mathf.Min(112,slot.width-3),28),$"柜台 {index + 1}",false);
             return;
         }
         if (hover) GUI.DrawTexture(ShopInset(slot, -30), navigationGlowTexture);
         if(VisitReady(request))
             partySkin.Glow(portrait.center,portrait.width*1.95f,new Color(.28f,.95f,.44f,.82f));
         VisitorPortrait(portrait,request);
+        if(Learning && LessonOrderIndex>=0 && request==apprentice.guests[LessonOrderIndex]) Mark(Hint.Guest,portrait);
         float signSize=Mathf.Min(52,portrait.width*.42f);
         var sign=new Rect(portrait.x-3,portrait.y-17,signSize,signSize);
         VisitorSign(sign,request);

@@ -40,8 +40,8 @@ public sealed partial class GamePlaceholder
         switch(label)
         {
             case "魔攻力": RosterGlyph(art,RosterIcon.Magic); break;
-            case "士气": partySkin.DrawEmblem(art,PartySkin.Emblem.Banner); break;
-            case "护盾": partySkin.DrawEmblem(art,PartySkin.Emblem.Shield); break;
+            case "士气": case "敌方士气": partySkin.DrawEmblem(art,PartySkin.Emblem.Banner); break;
+            case "护盾": case "初始护盾按生命上限": partySkin.DrawEmblem(art,PartySkin.Emblem.Shield); break;
             case "最大回复率": partySkin.DrawEmblem(art,PartySkin.Emblem.Healing); break;
             case "攻击次数": ActionGlyph(art,8); break;
             case "攻击距离": case "远程减伤": ActionGlyph(art,9); break;
@@ -58,7 +58,7 @@ public sealed partial class GamePlaceholder
             default:
                 HallGlyph(art,label switch {
                     "战力估算" or "满编参考战力"=>Seal.Power, "位置" or "定位"=>Seal.Route,
-                    "生命" or "生命力" or "状态"=>Seal.Health, "速度"=>Seal.Speed,
+                    "生命" or "生命力" or "生命上限" or "状态"=>Seal.Health, "速度"=>Seal.Speed,
                     "攻击方式"=>Seal.Hunt, "攻击力" or "近战减伤"=>Seal.Attack, "攻击目标数"=>Seal.Accuracy,
                     "魔防" or "魔法减伤"=>Seal.Resist, "突破效率"=>Seal.Patrol,
                     "最大编队数量"=>Seal.Team, "单兵招募价"=>Seal.Recruit, "满编招募费"=>Seal.Gold,
@@ -92,13 +92,15 @@ public sealed partial class GamePlaceholder
         GUI.DrawTexture(new Rect(r.x+3,r.y+55,192,192),MemberPortrait(card),ScaleMode.ScaleToFit);
         if(u!=null)
         {
-            IconText(new Rect(r.x+3,r.y+254,122,38),Seal.Troops,$"{u.formationCount}/{u.maxFormationCount}","可战人数 / 满编");
+            IconText(new Rect(r.x+3,r.y+254,122,38),Seal.Troops,$"{u.formationCount}/{u.maxFormationCount}",
+                $"可战人数 / 满编　单独出战相当于 {u.formationCount * BattleSystem.AttackWeight(u.formationCount):0.##} 人输出\n同兵种合计，前 6 人全额，第 7～12 人贡献 80%，第 13～20 人贡献 65%，之后贡献 50%。");
             IconText(new Rect(r.x+126,r.y+254,72,38),Seal.Wounded,u.injuredCount.ToString(),"负伤");
         }
         else
         {
             IconText(new Rect(r.x,r.y+251,127,38),Seal.Requisition,h.profession,"职业");
-            IconText(new Rect(r.x+128,r.y+251,78,38),Seal.Experience,h.level.ToString(),"等级");
+            IconText(new Rect(r.x+128,r.y+251,78,38),Seal.Experience,h.level.ToString(),
+                "每升 1 级，主攻与双防各 +1，生命和攻击效率各增加当前职业初始值的 2%。");
             if(h.IsInjured) IconText(new Rect(r.x+4,r.y+205,122,34),Seal.Wounded,$"{h.RestTurns} 回合","疗养中");
         }
         var grid = new Rect(r.x+212,r.y+54,r.width-212,r.height-54);

@@ -35,6 +35,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(92, y + 26, w - 305, 24), hint + $"可交 {stock} 件", partySkin.hint);
         if (!active) return;
         int n = Mathf.Min(target - done, stock);
+        if(gear && n>0 && fealty.Find(0)?.orders.Contains(line)==true) Mark(Hint.Supply,new Rect(w-197,y+5,175,40));
         if (PactButton(new Rect(w - 197, y + 5, 175, 40), done >= target ? "已交齐" : $"交付 {n} 件", n > 0))
         {
             int sent = gear ? SupplyLord(city, line, supplyCap) : SubmitLevy(city, levy, index);

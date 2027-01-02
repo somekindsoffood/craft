@@ -91,7 +91,9 @@ public enum ItemType
     Gem,
     Rune,
     Decoration,
-    Special
+    Special,
+    ManaShard,
+    Design
 }
 
 [Serializable]
@@ -144,7 +146,54 @@ public static class RawGemRules
     public const int SeriesCount = 7;
     public const int Count = SeriesCount * 3;
     public const int MinAttributeValue = 10;
+    // 300 是新生成物品的上限和技能插值基准。后续加工、照鉴允许突破。
     public const int MaxAttributeValue = 300;
+    public const int MaxStonePoints = 5;
+    internal static int PointsForRoll(int roll) => roll<60 ? 1 : roll<90 ? 2 : 3;
+
+    // 每行总权重 100。先判定整颗损毁，幸存后三项各自只从前三列抽取。
+    private static readonly int[,] cuts={{2,88,9,1},{5,70,20,5},{25,25,25,25}};
+    private static readonly (int low,int high)[] change={(10,20),(4,10),(-20,-10)};
+    private static int CutWeight(StoneCut mode,int kind,int bonus) =>
+        cuts[(int)mode,kind] + (kind==0 ? bonus : kind==1 ? -bonus : 0);
+
+    internal static string CutHint(StoneCut mode,GameCharacter worker=null)
+    {
+        int bonus=ArtisanGrowth.CuttingPerLevel*ArtisanGrowth.Skill(worker,ArtisanGrowth.Cutting);
+        var lines=new List<string>{mode+" · 加入队列 · 消耗 1 强化点",
+            $"整颗损毁  {cuts[(int)mode,3]}%    仅判定一次","幸存后三项独立抽取，以下为每项总概率"};
+        for(int i=0;i<change.Length;i++)
+        {
+            var (low,high)=change[i];
+            lines.Add($"{(StoneResult)i}  {CutWeight(mode,i,bonus)}%    {low:+0;-0}～{high:+0;-0}");
+        }
+        return string.Join("\n",lines);
+    }
+
+    // 原石在排队时由订单保管。返回 null 表示整颗已损毁，不再放回背包。
+    internal static StoneChange[] Cut(GameItem item,StoneCut mode,Func<int,int,int> range=null,GameCharacter worker=null)
+    {
+        range??=UnityEngine.Random.Range;
+        int bonus=ArtisanGrowth.CuttingPerLevel*ArtisanGrowth.Skill(worker,ArtisanGrowth.Cutting);
+        int surviving=100-cuts[(int)mode,3];
+        item.StonePoints--;
+        if(range(0,100)>=surviving) return null;
+        var changes=new StoneChange[3];
+        int RollAttribute(int index,int before)
+        {
+            int roll=range(0,surviving), kind=0;
+            while(kind<2 && (roll-=CutWeight(mode,kind,bonus))>=0) kind++;
+            var (low,high)=change[kind];
+            int after=Math.Max(MinAttributeValue,before+range(low,high+1));
+            changes[index]=new StoneChange((StoneResult)kind,after-before);
+            return after;
+        }
+        var raw=item.rawGemAttributes;
+        raw.quality=RollAttribute(0,raw.quality);
+        raw.luster=RollAttribute(1,raw.luster);
+        raw.pattern=RollAttribute(2,raw.pattern);
+        return changes;
+    }
 
     public static RawGemAttributes CreateRandomAttributes()
     {
@@ -159,11 +208,23 @@ public static class RawGemRules
     public static string AttributeText(GameItem item)
     {
         if (item?.rawGemAttributes == null) return string.Empty;
-        return $"质量：{item.rawGemAttributes.quality}，" +
+        return $"强化点 {item.StonePoints} / {MaxStonePoints}    质量：{item.rawGemAttributes.quality}，" +
                $"光泽：{item.rawGemAttributes.luster}，" +
                $"花纹：{item.rawGemAttributes.pattern}";
     }
 }
+
+internal enum StoneCut { 保守切割, 标准切割, 冒险切割 }
+internal enum StoneResult { 完美切割, 普通切割, 磨损 }
+internal readonly struct StoneChange
+{
+    internal readonly StoneResult result;
+    internal readonly int delta;
+    internal StoneChange(StoneResult result,int delta) {this.result=result;this.delta=delta;}
+}
+
+// 旧档排队的合成订单保留原有结算，只有新订单有选定工艺。
+public enum GemFinish { 无, 打磨, 抛光, 雕刻 }
 
 [Serializable]
 public sealed class GemMaterialRequirement
@@ -401,37 +462,24 @@ public readonly struct GemCutRisk
     public int Chance => 34 - 4 * tier;
     public int MinLoss => 9 - tier;
     public int MaxLoss => 3 * MinLoss;
-    private readonly GameCharacter worker;
     public static string AttributeName(int index) => index switch
     {
         0 => "质量", 1 => "光泽", 2 => "花纹", _ => throw new ArgumentOutOfRangeException(nameof(index))
     };
 
-    private int Protection(int attribute, int offset) => Mathf.Clamp(worker?.GetSkillLevel(
-        ArtisanGrowth.GemSkillIds[attribute * 2 + offset], SkillType.Production) ?? 0, 0, ArtisanGrowth.LevelsPerTier);
-
     private readonly int lossReduction;
-    private int ChanceTenths(int attribute)
-    {
-        int risk = Mathf.Max(0, Chance - Protection(attribute, 0));
-        return risk * (100 - lossReduction) / 10;
-    }
-    public float ChanceFor(int attribute) => ChanceTenths(attribute) / 10f;
-    internal float ChanceWithTools(int attribute,float toolFactor)
-    {
-        int risk=Mathf.Max(0,Chance-Protection(attribute,0));
-        return risk*Mathf.Max(10,Mathf.RoundToInt(toolFactor*100)-lossReduction)/100f;
-    }
-    internal int LossAfterProtection(int attribute, int loss) => Mathf.Max(1, loss - Protection(attribute, 1));
+    private int ChanceTenths => Chance * (100 - lossReduction) / 10;
+    public float ChanceFor(int attribute) => ChanceTenths / 10f;
+    internal float ChanceWithTools(float toolFactor) =>
+        Chance * Mathf.Max(10, Mathf.RoundToInt(toolFactor * 100) - lossReduction) / 100f;
 
     private string LossLabel(int attribute) =>
-        $"{AttributeName(attribute)}   {ChanceFor(attribute):0.#}% 损耗 {LossAfterProtection(attribute, MinLoss)}–{LossAfterProtection(attribute, MaxLoss)} 点";
+        $"{AttributeName(attribute)}   {ChanceFor(attribute):0.#}% 损耗 {MinLoss}–{MaxLoss} 点";
 
     public string Label => $"{LossLabel(0)}\n{LossLabel(1)}\n{LossLabel(2)}";
 
     public GemCutRisk(GameCharacter worker, GameCharacter operatorWorker = null)
     {
-        this.worker = worker;
         lossReduction = (operatorWorker ?? worker)?.trait.Bonus(TraitId.火眼金睛) ?? 0;
         tier = 1;
         if (worker == null) return;
@@ -443,8 +491,8 @@ public readonly struct GemCutRisk
     }
 
     public int Roll(int original, Func<int, int, int> range, int attribute = 0) =>
-        (lossReduction > 0 ? range(0, 1000) < ChanceTenths(attribute) : range(0, 100) < ChanceFor(attribute))
-            ? Mathf.Max(RawGemRules.MinAttributeValue, original - LossAfterProtection(attribute, range(MinLoss, MaxLoss + 1)))
+        (lossReduction > 0 ? range(0, 1000) < ChanceTenths : range(0, 100) < ChanceFor(attribute))
+            ? Mathf.Max(RawGemRules.MinAttributeValue, original - range(MinLoss, MaxLoss + 1))
             : original;
 }
 
@@ -486,8 +534,15 @@ public static class GemCraftingSystem
         return true;
     }
 
+    internal const int FinishChance=30, FinishMin=5, FinishMax=15;
+    internal static int FinishPercent(GameCharacter worker) =>
+        FinishChance + ArtisanGrowth.FinishingPerLevel * ArtisanGrowth.Skill(worker, ArtisanGrowth.Finishing);
+    internal static string FinishHint(GemFinish finish,GameCharacter worker=null) =>
+        $"{finish} · {FinishPercent(worker)}% 概率使成品{GemCutRisk.AttributeName((int)finish-1)} +{FinishMin}～{FinishMax}";
+
     internal static bool CreateWithTools(GemDefinition definition,IReadOnlyList<InventoryItem> consumed,
-        GameCharacter worker,ProcessingPlan tools,out GameItem gem,out string message,Func<int,int,int> range=null)
+        GameCharacter worker,ProcessingPlan tools,out GameItem gem,out string message,Func<int,int,int> range=null,
+        GemFinish finish=GemFinish.无)
     {
         gem=null;
         message="宝石配方与投入材料不符。";
@@ -504,6 +559,15 @@ public static class GemCraftingSystem
         {
             quality=Cut(0),luster=Cut(1),pattern=Cut(2),sourceStoneCount=definition.RequiredSocketLevel
         };
+        // 原材料继承、工具与三项损耗结算完毕，再独立判定一次选定工艺。
+        int bonus=0;
+        if(finish!=GemFinish.无 && range(0,100)<FinishPercent(worker))
+        {
+            bonus=range(FinishMin,FinishMax+1);
+            if(finish==GemFinish.打磨) attributes.quality+=bonus;
+            else if(finish==GemFinish.抛光) attributes.luster+=bonus;
+            else if(finish==GemFinish.雕刻) attributes.pattern+=bonus;
+        }
         gem = GemRegistry.CreateInstance(definition.id, attributes);
         if (gem == null)
         {
@@ -513,6 +577,7 @@ public static class GemCraftingSystem
         gem.SetGemAttributes(attributes);
         string loss = losses.Count == 0 ? "无损耗" : "加工损耗 " + string.Join("、", losses);
         message = $"获得{definition.displayName}（质量{attributes.quality}，光泽{attributes.luster}，花纹{attributes.pattern}）。{loss}。";
+        if(finish!=GemFinish.无) message+=bonus>0 ? $"{finish} · {GemCutRisk.AttributeName((int)finish-1)} +{bonus}" : $"{finish}未触发额外提升";
         return true;
     }
 
@@ -764,12 +829,14 @@ public sealed class ItemDefinition
         ItemType.RawGem => "原石",
         ItemType.Gem => "宝石",
         ItemType.Rune => "符文",
+        ItemType.ManaShard => "魔力残片",
         ItemType.Decoration => "装饰品",
+        ItemType.Design => "设计图",
         ItemType.Special => "特殊道具",
         _ => type.ToString()
     };
 
-    public string QualityLabel => type is ItemType.RawGem or ItemType.Special ? string.Empty : ItemQualityRules.Label(quality);
+    public string QualityLabel => type is ItemType.RawGem or ItemType.Special or ItemType.ManaShard or ItemType.Design ? string.Empty : ItemQualityRules.Label(quality);
 
     public GameItem CreateInstance()
     {
@@ -780,6 +847,7 @@ public sealed class ItemDefinition
 [Serializable]
 public sealed class GameItem
 {
+    [System.Runtime.Serialization.OptionalField] public DecorationDesign design;
     [System.Runtime.Serialization.OptionalField] public bool mirrorUsed;
     public string instanceId;
     public string definitionId;
@@ -793,6 +861,13 @@ public sealed class GameItem
     public ToolCapability toolCapabilities;
     public ProcessingSupplyKind processingSupplyKind;
     public RawGemAttributes rawGemAttributes;
+    // 来料、宝箱等会替换整个属性对象，点数随物品实例保留。旧档原石默认 1 点。
+    [System.Runtime.Serialization.OptionalField] internal int? stonePoints;
+    public int StonePoints
+    {
+        get => type==ItemType.RawGem ? Mathf.Clamp(stonePoints??1,0,RawGemRules.MaxStonePoints) : 0;
+        internal set { if(type==ItemType.RawGem) stonePoints=Mathf.Clamp(value,0,RawGemRules.MaxStonePoints); }
+    }
     public int maxStack;
     public DecorationItemAttributes decorationAttributes;
     public GemAttributes gemAttributes;
@@ -818,7 +893,9 @@ public sealed class GameItem
         ItemType.RawGem => "原石",
         ItemType.Gem => "宝石",
         ItemType.Rune => "符文",
+        ItemType.ManaShard => "魔力残片",
         ItemType.Decoration => "装饰品",
+        ItemType.Design => "设计图",
         ItemType.Special => "特殊道具",
         _ => type.ToString()
     };
@@ -827,7 +904,7 @@ public sealed class GameItem
     public bool IsConsumableItem => !IsTool && isConsumable;
     public bool IsStackable => IsConsumableItem && canStack;
 
-    public string QualityLabel => type is ItemType.RawGem or ItemType.Special ? string.Empty : ItemQualityRules.Label(quality);
+    public string QualityLabel => type is ItemType.RawGem or ItemType.Special or ItemType.ManaShard or ItemType.Design ? string.Empty : ItemQualityRules.Label(quality);
 
     public GameItem(ItemDefinition definition)
     {
@@ -847,6 +924,7 @@ public sealed class GameItem
         rawGemAttributes = definition.type == ItemType.RawGem
             ? RawGemRules.CreateRandomAttributes()
             : null;
+        if (type==ItemType.RawGem) StonePoints=RawGemRules.PointsForRoll(UnityEngine.Random.Range(0,100));
         maxStack = definition.maxStack;
         decorationAttributes = definition.decorationAttributes?.Copy();
         gemAttributes = null;
@@ -917,6 +995,10 @@ public sealed class GameItem
 
     internal void RestoreItemData()
     {
+        if (type==ItemType.Design) return;
+        if (type==ItemType.ManaShard && ManaShard.Find(definitionId) is ManaShard shard)
+            displayName=shard.item.displayName;
+        if (runeAttributes!=null) rank=runeAttributes.rank;
         if (definitionId == EquipmentBlueprintItemRules.ScrollId) value = EquipmentBlueprintItemRules.ScrollValue;
         else if (BlueprintOffer.Find(definitionId) is BlueprintOffer plan) value = plan.value;
         if (CraftRelic.Find(definitionId) is CraftRelic relic)
@@ -933,7 +1015,7 @@ public sealed class GameItem
 
     public void SetQuality(ItemQuality itemQuality)
     {
-        if (type is ItemType.RawGem or ItemType.Special) return;
+        if (type is ItemType.RawGem or ItemType.Special or ItemType.ManaShard or ItemType.Design) return;
         quality = ItemQualityRules.Normalize(itemQuality);
         int baseValue = ItemRegistry.Find(definitionId)?.value ?? value;
         value = Mathf.Max(1, Mathf.RoundToInt(baseValue * QualityValueMultiplier(itemQuality)));
@@ -1220,7 +1302,7 @@ public static class ItemRegistry
         definition.rank = Mathf.Max(0, definition.rank);
         definition.value = Mathf.Max(0, definition.value);
         if ((InventorySystem.IsMaterial(definition.type) || definition.type == ItemType.ProcessingSupply) && definition.maxStack <= 0)
-            definition.maxStack = InventorySystem.MaterialStackLimit;
+            definition.maxStack = InventorySystem.IsMaterial(definition.type) ? InventorySystem.MaterialStackLimit : InventorySystem.SupplyStackLimit;
         if (definition.type == ItemType.Tool) return false;
         definition.toolCapabilities = ToolCapability.None;
         if (definition.type != ItemType.ProcessingSupply)
@@ -1233,6 +1315,7 @@ public static class ItemRegistry
 
     public static ItemDefinition Find(string itemId)
     {
+        if (itemId?.StartsWith(ManaShard.Prefix,StringComparison.Ordinal)==true) return ManaShard.Find(itemId)?.item;
         itemId = CraftRelic.CanonicalId(itemId);
         if (itemId != null && legacyMaterials.TryGetValue(itemId, out var current)) itemId = current;
         foreach (ItemDefinition definition in definitions)

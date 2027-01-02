@@ -25,7 +25,7 @@ public sealed partial class GamePlaceholder
         nameof(pan), nameof(zoom), nameof(centeredOnPlayer), nameof(quickMinArmament),
         nameof(quickHighFirst), nameof(blacksmithMaterialQualityMasks), nameof(blacksmithPreferHighQualityMaterials), nameof(guilds), nameof(activities), nameof(arena), nameof(playerUpkeepHundredths),
         nameof(favoritePlans), nameof(watchedPlans), nameof(autoSell), nameof(fealty), nameof(pendingPactDay), nameof(industries), nameof(districtEvents), nameof(ledger), nameof(visitors), nameof(quickMaxArmament), nameof(progression),
-        nameof(watchedRefinements),
+        nameof(watchedRefinements), nameof(recentBlueprints), nameof(recentEnchantments), nameof(openingLine), nameof(apprentice),
     };
 
     private sealed class SharedState
@@ -70,6 +70,23 @@ public sealed partial class GamePlaceholder
             shared = (SharedState)archive.Transfer(typeof(SharedState));
             foreach (var field in fields)
             {
+                // 老存档已经开始经营，无论日期和契约状态都不追加开场。
+                if (field.Name==nameof(apprentice) && reader.BaseStream.Position==reader.BaseStream.Length)
+                {
+                    values.Add(field.Name,null);
+                    continue;
+                }
+                if (field.Name==nameof(openingLine) && reader.BaseStream.Position==reader.BaseStream.Length)
+                {
+                    values.Add(field.Name,0);
+                    continue;
+                }
+                if ((field.Name == nameof(recentBlueprints) || field.Name == nameof(recentEnchantments)) &&
+                    reader.BaseStream.Position == reader.BaseStream.Length)
+                {
+                    values.Add(field.Name, new List<string>());
+                    continue;
+                }
                 if (field.Name == nameof(ledger) && reader.BaseStream.Position == reader.BaseStream.Length)
                 {
                     values.Add(field.Name,new TurnLedger());
@@ -193,6 +210,12 @@ public sealed partial class GamePlaceholder
 
     private void RestoreRuntime(float clockShift)
     {
+        // 旧版的“完成”和“跳过”共用了一个开关，保留已达成目标的章节记录。
+        if(apprentice is {finished:true, supplied:true, trained:true, completedChapter:0})
+        {
+            apprentice.completedChapter=11;
+            apprentice.finished=false;
+        }
         foreach (var id in blacksmithMaterialQualityMasks.Keys.ToArray())
             blacksmithMaterialQualityMasks[id] = ItemQualityRules.RestoreMask(blacksmithMaterialQualityMasks[id]);
         fealty.RestoreContract();
@@ -225,6 +248,7 @@ public sealed partial class GamePlaceholder
             bag.EquipmentIconProvider = GetEquipmentIcon;
             bag.ItemIconProvider = GetItemIcon;
         }
+        blacksmithWorkshop.RestoreDesigns(inventory);
         missionManager.RetireOldOrders();
         foreach(var city in world.regionCities)
         {
@@ -274,7 +298,7 @@ public sealed partial class GamePlaceholder
     internal void WriteSlot(int slot)
     {
         if (!readyToSave) throw new InvalidOperationException("世界尚未准备就绪");
-        string mode = VisitorShowcase ? "访客UI1" : TradeSample ? "领地事件交易类1" : LordSample ? "领主委托" : districtShowcase ? "领地事件1" : TeamShowcase ? "队伍1" : StarterScenario ? "新手教程" : "自由世界";
+        string mode = ChestShowcase ? "宝箱1" : EffectsShowcase ? "制造效果1" : SkillShowcase ? "技能1" : ToolShowcase ? "工具1" : BagShowcase ? "背包1" : WorkshopShowcase ? "工艺1" : settings.testScenario==OldProcessingId ? "加工1" : settings.testScenario==OldEnchantId ? "附魔1" : VisitorShowcase ? "访客UI1" : TradeSample ? "领地事件交易类1" : LordSample ? "领主委托" : districtShowcase ? "领地事件1" : TeamShowcase ? "队伍1" : StarterScenario ? "新手教程" : "自由世界";
         string details = $"{mode}   ·   第 {Today} 天{(pendingPactDay>0 ? "（待交付）" : "")}   ·   {gold:N0} 金币";
         SaveSlots.Write(slot, playerName, details, writer => Session.Write(writer, this));
     }
@@ -294,7 +318,7 @@ public sealed partial class GamePlaceholder
 
     private bool SavePlayerTeams()
     {
-        if (!readyToSave || skipExitSave || districtShowcase || TeamShowcase || VisitorShowcase) return true;
+        if (!readyToSave || skipExitSave || districtShowcase || InventoryShowcase) return true;
         try { WriteSlot(0); return true; }
         catch (Exception error)
         {

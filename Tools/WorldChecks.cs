@@ -45,14 +45,19 @@ public static class WorldChecks
                 var grid=new InventorySystem.SlotGrid(box);
                 var first=grid.Cell(0,0);
                 var last=grid.Cell(grid.rows-1,grid.columns-1);
-                Check(Mathf.Abs(first.x-box.x-6)<=.51f && Mathf.Abs(first.y-box.y-6)<=.51f &&
-                    Mathf.Abs(last.xMax-box.xMax+6)<=.51f && Mathf.Abs(last.yMax-box.yMax+6)<=.51f,"inventory edges "+size);
+                var frame=grid.Frame;
+                Check(Mathf.Abs(first.x-frame.x-6)<=.51f && Mathf.Abs(first.y-frame.y-6)<=.51f &&
+                    Mathf.Abs(last.xMax-frame.xMax+6)<=.51f && Mathf.Abs(last.yMax-frame.yMax+6)<=.51f &&
+                    first.x>=box.x && last.xMax<=box.xMax && first.y>=box.y && last.yMax<=box.yMax,"inventory edges "+size);
+                var trade=new InventorySystem.SlotGrid(new Rect(10,60,(w-82-52)/2-14,h-346));
+                var reference=InventorySystem.SlotGrid.Art(trade.Cell(0,0));
                 for(int y=0;y<grid.rows;y++) for(int x=0;x<grid.columns;x++)
                 {
                     var cell=grid.Cell(y,x);
-                    Check(Mathf.Abs(cell.width-first.width)<=1 && Mathf.Abs(cell.height-first.height)<=1 &&
-                        (x==0 || cell.x-grid.Cell(y,x-1).xMax==4) &&
-                        (y==0 || cell.y-grid.Cell(y-1,x).yMax==4),"inventory spacing "+size);
+                    var art=InventorySystem.SlotGrid.Art(cell);
+                    Check(art.size==reference.size && art.width==InventorySystem.SlotGrid.ItemSide && art.height==art.width &&
+                        (x==0 || cell.x-grid.Cell(y,x-1).xMax>=4) &&
+                        (y==0 || cell.y-grid.Cell(y-1,x).yMax>=4),"constant inventory and market slots "+size);
                 }
             }
             foreach(var target in new[]{new Rect(0,0,100,48),new Rect(w-90,h-46,90,46),

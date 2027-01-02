@@ -5,7 +5,7 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    private enum TradeField { Category, Rank, Quality, Sort }
+    private enum TradeField { Rank, Quality, Sort }
     private static readonly string[] TradeSortNames = { "名称", "品质", "位阶", "总价" };
     private readonly TradeFilter salesFilter = new(), goodsFilter = new();
     private TradeFilter openTradeFilter;
@@ -29,13 +29,14 @@ public sealed partial class GamePlaceholder
 
     private sealed class TradeFilter
     {
-        public string query = "";
+        public string query = "", equipmentType;
         public int categories, ranks, grades, sort;
         public bool descending, available, basic;
 
         public void Reset()
         {
             query = "";
+            equipmentType=null;
             categories = ranks = grades = sort = 0;
             descending = available = basic = false;
         }
@@ -44,6 +45,7 @@ public sealed partial class GamePlaceholder
         public bool Accepts(InventoryCategory category, int rank, int quality, string name, string type)
         {
             return (categories == 0 || Includes(categories, (int)category)) &&
+                (category!=InventoryCategory.Equipment || equipmentType==null || type==equipmentType) &&
                 (ranks == 0 || Includes(ranks, Mathf.Clamp(rank, 0, EquipmentQualityRules.MaxRank))) &&
                 (grades == 0 || Includes(grades, TradeGrade(category, quality))) &&
                 (query.Length == 0 || name?.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -90,16 +92,16 @@ public sealed partial class GamePlaceholder
 
     private void OnTradeFilterChange(TradeFilter filter)
     {
+        if(!TradeFilter.Includes(filter.categories,(int)InventoryCategory.Equipment)) filter.equipmentType=null;
         if (filter == visitBagFilter) visitBagPage = 0;
         else if (filter == visitGoodsFilter) visitShelfPage = 0;
         else if (filter == goodsFilter) marketPage = 0;
         else tradeBagPage = 0;
-        tradeMenuSide = 0;
+        tradeInfoSide = tradeMenuSide = 0;
         tradingNotice = null;
     }
 
     private static string RankName(int rank) => rank == 0 ? "无位阶" : rank + " 阶";
-    private static string CategoryName(int category) => InventorySystem.CategoryLabel((InventoryCategory)category);
     private static string FilterName(int mask, string name, Func<int,string> label)
     {
         if (mask == 0) return "全部" + name;
@@ -113,7 +115,6 @@ public sealed partial class GamePlaceholder
     {
         switch(index)
         {
-            case 0: RosterGlyph(r,RosterIcon.All); break;
             case 1: HallGlyph(r,Seal.Rank); break;
             case 2: RosterGlyph(r,RosterIcon.Diamond); break;
             case 3: HallGlyph(r,selling?Seal.Market:Seal.Gold); break;
@@ -123,6 +124,10 @@ public sealed partial class GamePlaceholder
         }
     }
 
+    // 两侧保留相同的筛选区，切换类别时不移动货架或改变每页容量。
+    private static StockFilters TradeFilters(Rect rect) =>
+        new(new Rect(rect.x+6,rect.y+StockFilters.Top-13,rect.width-12,StockFilters.Side),StockFilters.Categories+5);
+
     private void TradeToolbar(Rect rect, TradeFilter filter,string title)
     {
         bool selling = filter == salesFilter || filter == visitBagFilter;
@@ -131,11 +136,11 @@ public sealed partial class GamePlaceholder
         {
             bool hover=GUI.enabled && cell.Contains(Event.current.mousePosition);
             bool open=active || hover;
-            var graphic=AtCenter(cell.center,32,32);
-            if(open) partySkin.Glow(graphic.center,54,active?PartySkin.Gold:PartySkin.Teal);
-            if(active) PartySkin.Fill(new Rect(cell.center.x-23,cell.yMax-1,46,2),PartySkin.Teal,1);
+            float side=StockFilters.Side-(hover?2:4);
+            var graphic=AtCenter(cell.center,side,side);
+            if(open) partySkin.Glow(graphic.center,48,active?PartySkin.Gold:PartySkin.Teal);
             TradeSymbol(graphic,index,selling);
-            if(!string.IsNullOrEmpty(count)) HallValue(new Rect(graphic.x+12,graphic.y,32,32),count);
+            if(!string.IsNullOrEmpty(count)) HallValue(new Rect(graphic.xMax-15,graphic.yMax-18,18,18),count);
             if(hover) craftTip=tip;
             return GUI.Button(cell,GUIContent.none,GUIStyle.none);
         }
@@ -143,7 +148,7 @@ public sealed partial class GamePlaceholder
         else if (selling)
         {
             if (!AtHomeMarket) GUI.Label(source,"我的背包",partySkin.strong);
-            else if (partySkin.Button(source, tradeFromField ? "驻队 · 切换" : "仓库 · 切换"))
+            else if (WorkshopChoice(source, tradeFromField ? "驻队 · 切换" : "仓库 · 切换"))
             {
                 tradeFromField = !tradeFromField;
                 lastTradeBag = MarketBag;
@@ -153,6 +158,7 @@ public sealed partial class GamePlaceholder
         }
         else
         {
+            if(filter==goodsFilter) Mark(Hint.Basic,source);
             if (filter==goodsFilter && Step == Lesson.Market && !filter.basic) Guide(source,"筛选基础材料。");
             if (FilterIcon(source,6,"只看基础材料",filter.basic))
             {
@@ -181,17 +187,35 @@ public sealed partial class GamePlaceholder
             OnTradeFilterChange(filter);
         }
 
-        float step=(rect.width-7)/6;
-        Rect Tab(int i) => new(rect.x+6+i*step,rect.y+38,step-5,31);
+        var filters=TradeFilters(rect);
+        for(int i=0;i<StockFilters.Categories;i++)
+        {
+            var category=StockFilters.Category(i);
+            bool all=category==InventoryCategory.All;
+            bool active=all ? filter.categories==0 && !filter.basic : TradeFilter.Includes(filter.categories,(int)category);
+            if(!BagCategoryButton(filters.Action(i),category,active)) continue;
+            filter.categories=all ? 0 : filter.categories ^ (1<<(int)category);
+            filter.basic=false;
+            GUI.FocusControl(null);
+            OnTradeFilterChange(filter);
+        }
+        if(TradeFilter.Includes(filter.categories,(int)InventoryCategory.Equipment))
+        {
+            string before=filter.equipmentType;
+            InventorySystem.DrawEquipmentFilters(filters,ref filter.equipmentType,StockTypeButton,partySkin);
+            if(before!=filter.equipmentType) OnTradeFilterChange(filter);
+        }
+
+        Rect Tab(int i) => filters.Action(StockFilters.Categories+i-1);
         void Dropdown(int i, TradeField kind, string label, bool active)
         {
             var tab = Tab(i);
             bool opened = openTradeFilter == filter && tradeField == kind;
-            int mask=kind==TradeField.Category ? filter.categories : kind==TradeField.Rank ? filter.ranks : filter.grades;
+            int mask=kind==TradeField.Rank ? filter.ranks : filter.grades;
             int n=0;
             for(int bits=mask;bits!=0;bits&=bits-1) n++;
             string amount=kind==TradeField.Sort ? (filter.descending?"↓":"↑") : n>0?n.ToString():null;
-            string name=kind switch {TradeField.Category=>"物品类型",TradeField.Rank=>"位阶",TradeField.Quality=>"品质",_=>"排序"};
+            string name=kind switch {TradeField.Rank=>"位阶",TradeField.Quality=>"品质",_=>"排序"};
             if (!FilterIcon(tab,i,name+" · "+label,active || opened,amount)) return;
             openTradeFilter = opened ? null : filter;
             tradeField = kind;
@@ -200,7 +224,6 @@ public sealed partial class GamePlaceholder
                 kind == TradeField.Quality ? 183 : 132);
             GUI.FocusControl(null);
         }
-        Dropdown(0, TradeField.Category, FilterName(filter.categories,"类型",CategoryName), filter.categories!=0);
         Dropdown(1, TradeField.Rank, FilterName(filter.ranks,"位阶",RankName), filter.ranks!=0);
         Dropdown(2, TradeField.Quality, FilterName(filter.grades,"品质",GradeName), filter.grades!=0);
         if (FilterIcon(Tab(3),3,filter==visitBagFilter ? ActiveVisit?.site.BuysItems==true ? "只看可出售的物品" : "只看交易相关物品" :
@@ -222,10 +245,17 @@ public sealed partial class GamePlaceholder
     private void TradePager(Rect r, int pages, ref int page)
     {
         page = Mathf.Clamp(page,0,pages-1);
+        if (openTradeFilter==null && tradeMenuSide==0 && GameUi.PageByWheel(r,pages,ref page))
+            tradeInfoSide=0;
+        DrawPageButtons(r,pages,ref page);
+    }
+
+    private void DrawPageButtons(Rect r,int pages,ref int page)
+    {
         bool enabled = GUI.enabled;
         GUI.enabled = enabled && pages>1;
-        if (partySkin.Button(new Rect(r.xMax-190,r.y+2,56,30),"上页")) page = (page+pages-1)%pages;
-        if (partySkin.Button(new Rect(r.xMax-62,r.y+2,56,30),"下页")) page = (page+1)%pages;
+        if (WorkshopChoice(new Rect(r.xMax-190,r.y+2,56,30),"上页")) page = (page+pages-1)%pages;
+        if (WorkshopChoice(new Rect(r.xMax-62,r.y+2,56,30),"下页")) page = (page+1)%pages;
         GUI.enabled = enabled;
         GUI.Label(new Rect(r.xMax-134,r.y+2,72,30), $"{page+1} / {pages}", partySkin.caption);
     }
@@ -262,13 +292,7 @@ public sealed partial class GamePlaceholder
             if(id>=0 && r.width>=89)
             {
                 var g=new Rect(r.x+5,r.y+4,26,26);
-                if(tradeField==TradeField.Category)
-                    HallGlyph(g,(InventoryCategory)id switch {
-                        InventoryCategory.Equipment=>Seal.Equipment, InventoryCategory.Materials=>Seal.Reserve,
-                        InventoryCategory.Processing=>Seal.Training, InventoryCategory.Decoration=>Seal.Uniform,
-                        InventoryCategory.RawGems=>Seal.Mine, InventoryCategory.Gems=>Seal.Trial, InventoryCategory.Runes=>Seal.Mark,
-                        InventoryCategory.Relics=>Seal.Crown, InventoryCategory.Chests=>Seal.Chest, _=>Seal.Loot });
-                else if(tradeField==TradeField.Quality)
+                if(tradeField==TradeField.Quality)
                 {
                     if(id<MaterialStart)
                     {
@@ -291,7 +315,6 @@ public sealed partial class GamePlaceholder
         {
             if (!Option(r,label,TradeFilter.Includes(mask,id),id==Ungraded?-1:id)) return;
             mask ^= 1 << id;
-            if (tradeField==TradeField.Category) f.basic=false;
             OnTradeFilterChange(f);
         }
 
@@ -300,7 +323,7 @@ public sealed partial class GamePlaceholder
             PartySkin.Fill(box, PartySkin.Paper, 8);
             partySkin.Panel(box);
             string title=tradeField switch {
-                TradeField.Category=>"物品类型 · 可多选", TradeField.Quality=>"物品品质 · 可多选",
+                TradeField.Quality=>"物品品质 · 可多选",
                 TradeField.Rank=>"物品位阶 · 可多选", _=>"排序方式" };
             GUI.Label(new Rect(box.x+18,box.y+8,box.width-205,32),title,partySkin.section);
             PartySkin.Fill(new Rect(box.x+13,box.y+45,box.width-26,1),PartySkin.Rule);
@@ -308,16 +331,12 @@ public sealed partial class GamePlaceholder
         if (Option(new Rect(box.xMax-84,box.y+8,72,30),"完成",true)) openTradeFilter=null;
         if (tradeField!=TradeField.Sort && Option(new Rect(box.xMax-162,box.y+8,72,30),"不限",false))
         {
-            if (tradeField==TradeField.Category) { f.categories=0; f.basic=false; }
             if (tradeField==TradeField.Rank) f.ranks=0;
             if (tradeField==TradeField.Quality) f.grades=0;
             OnTradeFilterChange(f);
         }
         switch (tradeField)
         {
-            case TradeField.Category:
-                for(int i=0;i<(int)InventoryCategory.All;i++) Multi(ref f.categories,i,Cell(i,5,52),CategoryName(i));
-                break;
             case TradeField.Rank:
                 for(int i=0;i<=EquipmentQualityRules.MaxRank;i++)
                 {

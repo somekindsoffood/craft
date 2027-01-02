@@ -90,11 +90,11 @@ public sealed partial class GamePlaceholder
                     bool enabled=GUI.enabled;
                     int price=unit.RecruitmentCost*unit.formationCount;
                     GUI.enabled=enabled && gold>=price;
-                    if (GUI.Button(new Rect(w-152,y+20,142,39),$"招募 {price:N0} 金币",mapInfoButtonStyle)) notice=HireMercenaries(b);
+                    if (WorkshopChoice(new Rect(w-152,y+20,142,39),$"招募 {price:N0} 金币")) notice=HireMercenaries(b);
                     GUI.enabled=enabled;
                 }
             }
-            if (DistrictMode && b.Plan.Wonder && GUI.Button(new Rect(w-100,y+5,90,30),"查看",mapInfoButtonStyle))
+            if (DistrictMode && b.Plan.Wonder && WorkshopChoice(new Rect(w-100,y+5,90,30),"查看"))
             {
                 visitingBuilding=b;
                 serviceNotice=null;
@@ -131,7 +131,7 @@ public sealed partial class GamePlaceholder
             CityBuildingKind.MerchantFair => $"本地区双方产业主副产量 +{10*level}%",
             CityBuildingKind.GeologyHall => $"新资源点有 {10*level}% 概率提升一级丰度",
             CityBuildingKind.Manor => $"金币维护费降低 {5*level}%",
-            CityBuildingKind.Hospice => $"回合恢复 · 英雄 {30+10*level}% · 士兵 {30+5*level}%",
+            CityBuildingKind.Hospice => $"回合恢复 · 英雄 {GameCharacter.HeroRecoveryPercent(level)}% · 士兵 {30+5*level}%",
             CityBuildingKind.StarTower or CityBuildingKind.Academy =>
                 $"每回合 {ScrollChance(plan.kind,level)}% 获得{ItemRegistry.Find(ScrollFor(plan.kind)).displayName} ×1",
             CityBuildingKind.SiteMercenaryCamp => $"每回合随机佣兵 · 满编的 {20+20*level}–{40+20*level}%",
@@ -165,7 +165,7 @@ public sealed partial class GamePlaceholder
         DrawMarkerBanner(new Rect(24, 18, 78, 78), LocationFaction(b.marker));
         GUI.Label(new Rect(117, 20, w - 250, 34), b.Name, headingStyle);
         GUI.Label(new Rect(117, 57, w - 140, 26), $"{b.city.name}    ·    {BuildingStatus(b)}", smallStyle);
-        bool close = GUI.Button(new Rect(w - 112, 18, 92, 36), "关闭", mapInfoButtonStyle);
+        bool close = WorkshopChoice(new Rect(w - 112, 18, 92, 36), "关闭");
         GUI.DrawTexture(new Rect(22, 103, w - 44, 1), navigationDividerTexture);
         GUI.Label(new Rect(26, 115, w - 52, 30), BuildingService(b.Plan,b.level), labelStyle);
         if (b.Plan.Wonder) DrawCityWonder(b, w, h);
@@ -206,7 +206,7 @@ public sealed partial class GamePlaceholder
             GUI.enabled = enabled && ready;
             string action = furnace ? $"精炼 ×{Mathf.Min(CityWonderService.FurnaceBatch, item.quantity)}" :
                 item.equipment != null ? "增加强化点" : "照鉴原石";
-            if (GUI.Button(new Rect(view.width - 155, y + 9, 130, 40), action, mapInfoButtonStyle))
+            if (WorkshopChoice(new Rect(view.width - 155, y + 9, 130, 40), action))
             {
                 serviceNotice = CityWonderService.Apply(b, BuildingDay, TeamBag, item, gatheringRandom);
                 SavePlayerTeams();

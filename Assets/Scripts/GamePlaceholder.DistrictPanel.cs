@@ -6,30 +6,6 @@ using D=DistrictKind;
 public sealed partial class GamePlaceholder
 {
     private static readonly Color MartialRed=new Color32(180,54,40,255),CraftBlue=new Color32(46,113,185,255);
-    private static void PointOrb(float x,float y,Color tint)
-    {
-        PartySkin.Fill(new Rect(x,y,22,22),new Color32(81,60,39,255),11);
-        PartySkin.Fill(new Rect(x+1,y+1,20,20),tint,10);
-        PartySkin.Fill(new Rect(x+5,y+4,7,6),new Color(1,1,1,.65f),4);
-    }
-
-    private void DrawActionOrbs(Rect map)
-    {
-        int red=playerTeams.TechnologyTree.MilitaryLimit, blue=ResponseArtisanLimit;
-        int width=19+27*(red+blue);
-        var strip=new Rect(map.xMax-width-6,map.y+5,width,30);
-        PartySkin.Fill(strip,new Color32(25,37,40,213),15);
-        for(int i=0;i<red+blue;i++)
-        {
-            bool military=i<red;
-            bool full=military ? i<districtEvents.military : i-red<districtEvents.artisan;
-            PointOrb(strip.x+6+i*27+(military?0:12),strip.y+4,
-                full ? (military?MartialRed:CraftBlue) : PartySkin.Ink);
-        }
-        if(strip.Contains(Event.current.mousePosition))
-            craftTip=$"红球 · 军事点 {districtEvents.military} / {red}    蓝球 · 工匠点 {districtEvents.artisan} / {blue}";
-    }
-
     private Texture2D EventPicture(DistrictIncident e)
     {
         if(e.Visit!=null) return LocationIcon(e.Visit);
@@ -121,16 +97,15 @@ public sealed partial class GamePlaceholder
         PartySkin.Fill(PartySkin.Inset(map,-2),PartySkin.Ink,4);
         DrawEventBoard(map,board,!detail);
         var incoming=Threats(board.city).FirstOrDefault();
-        DrawActionOrbs(map);
-        var plans=new Rect(map.x+6,map.y+5,incoming==null?211:374,30);
-        if(!detail && plans.Contains(Event.current.mousePosition))
-            craftTip=$"{board.city.name}   ·   第 {Today} 回合   ·   地下城发现率 {DungeonOdds(board.city)}%\n事件加速卷 ×{inventory.GetConsumableQuantity(ItemRegistry.EventPriorityScroll)}";
-        PartySkin.Fill(plans,incoming==null?PartySkin.Teal:MartialRed,6);
-        HallGlyph(new Rect(plans.x+5,plans.y+1,28,28),incoming==null?Seal.Team:Seal.Defend);
-        GUI.Label(new Rect(plans.x+34,plans.y,plans.width-36,plans.height),
-            incoming==null?$"驻军部署   ·   {board.orders.Count} 项计划  ›":
-            "敌军来袭   ·   "+(incoming.Left(Today)==0?"本回合全员守城":incoming.Timing(Today))+"   ›",partySkin.onJade);
-        if(!detail && GUI.Button(plans,GUIContent.none,GUIStyle.none)) OpenGarrison();
+        if(incoming!=null)
+        {
+            var warning=new Rect(map.x+6,map.y+5,374,30);
+            PartySkin.Fill(warning,MartialRed,6);
+            HallGlyph(new Rect(warning.x+5,warning.y+1,28,28),Seal.Defend);
+            GUI.Label(new Rect(warning.x+34,warning.y,warning.width-36,warning.height),
+                "敌军来袭   ·   "+(incoming.Left(Today)==0?"本回合全员守城":incoming.Timing(Today))+"   ›",partySkin.onJade);
+            if(!detail && GUI.Button(warning,GUIContent.none,GUIStyle.none)) OpenGarrison();
+        }
         if(!detail)
         {
             if(!string.IsNullOrEmpty(responseNotice))
@@ -150,6 +125,7 @@ public sealed partial class GamePlaceholder
         var panel=AtCenter(map.center,692,Mathf.Min(IncidentHeight(board,selectedIncident),map.height-16));
         PartySkin.Fill(map,new Color(.03f,.07f,.08f,.47f));
         partySkin.Panel(panel);
+        Mark(Hint.Close,LedgerCloseArea(panel,62));
         if(PageCloseButton(panel) || Event.current.type==EventType.MouseDown && Event.current.button==0 &&
             GUI.enabled && map.Contains(Event.current.mousePosition) && !panel.Contains(Event.current.mousePosition))
         {
@@ -242,9 +218,10 @@ public sealed partial class GamePlaceholder
             y+=140;
             int left=job.Left(Today);
             IncidentNote(new Rect(x,y,w,35),Seal.Contract,left>0?"每张加速卷提前 1 回合。":
-                !e.Retained && e.until==Today+1?"已就绪，请在本回合执行，逾期目标消失。":"准备完毕，执行时不再扣除点数。");
-            IncidentNote(new Rect(x,y+39,w,36),Seal.Penalty,"撤回将解除派遣，仅当回合返还行动点，加速卷不退还。");
+                !e.Retained && e.until==Today+1?"已就绪，请在本回合执行，逾期目标消失。":"准备完毕，可以执行。");
+            IncidentNote(new Rect(x,y+39,w,36),Seal.Penalty,"撤回将解除派遣，已使用的加速卷不退还。");
             float by=r.yMax-62;
+            if(left==0 && !e.Combat) Mark(Hint.Mine,new Rect(x+98,by,w-98,42));
             if(partySkin.Button(new Rect(x,by,90,42),"撤回")) CancelDispatch(board,e,"主动撤回");
             else if(left>0)
             {
@@ -289,6 +266,7 @@ public sealed partial class GamePlaceholder
         {
             IncidentNote(new Rect(x,y,w,34),e.Pending==LocationEventKind.Seam?Seal.Mine:Seal.Loot,
                 e.Pending==LocationEventKind.Seam?$"发现{e.resource.events.SeamName(e.Node)} · 储量 +{e.resource.events.ExtraPercent}%":"发现隐藏宝箱");
+            Mark(Hint.Find,new Rect(x,bottom,150,42));
             if(partySkin.Button(new Rect(x,bottom,150,42),"收取 / 勘探",true)) DecideDeposit(board,e,true);
             if(partySkin.Button(new Rect(x+162,bottom,150,42),"放弃")) DecideDeposit(board,e,false);
             return;
@@ -311,11 +289,12 @@ public sealed partial class GamePlaceholder
         {
             int delay=Math.Max(0,e.PreparationTurns-(p!=null?1:0));
             PartySkin.Fill(new Rect(x,bottom-60,w,1),PartySkin.Rule);
-            CostAndTime(new Rect(x,bottom-52,w,36),e,delay);
+            PreparationTime(new Rect(x,bottom-52,w,36),delay);
             string reason=BlockResponse(board,e,false);
             bool enabled=GUI.enabled;
             GUI.enabled=enabled && reason==null;
             string action=e.Combat?"组建队伍":e.owner==Claim.Player?"开采":"派遣采集";
+            if(!e.Combat) Mark(Hint.Mine,new Rect(x,bottom,w,42));
             if(partySkin.Button(new Rect(x,bottom,w,42),reason??((p==null?"":"抢先响应 · ")+action),true))
             {
                 if(e.Combat || p!=null) {assembling=true;sortieHeroes.Clear();sortieUnits.Clear();}
@@ -328,9 +307,9 @@ public sealed partial class GamePlaceholder
     private void DrawSortie(Rect r,CityAgenda board,DistrictIncident e)
     {
         float x=r.x+14,w=r.width-28,top=r.y+98;
-        int power=sortieHeroes.Sum(h=>h.CombatPower)+sortieUnits.Sum(u=>(int)u.EstimateFormationPower(u.formationCount));
+        long power=sortieHeroes.Sum(h=>h.CombatPower)+GameUnit.EstimateGroupPower(sortieUnits);
         if(e.Combat)
-            CityStat(new Rect(x,top,w,32),Seal.Team,$"已选战力 {power:N0}","派出部队");
+            CityStat(new Rect(x,top,w,32),Seal.Team,$"已选战力 {power:N0}","同一兵种合计人数越多，新增士兵的攻击收益越低。拆分编队同样计算。");
         else IncidentNote(new Rect(x,top,w,32),Seal.Harvest,"由基地工匠组织开采");
         var team=playerTeams.Base;
         var heroes=team.Characters.Members.Where(c=>c.CanFight && !AssignedHero(c)).ToList();
@@ -376,7 +355,7 @@ public sealed partial class GamePlaceholder
         int delay=Math.Max(0,e.PreparationTurns-(priority?1:0));
         IncidentNote(new Rect(x,bottom-112,w,32),priority?Seal.Speed:Seal.Team,
             priority?"抢占消耗 1 张卷，撤销领主计划。":"确认派遣后锁定成员。");
-        CostAndTime(new Rect(x,bottom-45,w,35),e,delay);
+        PreparationTime(new Rect(x,bottom-45,w,35),delay);
         if((GuildHunt.Private(e.guards) || ReservedCamp(e.guards)) && Today+delay>=e.until)
             GUI.Label(new Rect(x,bottom-70,w,22),$"需再用 {Today+delay-e.until+1} 张卷才能赶上期限",partySkin.strong);
         if(partySkin.Button(new Rect(x,bottom,78,41),"取消")) ClearResponseSelection(e);

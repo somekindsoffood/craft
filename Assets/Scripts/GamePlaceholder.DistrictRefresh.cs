@@ -29,16 +29,8 @@ public sealed partial class GamePlaceholder
     private void PrepareDistrictEvents()
     {
         if (!DistrictMode) return;
-        // 研究当回合只发放新增加的一点，已消耗的点数留到下回合恢复。
-        playerTeams.TechnologyTree.PointResearched=tech=>
-        {
-            if(tech==Technology.MilitaryPoints) districtEvents.military++;
-            if(tech==Technology.ArtisanPoints) districtEvents.artisan++;
-        };
         if (districtEvents.day!=0)
         {
-            districtEvents.military=Math.Min(districtEvents.military,playerTeams.TechnologyTree.MilitaryLimit);
-            districtEvents.artisan=Math.Min(districtEvents.artisan,ResponseArtisanLimit);
             // 旧档已派遣的地下城队伍也按出发后一天就绪，保留已经加速到期的日期。
             foreach(var board in districtEvents.cities)
                 foreach(var e in board.entries)
@@ -49,7 +41,8 @@ public sealed partial class GamePlaceholder
             SyncLordMissions(districtEvents.At(playerTeams.BaseCity));
             return;
         }
-        inventory.Receive(ItemRegistry.CreateInstance(ItemRegistry.EventPriorityScroll).ToInventoryItem(2));
+        // 背包测试把加速卷与其他卷轴一起放在末尾，首行留给同款装备的品质对照。
+        if (!BagShowcase) inventory.Receive(ItemRegistry.CreateInstance(ItemRegistry.EventPriorityScroll).ToInventoryItem(2));
         foreach (var c in world.regionCities) districtEvents.cities.Add(new CityAgenda{city=c});
         PublishDistrictEvents(true);
     }
@@ -61,7 +54,6 @@ public sealed partial class GamePlaceholder
     private void PublishDistrictEvents(bool first)
     {
         districtEvents.day=Today;
-        ResetResponsePoints();
         ClearResponseSelection();
         var defenders=PrioritizeDefense();
         foreach(var board in districtEvents.cities)
@@ -89,15 +81,20 @@ public sealed partial class GamePlaceholder
 
             int outpost=EventLevel(city,CityBuildingKind.BorderPost);
             int fort=EventLevel(city,CityBuildingKind.FrontierFort);
-            int patrols=1+(rng.Next(100)<SecondPatrolChance(outpost)?1:0);
-            for(int i=0;i<patrols;i++) AddRoamer(board,D.Patrol,Math.Max(1,tier-1),false,rng);
             bool surge=During(SeasonEvent.Beasts);
+            bool local=city==playerTeams.BaseCity;
+            if(local)PublishLocalThreats(board,rng,tier,outpost,fort,surge,first);
+            else
+            {
+                int patrols=1+(rng.Next(100)<DistrictOdds(Today,70,50)+10*outpost?1:0);
+                for(int i=0;i<patrols;i++) AddRoamer(board,D.Patrol,Math.Max(1,tier-1),false,rng);
+            }
             int beasts=(surge?2:1)+(rng.Next(100)<100-city.stability?1:0);
             for(int i=0;i<beasts;i++) AddRoamer(board,D.Beast,tier,false,rng);
-            if(rng.Next(100)<ElitePatrolChance(outpost)) AddRoamer(board,D.Patrol,tier,true,rng);
-            if(board.entries.Count(e=>e.kind==D.Camp && !e.elite)<(surge?4:3) && rng.Next(100)<(surge?55:DistrictOdds(Today,20,25))+5*fort)
+            if(!local && rng.Next(100)<DistrictOdds(Today,5,15)+5*outpost) AddRoamer(board,D.Patrol,tier,true,rng);
+            if(!local && board.entries.Count(e=>e.kind==D.Camp && !e.elite)<(surge?4:3) && rng.Next(100)<(surge?55:DistrictOdds(Today,20,25))+5*fort)
                 AddRoamer(board,D.Camp,tier,false,rng);
-            if(!board.entries.Exists(e=>e.kind==D.Camp && e.elite) && rng.Next(100)<(DistrictOdds(Today,0,5)+2*fort))
+            if(!local && !board.entries.Exists(e=>e.kind==D.Camp && e.elite) && rng.Next(100)<(DistrictOdds(Today,0,5)+2*fort))
                 AddRoamer(board,D.Camp,tier,true,rng);
             if(During(SeasonEvent.Invasion) && (BuildingDay-activities.ends)%5==0 && board.entries.Count<50)
             {
@@ -113,6 +110,7 @@ public sealed partial class GamePlaceholder
                 int floors=3+DrawDistrictRank(rng,depthOdds,tier);
                 var theme=(DungeonTheme)rng.Next(DungeonThemes.Count);
                 var e=NewDistrictIncident(D.Dungeon,seed,tier,3);
+                if(local)e.entryPower=LocalStrength(true);
                 e.name=DungeonThemes.Name(theme);
                 // 仅本城可挑战。异地情报不预建所有楼层的守军与战利品。
                 e.floors=floors;e.theme=theme;
@@ -127,8 +125,8 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private int SecondPatrolChance(int level) => Math.Min(100,DistrictOdds(Today,70,50)+10*level);
-    private int ElitePatrolChance(int level) => DistrictOdds(Today,5,15)+5*level;
+    private int SecondPatrolChance(int level) => Math.Min(100,80+10*level);
+    private int ElitePatrolChance(int level) => Math.Min(100,DistrictOdds(Today,40,55)+5*level);
     private int DungeonChance(int level) => DistrictOdds(Today,5,15)+10*level;
     private int DungeonOdds(WorldLocation city) => DungeonChance(EventLevel(city,CityBuildingKind.Guild));
 

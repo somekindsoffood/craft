@@ -4,133 +4,224 @@ using UnityEngine;
 
 public sealed partial class GamePlaceholder
 {
-    bool designPage, designByUses;
-    int designFilter;
-    Vector2 designScroll;
-    DecorationDesign selectedDesign;
-    EquipmentItem stylePreview;
+    private bool designPage;
+    private string designRelicId;
+    private DecorationRace? designRaceFilter;
+    private Vector2 designRelicScroll;
+    private Vector2 designScroll;
+    private DecorationDesign selectedDesign;
+    private EquipmentItem designPickerGear;
+    private InventoryItem designDraft;
 
-    void DrawDesignControls(Rect area)
+    private void DrawRelicDesign(WorkshopLayout layout)
+    {
+        layout.SplitEquipment(out var left,out var right);
+        if(!WorkshopCards.Desk) {partySkin.Panel(left,true);partySkin.Panel(right,true);}
+        for(int i=0;i<4;i++)
+        {
+            DecorationRace? race=i==0 ? null : (DecorationRace)(i-1);
+            var hit=layout.actions;
+            hit.x+=i*StockFilters.Pitch;
+            hit.width=StockFilters.Side;
+            string name=race.HasValue ? DecorationRegistry.RaceLabel(race.Value)+"圣遗物" : "全部圣遗物";
+            if(IconToggle(hit,designRaceFilter==race,name,r=>{
+                if(race.HasValue) DesignInsignia.Scroll(r,race.Value);
+                else RosterGlyph(r,RosterIcon.All);
+            },onRibbon:true))
+            {
+                designRaceFilter=race;
+                designRelicScroll=Vector2.zero;
+            }
+        }
+        var items=inventory.GetItems().FindAll(i=>i.quantity>0 && CraftRelic.Find(i.item?.definitionId) is CraftRelic relic &&
+            (!designRaceFilter.HasValue || BlacksmithWorkshopSystem.DesignRace(relic)==designRaceFilter));
+        items.Sort((a,b)=>a.item.rank.CompareTo(b.item.rank)!=0 ? a.item.rank.CompareTo(b.item.rank) :
+            string.CompareOrdinal(a.item.definitionId,b.item.definitionId));
+        var current=items.Find(i=>i.item.definitionId==designRelicId)??items.Find(i=>
+        {
+            var relic=CraftRelic.Find(i.item.definitionId);
+            return blacksmithWorkshop.DesignStock(inventory,BlacksmithWorkshopSystem.DesignRace(relic))>=
+                BlacksmithWorkshopSystem.DesignPrice(relic);
+        })??(items.Count==0 ? null : items[0]);
+        current=WorkshopGrid(PartySkin.Inset(left,1),items,ref designRelicScroll,i=>current==i,
+            "暂无符合条件的圣遗物",side:-1,onDesk:WorkshopCards.Desk)??current;
+        designRelicId=current?.item.definitionId;
+        if(current==null) {EmptyDetail(right,"请选择圣遗物");return;}
+        DrawDesignDetails(PartySkin.Inset(right,14),current);
+    }
+
+    private void DrawDesignDetails(Rect box,InventoryItem current)
     {
         var shop=blacksmithWorkshop;
-        var race=selectedBlacksmithDecorationRace;
-        if (selectedDesign!=null && (!shop.Designs.Contains(selectedDesign) ||
-            !new DecorationOdds(race, shop.Ingenuity, selectedDesign,shop.MagicFor()).applicable)) selectedDesign=null;
-        int value=DecorationItemRegistry.GetDecorationValue(inventory,race);
-        int cost=BlacksmithWorkshopSystem.DecorationCost(1,shop.Artisan);
-        DrawResource(new Rect(area.x,area.y,32,32),$"deco_item_{(int)race}_4");
-        GUI.Label(new Rect(area.x+36,area.y,178,32),$"装饰值 {value:N0}",partySkin.body);
-        if (designPage)
+        var relic=CraftRelic.Find(current.item.definitionId);
+        var race=BlacksmithWorkshopSystem.DesignRace(relic);
+        int cost=BlacksmithWorkshopSystem.DesignPrice(relic);
+        int stock=shop.DesignStock(inventory,race);
+        var frame=DetailFrame(box);
+        bool hover=GUI.enabled && frame.Contains(Event.current.mousePosition);
+        StockLedger.Slot(frame,hover:hover);
+        inventory.DrawStockItem(partySkin,frame,current,caption:false,showKind:false);
+        if(hover) workshopHover=current;
+        DetailIdentity(box,relic.displayName,relic.Label,0);
+        float y=box.y+DetailHeight+6;
+        GUI.Label(new Rect(box.x+6,y,box.width-12,42),relic.lore,partySkin.hint);
+        var product=new Rect(box.center.x-104,y+47,58,58);
+        DesignInsignia.Scroll(product,race);
+
+        var button=new Rect(box.x,box.yMax-49,box.width,49);
+        string reason=!shop.CanDesign ? "需要学习一阶装饰" : stock<cost ? $"还缺 {cost-stock} 点{relic.RaceLabel}装饰值" : null;
+        var line=new Rect(box.x,button.y-63,box.width,CostSide);
+        float labelWidth=box.xMax-product.xMax;
+        GUI.Label(new Rect(product.xMax,product.y,labelWidth,reason==null?58:30),relic.RaceLabel+"风格设计图",partySkin.strong);
+        if(reason!=null) GUI.Label(new Rect(product.xMax,product.y+30,labelWidth,26),reason,partySkin.hint);
+        string help=$"{relic.RaceLabel}装饰值 · 持有 {stock} / 需要 {cost}（含余料 {shop.DesignRemainder(race)}）\n整件取料，多余装饰值完工后留给下次同族设计。";
+        DecorationCosts(line,shop.DrawingCost,$"{stock:N0} / {cost}",help,$"deco_item_{(int)race}_4");
+        bool enabled=GUI.enabled;
+        GUI.enabled=enabled && reason==null;
+        if(OrderButton(button,OrderArt.Design,$"消耗 1 件{relic.displayName}和 {cost} 点{relic.RaceLabel}装饰值\n绘制 1 张{relic.RaceLabel}设计图"))
+            shop.TryEnqueueDesign(inventory,relic,out blacksmithNotice);
+        GUI.enabled=enabled;
+    }
+
+    private void DecorationCosts(Rect row,float capacity,string amount,string help,string material=null)
+    {
+        float split=Mathf.Round(row.width*.42f);
+        CapacityCost(new Rect(row.x+6,row.y,split-10,CostSide),capacity);
+        MaterialCost(new Rect(row.x+split,row.y,row.width-split,CostSide),amount,help,material);
+    }
+
+    private void CloseDesignPicker()
+    {
+        designPickerGear=null;
+        designDraft=null;
+        workshopHover=null;
+    }
+
+    private void DrawDesignPicker(Rect screen)
+    {
+        var area=AtCenter(screen.center,1010,616);
+        DrawTray(area,TrayArt.Relics,88,136);
+        var box=PartySkin.Inset(area,32);
+        if(CloseWorkshopDialog(new Rect(area.xMax-75,area.y+25,44,44))) {CloseDesignPicker();return;}
+        GUI.Label(new Rect(box.x+8,box.y-3,box.width-100,36),"选择设计图    ·    "+WorkshopName(designPickerGear),partySkin.heading);
+        var sheets=inventory.GetItems().FindAll(i=>i.item?.design is DecorationDesign sheet && sheet.uses>0);
+        sheets.Sort((a,b)=>b.item.design.grade.CompareTo(a.item.design.grade));
+        var view=Rect.MinMaxRect(box.x,area.y+100,box.xMax,area.yMax-146);
+        if(!sheets.Contains(designDraft)) designDraft=null;
+        var clicked=WorkshopGrid(view,sheets,ref designScroll,i=>designDraft==i,
+            "背包里没有设计图。可在「设计」页使用圣遗物绘制。",onDesk:WorkshopCards.Desk);
+        if(clicked!=null) designDraft=clicked;
+        var sheet=designDraft?.item?.design;
+        var shop=blacksmithWorkshop;
+        bool usable=sheet!=null && new DecorationOdds(sheet.race,shop.Ingenuity,sheet,shop.MagicFor(designPickerGear)).applicable;
+        float y=box.yMax-84;
+        if(sheet!=null)
         {
-            if (partySkin.Button(new Rect(area.x+196,area.y,126,32),designByUses?"次数从多到少":"最近获得"))
-                designByUses=!designByUses;
-            GUI.Label(new Rect(area.x+342,area.y,264,32),shop.CanDesign ?
-                $"每张 {cost} 装饰值  ·  {shop.DrawingCost:0.##} 产能" : "需要学习一阶装饰",partySkin.body);
-            bool enabled=GUI.enabled;
-            GUI.enabled=enabled && shop.CanDesign && value>=cost;
-            if (partySkin.Button(new Rect(area.xMax-172,area.y,172,32),"绘制设计图  +1",true))
-                shop.TryEnqueueDesign(inventory,race,out blacksmithNotice);
-            GUI.enabled=enabled;
+            GUI.Label(new Rect(box.x+5,y,690,32),$"《{sheet.title}》  {DecorationRegistry.RaceLabel(sheet.race)} · {sheet.Kind}    剩余 {sheet.uses}/{sheet.initialUses} 次",partySkin.section);
+            for(int i=0;i<sheet.targets.Length;i++)
+            {
+                var style=DecorationRegistry.Find(sheet.targets[i]);
+                float x=box.x+10+i*169;
+                partySkin.DrawSetCrest(new Rect(x,y+37,37,33),style);
+                GUI.Label(new Rect(x+41,y+35,125,37),style.displayName,style.rank>DecorationOdds.MaxStyleRank(shop.Ingenuity)?partySkin.dim:partySkin.body);
+                if(GUI.enabled && new Rect(x,y+35,165,37).Contains(Event.current.mousePosition))
+                    StyleTip(style);
+            }
+        }
+        else GUI.Label(new Rect(box.x+12,y,670,72),"选择一张设计图，查看适用种族和目标风格。",partySkin.body);
+        bool enabled=GUI.enabled;
+        GUI.enabled=enabled && usable;
+        if(OrderButton(new Rect(box.xMax-215,y+7,215,60),OrderArt.Confirm,null,0,
+            sheet!=null && !usable?"暂无可用风格":"确认选择"))
+        {
+            selectedDesign=sheet;
+            CloseDesignPicker();
+            blacksmithNotice=null;
+        }
+        GUI.enabled=enabled;
+    }
+
+    private void StyleTip(DecorationStyle style)
+    {
+        var lines=new List<string>{style.displayName+" · "+style.motif};
+        style.AppendBonuses(lines);
+        craftTip=string.Join("\n",lines);
+    }
+
+    private void DrawDecorationSlot(Rect area,EquipmentItem gear)
+    {
+        var item=inventory.FindDesign(selectedDesign);
+        if(item==null || selectedDesign.uses<=0) selectedDesign=null;
+        var slot=AtCenter(new Vector2(area.x+57,area.center.y),84,84);
+        bool hover=GUI.enabled && slot.Contains(Event.current.mousePosition);
+        StockLedger.Slot(slot,hover:hover,empty:selectedDesign==null);
+        float x=slot.xMax+13;
+        if(selectedDesign==null)
+        {
+            DrawInlay(AtCenter(slot.center,hover?58:54,hover?58:54),6);
+            GUI.Label(new Rect(x,slot.y+8,area.xMax-x,32),"设计图",partySkin.heading);
+            GUI.Label(new Rect(x,slot.y+39,area.xMax-x,32),"可选 · 不放时任选种族",partySkin.hint);
         }
         else
         {
-            string info=selectedDesign==null ? "不使用设计图" : $"《{selectedDesign.title}》 · 剩余 {selectedDesign.uses} 次";
-            GUI.Label(new Rect(area.x+194,area.y,310,32),info,partySkin.section);
-            if (partySkin.Button(new Rect(area.xMax-278,area.y,168,32),"选择设计图")) designPage=true;
-            if (selectedDesign!=null && partySkin.Button(new Rect(area.xMax-102,area.y,102,32),"移除")) selectedDesign=null;
+            inventory.DrawStockItem(partySkin,slot,item,caption:false,showKind:false);
+            GUI.Label(new Rect(x,slot.y,area.xMax-x,27),selectedDesign.title,partySkin.section);
+            GUI.Label(new Rect(x,slot.y+25,area.xMax-x,23),
+                $"{DecorationRegistry.RaceLabel(selectedDesign.race)} · 剩余 {selectedDesign.uses} 次",partySkin.hint);
+            for(int i=0;i<selectedDesign.targets.Length;i++)
+            {
+                var style=DecorationRegistry.Find(selectedDesign.targets[i]);
+                var crest=new Rect(x+i*38,slot.y+50,36,32);
+                partySkin.DrawSetCrest(crest,style);
+                if(GUI.enabled && crest.Contains(Event.current.mousePosition)) StyleTip(style);
+            }
+            var close=new Rect(slot.xMax-19,slot.y-9,30,30);
+            if(GUI.enabled && close.Contains(Event.current.mousePosition)) {hover=false;craftTip="移除设计图";}
+            if(CloseWorkshopDialog(close)) {selectedDesign=null;blacksmithNotice=null;return;}
         }
-    }
-
-    GUIStyle failLabel, lockedLabel, raisedLabel;
-
-    void DrawDecorationOdds(Rect area)
-    {
-        var odds=new DecorationOdds(selectedBlacksmithDecorationRace,blacksmithWorkshop.Ingenuity,selectedDesign,blacksmithWorkshop.MagicFor(stylePreview));
-        partySkin.Panel(area,true);
-        GUI.Label(new Rect(area.x+12,area.y+5,198,26),$"独具匠心  {odds.maxRank-1}/3",partySkin.section);
-        failLabel ??= new GUIStyle(partySkin.body) { normal = { textColor = new Color(.78f,.23f,.18f) } };
-        lockedLabel ??= new GUIStyle(partySkin.body) { normal = { textColor = Color.gray } };
-        raisedLabel ??= new GUIStyle(partySkin.body) { normal = { textColor = new Color(.08f,.51f,.27f) } };
-        GUI.Label(new Rect(area.xMax-130,area.y+5,122,26),$"失败率  {odds.failure}%",odds.failure>0 ? failLabel : partySkin.body);
-        float step=(area.height-68)/odds.styles.Count;
-        for(int i=0;i<odds.styles.Count;i++)
+        if(hover) craftTip=selectedDesign==null?"选择设计图":"点击更换设计图";
+        if(GUI.Button(slot,GUIContent.none,GUIStyle.none))
         {
-            var style=odds.styles[i];
-            var r=new Rect(area.x+8,area.y+34+i*step,area.width-16,step-1);
-            bool locked=style.rank>odds.maxRank;
-            bool boosted=!locked && selectedDesign!=null && Array.IndexOf(selectedDesign.targets,style.id)>=0;
-            bool chosen=designPage && designFilter==i+1;
-            if (chosen || r.Contains(Event.current.mousePosition)) PartySkin.Fill(r,PartySkin.Rule,5);
-            if (designPage && GUI.Button(r,GUIContent.none,GUIStyle.none))
-            {
-                designFilter=chosen?0:i+1;
-                designScroll=Vector2.zero;
-            }
-            var label=locked ? lockedLabel : boosted ? raisedLabel : partySkin.body;
-            partySkin.DrawSetCrest(new Rect(r.x+4,r.y+1,32,r.height-2),style);
-            GUI.Label(new Rect(r.x+44,r.y,204,r.height),$"{style.rank}阶   {style.displayName}",label);
-            GUI.Label(new Rect(r.xMax-98,r.y,98,r.height),locked ? "未解锁" :
-                $"{odds.chance[i]:0.##}%"+(boosted?" ↑":""),label);
-            if(r.Contains(Event.current.mousePosition))
-            {
-                var lines=new List<string>{style.displayName+" · "+style.motif};
-                style.AppendBonuses(lines);
-                craftTip=string.Join("\n",lines);
-            }
+            designPickerGear=gear;
+            designDraft=item;
+            designScroll=Vector2.zero;
         }
-        GUI.Label(new Rect(area.x+12,area.yMax-31,area.width-24,25),designPage ?
-            "点击风格筛选设计图，再次点击取消" : stylePreview==null?"悬停装备查看实际概率，悬停风格查看套装":"当前装备 · "+stylePreview.displayName,partySkin.hint);
     }
 
-    void DrawDesignLibrary(Rect area)
+    private void DrawDecorationOrder(Rect box,EquipmentItem gear,bool ready,string reason,float cost)
     {
         var shop=blacksmithWorkshop;
-        var race=selectedBlacksmithDecorationRace;
-        var styles=DecorationRegistry.StylesFor(race);
-        var plan=shop.MagicFor();
-        var sheets=shop.Designs.FindAll(d=>d.race==race &&
-            (designFilter==0 || Array.IndexOf(d.targets,styles[designFilter-1].id)>=0));
-        sheets.Reverse();
-        if (designByUses) sheets.Sort((a,b)=>b.uses.CompareTo(a.uses));
-        partySkin.Panel(area,true);
-        if (sheets.Count==0)
+        var buttons=new Rect(box.x,box.yMax-49,box.width,49);
+        var costs=new Rect(box.x,buttons.y-83,box.width,CostSide);
+        var slot=Rect.MinMaxRect(box.x,box.y+DetailHeight+5,box.xMax,costs.y-27);
+        DrawDecorationSlot(slot,gear);
+        int required=shop.StyleCost(gear,selectedDesign);
+        DecorationCosts(costs,cost,required.ToString(),"每次消耗 1 装饰点及对应种族的装饰值。\n成功替换风格，失败保留原风格。使用设计图时扣 1 次。");
+        bool enabled=GUI.enabled;
+        for(int i=0;i<3;i++)
         {
-            GUI.Label(PartySkin.Inset(area,20),designFilter==0 ?
-                "暂无该种族的设计图。点击「绘制设计图」加入工艺队列。" : "暂无对应设计图，点击右侧选中的风格取消筛选。",partySkin.strong);
-            return;
-        }
-        float width=area.width-23;
-        int columns=Mathf.Max(1,(int)(width/330));
-        float w=width/columns;
-        const float h=202;
-        designScroll=GUI.BeginScrollView(area,designScroll,new Rect(0,0,width,((sheets.Count+columns-1)/columns)*h));
-        for (int i=0;i<sheets.Count;i++)
-        {
-            var sheet=sheets[i];
-            var r=new Rect(i%columns*w+6,i/columns*h+6,w-10,h-10);
-            if (r.yMax<designScroll.y || r.y>designScroll.y+area.height) continue;
-            partySkin.Panel(r,sheet!=selectedDesign);
-            partySkin.DrawSetCrest(new Rect(r.x+9,r.y+7,40,32),DecorationRegistry.Find(sheet.targets[0]));
-            GUI.Label(new Rect(r.x+55,r.y+9,r.width-60,28),$"《{sheet.title}》  {sheet.Kind}设计图",partySkin.section);
-            for (int j=0;j<sheet.targets.Length;j++)
+            var race=(DecorationRace)i;
+            var part=BatchCell(buttons,i);
+            int have=DecorationItemRegistry.GetDecorationValue(inventory,race);
+            bool match=selectedDesign==null || selectedDesign.race==race;
+            string name=DecorationRegistry.RaceLabel(race);
+            string hint=!match ? "所选设计图仅适用于"+DecorationRegistry.RaceLabel(selectedDesign.race) :
+                !ready ? reason : $"{name}装饰 · 装饰值 {have:N0} / {required}"+(have<required?"（不足）":"");
+            var label=new Rect(part.x,part.y-29,part.width,25);
+            GUI.Label(label,name,match?partySkin.center:partySkin.dim);
+            if(enabled && new Rect(part.x,label.y,part.width,buttons.yMax-label.y).Contains(Event.current.mousePosition))
+                craftTip=hint;
+            GUI.enabled=enabled && ready && match && have>=required;
+            if(OrderButton(part,OrderArt.Decorate,null,0,race:race) && match &&
+               shop.TryEnqueueDecoration(gear,inventory,race,out blacksmithNotice,selectedDesign))
             {
-                var style=DecorationRegistry.Find(sheet.targets[j]);
-                string note=style.rank>shop.Ingenuity+1 ? "  未解锁" : "";
-                GUI.Label(new Rect(r.x+14,r.y+44+j*25,r.width-20,24),
-                    $"{style.rank}阶  {style.displayName}   +{sheet.boosts[j]}%{note}",partySkin.body);
-            }
-            GUI.Label(new Rect(r.x+14,r.yMax-42,130,32),$"剩余  {sheet.uses}/{sheet.initialUses} 次",partySkin.body);
-            bool enabled=GUI.enabled;
-            bool valid=new DecorationOdds(race,shop.Ingenuity,sheet,plan).applicable;
-            GUI.enabled=enabled && valid;
-            if (partySkin.Button(new Rect(r.xMax-160,r.yMax-42,148,32),valid?"用于装饰":"暂无有效加成",true))
-            {
-                selectedDesign=sheet;
-                designPage=false;
-                blacksmithNotice=null;
+                selectedBlacksmithEquipmentItemId=null;
+                if(selectedDesign?.uses==0) selectedDesign=null;
+                break;
             }
             GUI.enabled=enabled;
         }
-        GUI.EndScrollView();
+        GUI.enabled=enabled;
+        if(!ready) GUI.Label(new Rect(box.x,costs.y-23,box.width,22),reason,partySkin.center);
     }
 }

@@ -39,39 +39,39 @@ public sealed class GemAbility
 
     static readonly GemAbility[] catalog =
     {
-        new(HeroArt.炽刃, 1, 3, "物攻+@", EquipmentCombatStatType.AttackPower), // 余烬
-        new(HeroArt.吻火, 30, 60, "追加@%伤害", GemTrigger.暴击, 35, 55, 0), // 绯红之吻
+        new(HeroArt.炽刃, 3, 5, "物攻+@", EquipmentCombatStatType.AttackPower), // 余烬
+        new(HeroArt.吻火, 38, 70, "追加@%伤害", GemTrigger.暴击, 40, 60, 0), // 绯红之吻
         new(HeroArt.绽焰, 6, 12, "攻击效率+@%", EquipmentCombatStatType.AttackEfficiency), // 玫瑰葬礼
         new(HeroArt.日冕, 75, 130, "前排生命比例最低者受@%伤害，低于半血再追加#%", GemTrigger.主动, 30, 45, 1, 15, 35), // 落日加冕
         new(HeroArt.焚日, 100, 165, "前排生命比例最低者受@%伤害，结清灼烧后重燃，每次#%，持续两次行动", GemTrigger.主动, 30, 45, 2, 18, 36), // 太阳的最后一滴血
-        new(HeroArt.霜衣, 2, 5, "自身获得@%护盾", GemTrigger.受击, 30, 45, 0), // 初雪
-        new(HeroArt.凝冰, 5, 10, "生命比例最低的友军获得@%护盾", GemTrigger.主动, 30, 45, 1), // 冰川之泪
+        new(HeroArt.霜衣, 4, 7, "自身获得@%护盾", GemTrigger.受击, 35, 50, 0), // 初雪
+        new(HeroArt.凝冰, 7, 12, "生命比例最低的友军获得@%护盾", GemTrigger.主动, 35, 50, 1), // 冰川之泪
         new(HeroArt.冰墙, 12, 32, "初始护盾增加@点及生命上限的#%", EquipmentCombatStatType.Shield,
             3, 7, EquipmentCombatStatType.ShieldPercent), // 冬日回廊
         new(HeroArt.冬幕, 7, 14, "生命比例最低的两名友军各获@%护盾，下次受伤减免#%", GemTrigger.主动, 32, 47, 1, 8, 18), // 寂静王庭
         new(HeroArt.霜封, 60, 105, "前排最多两人各受@%伤害，下轮减速#点并阻断下一次治疗", GemTrigger.主动, 35, 50, 2, 3, 7), // 永冬女王的叹息
-        new(HeroArt.萌芽, 6, 18, "生命上限+@", EquipmentCombatStatType.Health), // 新芽
-        new(HeroArt.甘露, 4, 9, "行动时自身生命低于#%则恢复@%生命", GemTrigger.低血, 40, 65, 0, 40, 65), // 林间晨露
+        new(HeroArt.萌芽, 16, 32, "生命上限+@", EquipmentCombatStatType.Health), // 新芽
+        new(HeroArt.甘露, 6, 11, "行动时自身生命低于#%则恢复@%生命", GemTrigger.低血, 45, 70, 0, 40, 65), // 林间晨露
         new(HeroArt.归春, 6, 11, "治疗生命比例最低的伤员@%生命", GemTrigger.主动, 32, 48, 1), // 翡翠摇篮
         new(HeroArt.生息, 8, 15, "治疗最多两名伤员各@%生命并恢复#士气", GemTrigger.主动, 35, 50, 1, 4, 10), // 万物颂歌
         new(HeroArt.梦种, 12, 24, "自身直接受击降至半血或以下，净化一项并获@%护盾，下次行动开始恢复#%生命", GemTrigger.危急, 55, 85, 0, 8, 16), // 世界树的第一场梦
-        new(HeroArt.幽光, 25, 50, "随机前排单体受@%伤害", GemTrigger.主动, 25, 40, 0), // 薄暮
-        new(HeroArt.梦魇, 3, 8, "目标士气−@", GemTrigger.首击, 30, 45, 0), // 紫罗兰之夜
+        new(HeroArt.幽光, 40, 70, "随机前排单体受@%伤害", GemTrigger.主动, 32, 47, 0), // 薄暮
+        new(HeroArt.梦魇, 5, 10, "目标士气−@", GemTrigger.首击, 35, 50, 0), // 紫罗兰之夜
         new(HeroArt.暗妆, 5, 12, "暴击伤害+@%", EquipmentCombatStatType.CriticalDamage), // 无声假面
         new(HeroArt.暮舞, 30, 60, "追加@%伤害，目标下次主动概率降低#个百分点", GemTrigger.暴击, 40, 60, 0, 10, 22), // 黄昏舞会
         new(HeroArt.长眠, 40, 75, "前排最多三人各受@%伤害并削减#士气，士气低于60者下次普攻伤害倍率降低40个百分点", GemTrigger.主动, 30, 45, 2, 6, 14), // 众神沉睡的黄昏
-        new(HeroArt.晨铠, 1, 3, "物防+@", EquipmentCombatStatType.PhysicalDefense), // 晨曦
-        new(HeroArt.振心, 6, 14, "士气未满的友军中最低的两名各恢复@士气", GemTrigger.击杀, 60, 85, 0), // 金色誓言
+        new(HeroArt.晨铠, 3, 5, "物防+@", EquipmentCombatStatType.PhysicalDefense), // 晨曦
+        new(HeroArt.振心, 9, 17, "士气未满的友军中最低的两名各恢复@士气", GemTrigger.击杀, 65, 90, 0), // 金色誓言
         new(HeroArt.坚垒, 36, 72, "守护效率+@", EquipmentCombatStatType.GuardEfficiency), // 黎明圣像
         new(HeroArt.授勋, 9, 18, "自身获得@%护盾，额外获得自身守护效率的#%", GemTrigger.主动, 32, 48, 1, 65, 125), // 荣耀冠冕
         new(HeroArt.王命, 9, 17, "生命比例最低的三名友军各获@%护盾，下次普攻各追加#%伤害", GemTrigger.主动, 35, 50, 2, 30, 65), // 诸王失落的太阳
-        new(HeroArt.银芒, 1, 2, "暴击率+@%", EquipmentCombatStatType.CriticalChance), // 银弦
-        new(HeroArt.月轮, 30, 65, "对目标同排另一人追加@%伤害", GemTrigger.首击, 32, 48, 0), // 月下独舞
+        new(HeroArt.银芒, 2, 4, "暴击率+@%", EquipmentCombatStatType.CriticalChance), // 银弦
+        new(HeroArt.月轮, 40, 75, "对目标同排另一人追加@%伤害", GemTrigger.首击, 37, 53, 0), // 月下独舞
         new(HeroArt.映月, 25, 50, "对反击目标追加@%伤害", GemTrigger.反击, 35, 55, 0), // 镜湖倒影
         new(HeroArt.双弦, 16, 30, "远程反击效率+@%、暴击率+#%", EquipmentCombatStatType.RangedCounterEfficiency, 2, 5, EquipmentCombatStatType.CriticalChance), // 白夜协奏曲
         new(HeroArt.潮返, 50, 95, "对反击目标追加@%伤害，再对同一目标追加#%伤害", GemTrigger.反击, 45, 70, 0, 25, 55), // 月亮遗忘的海洋
-        new(HeroArt.裂隙, 10, 22, "削减目标个人@%累计守护", GemTrigger.首击, 30, 50, 0), // 暗涌
-        new(HeroArt.破界, 22, 44, "突破效率+@", EquipmentCombatStatType.BreakthroughEfficiency), // 深渊凝视
+        new(HeroArt.裂隙, 16, 30, "削减目标个人@%累计守护", GemTrigger.首击, 35, 55, 0), // 暗涌
+        new(HeroArt.破界, 30, 55, "突破效率+@", EquipmentCombatStatType.BreakthroughEfficiency), // 深渊凝视
         new(HeroArt.星火, 6, 12, "士气最低的两名未满士气友军各恢复@士气", GemTrigger.主动, 35, 55, 1), // 群星残响
         new(HeroArt.吞光, 80, 145, "随机前排单体受@%伤害，自身恢复#%生命", GemTrigger.主动, 28, 43, 1, 4, 9), // 寂灭轮回
         new(HeroArt.溯时, 8, 16, "冷却最久的友军净化一项、获得@%护盾，除溯时外相应主动冷却减少#回合", GemTrigger.主动, 30, 45, 2, 1, 2), // 时间尽头的花园
@@ -94,7 +94,7 @@ public sealed class GemAbility
         {
             if (lo == hi) return lo;
             const int min = RawGemRules.MinAttributeValue, max = RawGemRules.MaxAttributeValue;
-            // 原石和宝石仍只保存 10–300。装备的临时增幅只在技能结算时生效。
+            // 300 仍对应基础技能上限，后续加工及装备增幅可沿用同一斜率突破。
             int sum = quality * Effective(attributes.quality, boost)
                     + luster * Effective(attributes.luster, boost)
                     + pattern * Effective(attributes.pattern, boost);
@@ -118,7 +118,7 @@ public sealed class GemAbility
     Weights ChanceWeights => secondaryMax > 0 ? new Weights(20, 60, 20) : new Weights(15, 65, 20);
 
     internal static int Effective(int value, int boost) =>
-        Mathf.RoundToInt(Mathf.Clamp(value, RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue) *
+        Mathf.RoundToInt(Mathf.Max(value, RawGemRules.MinAttributeValue) *
             (100 + boost) / 100f);
 
     public BoundGemSkill Bind(GemDefinition gem, GemAttributes attributes, int boost = 0)
@@ -139,6 +139,12 @@ public sealed class GemAbility
 
     public string Describe(BoundGemSkill? skill = null, DecorationBonus sets = null, int activeBonus = 0)
     {
+        var parts=DescriptionParts(skill,sets,activeBonus);
+        return $"{art} · {parts.condition} · {parts.bonus}";
+    }
+
+    internal (string condition,string bonus) DescriptionParts(BoundGemSkill? skill=null,DecorationBonus sets=null,int activeBonus=0)
+    {
         string primary = skill?.value.ToString() ?? $"{min}–{max}";
         string extra = skill?.secondary.ToString() ?? $"{secondaryMin}–{secondaryMax}";
         string label = trigger switch
@@ -156,7 +162,7 @@ public sealed class GemAbility
             label += $" {probability}%";
             if (trigger == GemTrigger.主动) label += $" CD {Cooldown(sets?.cooldownReduction ?? 0)}";
         }
-        return $"{art} · {label} · " + effect.Replace("@", primary).Replace("#", extra);
+        return (label,effect.Replace("@",primary).Replace("#",extra));
     }
 }
 

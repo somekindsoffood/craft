@@ -137,7 +137,9 @@ public sealed partial class GamePlaceholder
         PracticeAction(PracticeEvent.Commission);
         item.decorationStyleRank=1;
         PracticeJob(new BlacksmithJob{equipment=item,function=BlacksmithFunction.Decoration});
-        var rune=inventory.GetItems().First(i=>i.item?.type==ItemType.Rune).item;
+        var shard=inventory.GetItems().First(i=>i.item?.type==ItemType.ManaShard).item;
+        Test(ManaShard.Find(shard.definitionId)==ManaShard.Get(1,3,0),"教学残片");
+        var rune=RuneRegistry.Find("rune_battle_attack").CreateInstance();
         var enchant=new BlacksmithJob{function=BlacksmithFunction.Enchanting,equipment=item,
             runes=new(){rune},processingOption=EquipmentProcessingOption.Enchant};
         PracticeJob(enchant);

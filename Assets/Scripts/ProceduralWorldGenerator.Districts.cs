@@ -70,13 +70,13 @@ public static partial class ProceduralWorldGenerator
             int row=r/cols;
             var p=new Vector2Int(4+4*(r%cols)+2*(row%2),5+3*row);
             var city=new WorldLocation {tile=p,type=WorldLocationType.City,
-                name=CreateUniqueSettlementName(rng,names),race=(SettlementRace)(r%3)};
+                name=CreateUniqueSettlementName(rng,names),race=settings.ApprenticeMap ? (r==2 ? SettlementRace.Dwarf : SettlementRace.Human) : (SettlementRace)(r%3)};
             city.RollCityAttributes(rng);
             w.locations.Add(city);
             w.regionCities.Add(city);
             w.regionLandforms[r]=biomes[(offset+r+r/cols*2)%biomes.Length];
             plots[r]=new List<Vector2Int>();
-            target[r]=rng.Next(5,21);
+            target[r]=settings.ApprenticeMap ? (r==1?12:15) : rng.Next(5,21);
             Claim(r,p);
             foreach(var d in GetRegionNeighbors(p.x)) Claim(r,p+d);
         }
@@ -182,7 +182,7 @@ public static partial class ProceduralWorldGenerator
             return seen.Count==plots[r].FindAll(p=>p!=skip && w.terrain[Index(p)]!=T.ShallowWater).Count;
         }
         if (settings.terrainVersion >= 4) ShapeDistrictClimate(w,settings,plots);
-        w.playerSpawnTile=w.regionCities[rng.Next(count)].tile;
+        w.playerSpawnTile=w.regionCities[settings.ApprenticeMap ? 0 : rng.Next(count)].tile;
         return w;
     }
 

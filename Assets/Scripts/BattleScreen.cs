@@ -17,7 +17,7 @@ public sealed class BattleScreen : MonoBehaviour
     private BattleSystem battle;
     private Action onClosed;
     private Texture2D landscape;
-    private GUIStyle title, heading, label, caption, logStyle, tooltip, damageStyle, buttonStyle, followStyle;
+    private GUIStyle title, heading, label, caption, logStyle, tooltip, damageStyle;
     private Vector2 logScroll;
     private bool follow = true;
     private BattleActor hoveredActor, lastActor;
@@ -133,12 +133,6 @@ public sealed class BattleScreen : MonoBehaviour
         logStyle = PartySkin.Label(13, PartySkin.Cream, false, false, true);
         tooltip = PartySkin.Label(14, PartySkin.Cream, false, false, true);
         damageStyle = PartySkin.Label(22, Color.white, true, true);
-        buttonStyle = FantasyUITheme.CreateButtonStyle(15);
-        followStyle = new GUIStyle(buttonStyle)
-        {
-            fontSize = 13, wordWrap = false, padding = new RectOffset(3, 3, 0, 0),
-            alignment = TextAnchor.MiddleCenter
-        };
     }
 
     private bool InDungeon => encounter?.Dungeon?.AttemptActive == true;
@@ -434,7 +428,7 @@ public sealed class BattleScreen : MonoBehaviour
         PartySkin.Fill(bar, Ink);
         PartySkin.Fill(new Rect(0, bar.y, bar.width, 2), Brass);
         GUI.Label(new Rect(5, bar.center.y - 31, 108, 25), "战斗日志", heading);
-        if (GUI.Button(new Rect(13, bar.center.y, 92, 32), follow ? "暂停跟随" : "回到最新", followStyle))
+        if (GamePlaceholder.WorkshopChoice(new Rect(13, bar.center.y, 92, 32), follow ? "暂停跟随" : "回到最新"))
             follow = !follow;
         var view = new Rect(119, bar.y + 10, bar.width - 367, bar.height - 18);
         var logs = encounter.LogLines;
@@ -472,11 +466,13 @@ public sealed class BattleScreen : MonoBehaviour
         var exit = new Rect(bar.xMax - 195, bar.center.y, 148, 36);
         if (TutorialGuide.Enabled && ShowTutorialExit && encounter.finished && Event.current.type == EventType.Repaint)
             tutorialGuide.Draw(exit, false, ExitLabel, "教学 7 / 7　·　保卫采集队", "战斗结束，返回地图查看采集进度。");
-        if (GUI.Button(exit, ExitLabel, buttonStyle)) ExitBattle();
+        if (GamePlaceholder.WorkshopChoice(exit, ExitLabel)) ExitBattle();
     }
 
+    private readonly GameUi.HoverTimer battleHoverTimer=new();
     private void DrawTooltip(float width, float height)
     {
+        if(!battleHoverTimer.Ready(hoveredActor)) return;
         var a = hoveredActor;
         var mouse = Event.current.mousePosition;
         string skill = battle.HeroSkillStatus(a);

@@ -22,7 +22,6 @@ public sealed partial class GamePlaceholder
         GUI.BeginGroup(rect);
         float w = rect.width;
         RoomPainting(new Rect(0,0,w,rect.height), Room.Training);
-        PartySkin.Fill(new Rect(16, 91, w - 32, 2), PartySkin.Rule);
         HallGlyph(new Rect(26, 15, 65, 65), Seal.Training);
         GUI.Label(new Rect(105, 13, 178, 36), "训练场", partySkin.heading);
         GUI.Label(new Rect(105, 50, 200, 26), city.name, partySkin.section);
@@ -133,7 +132,7 @@ public sealed partial class GamePlaceholder
         Value(Seal.Defend, hero?.physicalDefense ?? unit.physicalDefense, "物防");
         Value(Seal.Resist, hero?.magicDefense ?? unit.magicDefense, "魔防");
         Value(Seal.Power, hero?.CombatPower ?? unit.CombatPower, "单体战力");
-        PartySkin.Fill(new Rect(24, y + 91, w - 48, 1), PartySkin.Rule);
+        StockLedger.Seam(24,y+91,w-48);
         y += 106;
         if (!recruit)
         {

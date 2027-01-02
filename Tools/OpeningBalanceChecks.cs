@@ -1,4 +1,4 @@
-// 在独立 Unity 工程与游戏脚本一同编译，通过 -executeMethod GamePlaceholder.RunOpeningStudy 执行。
+// 在当前 Unity 验证工程与游戏脚本一同编译，通过 -executeMethod GamePlaceholder.RunOpeningStudy 执行。
 // 使用正式交易、委托、锻造、日结和领地逻辑。场景不激活，不写入玩家存档。
 using System;
 using System.IO;
@@ -89,7 +89,9 @@ public sealed partial class GamePlaceholder
         var recipes=EquipmentRegistry.Definitions.Where(d=>d.rank==1 && shop.BlueprintProficiency.IsUnlocked(d.id)
             && BlacksmithFunctionRules.CanCraftBlueprint(BlacksmithFunction.Forging,d)
             && BlacksmithWorkshopSystem.WorkerMeetsRequirements(BlueprintSkills(d),d)).ToArray();
-        if(!DistrictMode || industries.Count==0 || recipes.Length==0 || MarketBag!=inventory) throw new Exception("Bad starting city");
+        if(!DistrictMode || recipes.Length==0 || MarketBag!=inventory) throw new Exception("Bad starting city");
+        if(StarterScenario ? industries.Count!=0 || estate.Count!=0 || world.locations.Any(PlayerHolding) : industries.Count==0)
+            throw new Exception("Unexpected opening estate for this scenario");
         int totalValue()=>inventory.GetItems().Where(x=>x.item!=null && InventorySystem.IsMaterial(x.item.type)).Sum(CalculateSellPrice);
         int stockOne()=>inventory.GetItems().Where(x=>x.item?.rank==1 && CitySupply.Basic(x.item.type)).Sum(x=>x.quantity);
         // 走常规生产、采集委托流程。长线样本在每次结算后继续寻找无守卫的采集目标。
@@ -106,7 +108,7 @@ public sealed partial class GamePlaceholder
         if(StarterScenario)
         {
             var definitions=ItemRegistry.Definitions.Where(d=>InventorySystem.IsMaterial(d.type)).ToArray();
-            if(definitions.Count(d=>d.rank==1)!=13 || definitions.Any(d=>
+            if(!definitions.Any(d=>d.rank==1) || definitions.Any(d=>
                 inventory.GetQuantity(d.id)!=(d.rank==1?100:0) ||
                 inventory.GetQuantity(d.id)!=inventory.GetQuantity(d.id,ItemQuality.Normal)))
                 throw new Exception("Expected 100 normal items per rank-one material");

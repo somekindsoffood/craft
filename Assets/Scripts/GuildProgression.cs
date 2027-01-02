@@ -166,7 +166,7 @@ internal sealed partial class GuildLeague
             Clarity=>(1,$"合成质量 ≥{spec.stat} 的宝石"), Socket=>(2+b,"为不同装备镶嵌宝石"),
             Series=>(4+b,"合成不同系列宝石"), Flawless=>(1+b/2,$"合成三项均 ≥{spec.stat} 的宝石"),
             GrandCut=>(2,"合成 4 阶以上宝石"), Masterpiece=>(1,$"合成三项合计 ≥{spec.stat} 的宝石"),
-            RuneStudy=>(2+b,"镶嵌不同符文"), Origin=>(3+b,"累计镶嵌同起源符文"), Vessel=>(2+b,"为不同装备刻印符文槽"),
+            RuneStudy=>(2+b,"镶嵌不同符文"), Origin=>(3+b,"累计镶嵌同起源符文"), Vessel=>(2+b,"为不同装备刻印提升魔力"),
             Resonance=>(1+b/2,"为不同装备附魔后达成共鸣"), DualResonance=>(1,"附魔后同件装备同时达成 2 组共鸣"),
             Ancient=>(3+b,"镶嵌魔力 ≥3 的符文"), Armed=>(2+b,"为不同装备附魔至至少 3 枚符文"),
             Six=>(1,"附魔后同件装备有 6 种同类型或同起源符文"), Ritual=>(2,"附魔后不同装备同时达成 3 组共鸣"),

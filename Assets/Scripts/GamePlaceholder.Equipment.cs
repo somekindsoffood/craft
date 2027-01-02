@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 public sealed partial class GamePlaceholder
@@ -45,13 +46,13 @@ public sealed partial class GamePlaceholder
             equipmentNotice = null;
         }
         var spot = new Rect(area.xMax - 52, area.y - 2, 52, area.height + 4);
+        if(!index.HasValue) Mark(Hint.Equip,spot);
         bool clicked = EquipmentAction(spot, 3, !home ? "回到基地后可一键装备" :
             index.HasValue ? "本栏一键装备" : "一键装备当前成员的所有栏位 · 右键装备格可单独配装", available: home);
         if (clicked) ApplyQuickEquip(team, member, index);
         return clicked;
     }
 
-#if UNITY_EDITOR
     internal static void AddEquipmentEffectSamples(InventorySystem warehouse)
     {
         string[] runes =
@@ -60,9 +61,12 @@ public sealed partial class GamePlaceholder
             "rune_destruction_break", "rune_battle_thor", "rune_destruction_doom",
             "rune_destruction_attack"
         };
+        var usedGems = new HashSet<string>();
         void Add(string id, EquipmentQuality quality = EquipmentQuality.Qualified,
-            int gemPower = 0, int runeCount = 0, DecorationStyle style = null, int gemNumber = 6)
+            int gemPower = 0, int runeCount = 0, DecorationStyle style = null, string gemId = "gem_6",
+            string[] inscriptions = null)
         {
+            if (inscriptions != null) runeCount = inscriptions.Length;
             var gear = EquipmentRegistry.Find(id).CreateInstance();
             gear.SetQuality(quality);
             // 组合样本同时展示两种剩余次数，单层对照仍使用相同起点。
@@ -73,8 +77,9 @@ public sealed partial class GamePlaceholder
             gear.socketCount = 0;
             if (gemPower > 0)
             {
-                var gem = GemRegistry.CreateInstance($"gem_{gemNumber}", new GemAttributes
+                var gem = GemRegistry.CreateInstance(gemId, new GemAttributes
                     { quality = gemPower, luster = gemPower, pattern = gemPower });
+                usedGems.Add(gem.definitionId);
                 gear.socketCount = gem.rank;
                 gear.socketedGems.Add(gem);
                 gear.socketedCount = gear.GetUsedSocketCount();
@@ -82,9 +87,8 @@ public sealed partial class GamePlaceholder
             if (runeCount > 0)
             {
                 gear.magicCapacity = EquipmentProcessingRules.MaxMagicValue;
-                gear.runeSlotCount = EquipmentProcessingRules.MaxRuneSlotCount;
-                for (int i = 0; i < runeCount; i++)
-                    if (!RuneSocketSystem.TrySocketRuneDirect(gear, RuneRegistry.Find(runes[i]).CreateInstance(), out var error))
+                for (int i = 0; i < System.Math.Min(runeCount,gear.runeSlotCount); i++)
+                    if (!RuneSocketSystem.TrySocketRuneDirect(gear, RuneRegistry.Find((inscriptions ?? runes)[i]).CreateInstance(), out var error))
                         throw new System.InvalidOperationException(error);
             }
             if (!warehouse.AddItemToEnd(gear.ToInventoryItem()))
@@ -96,41 +100,60 @@ public sealed partial class GamePlaceholder
         for (var quality = EquipmentQuality.Damaged; quality <= EquipmentQuality.Holy; quality++)
             Add("doc_sword_04", quality);
         foreach (int power in new[] { 10, 100, 200, 300 }) Add("doc_armor_315", gemPower: power);
-        foreach (int count in new[] { 1, 2, 4, 7 }) Add("doc_armor_198", runeCount: count);
+        foreach (int count in new[] { 1, 2, 4, 7 }) Add("doc_armor_322", runeCount: count);
 
         // 六种双层、四种三层和一种四层组合。
         var human = DecorationRegistry.Find("deco_human_7");
         var elf = DecorationRegistry.Find("deco_elf_7");
         var dwarf = DecorationRegistry.Find("deco_dwarf_7");
-        Add("doc_sword_03", EquipmentQuality.Fine, gemPower: 260, gemNumber: 1);
-        Add("doc_sword_05", EquipmentQuality.Excellent, runeCount: 4);
+        Add("doc_sword_03", EquipmentQuality.Fine, gemPower: 260, gemId: "gem_1");
+        Add("doc_sword_05", EquipmentQuality.Excellent, inscriptions: new[]
+            { "rune_battle_attack", "rune_guardian_guard", "rune_battle_fang", "rune_life_shield" });
         Add("doc_armor_321", EquipmentQuality.Epic, style: dwarf);
-        Add("doc_armor_317", gemPower: 240, runeCount: 4, gemNumber: 11);
-        Add("doc_sword_07", gemPower: 270, style: elf, gemNumber: 16);
-        Add("doc_armor_322", runeCount: 7, style: human);
-        Add("doc_sword_06", EquipmentQuality.Legendary, 280, 7, gemNumber: 21);
-        Add("doc_armor_321", EquipmentQuality.Mythic, 300, style: human, gemNumber: 26);
-        Add("doc_sword_07", EquipmentQuality.Holy, runeCount: 7, style: elf);
-        Add("doc_armor_322", gemPower: 300, runeCount: 7, style: dwarf, gemNumber: 31);
-        Add("doc_sword_07", EquipmentQuality.Holy, 300, 7, human, 5);
+        Add("doc_armor_317", gemPower: 240, gemId: "gem_11", inscriptions: new[]
+            { "rune_destruction_counter", "rune_curse_enemy_morale", "rune_arcane_faceless", "rune_life_shield" });
+        Add("doc_sword_07", gemPower: 270, style: elf, gemId: "gem_16");
+        var cheapest = RuneRegistry.Definitions.OrderBy(r => r.magic).ToArray();
+        Add("doc_armor_322", style: human, inscriptions: cheapest.GroupBy(r => r.origin).Select(g => g.First().id).ToArray());
+        Add("doc_sword_06", EquipmentQuality.Legendary, 280, gemId: "gem_21", inscriptions: new[]
+            { "rune_guardian_guard", "rune_guardian_bridge", "rune_life_deer", "rune_life_shield" });
+        Add("doc_armor_321", EquipmentQuality.Mythic, 300, style: human, gemId: "gem_26");
+        Add("doc_sword_07", EquipmentQuality.Holy, style: elf,
+            inscriptions: cheapest.GroupBy(r => r.runeType).Select(g => g.First().id).ToArray());
+        Add("doc_armor_322", gemPower: 300, runeCount: 7, style: dwarf, gemId: "gem_31");
+        Add("doc_sword_07", EquipmentQuality.Holy, 300, 7, human, "gem_5");
 
-        // 相同顺序展示全部边框与四层叠加，按种族和阶位一一对照。
-        foreach (bool combined in new[] { false, true })
-        foreach (var style in DecorationRegistry.Styles)
+        // 每个装饰各有一件纯边框和一件叠加样品。同一对使用相同底图，覆盖背包的装备类型筛选。
+        var categories = EquipmentSpecializationRules.Definitions.Where(d => d.category != "剑" && d.category != "盾牌").ToArray();
+        var remainingGems = GemRegistry.Definitions.Where(g => !usedGems.Contains(g.id)).ToArray();
+        // 按每组共鸣的最低触发数挑选。起源样品优先混搭不同类型，避免同数量的类型共鸣抢占角标。
+        var groups = RuneResonanceRules.Levels.Where(l => !l.Special).GroupBy(l => l.IconIndex).Select(g =>
         {
-            int tier = style.rank;
-            string sword = tier == 1 ? "doc_sword_01_short" : $"doc_sword_0{tier}";
-            if (!combined) Add(sword, style: style);
-            else
+            var candidates = cheapest.Where(r => g.Key == (int)r.runeType || g.Key == ManaShard.OriginAffinity(r.origin));
+            return candidates.GroupBy(r => r.runeType).Select(t => t.First()).Union(candidates)
+                .Take(g.Min(l => l.requiredCount)).Select(r => r.id).ToArray();
+        }).ToArray();
+        foreach (bool combined in new[] { false, true })
+        {
+            int index = 0;
+            foreach (var style in DecorationRegistry.Styles)
             {
-                int family = (tier - 1 + (int)style.race) % RawGemRules.SeriesCount;
-                int gem = 5 * family + Mathf.Min(tier, EquipmentProcessingRules.MaxSocketLevel);
-                Add(sword, EquipmentQuality.Fine + Mathf.Min(tier - 1, 5), 60 + 34 * tier, tier, style, gem);
+                int tier = style.rank;
+                var category = categories[index % categories.Length].category;
+                var group = index > 0 && index <= groups.Length ? groups[index - 1] : null;
+                int minRank = (group?.Length ?? tier) - 1;
+                var gear = EquipmentRegistry.Definitions.Where(d => d.category == category)
+                    .OrderBy(d => Mathf.Abs(d.rank - Mathf.Max(tier, minRank))).First();
+                if (!combined) Add(gear.id, style: style);
+                else
+                {
+                    string gem = index < remainingGems.Length ? remainingGems[index].id : "gem_1";
+                    Add(gear.id, EquipmentQuality.Fine + tier - 1, 60 + 34 * tier, tier, style, gem, group);
+                }
+                index++;
             }
         }
     }
-
-#endif
 
     private static EquipmentDefinition SlotDefinition(UnitEquipmentSlot slot, int rank)
     {
@@ -190,7 +213,6 @@ public sealed partial class GamePlaceholder
             Rect cell = new Rect(left + (i % columnsPerRow) * width + 2f, top + row * height,
                 width - 4f, height - 4f);
             bool hover = GUI.enabled && cell.Contains(Event.current.mousePosition);
-            partySkin.Tile(cell, false, hover);
             if (hover && playerTeams.AtBase(owner))
             {
                 help = unit == null ? "右键一键装备" : $"右键补齐 · 缺{slot.Remaining(unit.formationCount)}";
@@ -202,11 +224,14 @@ public sealed partial class GamePlaceholder
             }
             var item = slot.equippedItem;
             if (hover) hoveredEquipment = item;
-            if (item != null) partySkin.DrawQuality(cell, item);
             var definition = item == null ? SlotDefinition(slot, 1) ?? SlotDefinition(slot, 0) : EquipmentRegistry.Find(item.definitionId);
             bool hasCaption = unit != null || item == null || item.isBroken;
-            var icon = PartySkin.Inset(cell, 3);
-            if (hasCaption) icon.yMax -= 19;
+            float space=hasCaption ? InventorySystem.SlotGrid.CaptionHeight : 0;
+            float size=Mathf.Min(cell.width,cell.height-space);
+            var art=AtCenter(cell.center-Vector2.up*(space*.5f),size,size);
+            StockLedger.Slot(art,hover:hover,empty:item==null);
+            if (item != null) partySkin.DrawQuality(art,item);
+            var icon = PartySkin.Inset(art, PartySkin.EquipmentPadding(art)+2);
             Color old = GUI.color;
             if (slot.equippedQuantity == 0 && !hover) GUI.color = new Color(1f, 1f, 1f, 0.64f);
             GUI.DrawTexture(icon,
@@ -214,17 +239,17 @@ public sealed partial class GamePlaceholder
             GUI.color = old;
             if (item?.isBroken == true)
             {
-                PartySkin.Fill(cell, new Color32(58, 35, 25, 102), 5);
-                Rect warning = new Rect(cell.x + 3, cell.yMax - 23, cell.width - 6, 21);
+                PartySkin.Fill(art, new Color32(58, 35, 25, 102), 5);
+                Rect warning = new Rect(art.x+3,art.yMax,art.width-6,21);
                 PartySkin.Fill(warning, new Color32(143, 56, 38, 240), 4);
                 GUI.Label(warning, "已损坏", partySkin.onJade);
             }
-            else if (item != null) partySkin.DrawEquipmentOverlay(cell, item, hasCaption, GetItemIcon);
+            else if (item != null) partySkin.DrawEquipmentOverlay(art,item,false,GetItemIcon);
             if (hasCaption && item?.isBroken != true)
             {
                 string caption = unit == null ? definition?.category ?? slot.TypeLabel :
                     $"{definition?.category ?? slot.TypeLabel}  {slot.armamentPercent:0.#}%";
-                GUI.Label(new Rect(cell.x, cell.yMax - 21f, cell.width, 20f), caption, partySkin.caption);
+                GUI.Label(new Rect(cell.x,art.yMax+1,cell.width,20),caption,partySkin.caption);
             }
             if (Step == Lesson.Equip && member.Character?.id == CaptainId && i < 3 && !Kit(item))
                 Guide(cell,"点击雷恩的装备栏，选择对应装备。",8);
@@ -264,14 +289,14 @@ public sealed partial class GamePlaceholder
         bool broken = !issuing && slot.equippedItem?.isBroken == true;
         Rect panel = new Rect(view.center.x - 385f, view.center.y - 264f, 770f, 528f);
         GUI.DrawTexture(view, settingsOverlayTexture);
-        partySkin.Panel(panel);
-        if (partySkin.Button(new Rect(panel.xMax - 112f, panel.y + 14f, 88f, 32f), "关闭"))
+        StockLedger.Board(panel,panel.y+92,panel.yMax-106);
+        if (WorkshopCards.CloseButton(new Rect(panel.xMax-81,panel.y+10,46,46)))
         {
             CloseEquipmentPicker();
             return;
         }
 
-        float left = panel.x + 24f;
+        float left = panel.x + 35f;
         GUI.Label(new Rect(left, panel.y + 14f, panel.width - 158f, 32f),
             $"{member.Name}   /   {slot.CategoryLabel}", partySkin.heading);
         string detail = issuing
@@ -290,8 +315,7 @@ public sealed partial class GamePlaceholder
         if (Step == Lesson.Equip) candidates.RemoveAll(entry => !Kit(entry.equipment));
         equipmentSelection.RemoveAll(entry => !candidates.Contains(entry));
         if (equipmentSelection.Count > remaining) equipmentSelection.Clear();
-        Rect viewport = new Rect(left, panel.y + 98f, panel.width - 48f, 318f);
-        partySkin.Panel(viewport, true);
+        Rect viewport = new Rect(left, panel.y + 98f, panel.width - 70f, 318f);
         if (candidates.Count == 0 || remaining == 0)
             GUI.Label(viewport, remaining == 0 ? "此栏已配满" : "背包中暂无符合要求的装备", partySkin.strong);
         else
@@ -312,7 +336,7 @@ public sealed partial class GamePlaceholder
                 Rect row = new Rect(4f, i * 68f + 3f, content.width - 8f, 62f);
                 bool selected = equipmentSelection.Contains(entry);
                 bool hover = overList && row.Contains(Event.current.mousePosition);
-                partySkin.Tile(row, selected, hover);
+                DrawChoiceBackground(row,false,hover);
                 if (hover)
                 {
                     hoveredEquipment = equipment;
@@ -320,6 +344,7 @@ public sealed partial class GamePlaceholder
                 }
                 Rect picture = new Rect(row.x + 4f, row.y + 2f, 58f, 58f);
                 inventory.DrawEquipmentSlot(partySkin, picture, equipment);
+                if(selected) StockLedger.Focus(picture);
                 bool stored = warehouse?.ContainsItem(entry) == true;
                 string listed = equipment.isLocked ? "   已上锁" : "";
                 string contribution = issuing ? $"    武装贡献 {slot.Contribution(equipment):0}%" : "";
@@ -382,8 +407,8 @@ public sealed partial class GamePlaceholder
         bool enabled = GUI.enabled;
         GUI.enabled = enabled && equipmentSelection.Count > 0;
         if (Step == Lesson.Equip && equipmentSelection.Count > 0)
-            Guide(new Rect(panel.xMax-204,bottom,180,36),"确认穿戴。",12);
-        bool confirm = partySkin.Button(new Rect(panel.xMax - 204f, bottom, 180f, 36f),
+            Guide(new Rect(panel.xMax-215,bottom,180,36),"确认穿戴。",12);
+        bool confirm = partySkin.Button(new Rect(panel.xMax - 215f, bottom, 180f, 36f),
             issuing ? $"确认配发 {equipmentSelection.Count} 件" : slot.equippedItem == null ? "确认穿戴" : broken ? "替换并销毁旧装备" : "确认替换", true);
         GUI.enabled = enabled;
         if (confirm)

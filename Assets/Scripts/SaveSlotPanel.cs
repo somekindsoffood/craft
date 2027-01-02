@@ -59,10 +59,13 @@ internal sealed class SaveSlotPanel
         const float w = 736, h = 602;
         float scale = Mathf.Min(1, width / (w + 24), height / (h + 24));
         var matrix = GUI.matrix;
-        GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), Vector2.zero);
-        GUI.BeginGroup(new Rect((width / scale - w) / 2, (height / scale - h) / 2, w, h));
+        var pointer = Event.current.mousePosition;
+        var panel = new Rect((width / scale - w) / 2, (height / scale - h) / 2, w, h);
+        if (scale != 1) GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), Vector2.zero);
+        GUI.BeginGroup(panel);
         try
         {
+            Event.current.mousePosition = pointer / scale - panel.position;
             skin.Panel(new Rect(0, 0, w, h - 3));
             GUI.Label(new Rect(28, 17, 440, 35), saving ? "保存游戏" : "读取存档", skin.heading);
             if (skin.Button(new Rect(w - 118, 17, 90, 34), "返回")) return Back();
@@ -117,6 +120,11 @@ internal sealed class SaveSlotPanel
             }
             return false;
         }
-        finally { GUI.EndGroup(); GUI.matrix = matrix; }
+        finally
+        {
+            GUI.EndGroup();
+            if (scale != 1) GUI.matrix = matrix;
+            Event.current.mousePosition = pointer;
+        }
     }
 }

@@ -29,7 +29,7 @@ public static class BlacksmithFunctionRules
 
     internal static string StationTitle(BlacksmithFunction operation) => Station(operation) switch
     {
-        BlacksmithFunction.Processing => "加工和宝石",
+        BlacksmithFunction.Processing => "加工与宝石",
         BlacksmithFunction.Enchanting => "魔法与装饰",
         _ => "锻造"
     };
@@ -146,13 +146,38 @@ public sealed class BlacksmithJob
     public string gemBlueprintId;
     public GameItem gem;
     [System.Runtime.Serialization.OptionalField] public string gemResult;
-    // 附魔=符文镶嵌：入队时从背包扣除的符文实例，取消时随材料一并返还。
+    // 旧档的已付费符文及新订单中最终选定的符文都沿用 runes。
+    [System.Runtime.Serialization.OptionalField] internal string[] runeChoices;
+    [System.Runtime.Serialization.OptionalField] internal bool randomRunes;
+    // 每枚残片对应一次选择。已选符文暂存在订单里，最后一次确认才写入装备。
+    internal int ShardCount => processingOption==EquipmentProcessingOption.Enchant &&
+        consumedMaterials?.Count>0 && consumedMaterials[0].item?.type==ItemType.ManaShard ? consumedMaterials.Count : 0;
+    internal ManaShard Shard => ShardCount>(runes?.Count??0)
+        ? ManaShard.Find(consumedMaterials[runes?.Count??0].item?.definitionId) : null;
+    [System.Runtime.Serialization.OptionalField] internal bool pendingEngrave;
+    [System.Runtime.Serialization.OptionalField] internal int engravingsLeft;
+    internal int QueueCount => Math.Max(1,engravingsLeft);
+    internal EquipmentItem EnchantPreview()
+    {
+        if(runes.Count==0) return equipment;
+        var preview=equipment.Copy();
+        if(!RuneSocketSystem.TrySocketRunesDirect(preview,runes,out string reason,magicPlan))
+            throw new InvalidOperationException(reason);
+        return preview;
+    }
+    internal bool AwaitingRune=>runeChoices!=null && runeChoices.Length>0 && !processingApplied;
     public List<GameItem> runes = new();
     public GameCharacter worker;
     [NonSerialized] internal GameCharacter gemSkillsAtStart;
+    [System.Runtime.Serialization.OptionalField] internal GemFinish gemFinish;
+    [System.Runtime.Serialization.OptionalField] internal StoneCut? stoneCut;
+    internal InventoryItem CutStone => stoneCut.HasValue && consumedMaterials?.Count==1 ? consumedMaterials[0] : null;
+    [NonSerialized] internal StoneChange[] cutResults;
     // 保留旧存档的字段名。v2 中数值表示已投入的产能和订单总需求。
     public float elapsedSeconds;
     public float durationSeconds;
+    [System.Runtime.Serialization.OptionalField] internal bool scheduled;
+    [System.Runtime.Serialization.OptionalField] internal float secondsLeft;
     public List<InventoryItem> consumedMaterials = new();
     public BlueprintUpgrades upgrades;
     public bool doubleOutput;
@@ -175,6 +200,9 @@ public sealed class BlacksmithJob
     public EquipmentProcessingOption processingOption;
     public DecorationRace decorationRace = DecorationRace.Human;
     public bool designOrder, decorationFailed;
+    [System.Runtime.Serialization.OptionalField] internal int designCredit;
+    internal CraftRelic DesignRelic=>designOrder ?
+        CraftRelic.Find(consumedMaterials?.Find(i=>CraftRelic.Tier(i.item?.definitionId)>0)?.item?.definitionId) : null;
     [System.Runtime.Serialization.OptionalField] internal bool salvage;
     [System.Runtime.Serialization.OptionalField] internal List<InventoryItem> salvageDrops;
     public DecorationDesign design;
@@ -191,6 +219,7 @@ public sealed class BlacksmithJob
     {
         get
         {
+            if (stoneCut.HasValue) return CutStone?.displayName ?? "原石";
             if (designOrder) return DecorationRegistry.RaceLabel(decorationRace)+"风格设计图";
             if (equipment != null) return equipment.DecoratedName;
             if (IsGemBlueprintJob) return GemRegistry.Find(gemBlueprintId)?.displayName ?? "未知宝石";
@@ -198,26 +227,34 @@ public sealed class BlacksmithJob
         }
     }
 
-    public float Progress => durationSeconds <= 0f
+    public float Progress => stoneCut.HasValue
+        ? (processingApplied ? 1f : secondsLeft>0 ? Mathf.Clamp(1f-secondsLeft/BlacksmithWorkshopSystem.SecondsPerItem,0,.999999f) : 0f)
+        : durationSeconds <= 0f
         ? 1f
-        : Mathf.Clamp01(elapsedSeconds / durationSeconds);
+        : secondsLeft>0
+            ? Mathf.Clamp(elapsedSeconds/durationSeconds-secondsLeft/BlacksmithWorkshopSystem.SecondsPerItem,0,.999999f)
+            : Mathf.Clamp01(elapsedSeconds/durationSeconds);
 
-    public string ProgressLabel => Progress >= 1f ? "100% · 等待入库" : $"{Progress * 100f:0}%";
+    public string ProgressLabel => pendingEngrave ? "点击「确认刻印」开始" : AwaitingRune ? "选择符文后收获" : Progress >= 1f ? "100% · 等待入库" : $"{Progress * 100f:0}%";
     public string QualityScoreLabel => EquipmentCraftQualityRules.FormatScore(qualityScore);
-    public string ProcessingLabel => salvage ? "装备回收" : EquipmentProcessingRules.Label(processingOption);
+    internal bool SocketRecovery => salvage && (gem!=null || runes?.Count>0);
+    public string ProcessingLabel => stoneCut?.ToString() ?? (!salvage ? EquipmentProcessingRules.Label(processingOption) :
+        gem!=null ? "宝石回收" : runes?.Count>0 ? "符文回收" : "装备回收");
 
     /// <summary>附魔任务要镶嵌的符文名，队列与完成消息用。</summary>
     public string RuneLabel
     {
         get
         {
+            if (Shard is ManaShard shard) return ShardCount==1 ? shard.Label :
+                $"魔力残片 {runes.Count+1}/{ShardCount} · {shard.Label}";
             if (runes == null || runes.Count == 0) return string.Empty;
             var names = new List<string>();
             foreach (GameItem rune in runes)
             {
                 if (rune != null) names.Add(rune.displayName);
             }
-            return names.Count == 0 ? string.Empty : $"镶嵌{string.Join("、", names)}";
+            return names.Count == 0 ? string.Empty : (salvage?"":"镶嵌")+string.Join("、",names);
         }
     }
 }
@@ -244,6 +281,7 @@ public sealed class EquipmentCraftQualityPreview
 /// </summary>
 public sealed partial class BlacksmithWorkshopSystem
 {
+    private const string SkillRequirementHint = "技能需求不足";
     public CraftBlessing Blessing { get; set; } = new();
     private readonly Dictionary<string, CraftOptions> craftOptions = new();
     public CraftOptions OptionsFor(string id)
@@ -255,8 +293,10 @@ public sealed partial class BlacksmithWorkshopSystem
     public void SetOptions(string id, CraftOptions options) =>
         craftOptions[id] = new CraftOptions(options.precise, options.relic);
 
+    [NonSerialized] internal Action<BlacksmithJob> LessonForge;
     internal Func<EquipmentItem, bool> GuaranteePolish { get; set; }
     internal Action<BlacksmithJob> JobStored;
+    [NonSerialized] internal Action<string> BlueprintQueued;
     public Action<EquipmentItem, float> CraftCompleted { get; set; }
     public Action<GameCharacter, int> CraftExperience { get; set; }
     public const int FunctionCount = 6;
@@ -271,6 +311,7 @@ public sealed partial class BlacksmithWorkshopSystem
         blueprintProficiency.DesignChanged=()=>forgePreviews?.Clear();
         forgePreviews?.Clear();
         ConsolidateOrders();
+        foreach(var job in pendingRunes) job.worker=artisan;
         busy.Clear();
         waiting.Clear();
         running.Clear();
@@ -291,9 +332,16 @@ public sealed partial class BlacksmithWorkshopSystem
             foreach (var job in queue) if (job != null) jobs.Add(job);
             queue.Clear();
         }
+        pendingRunes ??= new();
         jobs.Sort((a,b) => a.order.CompareTo(b.order));
         foreach (var job in jobs)
         {
+            // 旧存档的待选附魔仍在生产队列中，保留候选和已选符文。
+            if(job.AwaitingRune)
+            {
+                HoldEnchantment(job);
+                continue;
+            }
             var target = job.IsGemBlueprintJob ? BlacksmithFunction.Processing :
                 job.IsBlueprintJob ? BlacksmithFunction.Forging : job.function;
             if(job.IsBlueprintJob) job.function=target;
@@ -304,10 +352,13 @@ public sealed partial class BlacksmithWorkshopSystem
     private List<BlacksmithJob> QueueFor(BlacksmithFunction function) =>
         queues[(int)BlacksmithFunctionRules.Station(function)];
 
-    public int DailyCapacity(BlacksmithFunction function) =>
+    [NonSerialized] internal bool EffectsSample;
+    internal int sampleCrafts;
+    internal EquipmentQuality NextSampleQuality => (EquipmentQuality)(sampleCrafts % ((int)EquipmentQuality.Holy+1));
+    public int DailyCapacity(BlacksmithFunction function) => EffectsSample ? 9999 :
         Actions.Capacity(BlacksmithFunctionRules.Station(function),NormalCapacity(function));
 
-    // 三组工艺分别记录已用产能。升级只增加差额，取消排队只返还物料。
+    // 三组工艺分别记录已用产能。研究产能科技只增加差额，取消排队只返还物料。
     internal float forgeSpent, processingSpent, magicSpent;
 
     private ref float Spent(BlacksmithFunction function)
@@ -327,7 +378,7 @@ public sealed partial class BlacksmithWorkshopSystem
     {
         float needed = 0;
         foreach (var job in QueueFor(function))
-            if (job!=null) needed += Mathf.Max(0,job.durationSeconds-job.elapsedSeconds);
+            if (job!=null && !job.pendingEngrave) needed += Mathf.Max(0,job.durationSeconds*job.QueueCount-job.elapsedSeconds);
         return needed;
     }
 
@@ -408,7 +459,7 @@ public sealed partial class BlacksmithWorkshopSystem
         }
         if (!TrySelectQualifiedWorker(function, definition, out GameCharacter worker))
         {
-            message = "没有满足技能要求的工匠。";
+            message = SkillRequirementHint;
             return false;
         }
         BlueprintUpgrades upgrades = blueprintProficiency.GetUpgrades(definition.id);
@@ -635,13 +686,13 @@ public sealed partial class BlacksmithWorkshopSystem
             rune == null ? null : new[] { rune }, out message);
     }
 
-    /// <summary>附魔（符文镶嵌）需要在入队时指定要镶嵌的符文，可一次选择多枚。</summary>
+    /// <summary>附魔按残片的选择顺序逐枚抽取符文。</summary>
     public bool TryEnqueue(BlacksmithFunction function, EquipmentItem equipment,
         InventorySystem inventory, EquipmentProcessingOption processingOption,
-        IReadOnlyList<GameItem> runes, out string message)
+        IReadOnlyList<GameItem> runes, out string message, bool randomRunes=false)
     {
-        return TryEnqueue(function, equipment, inventory, processingOption, runes,
-            DecorationRace.Human, out message);
+        return EnqueueEquipment(function, equipment, inventory, processingOption, runes,
+            DecorationRace.Human, null, out message, randomRunes:randomRunes);
     }
 
     public bool TryEnqueue(BlacksmithFunction function, EquipmentItem equipment,
@@ -658,8 +709,7 @@ public sealed partial class BlacksmithWorkshopSystem
     internal Func<EquipmentItem,UnitEquipmentSlot> EquippedAtBase;
     public bool TryRemoveGem(EquipmentItem equipment, InventorySystem inventory, out string message)
     {
-        return EnqueueEquipment(BlacksmithFunction.Socketing, equipment, inventory,
-            EquipmentProcessingOption.RemoveGem, null, DecorationRace.Human, null, out message);
+        return QueueSocketRecovery(equipment,true,inventory,out message);
     }
 
     public bool CanProcessEquipment(BlacksmithFunction function, EquipmentItem equipment,
@@ -709,13 +759,13 @@ public sealed partial class BlacksmithWorkshopSystem
             message = string.Empty;
             return worker != null;
         }
-        message = node == null ? "没有可用工匠" : $"需要{node.tier}阶{branch.displayName}技能";
+        message = node == null ? "没有可用工匠" : SkillRequirementHint;
         return false;
     }
 
     private bool EnqueueEquipment(BlacksmithFunction function, EquipmentItem equipment,
         InventorySystem inventory, EquipmentProcessingOption processingOption, IReadOnlyList<GameItem> runes,
-        DecorationRace decorationRace, InventoryItem gem, out string message, DecorationDesign design = null)
+        DecorationRace decorationRace, InventoryItem gem, out string message, DecorationDesign design = null, bool randomRunes=false)
     {
         message = string.Empty;
         if (equipment == null || inventory == null)
@@ -724,6 +774,13 @@ public sealed partial class BlacksmithWorkshopSystem
             return false;
         }
 
+        // 新拆卸订单统一走锻造回收，旧存档中已付款的拆卸仍按原订单结算。
+        if(processingOption==EquipmentProcessingOption.RemoveGem)
+        {
+            if(function==BlacksmithFunction.Socketing) return TryRemoveGem(equipment,inventory,out message);
+            message="请选择锻造工艺的宝石回收。";
+            return false;
+        }
         var magicPlan=BlacksmithFunctionRules.Station(function)==BlacksmithFunction.Enchanting ? MagicFor(equipment):null;
         if (BlacksmithFunctionRules.SupportsEquipmentProcessing(function))
         {
@@ -737,12 +794,28 @@ public sealed partial class BlacksmithWorkshopSystem
             }
             if (processingOption == EquipmentProcessingOption.Enchant)
             {
-                // 附魔即符文镶嵌：不消耗强化次数，只消耗符文、等量符文槽与可使用魔力。
-                if (!RuneSocketSystem.CanSocketRunes(equipment, runes, out message,magicPlan)) return false;
+                if(!ManaShard.CanEnchant(equipment,magicPlan,out message)) return false;
+                if(runes==null || runes.Count==0 || runes.Count>ManaShard.BatchLimit(equipment,magicPlan))
+                {
+                    message="请选择魔力残片，每枚需要一个空槽和至少一点魔力。";
+                    return false;
+                }
+                foreach(var input in runes)
+                    if(input?.type!=ItemType.ManaShard || ManaShard.Find(input.definitionId)==null)
+                    {
+                        message="附魔只能使用魔力残片。";
+                        return false;
+                    }
             }
             else if (equipment.processingPoints <= 0)
             {
                 message = "该装备已没有剩余强化次数。";
+                return false;
+            }
+            if (processingOption == EquipmentProcessingOption.Engrave &&
+                equipment.magicCapacity>=EquipmentProcessingRules.MaxMagicValue)
+            {
+                message="魔力已达上限。";
                 return false;
             }
             if (processingOption == EquipmentProcessingOption.Socket &&
@@ -766,18 +839,12 @@ public sealed partial class BlacksmithWorkshopSystem
 
         if (!TrySelectProcessor(function, equipment, out var worker, out message)) return false;
         if (design != null && (function != BlacksmithFunction.Decoration || design.uses <= 0 ||
-            !Designs.Contains(design) || !new DecorationOdds(decorationRace, Ingenuity, design,magicPlan).applicable))
+            inventory.FindDesign(design)==null || !new DecorationOdds(decorationRace, Ingenuity, design,magicPlan).applicable))
         {
             message = "设计图不可用，请检查种族、剩余次数与已解锁风格。";
             return false;
         }
-        bool removeGem = processingOption == EquipmentProcessingOption.RemoveGem;
-        if (removeGem && (function != BlacksmithFunction.Socketing || equipment.SocketedGem == null))
-        {
-            message = "请选择已镶嵌宝石的装备。";
-            return false;
-        }
-        if (!removeGem && function == BlacksmithFunction.Socketing &&
+        if (function == BlacksmithFunction.Socketing &&
             !GemCraftingSystem.CanSocketGem(equipment, gem, out message)) return false;
 
         InventoryItem inventoryItem = null;
@@ -838,7 +905,7 @@ public sealed partial class BlacksmithWorkshopSystem
             consumedMaterials.AddRange(decorationConsumed);
         }
 
-        if (!removeGem && function == BlacksmithFunction.Socketing)
+        if (function == BlacksmithFunction.Socketing)
         {
             if (!inventory.TryRemoveItemQuantity(gem, 1))
             {
@@ -848,40 +915,20 @@ public sealed partial class BlacksmithWorkshopSystem
             consumedMaterials.Add(gem.item.ToInventoryItem());
         }
 
-        var queuedRunes = new List<GameItem>();
-        if (processingOption == EquipmentProcessingOption.Enchant && runes != null)
+        if (processingOption == EquipmentProcessingOption.Enchant)
         {
-            foreach (GameItem rune in runes)
+            foreach(var shard in runes)
             {
-                if (rune?.runeAttributes == null) continue;
-                InventoryItem runeItem = null;
-                foreach (InventoryItem item in inventory.GetItems())
+                InventoryItem stack=null;
+                foreach(var input in inventory.GetItems())
+                    if(input?.item==shard && input.quantity>0) {stack=input;break;}
+                if(stack==null || !inventory.TryRemoveItemQuantity(stack,1))
                 {
-                    if (item?.item == rune && item.quantity > 0)
-                    {
-                        runeItem = item;
-                        break;
-                    }
-                }
-                if (runeItem == null || !inventory.TryRemoveItemQuantity(runeItem, 1))
-                {
-                    // 已扣除的符文要连同装备前的状态一起还原。
-                    RefundMaterials(consumedMaterials, inventory);
-                    message = "所选符文已经不在背包中。";
+                    RefundMaterials(consumedMaterials,inventory);
+                    message="所选魔力残片数量不足，请重新选择。";
                     return false;
                 }
-                queuedRunes.Add(rune.Copy());
-                // 记录一份独立副本用于取消时返还，原背包项此时数量已归零。
-                GameItem refundRune = rune.Copy();
-                refundRune.instanceId = Guid.NewGuid().ToString("N");
-                consumedMaterials.Add(new InventoryItem($"item_{refundRune.instanceId}",
-                    rune.displayName, 1, runeItem.color, refundRune));
-            }
-            if (queuedRunes.Count == 0)
-            {
-                RefundMaterials(consumedMaterials, inventory);
-                message = "请至少选择1枚符文。";
-                return false;
+                consumedMaterials.Add(ManaShard.Find(shard.definitionId).item.CreateInstance().ToInventoryItem());
             }
         }
 
@@ -897,14 +944,16 @@ public sealed partial class BlacksmithWorkshopSystem
         bool equipmentProcessing = BlacksmithFunctionRules.IsValidEquipmentProcessingOption(
             function, processingOption);
         float duration = ProcessingDuration(function, equipment, processingOption);
-        if (design != null && --design.uses == 0) Designs.Remove(design);
+        if(processingOption==EquipmentProcessingOption.Enchant) duration*=consumedMaterials.Count;
+        if (design != null && --design.uses == 0) inventory.RemoveItem(inventory.FindDesign(design));
         CraftAudio.Play(Cue.Work);
-        QueueFor(function).Add(new BlacksmithJob
+        QueueJob(new BlacksmithJob
         {
             order = serial,
             id = $"blacksmith_job_{serial++:D5}",
             function = function,
             equipment = queuedEquipment,
+            randomRunes = randomRunes && processingOption==EquipmentProcessingOption.Enchant,
             magicPlan = magicPlan,
             processingPlan = PlanForOperation(function,equipment,processingOption),
             worker = worker,
@@ -912,7 +961,6 @@ public sealed partial class BlacksmithWorkshopSystem
             processingOption = processingOption,
             decorationRace = decorationRace, design = design,
             decorationTier = function == BlacksmithFunction.Decoration ? Ingenuity + 1 : 0,
-            runes = queuedRunes,
             durationSeconds = duration,
             consumedMaterials = consumedMaterials
         });
@@ -993,7 +1041,7 @@ public sealed partial class BlacksmithWorkshopSystem
         var score = EquipmentCraftQualityRules.Evaluate(definition, StationSkills(function), blueprintProficiency,
             materialScore, options, blessed ? Blessing.ForgeBonus : 0f);
         CraftAudio.Play(Cue.Work);
-        QueueFor(BlacksmithFunction.Forging).Add(new BlacksmithJob
+        QueueJob(new BlacksmithJob
         {
             order = serial,
             id = $"blacksmith_job_{serial++:D5}",
@@ -1014,15 +1062,38 @@ public sealed partial class BlacksmithWorkshopSystem
             qualityScore = score.totalScore
         });
         if (options.relicTier > 0) SetOptions(definition.id, new CraftOptions(options.precise, 0));
+        BlueprintQueued?.Invoke(definition.id);
         message = $"已将 {definition.displayName} 加入锻造队列。";
         return true;
     }
 
     /// <summary>将宝石图纸加入宝石加工队列。按配方扣除原石或成品宝石。</summary>
+    internal bool TryEnqueueCut(InventoryItem stone, StoneCut mode, InventorySystem inventory, out string message)
+    {
+        const BlacksmithFunction station=BlacksmithFunction.Processing;
+        var worker=NextWorker(station);
+        if(worker==null) {message="没有可用工匠。";return false;}
+        if((uint)mode>=3 || stone?.item?.type!=ItemType.RawGem || stone.item.rawGemAttributes==null ||
+            stone.quantity!=1 || stone.item.StonePoints<=0 || inventory==null || !inventory.RemoveItem(stone))
+        {
+            message="请选择背包中仍有强化点的原石。";
+            return false;
+        }
+        // 队列保管原实例。仅完工时消耗强化点，排队期间不能再用于合成或交易。
+        QueueJob(new BlacksmithJob {
+            order=serial,id=$"blacksmith_job_{serial++:D5}",function=station,worker=worker,
+            stoneCut=mode,gemSkillsAtStart=SnapshotGemSkills(),consumedMaterials=new List<InventoryItem>{stone}
+        });
+        CraftAudio.Play(Cue.Work);
+        message=$"{stone.displayName} · {mode}已加入加工队列。";
+        return true;
+    }
+
     public bool TryEnqueueGemBlueprint(GemDefinition definition, InventorySystem inventory,
         out string message, int quantity = 1, GemPick mode=GemPick.仓库顺序,
-        IReadOnlyList<InventoryItem> manual=null)
+        IReadOnlyList<InventoryItem> manual=null,GemFinish finish=GemFinish.打磨)
     {
+        if(finish<GemFinish.打磨 || finish>GemFinish.雕刻){message="请选择宝石加工方式。";return false;}
         if (quantity != 1)
         {
             if (manual!=null) {message="手选原料仅适用于单次合成。";return false;}
@@ -1034,7 +1105,7 @@ public sealed partial class BlacksmithWorkshopSystem
                 return false;
             }
             for (int i = 0; i < quantity; i++)
-                if (!TryEnqueueGemBlueprint(definition, inventory, out message,1,mode)) return false;
+                if (!TryEnqueueGemBlueprint(definition, inventory, out message,1,mode,finish:finish)) return false;
             message = $"{definition.displayName} ×{quantity} 已加入宝石加工队列。";
             return true;
         }
@@ -1050,13 +1121,14 @@ public sealed partial class BlacksmithWorkshopSystem
 
         float duration = GetGemBlueprintDurationSeconds(definition, inventory);
         CraftAudio.Play(Cue.Work);
-        queues[(int)BlacksmithFunction.Processing].Add(new BlacksmithJob
+        QueueJob(new BlacksmithJob
         {
             order = serial,
             id = $"blacksmith_job_{serial++:D5}",
             function = BlacksmithFunction.Processing,
             gemBlueprintId = definition.id,
             gemSkillsAtStart = SnapshotGemSkills(),
+            gemFinish=finish,
             processingPlan = GemPlan(definition.rank),
             worker = worker,
             processingOption = EquipmentProcessingOption.GemCraft,
@@ -1106,7 +1178,7 @@ public sealed partial class BlacksmithWorkshopSystem
         foreach (var requirement in definition.skillRequirements)
             if (requirement == null || skills.GetSkillLevel(requirement.id, SkillType.Production) < requirement.level)
             {
-                message = "工匠尚未掌握所需的宝石技能。";
+                message = SkillRequirementHint;
                 return false;
             }
         worker = NextWorker(BlacksmithFunction.Processing);
@@ -1192,7 +1264,7 @@ public sealed partial class BlacksmithWorkshopSystem
             return true;
         }
 
-        message = "已指定人物的制造技能不满足要求。";
+        message = SkillRequirementHint;
         return false;
     }
 
@@ -1337,7 +1409,8 @@ public sealed partial class BlacksmithWorkshopSystem
     {
         var snapshot = new GameCharacter { productionProfessionId = ProductionProfessionRegistry.Id, health = 1 };
         foreach (var skill in StationSkills(BlacksmithFunction.Processing).skills)
-            if (ProductionSkillTreeRegistry.FindNode(skill?.id)?.branchId is "gem" or ArtisanGrowth.GemCare)
+            if (ProductionSkillTreeRegistry.FindNode(skill?.id)?.branchId == "gem" ||
+                skill?.id is ArtisanGrowth.Cutting or ArtisanGrowth.Finishing)
                 snapshot.skills.Add(skill.Copy());
         return snapshot;
     }
@@ -1405,6 +1478,44 @@ public sealed partial class BlacksmithWorkshopSystem
         return true;
     }
 
+    // 同件装备只入库、出库一次。未确认的任务不会被执行按钮或日结领取。
+    internal bool StageEngraving(EquipmentItem gear, InventorySystem inventory, out string message)
+    {
+        const BlacksmithFunction station=BlacksmithFunction.Enchanting;
+        var queue=QueueFor(station);
+        var draft=queue.Find(j=>j.pendingEngrave && j.equipment==gear);
+        if(gear==null || gear.processingPoints<=(draft?.engravingsLeft??0) ||
+           gear.magicCapacity>=EquipmentProcessingRules.MaxMagicValue)
+        {
+            message="可用加工点不足或魔力已满。";
+            return false;
+        }
+        if(draft==null)
+        {
+            if(!TryEnqueue(station,gear,inventory,EquipmentProcessingOption.Engrave,out message)) return false;
+            draft=queue[queue.Count-1];
+            draft.pendingEngrave=true;
+            draft.scheduled=false;
+        }
+        draft.engravingsLeft++;
+        message=$"{gear.DecoratedName} · 刻印 ×{draft.engravingsLeft}。";
+        return true;
+    }
+
+    internal void ConfirmEngravings(InventorySystem inventory,bool timed=false)
+    {
+        const BlacksmithFunction station=BlacksmithFunction.Enchanting;
+        var confirmed=new HashSet<BlacksmithJob>();
+        foreach(var job in QueueFor(station))
+            if(job.pendingEngrave)
+            {
+                job.pendingEngrave=false;
+                if(timed) job.scheduled=AutoStart(station) && !QueueFor(station).Exists(other=>other!=job && IsWaiting(other));
+                else confirmed.Add(job);
+            }
+        if(confirmed.Count>0) ProcessQueues(inventory,true,only:station,selected:confirmed);
+    }
+
     public bool TryCancelJob(BlacksmithFunction function, string jobId,
         InventorySystem inventory, out string message)
     {
@@ -1423,20 +1534,37 @@ public sealed partial class BlacksmithWorkshopSystem
         }
 
         BlacksmithJob job = queue[index];
+        if(job.secondsLeft>0)
+        {
+            message="正在制作中，不能撤销。";
+            return false;
+        }
         if (job.Progress >= 1f)
         {
             message = "成品等待入库，请先腾出仓库空间。";
             return false;
         }
-        if (job.IsBlueprintJob || job.designOrder)
+        if (job.pendingEngrave && job.engravingsLeft>1)
         {
+            job.engravingsLeft--;
+            message=$"{job.DisplayName} · 刻印 ×{job.engravingsLeft}。";
+            return true;
+        }
+        if (job.stoneCut.HasValue)
+        {
+            message=$"已取消{job.ProcessingLabel}，{job.DisplayName}已原样返还。";
+            RefundMaterials(job.consumedMaterials,inventory);
+        }
+        else if (job.IsBlueprintJob || job.designOrder)
+        {
+            if(job.designOrder) SettleDesignValue(job,true);
             if (job.blessed) Blessing.Release(false);
             RefundMaterials(job.consumedMaterials, inventory);
             message = $"已取消 {job.DisplayName}，全部材料已返还。";
         }
         else if (job.equipment != null)
         {
-            if (job.design != null && job.design.uses++ == 0) Designs.Add(job.design);
+            if (job.design != null && job.design.uses++ == 0) inventory.Receive(job.design.AsItem());
             bool refundedMaterials = job.consumedMaterials != null &&
                 job.consumedMaterials.Count > 0;
             RefundMaterials(job.consumedMaterials, inventory);
@@ -1462,14 +1590,129 @@ public sealed partial class BlacksmithWorkshopSystem
         materials.Clear();
     }
 
+    // 工单独立于工艺页面。产能按件预扣，计时独立于配方消耗。
+    // 回合产能只够一部分时，按相同比例推进本件，下一回合接着做。
+    internal const float SecondsPerItem = 3f;
+    internal Action<BlacksmithJob> OutputStored;
+    internal Action<BlacksmithJob> StepFinished;
+
+    internal void StartQueue(BlacksmithFunction station)
+    {
+        foreach(var job in QueueFor(station))
+            if(job!=null && !job.pendingEngrave && job.Progress<1) job.scheduled=true;
+    }
+
+    internal BlacksmithJob ActiveOrder(BlacksmithFunction station)
+    {
+        foreach(var job in QueueFor(station))
+        {
+            if(job==null || job.pendingEngrave) continue;
+            if(job.Progress>=1 || !job.scheduled || job.worker?.CanWork!=true) return null;
+            if(!job.stoneCut.HasValue && job.secondsLeft<=0 && AvailableCapacity(station)<=0) return null;
+            return job;
+        }
+        return null;
+    }
+
+    internal bool Producing
+    {
+        get
+        {
+            foreach(var station in BlacksmithFunctionRules.Stations)
+                if(ActiveOrder(station)!=null) return true;
+            return false;
+        }
+    }
+
+    internal void AdvanceProduction(float seconds,InventorySystem inventory)
+    {
+        if(inventory==null || seconds<=0) return;
+        foreach(var station in BlacksmithFunctionRules.Stations)
+        {
+            if(ActiveOrder(station)==null) continue;
+            ProcessQueues(inventory,true,only:station,seconds:seconds);
+        }
+    }
+
+    private bool AdvanceOrder(BlacksmithFunction station,BlacksmithJob job,ref float seconds)
+    {
+        if(seconds<=0 || job.worker?.CanWork!=true) return false;
+        // 切割也需要完整的制作时间，但不占用回合产能。
+        if(job.secondsLeft<=0 && job.stoneCut.HasValue)
+            job.secondsLeft=SecondsPerItem;
+        else if(job.secondsLeft<=0)
+        {
+            float left=job.durationSeconds-job.elapsedSeconds;
+            float take=Mathf.Min(left,AvailableCapacity(station));
+            if(take<=0) return false;
+            Spent(station)+=take;
+            job.elapsedSeconds=take>=left ? job.durationSeconds : job.elapsedSeconds+take;
+            job.secondsLeft=SecondsPerItem*take/job.durationSeconds;
+        }
+        if(seconds+.00001f<job.secondsLeft)
+        {
+            job.secondsLeft-=seconds;
+            seconds=0;
+            return false;
+        }
+        seconds=seconds-job.secondsLeft;
+        if(seconds<.00001f) seconds=0;
+        job.secondsLeft=0;
+        return job.elapsedSeconds>=job.durationSeconds;
+    }
+
     public void BeginDay()
     {
         forgeSpent = processingSpent = magicSpent = 0;
+        foreach(var station in BlacksmithFunctionRules.Stations)
+            foreach(var job in QueueFor(station))
+                if(job!=null && !job.pendingEngrave && job.Progress<1) job.scheduled=AutoCarry(station);
         Actions.BeginDay();
     }
     public void ExecuteQueue(BlacksmithFunction function, InventorySystem inventory) =>
         ProcessQueues(inventory, true, only: BlacksmithFunctionRules.Station(function));
-    public void FinishDay(InventorySystem inventory) => ProcessQueues(inventory, true);
+    // 两个开关按工位独立保存。旧档的两个掩码都为零，默认新单自动开工，跨日等候确认。
+    private int manualStations, carryStations;
+    private static int StationBit(BlacksmithFunction station) => 1 << (int)BlacksmithFunctionRules.Station(station);
+    internal bool AutoStart(BlacksmithFunction station) => (manualStations & StationBit(station))==0;
+    internal bool AutoCarry(BlacksmithFunction station) => (carryStations & StationBit(station))!=0;
+    internal void ToggleAutomatic(BlacksmithFunction station,bool crossDay)
+    {
+        if(crossDay) carryStations ^= StationBit(station);
+        else
+        {
+            manualStations ^= StationBit(station);
+            if(AutoStart(station)) StartQueue(station);
+        }
+    }
+
+    // 新订单不能越过上回合暂停的订单。手动启动后，已进入执行状态的整批继续完成。
+    private void QueueJob(BlacksmithJob job)
+    {
+        var queue=QueueFor(job.function);
+        job.scheduled=AutoStart(job.function) && !queue.Exists(IsWaiting);
+        queue.Add(job);
+    }
+    private static bool IsWaiting(BlacksmithJob job) =>
+        job!=null && !job.scheduled && !job.pendingEngrave && job.Progress<1;
+    internal bool NeedsStart(BlacksmithFunction station)
+    {
+        foreach(var job in QueueFor(station))
+        {
+            if(job==null || job.pendingEngrave) continue;
+            return IsWaiting(job) && job.worker?.CanWork==true &&
+                (job.stoneCut.HasValue || AvailableCapacity(station)>0);
+        }
+        return false;
+    }
+    // 已预扣产能的在制部分仅跳过倒计时，不重复扣减。刻印草稿和待选符文原样保留。
+    public void FinishDay(InventorySystem inventory)
+    {
+        foreach(var station in BlacksmithFunctionRules.Stations)
+            foreach(var job in QueueFor(station))
+                if(job!=null && !job.pendingEngrave) job.secondsLeft=0;
+        ProcessQueues(inventory,true);
+    }
 
     // 背包腾出空间后仅重试入库，不推进未完成的订单。
     public void CollectFinished(InventorySystem inventory) => ProcessQueues(inventory, false);
@@ -1477,12 +1720,14 @@ public sealed partial class BlacksmithWorkshopSystem
     // 独立测试可注入固定工作量。游戏不再根据帧间隔调用。
     internal void Tick(float points, InventorySystem inventory) => ProcessQueues(inventory, false, Mathf.Max(0, points));
 
-    private void ProcessQueues(InventorySystem inventory, bool allocate, float points = 0, BlacksmithFunction? only = null)
+    private void ProcessQueues(InventorySystem inventory, bool allocate, float points = 0, BlacksmithFunction? only = null, HashSet<BlacksmithJob> selected = null, float seconds = -1)
     {
         if (inventory == null) return;
+        bool timed=seconds>=0;
         foreach (var function in BlacksmithFunctionRules.Stations)
         {
             if (only.HasValue && function != only.Value) continue;
+            float remaining=seconds;
             float budget = points;
             List<BlacksmithJob> queue = QueueFor(function);
             if (queue.Count == 0) continue;
@@ -1490,7 +1735,7 @@ public sealed partial class BlacksmithWorkshopSystem
             for (int jobIndex = 0; jobIndex < queue.Count; jobIndex++)
             {
                 BlacksmithJob job = queue[jobIndex];
-                if (job == null || (!job.designOrder && !job.IsBlueprintJob && job.equipment == null) ||
+                if (job == null || (!job.designOrder && !job.IsBlueprintJob && job.equipment == null && job.CutStone==null) ||
                     (job.IsGemBlueprintJob && GemRegistry.Find(job.gemBlueprintId) == null) ||
                     (!job.IsGemBlueprintJob && job.IsBlueprintJob &&
                      EquipmentRegistry.Find(job.blueprintId) == null))
@@ -1499,6 +1744,42 @@ public sealed partial class BlacksmithWorkshopSystem
                     continue;
                 }
 
+                if (job.pendingEngrave || selected!=null && !selected.Contains(job)) continue;
+                if (timed && !job.scheduled && job.Progress<1) break;
+                if (job.stoneCut is StoneCut mode)
+                {
+                    if(timed)
+                    {
+                        if(!AdvanceOrder(function,job,ref remaining)) break;
+                    }
+                    else if(!allocate || job.secondsLeft>0 || job.worker?.CanWork!=true) break;
+
+                    var stone=job.CutStone.item;
+                    job.cutResults=RawGemRules.Cut(stone,mode,worker:job.gemSkillsAtStart);
+                    job.processingApplied=true;
+                    if(job.cutResults==null)
+                    {
+                        completionMessages.Enqueue($"{job.DisplayName} · {mode}失败，原石已完全损毁。");
+                        StepFinished?.Invoke(job);
+                    }
+                    else
+                    {
+                        inventory.Receive(job.CutStone);
+                        var changes=job.cutResults;
+                        completionMessages.Enqueue($"{job.DisplayName} · {mode}完成，质量 {changes[0].delta:+0;-0;0}，光泽 {changes[1].delta:+0;-0;0}，花纹 {changes[2].delta:+0;-0;0}。");
+                        OutputStored?.Invoke(job);
+                    }
+                    completed.Add(jobIndex);
+                    continue;
+                }
+                if (!job.processingApplied && job.processingOption==EquipmentProcessingOption.Engrave &&
+                    (job.equipment.magicCapacity>=EquipmentProcessingRules.MaxMagicValue || job.equipment.processingPoints<=0))
+                {
+                    inventory.Receive(job.equipment.ToInventoryItem());
+                    completionMessages.Enqueue($"{job.DisplayName} 已停止刻印，装备已返还。");
+                    completed.Add(jobIndex);
+                    continue;
+                }
                 // 旧版可接收精良以上装备。只撤销未结算的精锻，已完工待入库的成品保持原状。
                 if (!job.processingApplied && job.function == BlacksmithFunction.Processing &&
                     job.processingOption == EquipmentProcessingOption.Polish &&
@@ -1510,9 +1791,14 @@ public sealed partial class BlacksmithWorkshopSystem
                     completed.Add(jobIndex);
                     continue;
                 }
-                if (job.Progress < 1f)
+                if (timed && job.Progress<1f)
                 {
-                    // 上件入库时工匠可能刚升级，当天新增的产能也可用。
+                    if(!AdvanceOrder(function,job,ref remaining)) break;
+                }
+                else if (job.Progress < 1f)
+                {
+                    if(job.secondsLeft>0) break;
+                    // 按本组已用产能结算，工匠升级不补充产能。
                     if (allocate) budget = AvailableCapacity(function);
                     if (budget <= 0 || job.worker?.CanWork != true) break;
                     float left = job.durationSeconds - job.elapsedSeconds;
@@ -1528,19 +1814,27 @@ public sealed partial class BlacksmithWorkshopSystem
 
                 if (job.salvage)
                 {
-                    if (!StoreSalvage(job,inventory)) break;
+                    if (job.SocketRecovery ? !StoreSocketRecovery(job,inventory) : !StoreSalvage(job,inventory)) break;
+                    OutputStored?.Invoke(job);
                     completed.Add(jobIndex);
                     continue;
                 }
                 if (job.designOrder)
                 {
+                    SettleDesignValue(job,false);
                     int copies=job.magicPlan?.ExtraSheet()==true?2:1;
+                    int tier=job.DesignRelic?.tier??0; // 旧档中的已付订单沿用原加成范围。
+                    var library=inventory.Designs;
                     for(int n=0;n<copies;n++)
                     {
-                        var sheet = DecorationDesign.Create(job.decorationRace, Designs,job.magicPlan);
-                        Designs.Add(sheet);
-                        completionMessages.Enqueue($"{job.DisplayName}《{sheet.title}》已收藏，{sheet.Kind} · 可用 {sheet.uses} 次。");
+                        // 旧设计订单没有记录独具匠心，沿用玩家读档后的技能等级。
+                        int level=job.decorationTier>0 ? job.decorationTier-1 : Ingenuity;
+                        var sheet=DecorationDesign.Create(job.decorationRace,library,level,job.magicPlan,tier);
+                        library.Add(sheet);
+                        inventory.Receive(sheet.AsItem());
+                        completionMessages.Enqueue($"{job.DisplayName}《{sheet.title}》绘制完成，{sheet.Kind} · 可用 {sheet.uses} 次。");
                     }
+                    OutputStored?.Invoke(job);
                     completed.Add(jobIndex);
                     continue;
                 }
@@ -1551,7 +1845,7 @@ public sealed partial class BlacksmithWorkshopSystem
                     {
                         if (job.gemSkillsAtStart != null) job.gemSkillsAtStart.trait = job.worker.trait;
                         GemCraftingSystem.CreateWithTools(definition,job.consumedMaterials,
-                            job.gemSkillsAtStart,job.processingPlan,out job.gem,out job.gemResult);
+                            job.gemSkillsAtStart,job.processingPlan,out job.gem,out job.gemResult,finish:job.gemFinish);
                         if(job.gem!=null) job.processingPlan?.FinishGem(job);
                         if (job.gem == null) completionMessages.Enqueue(job.gemResult);
                     }
@@ -1567,12 +1861,21 @@ public sealed partial class BlacksmithWorkshopSystem
                     {
                         job.options.plan?.Finish(job, Forge.Guaranteed(job.blueprintId));
                         Actions.OnForged(job);
+                        LessonForge?.Invoke(job);
+                        if(EffectsSample)
+                        {
+                            job.equipment.SetQuality(NextSampleQuality);
+                            sampleCrafts++;
+                            job.doubleOutput=false;
+                            job.copies=1;
+                        }
                     }
                 }
                 if (!job.IsGemBlueprintJob && job.equipment == null)
                 {
                     if (job.blessed) Blessing.Release(false);
                     RefundMaterials(job.consumedMaterials, inventory);
+                    StepFinished?.Invoke(job);
                     completed.Add(jobIndex);
                     continue;
                 }
@@ -1582,11 +1885,42 @@ public sealed partial class BlacksmithWorkshopSystem
                     completed.Add(jobIndex);
                     continue;
                 }
+                // 完工时只抽一次，选择前不入库、不触发经验或委托，也不占用后续工单的产能。
+                if(!job.processingApplied && job.Shard is ManaShard shard)
+                {
+                    job.runeChoices=shard.Draw(job.EnchantPreview(),job.magicPlan,job.ShardCount-job.runes.Count-1);
+                    // 每枚残片在实际候选中等概率选择，后续候选按已占用的魔力和槽位重算。
+                    while(job.randomRunes && job.AwaitingRune)
+                        if(!PickRune(job,UnityEngine.Random.Range(0,job.runeChoices.Length),out _)) job.randomRunes=false;
+                    if(job.AwaitingRune)
+                    {
+                        HoldEnchantment(job);
+                        completed.Add(jobIndex);
+                        StepFinished?.Invoke(job);
+                        continue;
+                    }
+                }
+                if(!job.IsBlueprintJob && job.processingOption==EquipmentProcessingOption.Enchant)
+                {
+                    StoreEnchantment(job,inventory);
+                    completed.Add(jobIndex);
+                    continue;
+                }
                 // 蓝图任务只负责制造装备。加工状态仅适用于从背包提交的现有装备，
                 // 否则科学/魔法制造会错误地附带旧的镶嵌或附魔效果。
                 if (!job.IsBlueprintJob && !job.processingApplied)
                 {
                     job.processingResultLabel = ApplyProcessing(job);
+                    if(job.engravingsLeft>1 && job.equipment.processingPoints>0 &&
+                        job.equipment.magicCapacity<EquipmentProcessingRules.MaxMagicValue)
+                    {
+                        StepFinished?.Invoke(job);
+                        job.engravingsLeft--;
+                        job.elapsedSeconds=0;
+                        jobIndex--;
+                        continue;
+                    }
+                    job.engravingsLeft=0;
                     job.processingApplied = true;
                 }
                 bool stored;
@@ -1611,10 +1945,7 @@ public sealed partial class BlacksmithWorkshopSystem
                 }
                 if (job.processingOption == EquipmentProcessingOption.RemoveGem)
                     inventory.Receive(job.gem.ToInventoryItem());
-                if((job.processingPlan!=null || job.magicPlan!=null) && job.waived)
-                    foreach(var input in job.consumedMaterials)
-                        if(!job.IsGemBlueprintJob || input.item?.type==ItemType.RawGem) inventory.Receive(input);
-                JobStored?.Invoke(job);
+                NotifyStored(job,inventory);
                 if (job.IsGemBlueprintJob)
                 {
                     blueprintProficiency.RegisterCraft(
@@ -1649,11 +1980,6 @@ public sealed partial class BlacksmithWorkshopSystem
                     string action = job.processingOption == EquipmentProcessingOption.RemoveGem ? "拆下宝石" : "镶嵌";
                     completionMessages.Enqueue($"{job.DisplayName} {action}完成：{job.processingResultLabel}。");
                 }
-                else if (job.processingOption == EquipmentProcessingOption.Enchant)
-                {
-                    completionMessages.Enqueue(
-                        $"{job.DisplayName} 附魔完成：{job.processingResultLabel}。");
-                }
                 else if (BlacksmithFunctionRules.SupportsEquipmentProcessing(job.function))
                 {
                     completionMessages.Enqueue(
@@ -1673,6 +1999,15 @@ public sealed partial class BlacksmithWorkshopSystem
                 queue.RemoveAt(completed[index]);
             }
         }
+    }
+
+    private void NotifyStored(BlacksmithJob job,InventorySystem inventory)
+    {
+        if((job.processingPlan!=null || job.magicPlan!=null) && job.waived)
+            foreach(var input in job.consumedMaterials)
+                if(!job.IsGemBlueprintJob || input.item?.type==ItemType.RawGem) inventory.Receive(input);
+        OutputStored?.Invoke(job);
+        JobStored?.Invoke(job);
     }
 
     private string ApplyProcessing(BlacksmithJob job)
@@ -1767,23 +2102,12 @@ public sealed partial class BlacksmithWorkshopSystem
                 {
                     if(job.magicPlan!=null) return job.magicPlan.Engrave(equipment);
                     equipment.processMarks|=ProcessMark.Engraved;
-                    // 旧订单刻印：消耗1点强化次数，随机提升可使用魔力上限与未使用符文槽数量。
+                    // 旧订单也只增加魔力。
                     equipment.processingPoints = Mathf.Max(0, equipment.processingPoints - 1);
-                    int gainedMagic = UnityEngine.Random.Range(
-                        EquipmentProcessingRules.EngraveMinMagic,
-                        EquipmentProcessingRules.EngraveMaxMagic + 1);
-                    int gainedRuneSlots = UnityEngine.Random.Range(
-                        EquipmentProcessingRules.EngraveMinRuneSlots,
-                        EquipmentProcessingRules.EngraveMaxRuneSlots + 1);
-                    equipment.magicCapacity = Mathf.Min(
-                        EquipmentProcessingRules.MaxMagicValue,
-                        equipment.magicCapacity + gainedMagic);
-                    equipment.runeSlotCount = Mathf.Min(
-                        EquipmentProcessingRules.MaxRuneSlotCount,
-                        equipment.runeSlotCount + gainedRuneSlots);
-                    result = $"可使用魔力+{gainedMagic}、符文槽+{gainedRuneSlots}" +
-                        $"（魔力{equipment.magicValue}/{equipment.magicCapacity}，" +
-                        $"符文槽{equipment.runeSlotUsed}/{equipment.runeSlotCount}）";
+                    int gainedMagic = Mathf.Min(EquipmentProcessingRules.MaxMagicValue-equipment.magicCapacity,
+                        UnityEngine.Random.Range(EquipmentProcessingRules.EngraveMinMagic,EquipmentProcessingRules.EngraveMaxMagic+1));
+                    equipment.magicCapacity+=gainedMagic;
+                    result = $"魔力上限+{gainedMagic}（当前 {equipment.magicCapacity}）";
                 }
                 else
                 {

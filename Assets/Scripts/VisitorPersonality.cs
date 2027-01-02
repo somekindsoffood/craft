@@ -43,10 +43,11 @@ internal sealed partial class VisitDeal
     internal int SwapCost(VisitUnit u,VisitExtra x)=>15+u.InteractionDifficulty+5*x.grade+(Has(P.固执)?15:0);
     internal int AskCost(VisitUnit u)=>17+u.InteractionDifficulty;
     internal int RefreshCost(VisitUnit u)=>24+u.InteractionDifficulty+4*u.extras.Count-(Has(P.好奇)?10:0);
-    internal int BargainChance(bool sale,int i)
+    internal int BargainChance(bool sale,int i,int bonus=0)
     {
         int chance=(sale?new[]{95,75,45,25}:new[]{95,75,50,25})[i];
-        return Math.Clamp(chance+(Has(P.慷慨)?10:0)-(Has(P.吝啬)?i>=2?20:10:0),5,100);
+        chance=Math.Clamp(chance+(Has(P.慷慨)?10:0)-(Has(P.吝啬)?i>=2?20:10:0),5,100);
+        return Math.Min(100,VisitUnit.Round(chance*(100+bonus)/100d));
     }
     internal static string Effect(P p)=>p switch {
         P.慷慨=>"采购与加工报价 +15%，更愿意接受讲价",

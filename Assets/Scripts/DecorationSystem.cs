@@ -121,7 +121,7 @@ public static class DecorationRegistry
 
         AddStyle("deco_human_2", DecorationRace.Human, 1, "狮鹫的凯旋", "速度与突破", 1,
             "金翼冲阵|狮鹫扬旗|破云长翎|凯旋行列",
-            new() { stats = { speed = 1 } },
+            new() { stats = { speed = 1, breakthroughEfficiency = 10 } },
             new() { stats = { speed = 2, breakthroughEfficiency = 20 } },
             new() { stats = { speed = 3, breakthroughEfficiency = 40, criticalChance = 4 } });
 
@@ -312,11 +312,15 @@ public static class DecorationRegistry
     private static void AddStyle(string id, DecorationRace race, int rank, string name, string motif, int crest, string titles,
         DecorationBonus two, DecorationBonus four, DecorationBonus six)
     {
+        // 低阶套装让两件即可形成战斗收益，随套装完善收窄增幅，保留高阶套装的优势。
+        float boost = rank == 1 ? .5f : rank == 2 ? .25f : 0f;
         styles.Add(new DecorationStyle
         {
             id = id, race = race, rank = rank, displayName = name, motif = motif,
             crest = crest, designTitles = titles.Split('|'),
-            resonance2 = two, resonance4 = four, resonance6 = six
+            resonance2 = two.Boosted(1f + boost),
+            resonance4 = four.Boosted(1f + boost * .6f),
+            resonance6 = six.Boosted(1f + boost * .3f)
         });
     }
 
@@ -368,7 +372,7 @@ public sealed class DecorationItemAttributes
 
 public static class DecorationItemRegistry
 {
-    public const int MaxStack = InventorySystem.MaterialStackLimit;
+    public const int MaxStack = InventorySystem.SupplyStackLimit;
 
     private static readonly int[] decorationValues = { 3, 8, 20, 50 };
 

@@ -14,34 +14,38 @@ public sealed partial class GamePlaceholder
     private void RoomPainting(Rect area, Room room)
     {
         if (Event.current.type != EventType.Repaint) return;
+        bool roster=room==Room.Camp, market=room==Room.Market;
+        float top=area.y+(roster?343:92);
+        float foot=area.yMax-(roster?92:room is Room.Guild or Room.Hall ? 46 : 14);
+        if(!market) StockLedger.Board(area,top,foot);
         if (!civicRooms) civicRooms = Resources.Load<Texture2D>("UI/CivicRooms");
         if (!civicRooms) return;
-        area = PartySkin.Inset(area, 5);
         float w = civicRooms.width / 2f, h = civicRooms.height / 3f;
         int n = (int)room;
         var source = new Rect(n % 2 * w + 4, n / 2 * h + 4, w - 8, h - 8);
-        float crop = Mathf.Min(source.height, source.width * area.height / area.width);
-        source.y += (source.height - crop) * .38f;
-        source.height = crop;
-        Color old = GUI.color;
-        GUI.color *= new Color(1,1,1,room == Room.Guild ? .21f : .47f);
-        DrawCutout(area, civicRooms, source);
-        GUI.color = old;
-        if (room==Room.Training || room==Room.Hall || room==Room.City)
+        void Paint(Rect bounds,float alpha,float focal)
         {
-            var veil=PartySkin.Paper;
-            veil.a=.47f;
-            PartySkin.Fill(new Rect(area.x,area.y,area.width,85),veil);
+            var sample=source;
+            sample.height=Mathf.Min(source.height,source.width*bounds.height/bounds.width);
+            sample.width=Mathf.Min(source.width,source.height*bounds.width/bounds.height);
+            sample.x+=(source.width-sample.width)*.5f;
+            sample.y+=(source.height-sample.height)*focal;
+            var old=GUI.color;
+            GUI.color*=new Color(1,1,1,alpha);
+            DrawCutout(bounds,civicRooms,sample);
+            GUI.color=old;
         }
+        if(market) { Paint(PartySkin.Inset(area,5),.47f,.38f);return; }
+        // 页眉取场景中最有辨识度的一带，正文保留较浅的风景水印。
+        float start=area.x+(roster ? 377 : 8);
+        Paint(Rect.MinMaxRect(start,area.y+9,area.xMax-8,top-5),roster?.18f:.23f,.43f);
+        Paint(Rect.MinMaxRect(start,top+5,area.xMax-8,foot-5),.13f,.5f);
     }
 
-    private void RoomPanel(Rect r)
+    private void LedgerList(Rect r,string heading)
     {
-        // 只透出底画，文字、卡片与交互控件保持原色。
-        var old = GUI.color;
-        GUI.color *= new Color(1,1,1,.67f);
-        partySkin.Panel(r);
-        GUI.color = old;
+        StockLedger.Index(r,39);
+        GUI.Label(new Rect(r.x+6,r.y+1,r.width-12,38),heading,partySkin.strong);
     }
 
     private void RosterGlyph(Rect r, RosterIcon id)

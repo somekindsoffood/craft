@@ -6,7 +6,7 @@ using UnityEngine;
 public static class CraftBonusRules
 {
     public static readonly string[] Skills = { ArtisanGrowth.Reinforce, ArtisanGrowth.Socket,
-        ArtisanGrowth.Mana, ArtisanGrowth.RuneSlot, ArtisanGrowth.Decoration };
+        ArtisanGrowth.Mana, ArtisanGrowth.Decoration };
 
     private static readonly int[][] standard =
     {
@@ -33,13 +33,14 @@ public static class CraftBonusRules
         ArtisanGrowth.Reinforce => "强化点",
         ArtisanGrowth.Socket => "凹槽等级",
         ArtisanGrowth.Mana => "魔力上限",
-        ArtisanGrowth.RuneSlot => "符文槽",
         ArtisanGrowth.Decoration => "装饰点",
         _ => throw new ArgumentException(id)
     };
 
+    // 对应原五级表的 2、3、5 档。旧订单的五项数组按原档位读取。
+    internal static int EffectRank(int level) => level <= 0 ? 0 : level == 1 ? 2 : level == 2 ? 3 : 5;
     private static int[] Row(string id, int level) =>
-        (id == ArtisanGrowth.Mana ? mana : standard)[Mathf.Clamp(level, 0, 5)];
+        (id == ArtisanGrowth.Mana ? mana : standard)[EffectRank(level)];
 
     public static int Maximum(string id, int level) => Row(id, level).Length - 1;
 
@@ -51,7 +52,11 @@ public static class CraftBonusRules
 
     public static int Roll(string id, int level, int percentile)
     {
-        int[] row = Row(id, level);
+        return RollRow(Row(id, level), percentile);
+    }
+
+    private static int RollRow(int[] row, int percentile)
+    {
         for (int i = 0; i < row.Length; i++)
         {
             percentile -= row[i];
@@ -76,9 +81,13 @@ public static class CraftBonusRules
         var gains = new List<string>();
         for (int i = 0; i < Skills.Length; i++)
         {
-            if (levels[i] <= 0) continue;
             string id = Skills[i];
-            int gained = Roll(id, levels[i], roll?.Invoke() ?? UnityEngine.Random.Range(0, 100));
+            bool legacy = levels.Length == 5;
+            int index = legacy && id == ArtisanGrowth.Decoration ? 4 : i;
+            if (index >= levels.Length || levels[index] <= 0) continue;
+            int rank = legacy ? Mathf.Min(levels[index], 5) : EffectRank(levels[index]);
+            int gained = RollRow((id == ArtisanGrowth.Mana ? mana : standard)[rank],
+                roll?.Invoke() ?? UnityEngine.Random.Range(0, 100));
             if (gained == 0) continue;
             switch (id)
             {
@@ -90,10 +99,6 @@ public static class CraftBonusRules
                 case ArtisanGrowth.Mana:
                     gained = Mathf.Min(gained, EquipmentProcessingRules.MaxMagicValue - gear.magicCapacity);
                     gear.magicCapacity += gained;
-                    break;
-                case ArtisanGrowth.RuneSlot:
-                    gained = Mathf.Min(gained, EquipmentProcessingRules.MaxRuneSlotCount - gear.runeSlotCount);
-                    gear.runeSlotCount += gained;
                     break;
                 case ArtisanGrowth.Decoration: gear.decorationPoints += gained; break;
             }

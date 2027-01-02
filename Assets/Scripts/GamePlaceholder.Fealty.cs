@@ -142,7 +142,7 @@ public sealed partial class GamePlaceholder
 
     private string SigningRequirement(int next)
     {
-        if (fealty.realm==null) return "请先签署基础效忠契约。";
+        if (fealty.realm==null) return $"请先签署{Fealty.Titles[0]}。";
         if (next<1 || next>2 || fealty.Find(next)!=null) return "不可重复签署。";
         int needed=next==1 ? 1 : 3;
         int completed=fealty.Completed(next-1)+(fealty.Find(next-1)?.Fulfilled==true ? 1 : 0);
@@ -254,6 +254,7 @@ public sealed partial class GamePlaceholder
         if (temporary!=null) FinishShortGoal(temporary);
         else if (contract.Fulfilled)
         {
+            if(Learning && contract.tier==0) apprentice.supplied=true;
             int gain = fealty.Lord.GainReputation(Fealty.StandingGain[contract.tier]);
             AlertPlayer($"{contract.Title}本期军需已交齐，效忠势力声望 +{gain}。");
         }

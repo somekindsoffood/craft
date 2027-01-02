@@ -11,7 +11,7 @@ internal static class MasterRoster
             "简易装备材料 −10%、产能 −12%。制式装备双产率 +18 个百分点、武装度 +15 个百分点。两类制造经验 +15%，只计一次。",
             "曾任王国第三军团的军械总管。他最得意的作品是一批赶在出征前夜交付的军械，让整支军团换上了新装。",3),
         ArtisanMaster.Bruen => ("布鲁恩·铜须","矮人 · 工匠大师","千锤百炼",
-            "精锻可达史诗。精锻成功率 +7、失败保点率 +18、免耗辅料率 +10 个百分点。精锻、凹槽升级和刻印（含扩槽）产能 −10%。",
+            "精锻可达史诗。精锻成功率 +7、失败保点率 +18、免耗辅料率 +10 个百分点。精锻、凹槽升级和刻印产能 −10%。",
             "在熔山深处的地下工坊工作了七十余年。他相信即使是一把满是缺口的旧剑，也值得再挥上几锤。",5),
         ArtisanMaster.Vera => ("薇拉·莱恩","人类 · 图纸大师","灵感迸发",
             "每阶首次解锁装备图纸，可从三份随机特性升级图中选一份，永久改造一张同阶已学图纸。每张限改一次，最多三特性。",
@@ -43,6 +43,7 @@ public sealed partial class MainMenuController
         float w=(area.width-24)/3;
         var text=new GUIStyle(skin.body){wordWrap=true,alignment=TextAnchor.UpperLeft};
         var center=new GUIStyle(skin.heading){alignment=TextAnchor.MiddleCenter};
+        var skillLabel=new GUIStyle(skin.section){fontSize=14};
         for(int i=0;i<3;i++)
         {
             var id=(ArtisanMaster)(i+1);
@@ -58,8 +59,7 @@ public sealed partial class MainMenuController
             GUI.Label(new Rect(x,y+68,w-36,87),m.story,text);
             PartySkin.Fill(new Rect(x,y+154,w-36,1),PartySkin.Rule);
             GUI.Label(new Rect(x,y+164,w-36,102),m.effect,text);
-            GUI.Label(new Rect(x,card.yMax-82,w-36,28),
-                $"初始 · {ArtisanActions.For(id,false)}     10 级 · {ArtisanActions.For(id,true)}",skin.section);
+            GamePlaceholder.DrawMasterSkills(new Rect(x,card.yMax-87,w-36,34),id,skillLabel);
             if(skin.Button(new Rect(x,card.yMax-48,w-36,36),chosenMaster==id?"已选择":"选择",chosenMaster==id)
                 || (Event.current.type==EventType.MouseDown && Event.current.button==0 && card.Contains(Event.current.mousePosition)))
             {
@@ -68,6 +68,6 @@ public sealed partial class MainMenuController
             }
         }
         GUI.Label(new Rect(area.x,area.yMax-44,area.width-220,40),"每位大师另有一项随机普通特质。开局后无法更换工匠。",skin.body);
-        if(GUI.Button(new Rect(area.xMax-200,area.yMax-44,200,42),"确认 · 世界选项",primary)) page=Page.World;
+        if(skin.MenuButton(new Rect(area.xMax-200,area.yMax-44,200,42),"确认 · 世界选项",primary)) page=Page.World;
     }
 }

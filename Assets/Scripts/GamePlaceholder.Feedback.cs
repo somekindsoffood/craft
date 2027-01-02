@@ -73,11 +73,19 @@ public sealed partial class GamePlaceholder
             craftTip = ItemKinds.Hover(id,entry?.displayName ?? ItemRegistry.Find(id)?.displayName);
     }
 
-    private void DrawResource(Rect rect,string id)
+    private void DrawResource(Rect rect,string id) => DrawResource(rect,id,true);
+    private void DrawWorkshopResource(Rect rect,string id) => DrawResource(rect,id,false);
+
+    private void DrawResource(Rect rect,string id,bool showKind)
     {
         if (string.IsNullOrEmpty(id) || Event.current.type != EventType.Repaint) return;
         if (id == CoinId) { DrawMapSymbol(rect,(int)LocationSymbol.Economy,false); return; }
-        if (CraftRelic.Find(id) is CraftRelic relic) { partySkin.Relic(rect,relic); return; }
+        if (CraftRelic.Find(id) is CraftRelic relic)
+        {
+            partySkin.Relic(rect,relic);
+            if(showKind) ItemKinds.Draw(rect,ItemKinds.Kind.特殊物品);
+            return;
+        }
         var gear = EquipmentRegistry.Find(id);
         var icon = gear != null ? GetEquipmentIcon(gear) : GetItemIcon(id);
         if (icon!=null) GUI.DrawTexture(rect,icon,ScaleMode.ScaleToFit);
@@ -86,7 +94,7 @@ public sealed partial class GamePlaceholder
             if (ItemRegistry.Find(id) is ItemDefinition def) partySkin.ItemEmblem(rect,def.type);
             else partySkin.DrawEmblem(rect,PartySkin.Emblem.Book);
         }
-        ItemKinds.Draw(rect,id);
+        if(showKind) ItemKinds.Draw(rect,id);
         if (rect.Contains(Event.current.mousePosition) && ItemKinds.Identify(id)==ItemKinds.Kind.基础材料)
             craftTip=ItemKinds.Hover(id,ItemRegistry.Find(id).displayName);
         DemandMark(rect,id);
@@ -107,7 +115,9 @@ public sealed partial class GamePlaceholder
             float h=Mathf.Max(23,style.CalcHeight(new GUIContent(a.title),w-30));
             float height=h+22+((count+5)/6)*55;
             if (y-height<68) break;
-            Rect box=new(GameUi.Width-w-14,y-height,w,height);
+            // 让出下一回合上方的常驻操作区。
+            float margin=AtShopTurn || (!cityInterfaceOpen && ShowMapShortcuts) ? 100 : 14;
+            Rect box=new(GameUi.Width-w-margin,y-height,w,height);
             if (Teaching && box.Overlaps(guideRect)) box.x=12;
             PartySkin.Fill(box,new Color32(25,44,45,245),8);
             PartySkin.Fill(new Rect(box.x,box.y+5,4,height-10),PartySkin.Gold,2);
@@ -131,8 +141,7 @@ public sealed partial class GamePlaceholder
     private void SkillMark(Rect cell,GameCharacter person)
     {
         if (person?.Role != CharacterRole.Craftsman || ArtisanGrowth.Points(person)<=0) return;
-        PartySkin.Fill(cell,new Color32(168,51,27,255),11);
-        GUI.Label(cell,"!",partySkin.level);
+        partySkin.SkillAlert(cell);
     }
     // 只保存待展示的收据，确认按钮不触发发奖。一次更新中可能完成多个阶段。
     private readonly Queue<(Practice stage, string summary, List<(string id,int count)> icons)> practiceDialogs = new();

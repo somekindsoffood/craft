@@ -75,9 +75,10 @@ public sealed partial class GamePlaceholder
             gold-=paid;
             visitors.serviceDebt+=cost-paid;
         }
+        string reputation=visitors.board.SettleReputation(u,false);
         u.closed=true;
         SyncDeal(v);
-        return (u.done?"保留已得报酬":"需求已结束")+(penalty>0?$" · 声望 −{penalty}":"")+(cost>0?$" · 缺失来料赔付 {cost}":"");
+        return (u.done?"保留已得报酬":"需求已结束")+(penalty>0?$" · 声望 −{penalty}":"")+(cost>0?$" · 缺失来料赔付 {cost}":"")+reputation;
     }
 
     private void ExpireDemands(Visitor v)
@@ -93,7 +94,7 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private DecorationDesign MatchingDesign(VisitUnit u)=>blacksmithWorkshop.Designs
+    private DecorationDesign MatchingDesign(VisitUnit u)=>inventory.Designs
         .Where(x=>(int)x.race==u.Line.target && x.uses==x.initialUses).OrderBy(x=>x.uses).FirstOrDefault();
 
     private bool Meets(VisitUnit u,VisitExtra x,IEnumerable<InventoryItem> goods)
@@ -126,13 +127,11 @@ public sealed partial class GamePlaceholder
     {
         if(!Present(v,u) || u.Selling || u.offers!=null || u.kind==DemandKind.加工 && !u.Active) return "请先确认委托";
         var o=u.order;
-        if(u.Design)
+        if(u.Design && selected==null && u.Line.Left>0)
         {
-            if(selected!=null) return "请从设计图库交付";
-            var design=MatchingDesign(u);
-            if(design==null) return "需要未使用的同族设计图";
-            blacksmithWorkshop.Designs.Remove(design);
-            u.Line.delivered=1;
+            var item=inventory.FindDesign(MatchingDesign(u));
+            if(item==null) return "需要未使用的同族设计图";
+            selected=new Dictionary<InventoryItem,int>{{item,1}};
         }
         var b=PreviewVisit(o,cap,extras,selected);
         if(selected!=null && (selected.Count==0 || selected.Values.Any(n=>n<=0) ||
@@ -152,6 +151,7 @@ public sealed partial class GamePlaceholder
         var d=v.deal;
         bool extraOnly=u.done;
         int cash=UnitQuote(v,u,earned);
+        string reputation=visitors.board.SettleReputation(u,true,earned);
         if(!extraOnly)
         {
             u.blessing=craftBlessing.VisitorMultiplier;
@@ -162,8 +162,8 @@ public sealed partial class GamePlaceholder
         u.paid+=cash;
         EarnGold(cash);
         ledger.sales+=cash;
-        int recharge=visitors.Gain(d,u,!extraOnly,earned);
-        string result=$"金币 +{cash:N0} · 附加完成 {earned.Count} · 互动充能 +{recharge}";
+        int recharge=visitors.Gain(d,u,!extraOnly,earned,NegotiationBonus);
+        string result=$"金币 +{cash:N0} · 附加完成 {earned.Count} · 互动充能 +{recharge}"+reputation;
         if(!extraOnly && v.deal.Has(GuestNature.神秘))
             foreach(var gift in o.prize) result+=" · "+gift.displayName;
         if(o.office!=null)
@@ -190,6 +190,7 @@ public sealed partial class GamePlaceholder
         if(!extraOnly) craftBlessing.CompleteVisitor(VisitUnit.Round((u.Price+earned.Sum(x=>x.coins))/1.2));
         if(!extraOnly) result+=VisitLoot(v,false);
         result+=DealBonus(v,u,!extraOnly);
+        CraftAudio.Play(Cue.CommissionReward);
         int gain=craftBlessing.ChargeFor(BlessingKind.Abundance)-before;
         if(gain>0) result+=" · 丰饶 +"+gain;
         if(!extraOnly && u.Pending>0)
@@ -198,7 +199,10 @@ public sealed partial class GamePlaceholder
             result+=" · 还可追加交付";
         }
         else u.closed=true;
+        if(!extraOnly) LessonSubmitted(v,u);
         SyncDeal(v);
+        var reward=(extraOnly?null:o.prize.FirstOrDefault())??earned.SelectMany(e=>e.prize).FirstOrDefault();
+        CommissionPaid(cash,u.Line.id,v,u,reward?.equipment?.definitionId??reward?.item?.definitionId);
         return result;
     }
 
@@ -212,7 +216,7 @@ public sealed partial class GamePlaceholder
             // 追加交货只补发本项连单增益的差额，不重复领取前一档或再扣一次赐福。
             double bonus=VisitDeal.ComboChargePercent(k)/100d;
             // 旧存档已按较高的旧档位发过奖励，追加时不倒扣。
-            double charge=Math.Max(u.comboCharge,CraftBlessing.VisitorCharge(VisitUnit.Round(u.Price/1.2))*bonus);
+            double charge=Math.Max(u.comboCharge,craftBlessing.VisitorCharge(VisitUnit.Round(u.Price/1.2))*bonus);
             if(u.blessing<=1 && craftBlessing.OrdersLeft==0)
                 craftBlessing.AddCharge(BlessingKind.Abundance,charge-u.comboCharge);
             u.comboCharge=charge;
@@ -263,6 +267,7 @@ public sealed partial class GamePlaceholder
         int cost=more?u.more.price:SaleCost(u);
         if(gold<cost) return "金币不足";
         var goods=lots.SelectMany(l=>l.goods).ToList();
+        if(!more && u.drawing!=null) goods.Add(u.drawing.AsItem());
         if(!inventory.CanStoreBatch(goods.Where(i=>BlueprintOffer.Find(i.item?.definitionId)==null))) return "基地空间不足";
         var barter=more?null:u.extras.Find(x=>x.kind==ExtraKind.抵价 && x.include);
         if(barter!=null && !inventory.TryConsumeItem(barter.id,barter.amount,ItemQualityRules.Bit(ItemQuality.Normal),false,out _))
@@ -271,11 +276,11 @@ public sealed partial class GamePlaceholder
         foreach(var item in goods)
         {
             if(BlueprintOffer.Find(item.item?.definitionId) is BlueprintOffer p) inventory.Blueprints.Grant(p.id);
+            else if(TreasureChest.IsChest(item.item?.definitionId)) TreasureChest.Award(inventory,item,craftBlessing);
             else inventory.Receive(item);
         }
         foreach(var lot in lots) lot.sold=true;
         if(more) return "求购物品已送达";
-        if(u.drawing!=null) blacksmithWorkshop.Designs.Add(u.drawing);
         u.done=u.closed=true;
         u.sequence=v.deal.Bases;
         foreach(var x in u.extras)
@@ -283,7 +288,7 @@ public sealed partial class GamePlaceholder
             x.earned=x.offer!=null || x.kind==ExtraKind.抵价?x.include:x.kind!=ExtraKind.现购 || Today==u.arrival;
             if(x.earned && x.credit>0) v.office.credit+=x.credit;
         }
-        var result=$"购入成功 · −{cost} 金币 · 互动充能 +{visitors.Gain(v.deal,u,true,u.extras.Where(x=>x.earned))}"+DealBonus(v,u);
+        var result=$"购入成功 · −{cost} 金币 · 互动充能 +{visitors.Gain(v.deal,u,true,u.extras.Where(x=>x.earned),NegotiationBonus)}"+DealBonus(v,u);
         SyncDeal(v);
         return result;
     }
@@ -294,6 +299,7 @@ public sealed partial class GamePlaceholder
             (!visitors.Waiting(v) && !visitors.accepted.Contains(v))) return "尚未满足全部条件";
         if(recruit && playerTeams.Recruit(playerTeams.Base,v.hero)==null) return "无法招募，请检查基地";
         if(recruit) visitors.introHeroes=VisitorBook.IntroLimit;
+        if(recruit && LessonGuest(v)) apprentice.hero=v.hero;
         v.deal.finished=true;
         visitors.Remove(v);
         return recruit?v.hero.displayName+" 加入驻军":"英雄已离开，报酬已保留";

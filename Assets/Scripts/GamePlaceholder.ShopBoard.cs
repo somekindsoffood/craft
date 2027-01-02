@@ -9,7 +9,6 @@ public sealed partial class GamePlaceholder
     private int displaySlot, noticeRank=1;
     private ShopBoard.Posting editingNotice;
     private string boardHint;
-    private Vector2 boardScroll;
     private static readonly string[] SignImages={
         "Forge","Arsenal","Royal","Hero","Merchant","Jewel","Arcane","Silk","Repair","Bargain","Rare","Explorer"
     };
@@ -26,7 +25,6 @@ public sealed partial class GamePlaceholder
     {
         boardPicker=BoardPicker.None;
         editingNotice=null;
-        boardScroll=Vector2.zero;
         boardHint=message;
     }
 
@@ -50,6 +48,8 @@ public sealed partial class GamePlaceholder
             SignArt(rect,visitors.board.sign);
             GUI.color=tint;
         }
+        if(Learning && ShopChapter<3) { LessonLock(rect);return; }
+        Mark(Hint.Board,rect);
         if(GUI.Button(rect,GUIContent.none,GUIStyle.none))
         {
             CloseBoardPicker();
@@ -59,13 +59,13 @@ public sealed partial class GamePlaceholder
 
     private void ChargeMark(float x,float y,int amount)
     {
-        HallGlyph(new Rect(x,y,26,26),Seal.MagicPower);
+        HallGlyph(new Rect(x,y,26,26),Seal.Interaction);
         GUI.Label(new Rect(x+27,y,50,26),amount.ToString("+0;-0;0"),partySkin.strong);
     }
 
     private void DrawSharedCharge(Rect bar,bool onWood=false)
     {
-        HallGlyph(new Rect(bar.x,bar.y,bar.height,bar.height),Seal.MagicPower);
+        HallGlyph(new Rect(bar.x,bar.y,bar.height,bar.height),Seal.Interaction);
         bar.xMin+=bar.height+4;
         bar.width=Math.Min(118,bar.width);
         GUI.Label(bar,$"{visitors.charge} / {visitors.Capacity}",onWood?shopNameStyle:partySkin.strong);
@@ -86,7 +86,9 @@ public sealed partial class GamePlaceholder
         GUI.enabled=enabled && (!popup || Event.current.type==EventType.Repaint);
         try
         {
-            partySkin.Panel(panel);
+            StockLedger.Board(panel,panel.y+61,panel.yMax-66);
+            StockLedger.Divider(panel.x+352,panel.y+65,panel.yMax-70);
+            Mark(Hint.Close,LedgerCloseArea(panel,62));
             if(PageCloseButton(panel)) {CloseBoardPicker();shopOverlay=ShopOverlay.None;return;}
             GUI.BeginGroup(panel);
             try { DrawBoardContents(b,popup); }
@@ -103,12 +105,8 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(32,12,283,41),$"经营看板    {b.level} 级",partySkin.heading);
         DrawSharedCharge(new Rect(736,18,158,32));
         GoldBalance(new Rect(926,16,156,36));
-        partySkin.Panel(new Rect(358,63,782,532),true);
         DrawBoardSidebar(b);
-        if(boardPicker==BoardPicker.Exhibit && partySkin.Button(new Rect(1011,77,110,33),"返回展柜"))
-            CloseBoardPicker();
-        if(boardPicker==BoardPicker.Exhibit) DrawExhibitInventory(b);
-        else DrawShopExhibits(b);
+        DrawShopExhibits(b);
         if(b.level<5)
         {
             var up=new Rect(32,603,301,42);
@@ -135,33 +133,54 @@ public sealed partial class GamePlaceholder
             CloseBoardPicker();
             return;
         }
-        partySkin.Panel(box);
+        StockLedger.Board(box,box.y+56,box.yMax-16);
         if(PageCloseButton(box)) {CloseBoardPicker();return;}
         GUI.BeginGroup(box);
         try
         {
             string title=signs?"选择招牌":editingNotice==null?"发布公告":"更换公告";
             GUI.Label(new Rect(25,10,188,38),title,partySkin.heading);
-            PartySkin.Fill(new Rect(22,54,636,1),PartySkin.Rule);
             if(signs) DrawShopSigns(b);
             else DrawShopNotices(b);
         }
         finally {GUI.EndGroup();}
     }
 
+    private Texture2D reputationIcons;
+    private void DrawShopReputation(ShopBoard b)
+    {
+        reputationIcons??=Resources.Load<Texture2D>("UI/ShopReputation");
+        void Score(int i,string title,int value,string tip)
+        {
+            var box=new Rect(36+100*i,265,98,55);
+            if(reputationIcons!=null && Event.current.type==EventType.Repaint)
+                GUI.DrawTextureWithTexCoords(new Rect(box.x,box.y+4,46,46),reputationIcons,new Rect(i/3f,0,1/3f,1));
+            GUI.Label(new Rect(box.x+49,box.y,49,26),title,partySkin.hint);
+            GUI.Label(new Rect(box.x+49,box.y+22,49,30),value.ToString(),partySkin.strong);
+            if(GUI.enabled && box.Contains(Event.current.mousePosition))
+                craftTip=$"{title}口碑    {value} / {ShopBoard.ReputationCap}\n"+tip+
+                    "\n拒绝或逾期会降低对应口碑，接单后违约扣得更多。\n未达成可选附加条件不扣口碑。换招牌保留口碑。";
+        }
+        Score(0,"精制",b.precision,"交付高品质委托或达成提质条件，吸引更高品质的订单。");
+        Score(1,"量产",b.volume,"完成成批军备交付和追加供货，吸引更大的订单。");
+        Score(2,"工艺",b.finishing,"完成镶嵌、附魔和装饰要求，吸引更多加工需求。");
+    }
+
     private void DrawBoardSidebar(ShopBoard b)
     {
         GUI.Label(new Rect(39,74,230,32),"店铺招牌",partySkin.section);
-        var sign=new Rect(35,113,295,200);
+        var sign=new Rect(35,105,295,156);
         bool hovering=GUI.enabled && sign.Contains(Event.current.mousePosition);
         if(hovering) partySkin.Glow(sign.center,220,PartySkin.Gold);
-        SignArt(AtCenter(sign.center,288,186),b.sign);
+        SignArt(AtCenter(sign.center,243,156),b.sign);
         if(hovering) craftTip=SignTip(b.sign)+"\n点击选择招牌。";
+        Mark(Hint.Sign,sign);
         if(GUI.Button(sign,GUIContent.none,GUIStyle.none))
         {
             CloseBoardPicker();
             boardPicker=BoardPicker.Sign;
         }
+        DrawShopReputation(b);
         GUI.Label(new Rect(39,326,230,31),"店铺公告",partySkin.section);
         if(b.notices.Count>0)
         {
@@ -173,7 +192,7 @@ public sealed partial class GamePlaceholder
             var n=i<b.notices.Count?b.notices[i]:null;
             var slot=new Rect(35,365+i*74,295,66);
             bool over=GUI.enabled && slot.Contains(Event.current.mousePosition);
-            partySkin.Tile(slot,false,over);
+            partySkin.ChoiceFrame(slot,false,over);
             if(n==null)
             {
                 RosterGlyph(AtCenter(slot.center,34,34),RosterIcon.Plus);
@@ -211,9 +230,11 @@ public sealed partial class GamePlaceholder
             bool active=b.sign==sign,over=GUI.enabled && cell.Contains(Event.current.mousePosition);
             if(over) partySkin.Glow(cell.center,154,PartySkin.Gold);
             SignArt(cell,sign);
-            if(active) RequirementCheck(new Rect(cell.xMax-35,cell.y+4,37,37));
+            if(active) PartySkin.SelectionMark(cell);
+            if(active==(Today<b.nextSignDay)) Mark(Hint.Choose,cell);
             if(over) craftTip=SignTip(sign);
             if(!GUI.Button(cell,GUIContent.none,GUIStyle.none)) continue;
+            if(Learning && (active || Today>=b.nextSignDay)) apprentice.sign=true;
             if(active) CloseBoardPicker();
             else if(b.Change(sign,Today)) CloseBoardPicker("已悬挂"+sign+"，下次迎客时生效。");
             else boardHint=$"第 {b.nextSignDay} 回合可再次更换招牌。";
@@ -231,30 +252,33 @@ public sealed partial class GamePlaceholder
         {
             var slot=new Rect(375+i%ShopBoard.Columns*189,122+i/ShopBoard.Columns*153,181,145);
             var gear=b.At(i);
-            bool over=slot.Contains(Event.current.mousePosition);
-            partySkin.Tile(slot,false,over && i<b.Slots,i<b.Slots);
+            if(gear==null && i<b.Slots) Mark(Hint.Slot,AtCenter(slot.center-Vector2.up*12,120,120));
+            bool over=GUI.enabled && slot.Contains(Event.current.mousePosition);
+            var art=AtCenter(slot.center-Vector2.up*12,120,120);
+            if(gear==null) StockLedger.Slot(art,hover:over && i<b.Slots,empty:true);
             if(i>=b.Slots)
             {
-                DrawGuildSymbol(AtCenter(slot.center,43,43),GuildSymbol.Lock);
+                DrawGuildSymbol(AtCenter(art.center,43,43),GuildSymbol.Lock);
                 if(over) craftTip=$"看板 {i/2} 级解锁";
                 continue;
             }
             if(gear==null)
             {
-                RosterGlyph(AtCenter(slot.center,39,39),RosterIcon.Plus);
+                RosterGlyph(AtCenter(art.center,39,39),RosterIcon.Plus);
                 if(over) craftTip="从基地仓库选择展品";
             }
             else
             {
-                inventory.DrawEquipmentSlot(partySkin,AtCenter(slot.center-Vector2.up*14,108,108),gear,RequestEquipmentIcon(gear));
-                GUI.Label(new Rect(slot.x+4,slot.yMax-33,173,26),gear.displayName,partySkin.center);
-                if(over) craftTip=gear.DecoratedName+"\n"+gear.traits.Label+"\n更容易收到相似装备的订单。装饰、宝石和符文也会影响附加要求。\n点击取回展品。";
+                var cell=new Rect(art.x,art.y,art.width,art.height+InventorySystem.SlotGrid.CaptionHeight);
+                inventory.DrawStockSlot(partySkin,cell,gear.ToInventoryItem(),over);
+                if(over) workshopHover=gear.ToInventoryItem();
             }
             if(!GUI.Button(slot,GUIContent.none,GUIStyle.none)) continue;
             if(gear==null)
             {
                 CloseBoardPicker();
                 displaySlot=i;
+                inventory.OpenAtFirstPage();
                 boardPicker=BoardPicker.Exhibit;
             }
             else if(b.Return(inventory,gear)) boardHint="已取下 "+gear.displayName+"。仓库不足时转入待领取。";
@@ -262,40 +286,28 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private void DrawExhibitInventory(ShopBoard b)
+    private void DrawExhibitInventory(Rect view)
     {
-        GUI.Label(new Rect(378,76,520,36),$"选择展品    ·    展示位 {displaySlot+1}",partySkin.section);
-        var items=inventory.GetItems().Where(i=>i.quantity==1 && i.equipment is {playerCrafted:true,isBroken:false,isLocked:false})
-            .OrderByDescending(i=>i.equipment.quality).ThenByDescending(i=>i.equipment.rank).ToArray();
-        if(items.Length==0) GUI.Label(new Rect(380,311,738,48),"暂无符合条件的自制装备。",partySkin.center);
-        boardScroll=GUI.BeginScrollView(new Rect(375,121,750,458),boardScroll,
-            new Rect(0,0,728,Math.Max(450,(items.Length+3)/4*142)));
-        try
+        var b=visitors.board;
+        bool Eligible(InventoryItem i)=>i.quantity==1 && i.equipment is {playerCrafted:true,isBroken:false,isLocked:false} e &&
+            !b.DisplayLimitReached(e);
+        InventoryItem selected=null;
+        void Pick(Rect r,InventoryItem item)
         {
-            for(int i=0;i<items.Length;i++)
-            {
-                var r=new Rect(i%4*182,i/4*142,174,134);
-                if(r.yMax<boardScroll.y || r.y>boardScroll.y+458) continue;
-                var gear=items[i].equipment;
-                bool hover=r.Contains(Event.current.mousePosition);
-                bool full=b.DisplayLimitReached(gear);
-                partySkin.Tile(r,false,hover && !full,!full);
-                inventory.DrawEquipmentSlot(partySkin,AtCenter(r.center-Vector2.up*15,97,97),gear,RequestEquipmentIcon(gear));
-                if(full)
-                {
-                    GUI.Label(new Rect(r.x+4,r.yMax-33,166,27),$"同款已展出 {ShopBoard.MaxPerPlan} 件",partySkin.center);
-                    if(hover) craftTip=gear.DecoratedName+$"\n每种图纸最多展示 {ShopBoard.MaxPerPlan} 件，取下一件后可更换。";
-                    continue;
-                }
-                GUI.Label(new Rect(r.x+4,r.yMax-33,166,27),gear.displayName,partySkin.center);
-                if(hover) craftTip=gear.DecoratedName+"\n"+gear.rank+"阶 · "+gear.traits.Label;
-                if(!GUI.Button(r,GUIContent.none,GUIStyle.none)) continue;
-                if(b.Exhibit(inventory,items[i],displaySlot)) CloseBoardPicker("已展出 "+gear.displayName+"。");
-                else boardHint="展位已满或装备不可用。";
-                return;
-            }
+            Mark(Hint.Display,r);
+            if(GUI.Button(r,GUIContent.none,GUIStyle.none)) selected=item;
         }
-        finally {GUI.EndScrollView();}
+        var panel=partySkin.Page(view,PartySkin.Scene.Inventory,"物品","选择展品");
+        Mark(Hint.Close,WorkshopCards.CloseArea(panel));
+        if(inventory.Draw(panel,partySkin,pickItem:Pick,eligible:Eligible,exhibitPicker:true,balance:GoldBalance,hintOffset:6))
+        { CloseBoardPicker(); return; }
+        if(selected!=null && b.Exhibit(inventory,selected,displaySlot))
+        {
+            if(Learning) apprentice.displayed=true;
+            CloseBoardPicker("已展出 "+selected.equipment.displayName+"。");
+            return;
+        }
+        inventory.DrawTooltipOverlay();
     }
 
     private void NoticeArt(Rect area,ShopNotice kind)
@@ -333,11 +345,11 @@ public sealed partial class GamePlaceholder
             var card=new Rect(22+i%4*160,66+i/4*88,154,82);
             bool posted=b.notices.Any(x=>x.kind==kind && (x!=editingNotice || x.rank==noticeRank));
             bool over=GUI.enabled && card.Contains(Event.current.mousePosition);
-            partySkin.Tile(card,posted,over);
+            partySkin.ChoiceFrame(card,posted,over);
             NoticeArt(new Rect(card.x+11,card.y+7,37,37),kind);
-            GUI.Label(new Rect(card.x+54,card.y+12,97,27),kind.ToString(),partySkin.strong);
+            GUI.Label(new Rect(card.x+54,card.y+12,97,27),kind.ToString(),posted?partySkin.onJade:partySkin.strong);
             int price=ShopBoard.Fee(noticeRank);
-            if(posted) GUI.Label(new Rect(card.x,card.y+45,card.width,28),"已发布",partySkin.center);
+            if(posted) GUI.Label(new Rect(card.x,card.y+45,card.width,28),"已发布",partySkin.bright);
             else
             {
                 GUI.Label(new Rect(card.x+3,card.y+45,66,28),"每回合",partySkin.center);

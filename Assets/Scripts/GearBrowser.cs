@@ -64,16 +64,16 @@ internal sealed class GearBrowser
         return arms == 0 || value >= (arms-1)*20;
     }
 
-    internal void Draw(Rect panel, PartySkin skin, GUIStyle button, bool catalog=false)
+    internal void Draw(Rect panel, PartySkin skin, bool catalog=false)
     {
         float x = panel.x+20, w = panel.width-40;
         GUI.Label(new Rect(x, panel.y+12,w-210,32),"装备筛选",skin.heading);
-        if (GUI.Button(new Rect(x+w-200,panel.y+12,94,32),"重置筛选",button))
+        if (GamePlaceholder.WorkshopChoice(new Rect(x+w-200,panel.y+12,94,32),"重置筛选"))
         {
             Reset();
             open = true;
         }
-        if (GUI.Button(new Rect(x+w-98,panel.y+12,98,32),"返回装备",button)) open = false;
+        if (GamePlaceholder.WorkshopChoice(new Rect(x+w-98,panel.y+12,98,32),"返回装备")) open = false;
         Rect view = new Rect(x,panel.y+58,w,panel.height-72);
         float width = w-20, half = width*.5f;
         scroll = GUI.BeginScrollView(view,scroll,new Rect(0,0,width,272));
@@ -81,9 +81,9 @@ internal sealed class GearBrowser
         {
             float left = col*half, right = left+(wide ? width : half)-8, y = row*38;
             GUI.Label(new Rect(left,y,98,32),title,skin.caption);
-            if (GUI.Button(new Rect(left+96,y,32,32),"‹",button)) value=(value+size-1)%size;
+            if (GamePlaceholder.WorkshopChoice(new Rect(left+96,y,32,32),"‹")) value=(value+size-1)%size;
             GUI.Label(new Rect(left+128,y,right-left-160,32),text(value),skin.center);
-            if (GUI.Button(new Rect(right-32,y,32,32),"›",button)) value=(value+1)%size;
+            if (GamePlaceholder.WorkshopChoice(new Rect(right-32,y,32,32),"›")) value=(value+1)%size;
             return value;
         }
         string Quality(int v) => v == 0 ? "不限" : EquipmentQualityRules.Label((EquipmentQuality)(v-1));

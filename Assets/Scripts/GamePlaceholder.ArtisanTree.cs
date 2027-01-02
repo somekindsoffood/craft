@@ -7,15 +7,16 @@ public sealed partial class GamePlaceholder
     private ProductionSkillTreeType selectedProductionSkillTree = ProductionSkillTreeType.Forging;
     private ProductionSkillTreeNode selectedArtisanNode;
     private Vector2 artisanScroll;
-    private bool revealArtisanSelection;
     private ProductionSkillTreeNode hoveredArtisanNode;
     // 只记录本次打开后实际改过的技能，赠送技能和以前投入的点数不动。
     private readonly Dictionary<string,(GameSkill skill,int level,int paid)> skillChanges = new();
     private GameCharacter skillOwner;
+    private bool lessonTrainedBefore;
     private void BeginSkillSession()
     {
         skillChanges.Clear();
         skillOwner = selectedCraftsman;
+        lessonTrainedBefore=Learning && apprentice.trained;
     }
 
     private bool LearnArtisanSkill(string id)
@@ -25,6 +26,7 @@ public sealed partial class GamePlaceholder
         var before = (skill, skill?.level ?? 0, skill?.trainingPoints ?? 0);
         if (!ArtisanGrowth.Train(selectedCraftsman, id)) return false;
         skillChanges.TryAdd(id, before);
+        if(ShopChapter==11 && selectedCraftsman==blacksmithWorkshop.Artisan) apprentice.trained=true;
         return true;
     }
 
@@ -37,6 +39,7 @@ public sealed partial class GamePlaceholder
             if (skill == null) skillOwner.skills.RemoveAll(s => s.id == change.Key);
             else { skill.level = level; skill.trainingPoints = paid; }
         }
+        if(Learning) apprentice.trained=lessonTrainedBefore;
         skillChanges.Clear();
     }
 
@@ -45,11 +48,10 @@ public sealed partial class GamePlaceholder
 
     private void SelectArtisanPage(ProductionSkillTreeType tree, bool specializations = false)
     {
-        selectedProductionSkillTree = tree;
+        selectedProductionSkillTree = tree == ProductionSkillTreeType.Processing ? ProductionSkillTreeType.Forging : tree;
         showSpecializations = specializations;
         selectedArtisanNode = null;
         artisanScroll = Vector2.zero;
-        revealArtisanSelection = false;
     }
 
     // 按装备类别和实际阶位选图。缓存定义，贴图沿用装备页的缓存和释放逻辑。
@@ -70,10 +72,48 @@ public sealed partial class GamePlaceholder
     {
         if (Event.current.type != EventType.Repaint) return;
         bool learned = level > 0;
+        if (ArtisanGrowth.IsCapacity(node.id))
+        {
+            partySkin.CapacitySkillIcon(rect, node.id, level);
+            return;
+        }
+        if (node.tree == ProductionSkillTreeType.Gathering)
+        {
+            int skill = node.id switch
+            {
+                ArtisanGrowth.OreWood => 0, ArtisanGrowth.Hides => 1, ArtisanGrowth.BoneBlood => 2,
+                ArtisanGrowth.MagicSoul => 3, ArtisanGrowth.Treasure => 4, ArtisanGrowth.Salvage => 5,
+                ArtisanGrowth.Steward => 6, ArtisanGrowth.Negotiation => 7, _ => -1
+            };
+            if (skill>=0) partySkin.EnterpriseIcon(rect,skill,level);
+            return;
+        }
+        int talent = (node.branchId, node.tier) switch
+        {
+            ("science", 6) => 0, ("science", 7) => 1,
+            ("magic", 6) => 2, ("magic", 7) => 3,
+            _ => -1
+        };
+        if (talent >= 0)
+        {
+            partySkin.TalentIcon(rect, talent, learned);
+            return;
+        }
         Texture2D icon = null;
         int index = -1;
         if (node.tree == ProductionSkillTreeType.Processing)
         {
+            int specialty = node.id switch
+            {
+                ArtisanGrowth.Polish => 0, ArtisanGrowth.Cutting => 1, ArtisanGrowth.Finishing => 2,
+                ArtisanGrowth.RuneRank => 3, ArtisanGrowth.Affinity => 4, ArtisanGrowth.Engraving => 5,
+                ArtisanGrowth.Drafting => 6, ArtisanGrowth.Focus => 7, _ => -1
+            };
+            if (specialty >= 0)
+            {
+                partySkin.WorkshopTalentIcon(rect, specialty, level);
+                return;
+            }
             if (ArtisanGrowth.IsProcessingTalent(node) && node.id != ArtisanGrowth.Precision)
             {
                 partySkin.BonusIcon(rect, node.id, level, learned);
@@ -81,7 +121,7 @@ public sealed partial class GamePlaceholder
             }
             int tier = node.id == ArtisanGrowth.Precision ? IconRank(level, ArtisanGrowth.SkillCap(node.id)) : node.tier;
             if (node.id == ArtisanGrowth.Ingenuity)
-                partySkin.ProcessingIcon(rect, "art", 1+2*level, learned);
+                partySkin.IngenuityIcon(rect, level);
             else partySkin.ProcessingIcon(rect, node.branchId, tier, learned);
             return;
         }
@@ -100,27 +140,6 @@ public sealed partial class GamePlaceholder
             int row = node.branchId switch { "forging" => 0, "crafting" => 1, "science" => 2, _ => 3 };
             index = 16 + row * 4 + node.tier - 4;
         }
-        else if (ArtisanGrowth.IsTalentBranch(node.branchId))
-        {
-            index = node.id switch
-            {
-                ArtisanGrowth.OreWood => 12,
-                ArtisanGrowth.Hides => 13,
-                ArtisanGrowth.BoneBlood => 14,
-                ArtisanGrowth.Treasure => 15,
-                _ => -1
-            };
-            if (index < 0)
-            {
-                int rank = IconRank(level, ArtisanGrowth.SkillCap(node.id));
-                icon = ArtisanEquipmentIcon(node.id switch
-                {
-                    ArtisanGrowth.MagicSoul => "强化石",
-                    ArtisanGrowth.Salvage => "剑",
-                    _ => "手套"
-                }, rank);
-            }
-        }
         else
         {
             icon = node.branchId switch
@@ -136,21 +155,19 @@ public sealed partial class GamePlaceholder
 
     private void DrawArtisanTree(Rect view)
     {
-        Rect header = new Rect(view.x, view.y, view.width, Mathf.Clamp(view.height * .105f, 78, 102));
-        partySkin.Backdrop(view, header, "工匠技能树");
-        float left = view.x + 18, right = view.xMax - 18;
-        float titleX = header.x + Mathf.Min(102f, header.height - 4f) + 30;
-        GUI.Label(new Rect(titleX, header.center.y + 3, 480, 30),
-            $"{selectedCraftsman.displayName}    Lv.{selectedCraftsman.level}    {ArtisanGrowth.Progress(selectedCraftsman)}",
-            partySkin.subtitle);
-        if (partySkin.Button(new Rect(right - 136, header.center.y - 18, 136, 36), "返回工匠", true))
+        float left=view.x+23,right=view.xMax-23;
+        StockLedger.Board(view,view.y+129,view.yMax-94);
+        LedgerHeading(new Rect(view.x,view.y,view.width-245,82),AtelierIcon.Skills,"工匠技能树",
+            $"{selectedCraftsman.displayName}    Lv.{selectedCraftsman.level}    {ArtisanGrowth.Progress(selectedCraftsman)}");
+        Mark(Hint.Close,new Rect(right-158,view.y+22,138,39));
+        if(WorkshopChoice(new Rect(right-158,view.y+22,138,39),"返回工匠"))
         {
             cityTool=CityTool.Artisan;
             return;
         }
 
-        float tabsY = header.yMax + 8;
-        float tabWidth = Mathf.Min(146, (view.width - 390) / 5);
+        float tabsY=view.y+83;
+        float tabWidth = Mathf.Min(160, (view.width - 300) / 3);
         int col = 0;
         void Tab(ProductionSkillTreeType tree, string label, bool spec = false)
         {
@@ -160,146 +177,179 @@ public sealed partial class GamePlaceholder
         }
         foreach (var page in ProductionSkillTreeRegistry.Pages)
         {
-            Tab(page.type, page.displayName);
+            if (page.type == ProductionSkillTreeType.Processing) continue;
+            Tab(page.type, page.type == ProductionSkillTreeType.Forging ? "锻造与加工" : page.displayName);
             if (page.type == ProductionSkillTreeType.Forging) Tab(page.type, "装备专精", true);
         }
-        PartySkin.Fill(new Rect(right - 306, tabsY + 12, 10, 10), PartySkin.Gold, 5);
-        GUI.Label(new Rect(right - 292, tabsY, 56, 34), "已学", partySkin.onJade);
-        PartySkin.Fill(new Rect(right - 228, tabsY + 12, 10, 10), new Color32(173, 177, 173, 255), 5);
-        GUI.Label(new Rect(right - 214, tabsY, 56, 34), "未学", partySkin.onJade);
-        SkillMark(new Rect(right-153,tabsY+6,22,22),selectedCraftsman);
-        GUI.Label(new Rect(right - 132, tabsY, 132, 34), $"可用技能点   {ArtisanGrowth.Points(selectedCraftsman)}", partySkin.bright);
-
-        Rect details = new Rect(left, view.yMax - 91, right - left, 80);
-        Rect table = new Rect(left, tabsY + 42, right - left, details.y - tabsY - 50);
-        partySkin.Panel(table);
-        partySkin.Panel(details);
+        SkillMark(new Rect(right-192,tabsY-5,34,44),selectedCraftsman);
+        GUI.Label(new Rect(right-155,tabsY,150,34),$"可用技能点   {ArtisanGrowth.Points(selectedCraftsman)}",partySkin.strong);
+        Rect details=new Rect(left,view.yMax-92,right-left,80);
+        Rect table=new Rect(left,view.y+134,right-left,details.y-view.y-140);
         hoveredArtisanNode = null;
         DrawArtisanBranches(PartySkin.Inset(table, 12), ProductionSkillTreeRegistry.Find(selectedProductionSkillTree));
         DrawArtisanDetails(details);
     }
 
+    // 分组只管理展示顺序。保留每一阶原本的技能编号，配方、读档和回退仍可按阶位查找。
+    private static class CraftGroups
+    {
+        private static ProductionSkillTreeNode Base(ProductionSkillTreeType tree, string id) =>
+            ProductionSkillTreeRegistry.Find(tree).branches.Find(b => b.id == id).nodes[0];
+        private static ProductionSkillTreeNode Talent(string id) => ProductionSkillTreeRegistry.FindNode(id);
+        private const ProductionSkillTreeType Forge = ProductionSkillTreeType.Forging;
+        private const ProductionSkillTreeType Process = ProductionSkillTreeType.Processing;
+
+        internal static readonly (string name, ProductionSkillTreeNode[] skills)[] Gathering =
+            ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Gathering).branches
+                .ConvertAll(b => (b.displayName, b.nodes.ToArray())).ToArray();
+
+        internal static readonly (string name, ProductionSkillTreeNode[] skills)[] All =
+        {
+            ("锻造与分解工艺", new[]
+            {
+                Base(Forge, "forging"), Base(Forge, "crafting"), Base(Forge, "science"), Base(Forge, "magic"),
+                Talent(ArtisanGrowth.ForgeCapacity), Talent(ArtisanGrowth.Precision), Talent(ArtisanGrowth.Reinforce),
+                Talent(ArtisanGrowth.Socket), Talent(ArtisanGrowth.Mana), Talent(ArtisanGrowth.Decoration)
+            }),
+            ("加工与宝石", new[]
+            {
+                Base(Process, "craftsmanship"), Base(Process, "gem"), Talent(ArtisanGrowth.ProcessingCapacity),
+                Talent(ArtisanGrowth.Polish), Talent(ArtisanGrowth.Cutting), Talent(ArtisanGrowth.Finishing)
+            }),
+            ("魔法与装饰", new[]
+            {
+                Base(Process, "runes"), Base(Process, "art"), Talent(ArtisanGrowth.MagicCapacity), Talent(ArtisanGrowth.RuneRank),
+                Talent(ArtisanGrowth.Affinity), Talent(ArtisanGrowth.Engraving), Talent(ArtisanGrowth.Ingenuity),
+                Talent(ArtisanGrowth.Drafting), Talent(ArtisanGrowth.Focus)
+            })
+        };
+    }
+
     private void DrawArtisanBranches(Rect bounds, ProductionSkillTreePage page)
     {
-        // 所有分类使用装备专精的八列、四行作为尺寸基准，新增行只增加滚动范围。
         const int columns = 8;
-        float iconSize = Mathf.Floor(Mathf.Min(bounds.width / columns * .68f, bounds.height / 4f - 24f, 116f));
-        var specialty = page.branches.Find(b => b.id == "equipment_specialization");
-        int rows = 0, selectedRow = 0;
-        if (showSpecializations)
+        float iconSize = Mathf.Floor(Mathf.Min(bounds.width / columns * .68f, bounds.height / 4f - 39f, 116f));
+        if (!showSpecializations)
         {
-            rows = Mathf.CeilToInt(specialty.nodes.Count / (float)columns);
-            if (revealArtisanSelection) selectedRow = specialty.nodes.IndexOf(selectedArtisanNode) / columns;
+            DrawMergedArtisan(bounds, iconSize, page.type == ProductionSkillTreeType.Gathering ? CraftGroups.Gathering : CraftGroups.All);
+            return;
         }
-        else foreach (var branch in page.branches)
-        {
-            if (branch == specialty || branch.nodes.Count == 0) continue;
-            if (revealArtisanSelection && selectedArtisanNode?.branchId == branch.id) selectedRow = rows;
-            rows++;
-        }
-        if (rows == 0) return;
 
+        var specialty = page.branches.Find(b => b.id == "equipment_specialization");
+        int rows = Mathf.CeilToInt(specialty.nodes.Count / (float)columns);
         float rowHeight = bounds.height / Mathf.Min(4, rows);
         float contentHeight = rows * rowHeight;
-        float scrollRange = Mathf.Max(0f, contentHeight - bounds.height);
-        float width = bounds.width - (scrollRange > 0 ? 20f : 0f);
-        if (revealArtisanSelection && selectedArtisanNode != null)
-        {
-            artisanScroll.y = (selectedRow + .5f) * rowHeight - bounds.height * .5f;
-            revealArtisanSelection = false;
-        }
-        artisanScroll.y = Mathf.Clamp(artisanScroll.y, 0f, scrollRange);
+        bool scroll = contentHeight > bounds.height + .1f;
+        float width = bounds.width - (scroll ? 20 : 0);
         artisanScroll = GUI.BeginScrollView(bounds, artisanScroll, new Rect(0, 0, width, contentHeight),
-            false, scrollRange > 0, GUIStyle.none, GUI.skin.verticalScrollbar);
-        if (showSpecializations)
+            false, scroll, GUIStyle.none, GUI.skin.verticalScrollbar);
+        float cellWidth = width / columns;
+        for (int i = 0; i < specialty.nodes.Count; ++i)
         {
-            float cellWidth = width / columns;
-            for (int i = 0; i < specialty.nodes.Count; ++i)
-            {
-                Rect cell = new Rect(i % columns * cellWidth, i / columns * rowHeight, cellWidth, rowHeight);
-                DrawArtisanNode(cell, specialty.nodes[i], iconSize);
-            }
-        }
-        else
-        {
-            int row = 0;
-            foreach (var branch in page.branches)
-            {
-                if (branch == specialty || branch.nodes.Count == 0) continue;
-                // 加工专长的前置随技能等级改变，六项技能共用一行，按技能均分列宽。
-                var first = branch.nodes[0];
-                var parent = ArtisanGrowth.IsProcessingTalent(first) ? null : ProductionSkillTreeRegistry.FindNode(first.prerequisiteId);
-                var basis = parent == null ? null : page.branches.Find(b => b.id == parent.branchId);
-                DrawArtisanRow(new Rect(0, row++ * rowHeight, width, rowHeight), branch, basis, iconSize);
-            }
+            Rect cell = new Rect(i % columns * cellWidth, i / columns * rowHeight, cellWidth, rowHeight);
+            DrawArtisanNode(cell, specialty.nodes[i], iconSize);
         }
         GUI.EndScrollView();
     }
 
-    private void DrawArtisanRow(Rect row, ProductionSkillTreeBranch branch, ProductionSkillTreeBranch basis, float iconSize)
+    private void DrawMergedArtisan(Rect bounds, float iconSize, (string name, ProductionSkillTreeNode[] skills)[] groups)
     {
-        float labelWidth = Mathf.Clamp(row.width * .09f, 104f, 148f);
-        float width = (row.width - labelWidth) / (basis ?? branch).nodes.Count;
-        Rect Cell(int column) => new Rect(row.x + labelWidth + column * width, row.y, width, row.height);
-
-        if (basis != null)
+        const int columns = 7;
+        int Rows(int count) => (count + columns - 1) / columns;
+        int rows = 0;
+        foreach (var group in groups) rows += Rows(group.skills.Length);
+        float rowHeight = Mathf.Max(iconSize + 42, bounds.height / rows);
+        float contentHeight = rows * rowHeight;
+        bool scroll = contentHeight > bounds.height + .1f;
+        // 两页始终预留同样的滚动条宽度，切换页面时各列对齐。
+        float width = bounds.width - 20;
+        artisanScroll.y = Mathf.Clamp(artisanScroll.y, 0, Mathf.Max(0, contentHeight - bounds.height));
+        artisanScroll = GUI.BeginScrollView(bounds, artisanScroll, new Rect(0, 0, width, contentHeight),
+            false, scroll, GUIStyle.none, GUI.skin.verticalScrollbar);
+        float top = 0;
+        foreach (var group in groups)
         {
-            // 衍生技能沿用基础行的列宽，按真实前置节点定位，不能按衍生技能的数量均分。
-            foreach (var node in branch.nodes)
-            {
-                var parent = ProductionSkillTreeRegistry.FindNode(node.prerequisiteId);
-                Rect cell = Cell(basis.nodes.IndexOf(parent));
-                Color line = SkillLevel(parent) > 0 ? PartySkin.Teal : PartySkin.Rule;
-                float gap = row.height - iconSize - 22;
-                float link = gap + 6f;
-                PartySkin.Fill(new Rect(cell.center.x - 1, row.y - gap / 2 + 1, 2, link), line);
-                DrawArtisanNode(cell, node, iconSize);
-            }
-            return;
+            float height = rowHeight * Rows(group.skills.Length);
+            if (top > 0) StockLedger.Seam(0, top, width);
+            DrawArtisanGroup(new Rect(0, top, width, height), group.name, group.skills, columns, rowHeight, iconSize, bounds.height);
+            top += height;
         }
+        GUI.EndScrollView();
+    }
 
-        if (row.y > 0) PartySkin.Fill(new Rect(row.x, row.y, row.width, 1), PartySkin.Rule);
-        GUI.Label(new Rect(row.x, row.y, labelWidth, row.height), branch.displayName, partySkin.strong);
-        for (int j = 0; j < branch.nodes.Count; j++)
+    private void DrawArtisanGroup(Rect area, string label, IReadOnlyList<ProductionSkillTreeNode> nodes,
+        int columns, float rowHeight, float iconSize, float viewportHeight = 0)
+    {
+        float labelWidth = Mathf.Clamp(area.width * .115f, 126, 170);
+        float step = (area.width - labelWidth) / columns;
+        float top = area.center.y - Mathf.CeilToInt(nodes.Count / (float)columns) * rowHeight * .5f;
+        var heading = new Rect(area.x, area.y, labelWidth, area.height);
+        if (viewportHeight > 0)
         {
-            Rect cell = Cell(j);
-            var node = branch.nodes[j];
-            if (j > 0 && node.prerequisiteId == branch.nodes[j - 1].id)
-            {
-                float length = Mathf.Max(0f, width - iconSize - 18f);
-                PartySkin.Fill(new Rect(cell.x - length / 2, cell.center.y - 11, length, 2),
-                    SkillLevel(node) > 0 ? PartySkin.Teal : PartySkin.Rule);
-            }
-            DrawArtisanNode(cell, node, iconSize);
+            heading.yMin = Mathf.Max(area.y, artisanScroll.y);
+            heading.yMax = Mathf.Min(area.yMax, artisanScroll.y + viewportHeight);
+        }
+        if (heading.height >= 26) GUI.Label(heading, label, partySkin.strong);
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            var cell = new Rect(area.x + labelWidth + i % columns * step, top + i / columns * rowHeight, step, rowHeight);
+            DrawArtisanNode(cell, nodes[i], iconSize);
         }
     }
 
-    private int SkillLevel(ProductionSkillTreeNode node) =>
-        selectedCraftsman.GetSkillLevel(node.id, SkillType.Production);
+    // 点击始终指向下一阶，选中状态则绑定首阶。学成和撤销后从工匠身上重新读取展示图标。
+    private readonly struct ArtisanSlot
+    {
+        internal readonly ProductionSkillTreeNode current, next;
+        internal readonly int level, max;
+        internal readonly string label;
+        internal bool Full => level >= max;
+        internal int Target => current.IsBase ? 1 : Mathf.Min(level + 1, max);
+
+        internal ArtisanSlot(GameCharacter owner, ProductionSkillTreeNode node)
+        {
+            if (!node.IsBase)
+            {
+                current = next = node;
+                level = owner.GetSkillLevel(node.id, SkillType.Production);
+                max = ArtisanGrowth.SkillCap(node.id);
+                label = node.displayName;
+                return;
+            }
+            var branch = ProductionSkillTreeRegistry.Find(node.tree).branches.Find(b => b.id == node.branchId);
+            label = branch.displayName;
+            max = branch.nodes.Count;
+            level = max;
+            while (level > 0 && owner.GetSkillLevel(branch.nodes[level - 1].id, SkillType.Production) == 0) level--;
+            current = branch.nodes[Mathf.Max(0, level - 1)];
+            next = branch.nodes[Mathf.Min(level, max - 1)];
+        }
+    }
 
     private void DrawArtisanNode(Rect cell, ProductionSkillTreeNode node, float iconSize)
     {
-        int level = SkillLevel(node);
-        bool learned = level > 0;
+        var slot = new ArtisanSlot(selectedCraftsman, node);
+        bool learned = slot.level > 0;
         float w = Mathf.Min(200, cell.width), h = Mathf.Min(iconSize + 24, cell.height);
         Rect hit = new Rect(cell.center.x - w / 2, cell.center.y - h / 2, w, h);
         bool hover = GUI.enabled && hit.Contains(Event.current.mousePosition);
         if (hover) hoveredArtisanNode = node;
+        if(Learning && !slot.Full && ArtisanGrowth.Points(selectedCraftsman)>0 &&
+            selectedCraftsman.GetSkillLevel(slot.next.id,SkillType.Production)<ArtisanGrowth.UnlockedCap(selectedCraftsman,slot.next.id))
+            Mark(Hint.Skill,hit);
         if (GUI.Button(hit, GUIContent.none, GUIStyle.none))
         {
             selectedArtisanNode = node;
-            LearnArtisanSkill(node.id);
+            if (!slot.Full) LearnArtisanSkill(slot.next.id);
         }
         bool selected = selectedArtisanNode == node;
         Rect icon = new Rect(cell.center.x - iconSize / 2, cell.center.y - iconSize / 2 - 10, iconSize, iconSize);
-        if (selected || hover)
-            partySkin.Glow(icon.center, iconSize * 1.45f, selected ? PartySkin.Gold : PartySkin.Teal);
-        DrawProductionIcon(icon, node, level);
-        Rect label = new Rect(cell.x, icon.yMax, cell.width, 21);
-        string caption = node.displayName;
-        if (IsSpecialization(node) || ArtisanGrowth.IsTalentBranch(node.branchId))
-            caption += $"  {level}/{ArtisanGrowth.SkillCap(node.id)}";
-        else caption = $"{node.tier}阶  {caption}";
+        StockLedger.Slot(PartySkin.Inset(icon,-3),selected,hover,!learned);
+        if(selected || hover) partySkin.Glow(icon.center,iconSize*1.38f,selected?PartySkin.Gold:PartySkin.Teal);
+        var image=PartySkin.Inset(icon,5);
+        DrawProductionIcon(image,slot.current,slot.level);
+        Rect label=new Rect(cell.x,icon.yMax+5,cell.width,21);
+        string caption = $"{slot.label}  {slot.level}/{slot.max}";
         GUI.Label(label, caption, learned ? partySkin.learnedLabel : partySkin.inactiveLabel);
     }
 
@@ -317,9 +367,8 @@ public sealed partial class GamePlaceholder
         {
             string hint = showSpecializations ? "每类专精共 3 级，逐级提高该类各阶装备的制造品质。" : selectedProductionSkillTree switch
             {
-                ProductionSkillTreeType.Forging => $"悬浮查看条件，点击学习。工匠每升 1 级获得 {ArtisanGrowth.PointsPerLevel} 点技能点，三组工艺的日产能各增加 {ArtisanGrowth.CapacityPerLevel} 点。",
-                ProductionSkillTreeType.Processing => "第二行是加工衍生技能。升到几级就需要几阶加工，悬浮查看条件，点击学习。",
-                ProductionSkillTreeType.Gathering => "采集专长每级增加 5% 产量，工匠每两级可学一级。寻宝与战利品搜集每级可学一级。",
+                ProductionSkillTreeType.Forging => $"悬浮查看条件，点击学习。工匠每升 1 级获得 {ArtisanGrowth.PointsPerLevel} 点技能点。",
+                ProductionSkillTreeType.Gathering => "采集、寻宝和经营技能均为 3 级。悬浮查看效果和学习条件，点击学习。",
                 _ => "悬浮查看技能效果和学习条件，点击学习。"
             };
             rect.width -= 178;
@@ -327,35 +376,42 @@ public sealed partial class GamePlaceholder
             return;
         }
 
-        int level = SkillLevel(node);
-        int max = ArtisanGrowth.SkillCap(node.id);
-        DrawProductionIcon(new Rect(rect.x + 16, rect.y + 8, 64, 64), node, level);
+        var slot = new ArtisanSlot(selectedCraftsman, node);
+        node = slot.next;
+        int level = slot.level, max = slot.max;
+        DrawProductionIcon(new Rect(rect.x + 16, rect.y + 8, 64, 64), slot.current, level);
         float left = rect.x + 96, width = rect.width - 288;
-        string title = node.displayName;
-        int target = Mathf.Min(level + 1, max);
+        string title = $"{slot.label}    {level}/{max}";
+        if (node.IsBase && level > 0) title += $"    {slot.current.displayName}";
+        int target = slot.Target;
         var parent = ArtisanGrowth.Prerequisite(node, target);
-        bool full = level >= target;
+        bool full = slot.Full;
         bool locked = target > ArtisanGrowth.UnlockedCap(selectedCraftsman, node.id);
         int required = ArtisanGrowth.RequiredLevel(node, target);
-        title += max == 1 ? $"   {node.tier} 阶" : $"    {level}/{max}";
         string condition = $"工匠 {required} 级";
         if (IsSpecialization(node))
             condition += $"  ·  任一基础技能 {(target + 1) / 2} 阶（当前最高 {ArtisanGrowth.HighestBaseTier(selectedCraftsman)} 阶）";
         else if (parent != null) condition += $"  ·  {parent.displayName}";
-        if (ArtisanGrowth.IsProcessingTalent(node) && !full) title += $"    下一级 {target} 级";
+        if (!full && node.IsBase) title += $"    →    {node.displayName}";
+        if (!full && (ArtisanGrowth.IsProcessingTalent(node) || ArtisanGrowth.IsCapacity(node.id)))
+            title += $"    下一级 {target} 级";
         string effect = node.IsBase ? node.branchId switch
         {
             "craftsmanship" => "精锻、凹槽升级", "gem" => "宝石合成、镶嵌", "runes" => "刻印、附魔",
             "art" => "装饰", _ => "装备制造"
         } : ArtisanGrowth.Effect(node.id, target);
+        if (!full && ArtisanGrowth.IsCapacity(node.id))
+            effect = $"每回合{node.displayName}  +{level * ArtisanGrowth.CapacityPerRank} → +{target * ArtisanGrowth.CapacityPerRank} 点";
         string detail = full ? effect : $"{effect}     需要 {condition}";
         bool hasPoint = ArtisanGrowth.Points(selectedCraftsman) > 0;
         if (hoveredArtisanNode != null)
         {
-            string action = full ? (max == 1 ? "已掌握" : "已满级") : locked ? "尚未满足学习条件" :
+            string action = full ? "已满级" : locked ? "尚未满足学习条件" :
                 !selectedCraftsman.CanWork ? "工匠暂时无法学习" : !hasPoint ? "技能点不足" :
                 level == 0 ? "点击学习  ·  1 点" : "点击升级  ·  1 点";
-            craftTip = title + "\n" + effect + (full ? "" : "\n需要 " + condition) + "\n" + action;
+            string preview = node.id==ArtisanGrowth.Ingenuity && level==0
+                ? "当前 · "+ArtisanGrowth.Effect(node.id,0)+"\n学习后 · "+effect : effect;
+            craftTip = title + "\n" + preview + (full ? "" : "\n需要 " + condition) + "\n" + action;
         }
         GUI.Label(new Rect(left, rect.y + 9, width, 30), title, partySkin.heading);
         GUI.Label(new Rect(left, rect.y + 39, width, 34), detail, partySkin.body);

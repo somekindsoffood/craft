@@ -11,7 +11,7 @@ public sealed partial class GamePlaceholder
         if((tool==CityTool.Artisan || tool==CityTool.Skills) && selectedCraftsman==null) return;
         if(cityTool!=CityTool.None) CloseCityTool();
         cityTool=tool;
-        GUI.FocusControl(null);
+        if(Event.current!=null) GUI.FocusControl(null);
         switch(tool)
         {
             case CityTool.Bag:
@@ -76,7 +76,7 @@ public sealed partial class GamePlaceholder
                 else DisplayedBag.DrawTooltipOverlay();
                 break;
             case CityTool.Technology:
-                DrawGlobalTechnology(InfoPage(view,PartySkin.Scene.Technology,"全局科技",$"可用金币   {gold:N0}"));
+                DrawGlobalTechnology(view);
                 break;
             case CityTool.Blueprints: DrawEquipmentRecipePanel(view); break;
             case CityTool.Artisan:
@@ -91,8 +91,11 @@ public sealed partial class GamePlaceholder
         }
     }
 
+    private static Rect ShopBagBounds(float height) => new(TownRailWidth+12,height-85,70,70);
+
     private void TownBagShortcut(Rect rect)
     {
+        if(Event.current.type==EventType.Repaint) craftBagTarget=CraftRootRect(rect).center;
         bool hover=GUI.enabled && rect.Contains(Event.current.mousePosition);
         if(hover)
         {
@@ -112,25 +115,74 @@ public sealed partial class GamePlaceholder
 
     private void GoldBalance(Rect rect) => CityStat(rect,Seal.Gold,gold.ToString("N0"),"持有金币");
 
+    private Material artisanMedallion;
+
+    private static Rect ArtisanSkillSlot(Rect portrait,int slot)
+    {
+        float angle=(slot-1)*32f*Mathf.Deg2Rad;
+        var center=portrait.center+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*111;
+        return AtCenter(center,56,56);
+    }
+
+    private void DrawArtisanMedallion(Rect portrait,GameCharacter artisan,bool hover)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        if(!forgeGuild) forgeGuild=Resources.Load<Texture2D>("UI/ForgeGuild");
+        if(!artisanMedallion) artisanMedallion=new Material(Resources.Load<Shader>("UI/ArtisanMedallion"));
+        Rect cell=GuildSpriteCell(ArtisanPortraitIndex(artisan));
+        artisanMedallion.SetVector("_Region",new Vector4(cell.x/forgeGuild.width,1f-cell.yMax/forgeGuild.height,
+            cell.width/forgeGuild.width,cell.height/forgeGuild.height));
+        if(hover) partySkin.Glow(portrait.center,portrait.width*1.32f,PartySkin.Gold);
+        artisanMedallion.SetFloat("_Style",hover?1:0);
+        Graphics.DrawTexture(portrait,forgeGuild,artisanMedallion);
+
+        // 前两格由工匠技能占用，第三格预留。
+        artisanMedallion.SetFloat("_Style",2);
+        for(int i=0;i<3;i++)
+            Graphics.DrawTexture(ArtisanSkillSlot(portrait,i),Texture2D.whiteTexture,artisanMedallion);
+    }
+
     private void DrawShopShortcuts(Rect view)
     {
-        TownBagShortcut(new Rect(TownRailWidth+12,view.yMax-85,70,70));
-        bool hasActions=blacksmithWorkshop.Artisan is { master: not ArtisanMaster.None };
-        BudgetShortcut(new Rect(TownRailWidth+90,view.yMax-79,hasActions ? 141 : 215,58));
-        if (hasActions) DrawArtisanActions(new Rect(TownRailWidth+235,view.yMax-69,47,47));
+        var bag=ShopBagBounds(view.yMax);
+        TownBagShortcut(bag);
+        ShopBudgetShortcut(new Rect(bag.xMax+8,bag.y,bag.width,bag.height));
         void Shortcut(int index,AtelierIcon icon,string help,ShopOverlay overlay,CityTool tool=CityTool.None)
         {
-            // 左侧保留城内导航。工匠按钮与柜台访客使用相同的肖像尺寸。
+            // 头像沿用工匠入口，技能点提示避开右侧技能槽。
             const float side=60, step=66;
             var cell=icon==AtelierIcon.Artisan
-                ? new Rect(view.x+TownRailWidth+12,view.y+10,142,142)
+                ? new Rect(view.x+TownRailWidth+14,view.y+11,168,168)
                 : new Rect(view.xMax-14-side-(5-index)*step,view.y+12,side,side);
-            bool hover=GUI.enabled && cell.Contains(Event.current.mousePosition);
+            if(icon==AtelierIcon.Artisan && ShopChapter==11) Mark(Hint.Artisan,cell);
+            if(icon==AtelierIcon.Plans && ShopChapter>=9) Mark(Hint.Plans,cell);
+            if(Learning && icon!=AtelierIcon.Artisan && !(icon==AtelierIcon.Orders && ShopChapter>=4)
+                && !(icon==AtelierIcon.Plans && ShopChapter>=9))
+            {
+                var tint=GUI.color;
+                GUI.color*=new Color(.65f,.65f,.65f,.6f);
+                AtelierGlyph(PartySkin.Inset(cell,2),icon);
+                GUI.color=tint;
+                LessonLock(cell);
+                if(GUI.enabled && cell.Contains(Event.current.mousePosition)) craftTip=help+"  ·  尚未开放";
+                return;
+            }
+            bool hover=GUI.enabled && (icon==AtelierIcon.Artisan
+                ? (Event.current.mousePosition-cell.center).sqrMagnitude<cell.width*cell.width*.226f
+                : cell.Contains(Event.current.mousePosition));
             var art=PartySkin.Inset(cell,hover?0:2);
+            bool lit=icon==AtelierIcon.Divine && craftBlessing.AnyReady;
+            if(lit)
+            {
+                BlessingHalo(cell);
+                help="神灵技能  ·  可开启";
+                foreach(var kind in BlessingKinds)
+                    if(craftBlessing.Ready(kind)) help+="\n"+BlessingName(kind)+"之神";
+            }
             if(icon==AtelierIcon.Artisan && selectedCraftsman!=null)
             {
-                if(hover) partySkin.Glow(cell.center,198,PartySkin.Gold);
-                DrawGuildSprite(art,ArtisanPortraitIndex(selectedCraftsman));
+                DrawArtisanMedallion(cell,selectedCraftsman,hover);
+                DrawArtisanActions(cell);
                 if(hover)
                 {
                     var person=selectedCraftsman;
@@ -145,14 +197,21 @@ public sealed partial class GamePlaceholder
                 }
             }
             else AtelierGlyph(art,icon);
+            if(lit)
+            {
+                int count=0;
+                foreach(var kind in BlessingKinds) if(craftBlessing.Ready(kind)) count++;
+                partySkin.OutlinedValue(new Vector2(cell.xMax-6,cell.yMax-9),28,count.ToString(),new Color32(255,232,104,255));
+            }
             if(hover) craftTip=help;
             if(icon==AtelierIcon.Artisan)
             {
-                SkillMark(new Rect(cell.xMax-28,cell.y+5,24,24),selectedCraftsman);
+                SkillMark(new Rect(cell.x+6,cell.y+1,33,55),selectedCraftsman);
             }
             if(icon==AtelierIcon.Research && Step is Lesson.Counter or Lesson.Processing)
                 Guide(cell,"打开科技，选择工坊科技。",9);
-            if(!GUI.Button(cell,GUIContent.none,GUIStyle.none)) return;
+            if(Learning && icon==AtelierIcon.Artisan && ShopChapter<11) return;
+            if(!ClickPart(cell,hover)) return;
             if(tool!=CityTool.None) OpenCityTool(tool);
             else shopOverlay=overlay;
         }
@@ -226,9 +285,7 @@ public sealed partial class GamePlaceholder
         }
         if(blacksmithInterfaceOpen)
         {
-            if(gemPicker!=null) gemPicker=null;
-            else if(forgeToolsOpen) forgeToolsOpen=false;
-            else if(BackFromSalvage()) return true;
+            if(forgeToolsOpen) forgeToolsOpen=false;
             else if(blueprintUpgradeOpen) blueprintUpgradeOpen=false;
             else if(selectedRequest!=null) BackFromVisit();
             else if(shopOverlay==ShopOverlay.Board && boardPicker!=BoardPicker.None) CloseBoardPicker();

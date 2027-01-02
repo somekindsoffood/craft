@@ -44,7 +44,6 @@ public sealed partial class GamePlaceholder
             CloseLordChoice();
         }
         if(lordFocus!=null && !j.needs.Contains(lordFocus)) CloseLordChoice();
-        RoomPanel(view);
         GUI.BeginGroup(view);
         var bounds=new Rect(Vector2.zero,view.size);
         try
@@ -89,7 +88,7 @@ public sealed partial class GamePlaceholder
             lordScroll=GUI.BeginScrollView(port,lordScroll,new Rect(0,0,w,content));
             if(storyHeight>0)
             {
-                partySkin.Panel(new Rect(8,0,w-12,storyHeight),true);
+                StockLedger.Seam(20,storyHeight-3,w-40);
                 GUI.Label(new Rect(35,9,w-66,storyHeight-14),letter,lordLetter);
             }
             else top+=Mathf.Max(0,(port.height-content)*.5f);
@@ -101,7 +100,7 @@ public sealed partial class GamePlaceholder
                 var needs=rows[i];
                 bool hover=inside && row.Contains(Event.current.mousePosition) && lordDraft==null;
                 bool focused=lordFocus!=null && needs.Contains(lordFocus);
-                partySkin.Tile(row,focused,hover);
+                DrawChoiceBackground(row,false,hover || focused);
                 if(open) PartySkin.Fill(PartySkin.Inset(row,3),new Color32(102,191,94,49),5);
                 float span=(row.width-18)/needs.Length;
                 for(int k=0;k<needs.Length;k++)
@@ -194,8 +193,9 @@ public sealed partial class GamePlaceholder
         }
         else if(n.goal==G.物资) DrawResource(icon,n.id);
         else if(n.goal==G.宝石) RosterGlyph(icon,RosterIcon.Diamond);
+        else if(n.goal==G.符文) DrawResource(icon,ManaShard.Get(1,1,(int)RuneType.Arcane).item.id);
         else HallGlyph(icon,n.goal switch {
-            G.战力=>Seal.Power,G.军饷=>Seal.Gold,G.编队=>Seal.Troops,G.英雄=>Seal.Requisition,G.符文=>Seal.Mark,
+            G.战力=>Seal.Power,G.军饷=>Seal.Gold,G.编队=>Seal.Troops,G.英雄=>Seal.Requisition,
             G.击败 when n.name.Contains("营地")=>Seal.Camp,G.击败=>Seal.Attack,_=>Seal.Mine});
         if(n.goal==G.击败 && n.name.Contains("精英"))
             HallGlyph(new Rect(icon.x-2,icon.y,24,24),Seal.Crown);

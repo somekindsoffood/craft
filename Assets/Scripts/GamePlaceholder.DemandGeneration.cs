@@ -86,20 +86,17 @@ public sealed partial class GamePlaceholder
         int quality=20*offer[N.精品专售]+(sign==S.珍品阁?55:sign==S.皇家御造 && v.type==VisitorType.Lord?35:0);
         void Reroll(bool lower)
         {
-            var roll=o.hero!=null?Visitor.HeroQuality(o.hero.rank,rng.Next(10000)):o.office!=null?
-                guilds.OrderQuality(o.office,o.tier,rng.Next(10000)):Visitor.Minimum(o.style,rng.Next(100));
-            if(stage<6 && roll>Q.Legendary || Today<450 && roll==Q.Holy) roll=Q.Legendary;
+            var roll=visitors.board.DemandQuality(o,rng.Next(10000),stage,Today);
             if(lower?roll<l.quality:roll>l.quality) l.quality=roll;
             l.itemValue=EquipmentQualityRules.Price(l.Gear.value,l.quality,0);
         }
         if(ShopBoard.DisplayPreference.Roll(visitors.board.Preference.gear,rng)) Reroll(false);
         if(sign==S.平价铁铺 || quality>0 && rng.Next(100)<quality) Reroll(sign==S.平价铁铺);
+        AddFinish(l,o,stage,rng,offer);
         if(o.hero!=null) return;
-        if(o.office!=null && l.quality>=Q.Epic) {l.amount=1;return;}
         int quantity=100+15*offer[N.大宗订单]+(sign==S.平价铁铺?35:sign==S.珍品阁?-20:
             sign==S.百炼军械 && v.type==VisitorType.Soldier?21:0);
-        l.amount=Math.Max(1,VisitUnit.Round(l.amount*quantity/100d));
-        if(l.finish!=FinishRequest.Plain) l.amount=Math.Min(2,l.amount);
+        l.amount=ShopBoard.LimitCount(l,VisitUnit.Round(l.amount*quantity/100d));
     }
 
     private EquipmentDefinition[] IntroEquipment(Random rng)
@@ -161,7 +158,8 @@ public sealed partial class GamePlaceholder
     private bool VisitSkill(string branch,int rank)
     {
         var tree=ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing).branches.Find(x=>x.id==branch);
-        return tree!=null && blacksmithWorkshop.Artisan?.GetSkillLevel(tree.nodes[rank-1].id,SkillType.Production)>0;
+        return tree!=null && rank>=1 && rank<=tree.nodes.Count &&
+            blacksmithWorkshop.Artisan?.GetSkillLevel(tree.nodes[rank-1].id,SkillType.Production)>0;
     }
 
     private VisitUnit MakeUnit(Visitor v,DemandKind kind,Random rng,int stage,int count,
@@ -182,7 +180,7 @@ public sealed partial class GamePlaceholder
             o.wares.Add(sale);
             if(stage>=3 && rng.Next(100)<(v.office?.kind==Guild.Forge?15:4))
             {
-                u.drawing=DecorationDesign.Create((DecorationRace)rng.Next(3),blacksmithWorkshop.Designs);
+                u.drawing=DecorationDesign.Create((DecorationRace)rng.Next(3),inventory.Designs,blacksmithWorkshop.Ingenuity);
                 sale.product=GuildProduct.Decor;
                 sale.goods.Clear();
                 sale.price=GuildOffice.Scale(75*u.drawing.uses,o.tier);
@@ -208,16 +206,8 @@ public sealed partial class GamePlaceholder
                 var plan=ShopPlan(v,plans.Where(x=>Math.Abs(v.tier-x.rank)==distance).ToList(),
                     x=>v.deal.PlanWeight(v,x,KnownTraits(x.id))*(v.office!=null && Favours(v.office.kind,x.category)?3:1),rng);
                 var l=new VisitorLine{id=plan.id,amount=1};
-                if(o.hero!=null) l.quality=Visitor.HeroQuality(o.hero.rank,rng.Next(10000));
-                else if(o.office!=null)
-                {
-                    l.quality=guilds.OrderQuality(o.office,plan.rank,rng.Next(10000));
-                    l.amount=l.quality>=Q.Epic?1:o.type==VisitorType.Lord?rng.Next(5,11+5*o.style):rng.Next(1,4+o.style);
-                }
-                else {l.quality=Visitor.Minimum(o.style,rng.Next(100));l.amount=Visitor.Quantity(plan.rank,rng);}
-                if(stage<6 && l.quality>Q.Legendary || Today<450 && l.quality==Q.Holy) l.quality=Q.Legendary;
+                RollOrderBase(o,l,stage,rng);
                 o.tier=plan.rank;
-                if(kind==DemandKind.采购 && o.type!=VisitorType.Soldier) AddFinish(l,o,stage,During(SeasonEvent.Festival),rng,v.deal.offer);
                 l.itemValue=EquipmentQualityRules.Price(plan.value,l.quality,0);
                 o.lines.Add(l);
             }
@@ -237,7 +227,8 @@ public sealed partial class GamePlaceholder
                 VisitorType.Hero=>1.15, VisitorType.Lord=>1.12, VisitorType.Guild=>1.08,
                 _=>1.08+.02*v.style
             };
-            u.value=VisitUnit.Round(VisitorValue(o,sum)*1.2*increase);
+            double premium=u.kind==DemandKind.采购 && line.Gear!=null?ShopBoard.Premium(line.quality):1;
+            u.value=VisitUnit.Round(VisitorValue(o,sum)*1.2*increase*premium);
             int grade=(o.tier-1)/3+(line.amount>=5?1:0)+(line.amount>=10?1:0)
                 +Math.Max(0,(int)line.quality-(int)Q.Fine)+(line.finish!=FinishRequest.Plain || u.kind==DemandKind.加工?1:0);
             o.grade=Math.Min(4,Math.Max(o.style,grade));
@@ -269,9 +260,10 @@ public sealed partial class GamePlaceholder
         var choices=new List<ServiceKind>();
         void Add(ServiceKind k,Guild g) {choices.Add(k);if(o.office?.kind==g) choices.AddRange(Enumerable.Repeat(k,4));}
         if(VisitSkill("craftsmanship",rank)) {Add(ServiceKind.精锻,Guild.Forge);Add(ServiceKind.凹槽,Guild.Jewel);}
-        if(VisitSkill("runes",rank)) {Add(ServiceKind.刻印,Guild.Magic);Add(ServiceKind.扩槽,Guild.Magic);Add(ServiceKind.附魔,Guild.Magic);}
-        if(VisitSkill("gem",rank)) {Add(ServiceKind.镶嵌,Guild.Jewel);if(stage>=3) Add(ServiceKind.换宝石,Guild.Jewel);}
-        if(VisitSkill("art",rank)) Add(ServiceKind.装饰,Guild.Forest);
+        bool finish=visitors.board.FinishLevel(o,l,rng)>0;
+        if(VisitSkill("runes",rank)) {Add(ServiceKind.刻印,Guild.Magic);if(finish) Add(ServiceKind.附魔,Guild.Magic);}
+        if(finish && VisitSkill("gem",rank)) {Add(ServiceKind.镶嵌,Guild.Jewel);if(stage>=3) Add(ServiceKind.换宝石,Guild.Jewel);}
+        if(finish && VisitSkill("art",rank)) Add(ServiceKind.装饰,Guild.Forest);
         var gems=GemRegistry.Definitions.Where(x=>x.rank<=Math.Min(5,stage) && VisitSkill("gem",x.rank) && inventory.Blueprints.HasBlueprint(x.id)).ToArray();
         if(gems.Length>0) Add(ServiceKind.宝石加工,Guild.Jewel);
         if(blacksmithWorkshop.CanDesign) Add(ServiceKind.风格设计,Guild.Forest);
@@ -281,12 +273,16 @@ public sealed partial class GamePlaceholder
         if(l.service==ServiceKind.风格设计)
         {
             l.target=rng.Next(3);
-            l.id=$"deco_item_{l.target}_4";
+            l.id=DecorationDesign.Id((DecorationRace)l.target);
             l.requestedName=DecorationRegistry.RaceLabel((DecorationRace)l.target)+"风格设计图";
             l.materialQuality=ItemQuality.None;
-            var mat=ItemRegistry.CreateInstance(l.id);
-            l.itemValue=Math.Max(80,mat.value);
-            u.supplied.Add(mat.ToInventoryItem());
+            // 来料委托提供一份同族一阶设计所需的全部投入。
+            var relic=CraftRelic.Get(1,l.target);
+            var mat=ItemRegistry.CreateInstance($"deco_item_{l.target}_4");
+            int count=BlacksmithWorkshopSystem.DesignPrice(relic)/mat.decorationAttributes.decorationValue;
+            l.itemValue=mat.value*count+relic.Value;
+            u.supplied.Add(mat.ToInventoryItem(count));
+            u.supplied.Add(ItemRegistry.CreateInstance(relic.id).ToInventoryItem());
             return true;
         }
         if(l.service==ServiceKind.宝石加工)
@@ -314,19 +310,18 @@ public sealed partial class GamePlaceholder
                 e.SetQuality(l.quality-1);break;
             case ServiceKind.凹槽:l.target=Math.Min(5,1+stage/2);e.socketCount=l.target-1;break;
             case ServiceKind.刻印:l.target=Math.Min(20,stage+2);e.magicCapacity=l.target-1;break;
-            case ServiceKind.扩槽:l.target=Math.Min(7,1+stage/2);e.runeSlotCount=l.target-1;break;
             case ServiceKind.镶嵌:case ServiceKind.换宝石:
                 l.finish=FinishRequest.Gem;l.level=1+stage/3;e.socketCount=l.level;
                 if(l.service==ServiceKind.换宝石)
                 {e.socketedGems.Add(GemRegistry.CreateInstance(GemRegistry.Definitions.First(g=>g.rank==1).id,null));e.socketedCount=1;}
                 break;
-            case ServiceKind.附魔:l.finish=FinishRequest.Rune;l.level=1;e.runeSlotCount=2;e.magicCapacity=6;break;
+            case ServiceKind.附魔:l.finish=FinishRequest.Rune;l.level=1;e.magicCapacity=6;break;
             case ServiceKind.装饰:l.finish=FinishRequest.Decoration;e.decorationPoints=2;break;
         }
         l.itemValue=EquipmentQualityRules.Price(l.Gear.value,l.quality,0);
         // 通用军备服务允许小批量，宝石与风格仍逐件验收。
-        if(o.hero==null && l.service is ServiceKind.精锻 or ServiceKind.凹槽 or ServiceKind.刻印 or ServiceKind.扩槽)
-            l.amount=rng.Next(1,rank<=3?4:3);
+        if(o.hero==null && l.service is ServiceKind.精锻 or ServiceKind.凹槽 or ServiceKind.刻印)
+            l.amount=Math.Min(rank<=3?3:2,ShopBoard.LimitCount(l,visitors.board.DemandCount(o,rng)));
         u.supplied.Add(e.ToInventoryItem());
         for(int i=1;i<l.amount;i++) u.supplied.Add(e.Duplicate().ToInventoryItem());
         return true;

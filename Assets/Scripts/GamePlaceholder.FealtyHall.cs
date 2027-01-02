@@ -19,12 +19,13 @@ public sealed partial class GamePlaceholder
         Credit, Standing, Market, Troops, Chest, Alliance, Penalty, Daily,
         Gold, Experience, Route, Time, Equipment, Power, Wounded, Mark,
         Rank, Recruit, Training, Attack, Defend, Assist, Patrol, Beast,
-        Harvest, Reserve, Floors, Loot, Speed, Health, Accuracy, Resist, Team, City, MagicPower
+        Harvest, Reserve, Floors, Loot, Speed, Health, Accuracy, Resist, Team, City, MagicPower, Interaction
     }
 
     private void HallGlyph(Rect r, Seal sign)
     {
         if (sign == Seal.Credit) { DrawGuildCoin(r); return; }
+        if (sign == Seal.Interaction) { partySkin.InteractionIcon(r); return; }
         if (sign == Seal.MagicPower) { RosterGlyph(r, RosterIcon.Magic); return; }
         if (sign >= Seal.Rank)
         {
@@ -108,7 +109,6 @@ public sealed partial class GamePlaceholder
         GUI.BeginGroup(area);
         float w = area.width, h = area.height;
         RoomPainting(new Rect(0,0,w,h), Room.Hall);
-        PartySkin.Fill(new Rect(16, 91, w - 32, 2), PartySkin.Rule);
         DrawFactionBanner(new Rect(21, 10, 54, 74), lord);
         GUI.Label(new Rect(82, 17, 212, 30), lord.displayName, partySkin.heading);
         GUI.Label(new Rect(82, 49, 212, 24), lord.StandingText, partySkin.hint);
@@ -116,14 +116,12 @@ public sealed partial class GamePlaceholder
         {
             Rect tab = PartySkin.TabCell((w - PartySkin.TabSpan(hallPages.Length)) / 2, 10, i);
             bool pressed = partySkin.IconTab(tab, hallPages[i], lordPage == i, out var icon);
+            if(i==1) Mark(Hint.Contracts,tab);
             HallGlyph(icon, (Seal)i);
             if (i == 2 && Teaching && LessonBuilding == 2 && lordPage != 2)
                 Guide(tab, "打开领主委托。");
             if (pressed) ResetHallPage(i);
         }
-        Color backing = PartySkin.Paper;
-        backing.a = .88f;
-        PartySkin.Fill(new Rect(w - 234, 13, 211, 69), backing, 8);
         HallGlyph(new Rect(w - 225, 23, 48, 48), Seal.Credit);
         GUI.Label(new Rect(w - 169, 16, 145, 32), $"贡献点  {fealty.Credit:N0}", partySkin.section);
         GUI.Label(new Rect(w - 169, 48, 145, 26), OwnLord(city)
@@ -153,10 +151,8 @@ public sealed partial class GamePlaceholder
     private float HallList(int column, float h, string title, int count, float stride, string empty)
     {
         float x = column * HallStep;
-        RoomPanel(new Rect(x, 0, HallColumn, h));
-        PartySkin.Fill(new Rect(x + 12, 39, HallColumn - 24, 1), PartySkin.Rule);
-        GUI.Label(new Rect(x, 5, HallColumn, 36), $"{title}   ·   {count}", partySkin.strong);
-        if (count == 0) GUI.Label(new Rect(x + 6, 66, HallColumn - 12, 36), empty, partySkin.caption);
+        LedgerList(new Rect(x,0,HallColumn,h),$"{title}   ·   {count}");
+        if (count == 0) GUI.Label(new Rect(x + 6, 66, HallColumn - 12, 36), empty, WorkshopCards.Notice);
         float width = HallColumn - 16 - (count * stride > h - 54 ? 20 : 0);
         hallScroll[column] = GUI.BeginScrollView(new Rect(x + 8, 44, HallColumn - 16, h - 54),
             hallScroll[column], new Rect(0, 0, width, count * stride));
@@ -167,10 +163,11 @@ public sealed partial class GamePlaceholder
         Seal seal, MissionInstance mission = null, GameUnit unit = null, GameCharacter hero = null)
     {
         Rect r = new(0, stride * index, width, stride - 6);
+        if(title==Fealty.Titles[0] && lordPage==1) Mark(Hint.Pact,r);
         bool over = r.Contains(Event.current.mousePosition);
         partySkin.ChoiceFrame(r, selected, over);
-        float s = unit == null && hero == null ? 56 : 88;
-        Rect icon = new(6, r.center.y - s / 2, s, s);
+        float s = unit == null && hero == null ? 56 : 86;
+        Rect icon = new(9, r.center.y - s / 2, s, s);
         if (unit != null) GUI.DrawTexture(icon, GetUnitPortrait(unit), ScaleMode.ScaleToFit);
         else if (hero != null) GUI.DrawTexture(icon, HeroPortrait(hero), ScaleMode.ScaleToFit);
         else if (mission?.commission!=null) HallGlyph(icon,LordSeal(mission.commission));
@@ -198,7 +195,6 @@ public sealed partial class GamePlaceholder
     private Rect HallSheet(float w, float h, int columns = 2)
     {
         Rect pane = new(columns * HallStep, 0, w - columns * HallStep, h);
-        RoomPanel(pane);
         GUI.BeginGroup(pane);
         return pane;
     }
@@ -226,13 +222,12 @@ public sealed partial class GamePlaceholder
         GUI.EndScrollView();
         var pane = HallSheet(w, h, 1);
         w = pane.width;
-        PartySkin.Fill(new Rect(12, 9, w - 24, 102), PartySkin.Wash, 5);
         DrawFactionBanner(new Rect(21, 13, 73, 95), lord);
         GUI.Label(new Rect(107, 12, w - 136, 30),
             $"{lord.displayName}    ·    {lord.StyleLabel}    ·    {DiplomaticStatus(lord)}", partySkin.heading);
         GUI.Label(new Rect(107, 42, w - 136, 40), FactionStory(lord.style), partySkin.body);
         GUI.Label(new Rect(107, 81, w - 136, 23), "势力特性    尚未开放", partySkin.hint);
-        PartySkin.Fill(new Rect(22, 115, w - 44, 1), PartySkin.Rule);
+        StockLedger.Seam(22,115,w-44);
         DrawCharter(city, w, h, 126);
         GUI.EndGroup();
     }

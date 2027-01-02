@@ -21,7 +21,7 @@ public sealed partial class GamePlaceholder
         deliveryOffice = issuer;
         deliveryBag = inventory;
         deliveryLimit = EquipmentQuality.Holy;
-        deliveryBag.OpenAtFirstPage();
+        deliveryBag.OpenAtFirstPage(InventoryCategory.All);
         deliveryItems.Clear();
         deliveryError = guildMessage = null;
     }
@@ -34,8 +34,10 @@ public sealed partial class GamePlaceholder
     private void DrawGameplayWithPicker()
     {
         RefreshLearnedPlans();
-        if (!DeliveryOpen && relicPickerRecipe == null)
+        bool exhibit=shopOverlay==ShopOverlay.Board && boardPicker==BoardPicker.Exhibit;
+        if (!exhibit && !DeliveryOpen && relicPickerRecipe == null && shardPickerGear==null && designPickerGear==null && !GemDialogOpen)
         {
+            pickerEntrance = default;
             DrawGameplay();
             return;
         }
@@ -51,6 +53,26 @@ public sealed partial class GamePlaceholder
             GUI.DrawTexture(screen, settingsOverlayTexture);
         }
 
+        using var entrance = pickerEntrance.BeginPanelMotion(PanelKind.Picker, 0, screen);
+        if(exhibit) { workshopHover=null; DrawExhibitInventory(screen); return; }
+        if(designPickerGear!=null)
+        {
+            workshopHover=null;
+            DrawDesignPicker(screen);
+            return;
+        }
+        if(GemDialogOpen)
+        {
+            workshopHover=null;
+            DrawGemDialog(screen);
+            return;
+        }
+        if (shardPickerGear!=null)
+        {
+            workshopHover=null;
+            DrawShardPicker(screen);
+            return;
+        }
         if (DeliveryOpen)
         {
             DrawDeliveryPicker(screen);
@@ -62,7 +84,6 @@ public sealed partial class GamePlaceholder
         try
         {
             Rect panel = new Rect(screen.center.x - 380, screen.center.y - 266, 760, 532);
-            partySkin.Panel(panel);
             DrawRelicPicker(panel);
         }
         finally { GUI.matrix = previous; }
@@ -75,7 +96,7 @@ public sealed partial class GamePlaceholder
         deliveryLimit = EquipmentQuality.Holy;
         deliveryBag = lordNeed != null || playerTeams.AtBase(activeTeam) ? inventory : TeamBag;
         deliveryItems.Clear();
-        deliveryBag.OpenAtFirstPage();
+        deliveryBag.OpenAtFirstPage(InventoryCategory.All);
         deliveryError = missionNotice = null;
     }
 
@@ -209,7 +230,7 @@ public sealed partial class GamePlaceholder
         deliveryBag.DrawItemFrame(cell, selected ? PartySkin.Teal : PartySkin.Gold);
         if (selected)
         {
-            RequirementCheck(cell);
+            PartySkin.SelectionMark(cell);
             var badge = new Rect(cell.x + 4, cell.y + 4, 68, 21);
             PartySkin.Fill(badge, PartySkin.Teal, 4);
             GUI.Label(badge, $"已选 ×{amount}", partySkin.level);
@@ -254,12 +275,12 @@ public sealed partial class GamePlaceholder
         partySkin.Panel(panel);
         float left = panel.x + 22;
         if (!lord && guildDelivery == null && playerTeams.AtBase(activeTeam) && TeamBag != inventory &&
-            GUI.Button(new Rect(left, panel.y + 12, 190, 32), deliveryBag == inventory ? "基地仓库 · 切换背包" : "队伍背包 · 切换仓库", buttonStyle))
+            WorkshopChoice(new Rect(left, panel.y + 12, 190, 32), deliveryBag == inventory ? "基地仓库 · 切换背包" : "队伍背包 · 切换仓库"))
         {
             deliveryItems.Clear();
             deliveryError = null;
             deliveryBag = deliveryBag == inventory ? TeamBag : inventory;
-            deliveryBag.OpenAtFirstPage();
+            deliveryBag.OpenAtFirstPage(InventoryCategory.All);
         }
         var bag = deliveryBag;
         var body = panel;

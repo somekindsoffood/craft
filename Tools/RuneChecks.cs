@@ -20,8 +20,8 @@ public static class RuneChecks
     {
         var gear = new EquipmentDefinition
         {
-            id = "test", displayName = "测试", type = EquipmentType.Armor, rank = 1,
-            magicCapacity = 20, runeSlotCount = 7,
+            id = "test", displayName = "测试", type = EquipmentType.Armor, rank = 6,
+            magicCapacity = 20,
             baseCombatStats = new EquipmentCombatStats { health = 10 }
         }.CreateInstance();
         Check(RuneSocketSystem.TrySocketRunesDirect(gear, Items(names), out string message), message);
@@ -150,7 +150,7 @@ public static class RuneChecks
         var restored = PlayerTeamSystem.Snapshot.Deserialize(snapshot.Serialize());
         var loaded = restored.bag[0].equipment;
         Check(loaded.CombatStats.Format() == stats.Format() && loaded.magicValue == 20 &&
-            restored.bag[1].item.runeAttributes.BonusText.Contains("暴击率+2%"), "保存读取");
+            ManaShard.Find(restored.bag[1].item.definitionId)?.tier==Items("赤翼")[0].rank, "保存读取");
         var lines = new List<string>();
         InventorySystem.AddRuneLines(lines, loaded);
         InventorySystem.AddResonanceLines(lines, loaded);
@@ -158,49 +158,193 @@ public static class RuneChecks
             lines.Last().Contains("混沌（6）"), "装备提示文字");
     }
 
+    private static void ShardOdds()
+    {
+        var gear=Gear("渡鸦");
+        var ids=new HashSet<string>();
+        var expected=new int[,]{{7400,2100,450,50},{5000,3800,1000,200},{2800,4200,2600,400},{1200,3200,4600,1000}};
+        int intervals=0;
+        for(int tier=1;tier<=4;tier++)
+        for(int level=1;level<=3;level++)
+        for(int affinity=0;affinity<ManaShard.Affinities;affinity++)
+        {
+            int match=new[]{20,30,40}[level-1];
+            for(int capacity=1;capacity<=6;capacity++)
+            {
+                var variant=ManaShard.Get(tier,capacity,affinity,level);
+                Check(ids.Add(variant.item.id) && ItemRegistry.CreateInstance(variant.item.id).rank==tier &&
+                    ItemKinds.Identify(variant.item.id)==ItemKinds.Kind.符文 && variant.MatchPercent==match,"残片物品编号");
+                if(level==3) Check(ManaShard.Find($"mana_shard_{tier}_{capacity}_{affinity}")==variant,"旧残片继承三级倾向");
+            }
+            var shard=ManaShard.Get(tier,6,affinity,level);
+            for(int free=1;free<=4;free++)
+            {
+                gear.magicCapacity=gear.magicValue+free;
+                var pool=new ManaShard.Pool(shard,gear,null);
+                int[] counts=new int[8];
+                for(int i=0;i<ManaShard.RollRange;i++)
+                {
+                    var rune=pool.Pick(i,_=>0);
+                    bool fits=shard.Matches(rune);
+                    counts[(fits?0:4)+rune.magic-1]++;
+                    if(rune.magic>free || tier==1 && rune.magic==4 && !fits)
+                        throw new Exception("非法候选 "+rune.displayName);
+                }
+                intervals+=ManaShard.RollRange;
+                bool allowed=RuneRegistry.Definitions.Any(r=>shard.Matches(r) && r.magic<=free);
+                Check(counts.Take(4).Sum()==(allowed ? match*100 : 0),"实际契合率");
+                if(free==4)
+                {
+                    int four=expected[tier-1,3];
+                    int other=tier==1?0:four*(100-match)/100;
+                    Check(counts[7]==other && counts[3]==(affinity==(int)RuneType.Guardian?0:four-other),"四阶分组概率");
+                    // 战斗倾向四档齐全，空档转移不会影响两组的基础比例。
+                    if(affinity==(int)RuneType.Battle)
+                        for(int t=0;t<4;t++)
+                        {
+                            Check(counts[t]+counts[t+4]==expected[tier-1,t],"分阶总概率");
+                            if(tier>1) Check(counts[t]==expected[tier-1,t]*match/100,"各阶契合比例");
+                        }
+                }
+                Check(shard.Draw(gear,null).Length==6,"容量");
+            }
+        }
+        Check(ids.Count==1008,"残片组合数");
+        var random=new System.Random(197);
+        var levels=Enumerable.Range(0,100).Select(_=>ManaShard.Find(ManaShard.Roll(2,random,(int)RuneType.Battle).definitionId)).ToList();
+        Check(levels.All(s=>s.tier==2 && s.affinity==(int)RuneType.Battle) &&
+            levels.Select(s=>s.affinityLevel).Distinct().Count()==3,"固定类型也随机倾向等级");
+        Debug.Log($"PASS {ids.Count} mana shards, {intervals} roll intervals, 3 affinity levels, 14 affinities, 4 tiers and 4 magic limits");
+    }
+
+    private static BlacksmithWorkshopSystem Reload(BlacksmithWorkshopSystem shop)
+    {
+        using var stream=new System.IO.MemoryStream();
+        using var output=new System.IO.BinaryWriter(stream);
+        new WorldArchive(output).Transfer(typeof(BlacksmithWorkshopSystem),shop);
+        output.Flush();
+        stream.Position=0;
+        using var input=new System.IO.BinaryReader(stream);
+        return (BlacksmithWorkshopSystem)new WorldArchive(input).Transfer(typeof(BlacksmithWorkshopSystem));
+    }
+
     private static void EnchantQueue()
     {
-        const BlacksmithFunction station = BlacksmithFunction.Enchanting;
-        var bag = new InventorySystem(1, false);
+        const BlacksmithFunction station=BlacksmithFunction.Enchanting;
+        const EquipmentProcessingOption enchant=EquipmentProcessingOption.Enchant;
+        var bag=new InventorySystem(1,false);
         try
         {
-            var smith = new BlacksmithWorkshopSystem(false);
-            int budget = 1_000;
-            Check(smith.TechnologyTree.Research(Technology.Enchanting, ref budget), "解锁魔法工位");
-            var gear = Gear("渡鸦 双狼 神驹 女武神");
-            gear.processingPoints = 0;
-            Check(bag.AddItem(gear.ToInventoryItem()), "测试护甲");
-            var worker = CharacterRegistry.CreateCraftsman("rune_test", UnitRace.Human);
-            string id = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing).branches.Find(b=>b.id=="runes").nodes[0].id;
-            Check(ArtisanGrowth.Train(worker,id), "学习附魔");
-            Check(smith.AssignWorker(station,worker,out var msg),msg);
-            foreach (var rune in Items("雷神 龙牙 虹桥"))
-                Check(bag.AddItem(rune.ToInventoryItem()), "测试符文");
+            var smith=new BlacksmithWorkshopSystem(false);
+            var worker=CharacterRegistry.CreateCraftsman("rune_test",UnitRace.Human);
+            string id=ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing).branches.Find(b=>b.id=="runes").nodes[0].id;
+            worker.skills.Add(new GameSkill(id,id,SkillType.Production,1));
+            smith.BindArtisan(worker);
+            var gear=EquipmentRegistry.Find("iron_sword_001").CreateInstance();
+            gear.processingPoints=0;
+            gear.runeSlotCount=2;
+            gear.magicCapacity=3;
+            var fragment=ManaShard.Get(1,6,0,2).item;
+            bag.Receive(gear.ToInventoryItem());
+            bag.Receive(fragment.CreateInstance().ToInventoryItem(2));
+            var raw=Items("渡鸦")[0];
+            bag.Receive(raw.ToInventoryItem());
+            GameItem Input()=>bag.GetItems().First(i=>i.item?.definitionId==fragment.id).item;
+            Check(!smith.TryEnqueue(station,gear,bag,enchant,raw,out _),"禁止直接使用旧符文");
+            gear.runeSlotCount=0;
+            Check(!smith.TryEnqueue(station,gear,bag,enchant,Input(),out _),"未刻印");
+            gear.runeSlotCount=2;
+            gear.magicCapacity=0;
+            Check(!smith.TryEnqueue(station,gear,bag,enchant,Input(),out _),"无魔力");
+            gear.magicCapacity=3;
+            Check(!smith.TryEnqueue(station,gear,bag,enchant,new[]{Input(),Input(),Input()},out _),"残片不能超出槽位");
+            gear.magicCapacity=1;
+            Check(!smith.TryEnqueue(station,gear,bag,enchant,new[]{Input(),Input()},out _),"魔力不足两枚");
+            gear.magicCapacity=3;
+            Check(!smith.TryEnqueue(station,gear,bag,enchant,new[]{Input(),fragment.CreateInstance()},out _) &&
+                bag.GetQuantity(fragment.id)==2,"无效残片退还整批");
+            Check(smith.TryEnqueue(station,gear,bag,enchant,new[]{Input(),Input()},out _),"同叠重复选两枚");
+            var pair=smith.GetQueue(station).Single();
+            Check(pair.ShardCount==2 && bag.GetQuantity(fragment.id)==0 && smith.TryCancelJob(station,pair.id,bag,out _) &&
+                bag.GetQuantity(fragment.id)==2,"取消整批返还全部残片");
+            Check(smith.TryEnqueue(station,gear,bag,enchant,Input(),out var reason),reason);
+            Check(bag.GetQuantity(fragment.id)==1 && bag.GetQuantity(raw.definitionId)==0,"只扣残片");
+            Check(Math.Abs(pair.durationSeconds-2*smith.GetQueue(station).Single().durationSeconds)<.01f,"按枚计算产能");
+            Check(smith.TryCancelJob(station,smith.GetQueue(station).Single().id,bag,out reason),reason);
+            Check(bag.GetQuantity(fragment.id)==2,"取消退料");
+            Check(smith.TryEnqueue(station,gear,bag,enchant,Input(),out reason),reason);
+            var other=gear.Copy();
+            other.instanceId=Guid.NewGuid().ToString("N");
+            bag.Receive(other.ToInventoryItem());
+            Check(smith.TryEnqueue(station,other,bag,enchant,Input(),out reason),reason);
+            smith=Reload(smith);
+            smith.ExecuteQueue(station,bag);
+            smith.FinishDay(bag);
+            var first=smith.PendingEnchant;
+            Check(first!=null && first.runeChoices.Length==6 && first.runeChoices.All(r=>RuneRegistry.Find(r).magic<=3),"候选限制");
+            Check(smith.GetQueue(station).All(j=>j.AwaitingRune) && !bag.GetItems().Any(i=>i.equipment!=null),"等待选择时不入库");
+            var choices=first.runeChoices.ToArray();
+            smith=Reload(smith);
+            first=smith.PendingEnchant;
+            smith.CollectFinished(bag);
+            Check(first.runeChoices.SequenceEqual(choices) && !smith.TryCancelJob(station,first.id,bag,out _),"重载不重抽");
+            Check(!smith.ChooseRune(first,6,bag,out _),"越界选择");
+            Check(smith.ChooseRune(first,5,bag,out reason),reason);
+            Check(!smith.ChooseRune(first,0,bag,out _) && first.equipment.socketedRunes.Single().definitionId==choices[5] &&
+                first.equipment.magicValue==RuneRegistry.Find(choices[5]).magic && first.equipment.processingPoints==0,"只选一枚且不扣加工点");
+            Check(smith.ChooseRune(smith.PendingEnchant,0,bag,out reason),reason);
+            Check(smith.GetQueue(station).Count==0 && bag.GetItems().Count(i=>i.equipment!=null)==2,"连续收获");
 
-            void Enqueue()
+            var multi=EquipmentRegistry.Find("iron_sword_001").CreateInstance();
+            multi.magicCapacity=2;
+            bag.Receive(multi.ToInventoryItem());
+            bag.Receive(fragment.CreateInstance().ToInventoryItem());
+            var next=ManaShard.Get(3,4,2).item.CreateInstance();
+            bag.Receive(next.ToInventoryItem());
+            Check(smith.TryEnqueue(station,multi,bag,enchant,new[]{Input(),next},out reason),reason);
+            smith=Reload(smith);
+            smith.Tick(100000f,bag);
+            var batch=smith.PendingEnchant;
+            Check(batch.runeChoices.Length==6 && batch.runeChoices.All(r=>RuneRegistry.Find(r).magic==1),"为下一枚预留魔力");
+            Check(smith.ChooseRune(batch,1,bag,out reason) && batch.AwaitingRune && batch.runes.Count==1 &&
+                batch.runeChoices.Length==4 && batch.equipment.runeSlotUsed==0,"同件装备依次选择不同容量的残片");
+            var remaining=batch.runeChoices.ToArray();
+            smith=Reload(smith);
+            smith.CollectFinished(bag);
+            batch=smith.PendingEnchant;
+            Check(batch.runeChoices.SequenceEqual(remaining) && batch.runes.Count==1 && batch.EnchantPreview().magicValue==1,
+                "已选和待选符文均可读档");
+            Check(smith.ChooseRune(batch,0,bag,out reason) && smith.PendingEnchant==null && batch.equipment.magicValue==2 &&
+                batch.equipment.runeSlotUsed==2 && bag.GetItems().Count(i=>i.equipment!=null)==3,"完成整批只返还一件装备");
+            var field=InventorySystem.FieldBag();
+            try
             {
-                var selected = bag.GetItems().Where(i => i.item?.type == ItemType.Rune)
-                    .Select(i => i.item).ToList();
-                Check(selected.Count == 3 && gear.magicValue == 8, "入队前物品或魔力不符");
-                Check(smith.TryEnqueue(station, gear, bag, EquipmentProcessingOption.Enchant,
-                    selected, out var reason), reason);
-                Check(bag.GetItems().All(i => i.equipment == null && i.item?.type != ItemType.Rune),
-                    "装备和符文未同时扣除");
+                var sword=EquipmentRegistry.Find("iron_sword_001").CreateInstance();
+                sword.magicCapacity=1;
+                sword.runeSlotCount=1;
+                field.Receive(sword.ToInventoryItem());
+                var one=ManaShard.Get(2,1,(int)RuneType.Destruction).item.CreateInstance();
+                field.Receive(one.ToInventoryItem());
+                Check(smith.TryEnqueue(station,sword,field,enchant,one,out reason),reason);
+                smith.Tick(100000f,field);
+                var blocked=smith.PendingEnchant;
+                int free=field.Capacity-field.Used;
+                for(int i=0;i<free;i++) field.Receive(sword.Duplicate().ToInventoryItem());
+                int events=0;
+                smith.JobStored+=_=>events++;
+                Check(blocked?.runeChoices.Length==1 && smith.ChooseRune(blocked,0,field,out reason),reason);
+                smith.CollectFinished(field);
+                Check(events==0 && blocked.processingApplied && !blocked.AwaitingRune &&
+                    blocked.equipment.socketedRunes.Count==1,"满仓锁定附魔");
+                field.RemoveItem(field.GetItems().First(x=>x.equipment!=null));
+                smith.CollectFinished(field);
+                smith.CollectFinished(field);
+                Check(events==1 && blocked.equipment.socketedRunes.Count==1 && smith.GetQueue(station).Count==0,
+                    "腾出空间后只入库一次");
             }
-
-            Enqueue();
-            Check(smith.TryCancelJob(station, smith.GetQueue(station).Single().id, bag, out msg), msg);
-            Enqueue();
-            smith.Tick(100000f, bag);
-            var output = bag.GetItems().Single(i => i.equipment != null).equipment;
-            Check(output.magicValue == 15 && output.runeSlotUsed == 7 && output.processingPoints == 0 &&
-                smith.GetQueue(station).Count == 0, "附魔结算");
-            Conditions(output, "战斗（6）", "创世（6）");
+            finally {field.Dispose();}
         }
-        finally
-        {
-            bag.Dispose();
-        }
+        finally {bag.Dispose();}
     }
 
     public static void Run()
@@ -209,6 +353,7 @@ public static class RuneChecks
         Thresholds();
         Combinations();
         CombatAndSave();
+        ShardOdds();
         EnchantQueue();
         Debug.Log($"RUNE PASS {checks} checks");
     }

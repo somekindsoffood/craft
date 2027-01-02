@@ -85,7 +85,7 @@ internal sealed class GuildOffice
         foreach (var x in lot.goods)
         {
             string label = $"{x.displayName} ×{x.quantity}";
-            if (TreasureChest.IsChest(x.item?.definitionId)) label = TreasureChest.Award(bag,x,blessing,rng);
+            if (TreasureChest.IsChest(x.item?.definitionId)) label = TreasureChest.Award(bag,x,blessing);
             else if (BlueprintOffer.Find(x.item?.definitionId) is BlueprintOffer plan) bag.Blueprints.Grant(plan.id,x.quantity);
             else bag.Receive(x);
             labels.Add(label);

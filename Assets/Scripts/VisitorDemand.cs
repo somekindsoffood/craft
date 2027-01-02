@@ -98,7 +98,8 @@ internal sealed class VisitUnit
             int n=Step(x);
             int PriceAt(int step)
             {
-                if(l.Gear!=null) return EquipmentQualityRules.Price(l.Gear.value,l.quality+step,0);
+                if(l.Gear!=null) return Round(EquipmentQualityRules.Price(l.Gear.value,l.quality+step,0)*
+                    ShopBoard.Premium(l.quality+step));
                 var q=ItemQualityRules.Qualities[ItemQualityRules.Score(l.materialQuality)+step];
                 return Round(ItemRegistry.Find(l.id).value*GameItem.QualityValueMultiplier(q));
             }

@@ -76,7 +76,20 @@ internal static class EquipmentSalvage
 
     internal static int Intact(GameItem item) => item.type==ItemType.Gem
         ? 90-5*Math.Clamp(item.rank,1,5)
-        : (RuneRegistry.Find(item.definitionId)?.magic switch {1=>80,2=>75,3=>65,_=>55});
+        : item.runeAttributes is RuneDefinition rune ? 50+10*rune.rank : 0;
+
+    // 整件回收和单独取出共用同一次判定。符文原始位阶决定残片位阶，倾向重新抽取。
+    internal static GameItem RecoverSocket(GameItem part,Random rng)
+    {
+        if(part==null || rng.Next(100)>=Intact(part)) return null;
+        if(part.type==ItemType.Gem) return part;
+        int capacity=rng.Next(100) switch
+        {
+            <50=>1, <80=>2, <92=>3, <97=>4, <99=>5, _=>6
+        };
+        return ManaShard.Get(part.runeAttributes.rank,capacity,rng.Next(ManaShard.Affinities),
+            rng.Next(1,ManaShard.MaxAffinityLevel+1)).item.CreateInstance();
+    }
 
     internal static int RelicTier(int rank,int roll)
     {
@@ -153,7 +166,10 @@ internal static class EquipmentSalvage
         {
             if(items==null) return;
             foreach(var item in items)
-                if(item!=null && rng.Next(100)<Intact(item)) drops.Add(item.ToInventoryItem());
+            {
+                var recovered=RecoverSocket(item,rng);
+                if(recovered!=null) drops.Add(recovered.ToInventoryItem());
+            }
         }
         Recover(e.socketedGems);
         Recover(e.socketedRunes);
@@ -187,7 +203,7 @@ public sealed partial class BlacksmithWorkshopSystem
 
         foreach(var stack in selection)
         {
-            QueueFor(station).Add(new BlacksmithJob
+            QueueJob(new BlacksmithJob
             {
                 id=$"blacksmith_job_{serial:D5}", order=serial++, function=station,
                 salvage=true, equipment=stack.equipment, worker=worker,
@@ -199,6 +215,86 @@ public sealed partial class BlacksmithWorkshopSystem
         return true;
     }
 
+    // 按装备预留一枚宝石或全部符文。完工前保持装备原状，取消时可以直接归还。
+    internal bool QueueSocketRecovery(EquipmentItem gear,bool gem,
+        InventorySystem inventory,out string message)
+    {
+        const BlacksmithFunction station=BlacksmithFunction.Forging;
+        var worker=NextWorker(station);
+        if(worker==null) {message="需要可工作的工匠。";return false;}
+        if(gear==null || gear.isLocked || inventory==null)
+        {
+            message="请选择未锁定的装备。";
+            return false;
+        }
+        if(gem ? gear.SocketedGem==null :
+            gear.socketedRunes==null || gear.socketedRunes.Count==0 ||
+            gear.socketedRunes.Any(r=>r?.runeAttributes==null))
+        {
+            message=gem?"该装备没有可回收的宝石。":"该装备没有可回收的完整符文组。";
+            return false;
+        }
+        var stack=inventory.GetItems().Find(x=>x.equipment==gear);
+        var worn=stack==null ? EquippedAtBase?.Invoke(gear) : null;
+        if(worn!=null && worn.equippedItem==gear) worn.SetHeroItem(null);
+        else if(stack==null || stack.quantity!=1 || !inventory.TryRemoveItemQuantity(stack,1))
+        {
+            message="装备已离开基地或正在使用。";
+            return false;
+        }
+        var job=new BlacksmithJob
+        {
+            id=$"blacksmith_job_{serial:D5}", order=serial++, function=station,
+            salvage=true, equipment=gear, worker=worker, durationSeconds=EquipmentSalvage.Capacity(gear.rank)
+        };
+        if(gem) job.gem=gear.SocketedGem;
+        else job.runes.AddRange(gear.socketedRunes);
+        QueueJob(job);
+        CraftAudio.Play(Cue.Work);
+        message=$"{job.DisplayName}已加入{job.ProcessingLabel}队列。";
+        return true;
+    }
+
+    private bool StoreSocketRecovery(BlacksmithJob job,InventorySystem inventory)
+    {
+        var gear=job.equipment;
+        var gem=job.gem;
+        // 按入队快照逐枚独立判定，兼容旧存档中只选部分符文的订单。
+        if(job.salvageDrops==null)
+        {
+            job.salvageDrops=new List<InventoryItem>();
+            var rng=new Random(UnityEngine.Random.Range(0,int.MaxValue));
+            void Recover(GameItem part)
+            {
+                var output=EquipmentSalvage.RecoverSocket(part,rng);
+                if(output!=null) job.salvageDrops.Add(output.ToInventoryItem());
+            }
+            if(gem!=null) Recover(gem);
+            else foreach(var rune in job.runes) Recover(rune);
+        }
+        // 满仓时只保留本次判定，待装备和回收物能够一起入库再解除镶嵌。
+        var drops=job.salvageDrops;
+        inventory.EnsureFreeSlots(drops.Count+1);
+        if(!inventory.CanStoreBatch(drops.Append(gear.ToInventoryItem()))) return false;
+        if(gem!=null)
+        {
+            gear.socketedGems.Remove(gem);
+            gear.processMarks &= ~ProcessMark.Setting;
+            gear.socketedCount=gear.GetUsedSocketCount();
+        }
+        else
+        {
+            foreach(var rune in job.runes) RuneSocketSystem.TryUnsocketRune(gear,rune,out _);
+        }
+        inventory.Receive(gear.ToInventoryItem());
+        foreach(var item in drops) inventory.Receive(item);
+        int lost=(gem!=null?1:job.runes.Count)-drops.Count;
+        string result=gem!=null ? (lost==0?"宝石已完好取出":"宝石已损坏") :
+            $"获得魔力残片 {drops.Count} 枚，符文损坏 {lost} 枚";
+        completionMessages.Enqueue($"{job.ProcessingLabel} · {job.DisplayName} 已返还，{result}。");
+        return true;
+    }
+
     private bool StoreSalvage(BlacksmithJob job,InventorySystem inventory)
     {
         job.salvageDrops??=EquipmentSalvage.Roll(job.equipment,new Random(UnityEngine.Random.Range(0,int.MaxValue)));
@@ -207,7 +303,7 @@ public sealed partial class BlacksmithWorkshopSystem
         if(!inventory.CanStoreBatch(drops)) return false;
         foreach(var entry in drops) inventory.Receive(entry);
         int lost=(job.equipment.socketedGems?.Count??0)+(job.equipment.socketedRunes?.Count??0)
-            -drops.Count(x=>x.item.type is ItemType.Gem or ItemType.Rune);
+            -drops.Count(x=>x.item.type is ItemType.Gem or ItemType.ManaShard or ItemType.Rune);
         completionMessages.Enqueue($"回收 {job.DisplayName} · {EquipmentSalvage.Contents(drops)}"+
             (lost>0 ? $"，损坏 {lost} 件镶嵌物。" : "。"));
         return true;

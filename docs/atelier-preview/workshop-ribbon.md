@@ -1,0 +1,10 @@
+# 工艺左栏横向布带
+
+使用内置 imagegen 工具生成。资源位于 `Assets/Resources/UI/AtelierLinen.png`。上排为浅米色普通状态，下排为浅青色选中状态。布带上下各留出 6 个界面单位，图标与布面共用中心。
+
+## 最终提示词
+
+```text
+Create ONE transparent PNG sprite atlas in a portrait 4:5 canvas containing exactly two WIDE straight horizontal bands of light cloth, one above the other. These are plain but beautifully hand-painted strips of matte woven cloth for the background UNDER game icons in a fantasy workshop. Art asset, straight-on orthographic 2D front view. Both horizontal bands have precisely the SAME size and geometry, each band about 1.65 times as wide as it is tall. FILL the canvas width except a small transparent margin, leave a small transparent gap between the two. Each band looks like one flat, continuous ribbon of silk stretched taut from the LEFT edge to the RIGHT edge, as if it continues past the two sides, cut straight across at left and right. Both long edges must be absolutely STRAIGHT, LEVEL and parallel across the full width. NO ARCH, NO CURVE, NO DIP, NO SLOPE, NO BENDING. Exactly straight vertical cut ends. No tails, no fishtail notches, no overlapping layers. No ornate frame or any ornaments.
+TOP half: single plain light cream flax-colored satin fabric band, softly warm golden ochre shading at top and bottom selvedge. BOTTOM half: matching single pale seafoam mint fabric band with slightly deeper jade-teal selvedge. The fabric has a soft painterly sheen and very subtle woven texture. A single slim, slightly deeper hue woven trim line along just the very top and very bottom horizontal edges. At each short end, one or two soft shallow diagonal light and shade streaks in the cloth only, barely a suggestion of fabric tension. Middle 85% almost completely plain. Very simple, quiet, light, very broad blocks of color. The strips are thin flat textiles. No fluffy, inflated padding. No piping, gold, metallic effects, details, stitches, embroidery, designs, letters, badges, logos, tools or symbols. No scrolls, sheets of paper, wood, seams at sides, ribbons behind. Empty bands. No other objects. Genuine alpha surrounding both; no ground or scene, no cast shadows, no checkerboard.
+```

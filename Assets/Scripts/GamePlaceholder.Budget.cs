@@ -33,11 +33,39 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(x,r.y,width+5,r.height),number,walletValue);
     }
 
+    private void ShopBudgetShortcut(Rect r)
+    {
+        var hit=GoldWithAmount(r,gold,126,"金币预算\n查看上回合收支与本回合预计支出",true);
+        if(GUI.Button(hit,GUIContent.none,GUIStyle.none)) OpenCityTool(CityTool.Budget);
+    }
+
+    // 金币图标固定在槽位内，金额由图标右下角向外延展。
+    private Rect GoldWithAmount(Rect r,int amount,float maxWidth,string tip,bool glow=false)
+    {
+        string number=amount.ToString("N0");
+        float size=Mathf.Clamp(r.height*.55f,19,30);
+        while(size>15 && partySkin.NumberWidth(number,size)>maxWidth) size-=1;
+        float width=partySkin.NumberWidth(number,size);
+        var center=new Vector2(Mathf.Max(r.xMax-Mathf.Min(5,r.width*.1f),r.x+5+width*.5f),
+            r.yMax-Mathf.Min(9,r.height*.16f));
+        var hit=r;
+        hit.xMax=Mathf.Max(hit.xMax,center.x+width*.5f+3);
+        if(GUI.enabled && hit.Contains(Event.current.mousePosition))
+        {
+            craftTip=tip;
+            if(glow) partySkin.Glow(r.center,r.width*1.6f,PartySkin.Gold);
+        }
+        HallGlyph(r,Seal.Gold);
+        partySkin.OutlinedValue(center,size,number,CountdownInk);
+        return hit;
+    }
+
     private void DrawBudget(Rect view)
     {
         PartySkin.Fill(view,new Color32(17,12,8,165));
         var panel=AtCenter(view.center,886,526);
-        partySkin.Panel(panel);
+        StockLedger.Board(panel,panel.y+66,panel.yMax-18);
+        StockLedger.Divider(panel.center.x,panel.y+69,panel.yMax-21);
         GUI.BeginGroup(panel);
         HallGlyph(new Rect(24,12,46,46),Seal.Gold);
         GUI.Label(new Rect(78,13,450,42),$"金币预算      持有  {gold:N0}",partySkin.heading);
@@ -46,9 +74,8 @@ public sealed partial class GamePlaceholder
         const float left=22,right=450,w=414;
         void Column(float x,string title)
         {
-            partySkin.Panel(new Rect(x,67,w,430),true);
-            partySkin.Banner(new Rect(x+7,74,w-14,41));
-            GUI.Label(new Rect(x+7,74,w-14,41),title,partySkin.onJade);
+            GUI.Label(new Rect(x+7,74,w-14,38),title,partySkin.strong);
+            StockLedger.Seam(x+10,112,w-20);
         }
         void Row(float x,int i,string label,string value,bool bold=false)
         {

@@ -127,6 +127,92 @@ internal static class BlueprintArt
         }
     }
 
+    // 工坊大卡把特性镶在原画的铜槽里。背包等小图仍用辨识度更高的旧圆环。
+    private static readonly Color32[] InlayColors={
+        new(54,129,109,255), new(70,113,149,255), new(184,96,32,255),
+        new(112,137,63,255), new(154,44,30,255), new(101,64,139,255),
+        new(34,134,162,255), new(166,65,97,255), new(181,126,32,255)
+    };
+    private static readonly Texture2D[] inlays=new Texture2D[1<<Sectors];
+    private static Texture2D Inlay(int mask)
+    {
+        if(inlays[mask]) return inlays[mask];
+        const int side=320;
+        const float radius=148;
+        // 每段取最近徽记所属的珐琅色。接缝为铜铆钉，不再覆盖整条原画金边。
+        var owners=new int[ArcCount];
+        for(int arc=0;arc<ArcCount;arc++)
+        {
+            float best=ArcCount;
+            for(int k=0;k<Sectors;k++)
+            {
+                if((mask&(1<<k))==0) continue;
+                float distance=Mathf.Abs(arc+.5f-2*k);
+                distance=Mathf.Min(distance,ArcCount-distance);
+                if(distance<best) { owners[arc]=k; best=distance; }
+            }
+        }
+        var pixels=new Color32[side*side];
+        for(int p=0;p<pixels.Length;p++)
+        {
+            float x=p%side+.5f-side/2,y=p/side+.5f-side/2;
+            float d=x*x+y*y;
+            if(d<137*137 || d>159*159) continue;
+            float r=Mathf.Sqrt(d)-radius;
+            float sector=Mathf.Repeat(Mathf.Atan2(x,y)*ArcCount/(2*Mathf.PI),ArcCount);
+            int i=Mathf.Min(ArcCount-1,(int)sector);
+            float u=sector-i;
+            float offset=Mathf.Min(u,1-u);
+            int adjacent=(i+(u<.5f?ArcCount-1:1))%ArcCount;
+            float light=.5f+.5f*(y-x)/209f;
+            var copper=Color.Lerp(new Color32(128,64,26,255),new Color32(255,218,137,255),light);
+            float edge=Mathf.Abs(r);
+            float width=6.6f;
+            Color c=Color.Lerp(Ink,InlayColors[owners[i]],.67f+.33f*light);
+            if(r>1 && r<3) c=Color.Lerp(c,Light,.32f);
+            if(edge>3.6f) c=edge>5.5f ? Ink : copper;
+            // 每个方向的短刻纹和分段处的菱形铜扣共用同一光源。
+            float diamond=offset*54+edge*.82f;
+            if(owners[adjacent]!=owners[i] && diamond<9)
+            {
+                width=11;
+                c=diamond>7.3f ? Ink : r>0 ? Light : copper;
+            }
+            else if(Mathf.Abs(u-.5f)*56+edge<3.8f) c=copper;
+            c.a=Mathf.Clamp01(width-edge);
+            if(c.a>0) pixels[p]=c;
+        }
+        return inlays[mask]=Layer(side,pixels);
+    }
+
+    internal static void DrawInFrame(Rect image,Texture2D icon,BlueprintTraits traits,float radius)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        if(traits.Count==0) { Draw(image,icon);return; }
+        int mask=0;
+        for(int i=0;i<traits.Count;i++) mask|=1<<((int)traits.At(i)-1);
+        var center=image.center;
+        float side=radius*320/148;
+        GUI.DrawTexture(new Rect(center.x-side/2,center.y-side/2,side,side),Inlay(mask));
+        Draw(image,icon);
+        if(!emblems) emblems=Resources.Load<Texture2D>("UI/BlueprintEmblems");
+        if(!emblems) return;
+        float badge=radius*.418f;
+        var original=GUI.color;
+        for(int i=0;i<traits.Count;i++)
+        {
+            int index=(int)traits.At(i)-1;
+            float angle=index*(2*Mathf.PI/Sectors);
+            var location=center+new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle))*radius;
+            var rect=new Rect(location.x-badge/2,location.y-badge/2,badge,badge);
+            GUI.color=original*new Color(.23f,.11f,.05f,.7f);
+            GUI.DrawTextureWithTexCoords(new Rect(rect.x,rect.y+1.5f,badge,badge),emblems,Cell(index));
+            GUI.color=original*new Color(1,.94f,.83f);
+            GUI.DrawTextureWithTexCoords(rect,emblems,Cell(index));
+        }
+        GUI.color=original;
+    }
+
     // 原画中心存在较多透明留白的图标。只裁展示 UV，保留物品原贴图与特性圆框的尺寸。
     public static void Draw(Rect area,Texture2D icon,BlueprintTraits traits=default,Rect? limits=null)
     {

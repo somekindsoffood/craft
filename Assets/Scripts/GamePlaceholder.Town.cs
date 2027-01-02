@@ -78,6 +78,7 @@ public sealed partial class GamePlaceholder
 
     private void VisitTownBuilding(int index)
     {
+        if(LessonBuildingLocked(index)) return;
         // 共用城镇入口，切换时清理上一栋建筑的临时选择，保留排队和交易进度。
         var city = cityInterfaceLocation;
         CloseLordChoice();
@@ -99,7 +100,7 @@ public sealed partial class GamePlaceholder
         recruitQuantity = 1;
         activeBuildingIndex = index;
         if (index == CityInfoSlot) ResetRegister();
-        if (index == TeamInfoSlot) SelectRosterTeam(activeTeam);
+        if (index == TeamInfoSlot) SelectRosterTeam(Learning ? playerTeams.Base : activeTeam);
         if (index == 1) EnterBlacksmith(false);
         if (index == EstatePage) ResetHoldingView();
     }
@@ -121,14 +122,17 @@ public sealed partial class GamePlaceholder
         var strip = new Rect(6, 12, TownRailWidth - 10, TownRailStep * count + 8 + (trade?37:0));
         bool enabled = GUI.enabled;
         if (rail && Event.current.isMouse && strip.Contains(Event.current.mousePosition)) GUI.enabled = false;
-        if (cityTool != CityTool.None)
+        using (EnterTownPage())
         {
-            PartySkin.Fill(new Rect(0,0,TownRailWidth,GameUi.Height),PartySkin.Dark);
-            DrawCityTool(new Rect(TownRailWidth,0,GameUi.Width-TownRailWidth,GameUi.Height));
+            if (cityTool != CityTool.None)
+            {
+                PartySkin.Fill(new Rect(0,0,TownRailWidth,GameUi.Height),PartySkin.Dark);
+                DrawCityTool(new Rect(TownRailWidth,0,GameUi.Width-TownRailWidth,GameUi.Height));
+            }
+            else if (tradeHallOpen) DrawTradeHall();
+            else if (blacksmithInterfaceOpen) DrawBlacksmithInterface();
+            else DrawCityInterface();
         }
-        else if (tradeHallOpen) DrawTradeHall();
-        else if (blacksmithInterfaceOpen) DrawBlacksmithInterface();
-        else DrawCityInterface();
         GUI.enabled = enabled;
         if (!rail || !cityInterfaceOpen) return;
 
@@ -145,6 +149,8 @@ public sealed partial class GamePlaceholder
             var cell = TownRailCell(slot);
             bool available = utility || (local || home && (i==1 || i==GuildPage || i==TeamInfoSlot || i==CityInfoSlot)) &&
                 (i!=GuildPage || playerTeams.BaseCity!=null);
+            bool locked=!utility && LessonBuildingLocked(i);
+            available &= !locked;
             bool hover = cell.Contains(Event.current.mousePosition);
             bool chosen = utility ? library && cityTool == CityTool.Encyclopedia :
                 cityTool == CityTool.None && current == i;
@@ -166,10 +172,16 @@ public sealed partial class GamePlaceholder
             string caption=utility ? (library ? "百科" : "系统") : i==CityInfoSlot ? "城市" : i==TeamInfoSlot ? "队伍" : i==GuildPage ? (home?"行会大厅":"行会分会") : BuildingNames[i];
             GUI.Label(new Rect(cell.x, cell.yMax - 19, cell.width, 18), caption, partySkin.level);
             GUI.color = old;
+            if(locked) LessonLock(art);
+            if(!utility && i==1) Mark(Hint.Home,cell);
+            if(!utility && i==TeamInfoSlot && available) Mark(Hint.Team,cell);
+            if(!utility && i==AdventurePage && available) Mark(Hint.District,cell);
+            if(!utility && i==4 && available) Mark(Hint.Market,cell);
+            if(!utility && i==2 && available) Mark(Hint.Hall,cell);
             if (!utility && Teaching && LessonBuilding == i && current != i && available)
                 Guide(cell, "点击左侧「" + caption + "」，直接切换建筑。", 15);
             if (hover && !available)
-                ScenePlaque(new Rect(strip.xMax + 6, cell.center.y - 15, 190, 30), "队伍抵达城市后可用", false);
+                ScenePlaque(new Rect(strip.xMax + 6, cell.center.y - 15, 190, 30), locked?"完成引导后开放":"队伍抵达城市后可用", false);
             if (GUI.Button(cell, GUIContent.none, GUIStyle.none) && available && !chosen)
             {
                 if (utility)
@@ -229,8 +241,8 @@ public sealed partial class GamePlaceholder
         if (inside) ShopFill(screen, new Color(.02f,.05f,.06f,.65f));
         if (!inside)
         {
-            if(playerTeams.BaseCity==null && GUI.Button(new Rect(screen.center.x-73,screen.yMax-68,146,42),
-                "设为基地",mapInfoButtonStyle)) SetBaseHere();
+            if(playerTeams.BaseCity==null && WorkshopChoice(new Rect(screen.center.x-73,screen.yMax-68,146,42),
+                "设为基地")) SetBaseHere();
             return;
         }
         DrawBuildingDetail(new Rect(TownRailWidth+8,12,screen.width-TownRailWidth-26,screen.height-24));

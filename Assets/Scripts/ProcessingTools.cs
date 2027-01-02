@@ -177,8 +177,8 @@ internal sealed class ProcessingPlan
                 if(needle && before<3 && gear.SocketLevel>=3 && (gear.processMarks&ProcessMark.Needle)==0)
                 {
                     gear.processMarks|=ProcessMark.Needle;
-                    if(gear.traits.Level(T.魔法)>=0 && gear.runeSlotCount<EquipmentProcessingRules.MaxRuneSlotCount)
-                    {gear.runeSlotCount++; result+="，符文槽 +1";}
+                    if(gear.traits.Level(T.魔法)>=0 && gear.magicCapacity<EquipmentProcessingRules.MaxMagicValue)
+                    {gear.magicCapacity++; result+="，魔力上限 +1";}
                     if(gear.traits.Level(T.时尚)>=0){gear.decorationPoints++;result+="，装饰点 +1";}
                 }
                 if(royal && gear.SocketLevel==5 && (gear.processMarks&ProcessMark.Crown)==0)
@@ -252,8 +252,8 @@ internal sealed class GemMix
         for(int i=0;i<3;i++)
         {
             float average=(float)totals[i]/n;
-            values[i]=Mathf.Clamp(Mathf.RoundToInt((plan?.inherit==true?
-                Mathf.Lerp(average,peaks[i],.3f):average)+skill),10,300);
+            values[i]=Mathf.Max(RawGemRules.MinAttributeValue,Mathf.RoundToInt((plan?.inherit==true?
+                Mathf.Lerp(average,peaks[i],.3f):average)+skill));
             if(values[i]<values[low]) low=i;
             if(values[i]>=values[high]) high=i;
         }
@@ -265,27 +265,23 @@ internal sealed class GemMix
             int add=i==0?plan.quality:i==1?plan.luster:plan.pattern;
             if(plan.moon) add+=i==low?30:-5;
             if(plan.prism) add+=i==low?25:i==high?-8:0;
-            values[i]=Mathf.Clamp(values[i]+add,10,300);
+            values[i]=Mathf.Max(RawGemRules.MinAttributeValue,values[i]+add);
         }
     }
-    internal float Chance(int i) => i==protectedIndex ? 0 : loss.ChanceWithTools(i,plan?.risk??1);
-    int Deduction(int i,int raw)
-    {
-        int points=loss.LossAfterProtection(i,raw);
-        return plan?.halve==true ? (points+1)/2 : points;
-    }
+    internal float Chance(int i) => i==protectedIndex ? 0 : loss.ChanceWithTools(plan?.risk??1);
+    int Deduction(int points) => plan?.halve==true ? (points+1)/2 : points;
     internal int Cut(int i,Func<int,int,int> roll)
     {
         if(plan==null) return loss.Roll(values[i],roll,i);
         if(i==protectedIndex || roll(0,100000)>=Mathf.RoundToInt(Chance(i)*1000)) return values[i];
-        return Math.Max(10,values[i]-Deduction(i,roll(loss.MinLoss,loss.MaxLoss+1)));
+        return Math.Max(10,values[i]-Deduction(roll(loss.MinLoss,loss.MaxLoss+1)));
     }
     internal string Description
     {
         get
         {
             string Line(int i)=>$"{GemCutRisk.AttributeName(i)}  {values[i]}    "+
-                (protectedIndex==i?"月辉补强 · 免损":$"损耗 {Chance(i):0.###}%    −{Deduction(i,loss.MinLoss)}～{Deduction(i,loss.MaxLoss)}");
+                (protectedIndex==i?"月辉补强 · 免损":$"损耗 {Chance(i):0.###}%    −{Deduction(loss.MinLoss)}～{Deduction(loss.MaxLoss)}");
             return Line(0)+"\n"+Line(1)+"\n"+Line(2)+$"\n双产 {plan?.twice??0}%    原石免耗 {plan?.free??0}%";
         }
     }

@@ -70,8 +70,65 @@ internal static class ItemIconAtlas
                 sheets[theme / 7], size * 7 + theme % 7, .72f + size * .08f);
     }
 
+    private static Texture2D shardAtlas;
+    private static Texture2D ShardAtlas => shardAtlas ? shardAtlas :
+        shardAtlas=Resources.Load<Texture2D>("UI/Items/ManaShardAtlas");
+
+    // 图集为四行，末两格分别为魔力、刻印槽。留出边缘避免缩小时相邻格串色。
+    private static readonly RectInt[] shardCells={
+        new(58,16,240,302), new(364,15,230,302), new(670,15,241,303), new(986,15,239,301),
+        new(53,324,238,305), new(352,325,243,303), new(671,326,247,302), new(976,330,249,296),
+        new(48,638,239,291), new(332,638,278,294), new(670,636,247,294), new(974,635,251,295),
+        new(48,939,238,297), new(353,940,241,296), new(675,953,216,278), new(957,955,278,277)
+    };
+    internal static void MagicStat(Rect rect,bool sockets) =>
+        PartySkin.DrawCutout(rect,ShardAtlas,shardCells[sockets ? 15 : 14]);
+
+    private static Texture2D resonanceSets;
+    internal static void Resonance(Rect area,RuneResonanceLevel level)
+    {
+        if(!level.Special)
+        {
+            PartySkin.DrawCutout(area,ShardAtlas,shardCells[level.IconIndex]);
+            return;
+        }
+        if(!resonanceSets) resonanceSets=Resources.Load<Texture2D>("UI/Items/ResonanceSets");
+        int i=level.IconIndex-ManaShard.Affinities;
+        PartySkin.DrawCutout(area,resonanceSets,new RectInt(69+i%3*480,17+i/3*512,440,478));
+    }
+
+    private static Texture2D shardNumbers;
+    private static readonly RectInt[] numberCells={
+        new(149,64,252,428),new(589,64,348,428),new(1084,64,348,428),
+        new(94,552,348,438),new(591,552,348,438),new(1085,552,348,438)
+    };
+
+    private static void DrawShard(Rect rect,ManaShard shard)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        float size=Mathf.Min(rect.width,rect.height);
+        PartySkin.DrawCutout(rect,ShardAtlas,shardCells[shard.affinity],size<40 ? 1f : .66f);
+        if(size<40) return;
+        // 容量与装备点数一样靠左上，右上留给交易价格。
+        if(!shardNumbers) shardNumbers=Resources.Load<Texture2D>("UI/Items/ShardNumbers");
+        float side=Mathf.Clamp(Mathf.Round(size*.20f),12,23);
+        float inset=PartySkin.EquipmentPadding(rect);
+        PartySkin.DrawCutout(new Rect(rect.x+inset,rect.y+inset,side,side),shardNumbers,numberCells[shard.capacity-1]);
+    }
+
     internal static bool TryDraw(Rect area, string id)
     {
+        if(DecorationDesign.TryRace(id,out var race))
+        {
+            DesignInsignia.Scroll(area,race);
+            return true;
+        }
+        if(ManaShard.Find(id) is ManaShard shard)
+        {
+            if(!ShardAtlas) return false;
+            DrawShard(area,shard);
+            return true;
+        }
         if (!icons.TryGetValue(id, out var icon)) return false;
         var texture = icon.sheet.Texture;
         if (!texture) return false;
@@ -82,6 +139,8 @@ internal static class ItemIconAtlas
 #if UNITY_EDITOR
     internal static bool HasIcon(string id)
     {
+        if(DecorationDesign.TryRace(id,out _)) return true;
+        if(ManaShard.Find(id) is ManaShard shard) return ShardAtlas && shard.affinity<shardCells.Length-2;
         if (!icons.TryGetValue(id, out var icon)) return false;
         var texture = icon.sheet.Texture;
         return texture && icon.cell.xMin >= 0 && icon.cell.yMin >= 0 &&
@@ -139,46 +198,78 @@ internal static class ItemIconAtlas
 }
 
 // 类别放左下，左上给需求标记，右下给数量。格子里已有名称时由调用方先扣除标题高度。
+// 同一张透明图集，按实际轮廓裁切。数字由界面绘制，不随贴图缩放。
+internal static class DesignInsignia
+{
+    private static Texture2D atlas;
+    private static Texture2D Atlas=>atlas ? atlas : atlas=Resources.Load<Texture2D>("UI/DesignInsignia");
+    private static readonly RectInt[] scrolls={
+        new(18,512,485,493),new(527,512,481,493),new(1033,512,484,493)
+    };
+    internal static void Filter(Rect r) =>
+        PartySkin.DrawCutout(r,Atlas,new RectInt(1043,12,470,466));
+    internal static void Scroll(Rect r,DecorationRace race) =>
+        PartySkin.DrawCutout(r,Atlas,scrolls[(int)race],.91f);
+}
+
 internal static class ItemKinds
 {
-    internal enum Kind { 无=-1, 基础材料, 加工品, 装备, 符文, 装饰品, 原石, 宝石, 图纸 }
+    internal enum Kind { 无=-1, 基础材料, 加工品, 装备, 符文, 装饰品, 原石, 宝石, 图纸, 特殊物品, 设计图 }
+    // 按原图轮廓取景，让窄瓶、剑尖和扁宝石在小角标中保持各自比例。
+    private static readonly RectInt[] cells =
+    {
+        new(36,56,359,342), new(487,24,280,388), new(859,24,369,379),
+        new(54,431,320,378), new(432,430,390,373), new(877,431,336,376),
+        new(24,876,382,321), new(427,839,392,388), new(851,841,370,373)
+    };
     private static Texture2D sheet;
     private static readonly Dictionary<string,Kind> byId=new();
     internal static Kind Identify(string id)
     {
         if (string.IsNullOrEmpty(id)) return Kind.无;
         if (byId.TryGetValue(id,out var known)) return known;
+        if (DecorationDesign.TryRace(id,out _)) return byId[id]=Kind.设计图;
         if (BlueprintOffer.Find(id)!=null) return byId[id]=Kind.图纸;
         if (EquipmentRegistry.Find(id)!=null) return byId[id]=Kind.装备;
         if (RuneRegistry.Find(id)!=null) return byId[id]=Kind.符文;
         if (GemRegistry.Find(id)!=null) return byId[id]=Kind.宝石;
-        return byId[id]=ItemRegistry.Find(id)?.type switch
+        // 行会凭证可能在第一次查询后才注册，不缓存未识别的物品。
+        var item=ItemRegistry.Find(id);
+        if(item==null) return Kind.无;
+        return byId[id]=item.type switch
         {
             ItemType.ProcessingSupply=>Kind.加工品,
-            ItemType.Rune=>Kind.符文,
+            ItemType.Rune or ItemType.ManaShard=>Kind.符文,
             ItemType.Decoration=>Kind.装饰品,
             ItemType.RawGem=>Kind.原石,
             ItemType.Gem=>Kind.宝石,
+            ItemType.Special=>Kind.特殊物品,
+            ItemType.Miscellaneous when TreasureChest.IsChest(id)=>Kind.特殊物品,
             ItemType t when CitySupply.Basic(t)=>Kind.基础材料,
             _=>Kind.无
         };
     }
 
     internal static string Hover(string id,string name) =>
-        Identify(id)==Kind.基础材料 ? $"{name}  ·  {ItemRegistry.Find(id).TypeLabel}" : name;
+        ManaShard.Find(id)?.Help ?? (Identify(id)==Kind.基础材料 ? $"{name}  ·  {ItemRegistry.Find(id).TypeLabel}" : name);
+
+    internal static string HoveredType { get; private set; }
+    internal static void ClearHover() => HoveredType=null;
 
     internal static void Draw(Rect rect,string id)
     {
-        if (Event.current.type==EventType.Repaint) Draw(rect,Identify(id));
+        if (Event.current.type==EventType.Repaint) Draw(rect,Identify(id),id);
     }
-    internal static void Draw(Rect rect,Kind kind)
+    internal static void Draw(Rect rect,Kind kind,string id=null)
     {
         float size=Mathf.Min(rect.width,rect.height);
         if (Event.current.type!=EventType.Repaint || kind==Kind.无 || size<26) return;
         if (!sheet) sheet=Resources.Load<Texture2D>("UI/ItemKinds");
         if (!sheet) return;
-        float side=Mathf.Clamp(Mathf.Round(size*.29f),12,25);
-        var badge=new Rect(rect.x+1,rect.yMax-side-1,side,side);
-        GUI.DrawTextureWithTexCoords(badge,sheet,new Rect((int)kind/8f,0,1f/8,1));
+        var badge=PartySkin.ItemBadge(rect,left:true);
+        if(kind==Kind.设计图) DesignInsignia.Filter(badge);
+        else PartySkin.DrawCutout(badge,sheet,cells[(int)kind],mirrorX:kind==Kind.装备);
+        if(GUI.enabled && badge.Contains(Event.current.mousePosition))
+            HoveredType=kind==Kind.符文 && ManaShard.Find(id)!=null ? "魔力残片" : kind.ToString();
     }
 }

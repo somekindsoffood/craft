@@ -11,9 +11,11 @@ public sealed partial class GamePlaceholder
     private bool DrawStorage(Rect panel)
     {
         storageTeam ??= activeTeam;
-        bool hidden = DisplayedBag.HideStorageControls;
-        float left = panel.x + 12, top = panel.y + 12;
-        GUI.Label(new Rect(left,top,116,32),"查看背包",partySkin.strong);
+        var displayed=DisplayedBag;
+        displayed.DrawStockBoard(panel,136,rules:displayed.GearTools!=null);
+        bool hidden = displayed.HideStorageControls;
+        float left = panel.x + 13, top = panel.y + 14;
+        GUI.Label(new Rect(left+9,top,105,32),"查看背包",partySkin.center);
         int index = 0;
         bool enabled = GUI.enabled;
         GUI.enabled = enabled && !hidden;
@@ -21,18 +23,18 @@ public sealed partial class GamePlaceholder
         {
             if (candidate.Bag == null || (candidate.IsBase && playerTeams.BaseCity == null)) continue;
             bool selected = DisplayedBag == candidate.Bag;
-            var slot = new Rect(left,top + 42 + index++ * 72,118,65);
-            if (partySkin.Button(slot, "",selected) && !selected)
+            var slot = new Rect(left,top + 45 + index++ * 72,116,65);
+            if (WorkshopChoice(slot, "",selected) && !selected)
             {
                 DisplayedBag.CloseDrag();
                 viewingBase = candidate.IsBase;
                 if (!viewingBase) storageTeam = candidate;
                 DisplayedBag.OpenAtFirstPage();
             }
-            var name = new Rect(slot.x+10,slot.y+5,slot.width-18,25);
-            GUI.Label(name,candidate.IsBase ? "基地仓库" : candidate.Name,selected ? partySkin.onJade : partySkin.strong);
+            var name = new Rect(slot.x+5,slot.y+6,slot.width-10,25);
+            GUI.Label(name,candidate.IsBase ? "基地仓库" : candidate.Name,selected ? partySkin.onJade : partySkin.center);
             name.y += 26;
-            GUI.Label(name,$"{candidate.Bag.Used} / {candidate.Bag.Capacity} 格",selected ? partySkin.onJade : partySkin.small);
+            GUI.Label(name,$"{candidate.Bag.Used}/{candidate.Bag.Capacity} 格",selected ? partySkin.onJade : partySkin.center);
         }
         GUI.enabled = enabled;
         panel.xMin += 136;
@@ -55,7 +57,7 @@ public sealed partial class GamePlaceholder
             var deposit = new Rect(x,top,172,32);
             if (Step is Lesson.Home or Lesson.Return && HaveCargo)
                 Guide(deposit,"把队伍收集的物资存入仓库。");
-            if (partySkin.Button(deposit,storageTeam.Name+"全部入库"))
+            if (WorkshopChoice(deposit,storageTeam.Name+"全部入库"))
                 if (!field.DepositAll(inventory)) notice = "仓库或材料已满，余下物资留队。";
             if (viewingBase)
             {
@@ -69,9 +71,13 @@ public sealed partial class GamePlaceholder
                 GUI.enabled = enabled;
             }
         }
-        else if (!bag.IsWarehouse)
+        else if (bag.IsWarehouse)
+            GUI.Label(new Rect(x,top,360,32),"基地仓库",partySkin.section);
+        else
             GUI.Label(new Rect(x,top,360,32),"队伍驻扎基地后可存取物品和扩容",partySkin.body);
-        return bag.Draw(panel,partySkin,false,atBase ? (viewingBase ? field : inventory) : null,balance:GoldBalance);
+        float offset=atBase ? 394 : bag.IsWarehouse ? 108 : 276;
+        return bag.Draw(panel,partySkin,false,atBase ? (viewingBase ? field : inventory) : null,
+            balance:GoldBalance,hintOffset:offset);
     }
 }
 
@@ -332,7 +338,7 @@ public sealed partial class GamePlaceholder
         float x = panel.x + 22f, y = panel.y;
         GUI.Label(new Rect(x,y+14,width-110,34),
             seam ? ev.SeamName(location.gathering) : challenge ? "守卫的宝箱" : "隐藏宝箱", headingStyle);
-        if (GUI.Button(new Rect(panel.xMax-76,y+12,62,30), "关闭", buttonStyle))
+        if (WorkshopChoice(new Rect(panel.xMax-76,y+12,62,30), "关闭"))
         {
             DeferDecision();
             return;
@@ -345,14 +351,14 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(x,y+124,width-44,25), challenge ? "选择挑战后立即开战，胜利获得宝箱。" :
             "关闭可稍后处理。放弃后无法再次获得。", smallStyle);
         float buttonWidth = (width - 68f) / 3;
-        if (GUI.Button(new Rect(x,y+172,buttonWidth,38), "稍后处理", buttonStyle)) DeferDecision();
-        if (GUI.Button(new Rect(x+buttonWidth+12,y+172,buttonWidth,38), "放弃", buttonStyle))
+        if (WorkshopChoice(new Rect(x,y+172,buttonWidth,38), "稍后处理")) DeferDecision();
+        if (WorkshopChoice(new Rect(x+buttonWidth+12,y+172,buttonWidth,38), "放弃"))
         {
             ev.Decide(location.gathering, team.Bag, false);
             decision = null;
         }
-        if (GUI.Button(new Rect(x+2*buttonWidth+24,y+172,buttonWidth,38),
-            challenge ? "挑战守卫" : seam ? "继续勘探" : "收取宝箱", buttonStyle))
+        if (WorkshopChoice(new Rect(x+2*buttonWidth+24,y+172,buttonWidth,38),
+            challenge ? "挑战守卫" : seam ? "继续勘探" : "收取宝箱"))
         {
             decision = null;
             if (challenge) BeginEventBattle(team, location);

@@ -6,6 +6,33 @@ internal sealed partial class PartySkin
 {
     readonly GUIStyle equipmentKey = Label(13, Teal, true);
 
+    internal GameItem DrawRuneSlots(Rect row,EquipmentItem gear,Func<string,Texture2D> icons,bool compact=false)
+    {
+        int count=gear.runeSlotCount;
+        if(!compact) GUI.Label(new Rect(row.x,row.y,100,row.height),$"符文槽位   {gear.runeSlotUsed}/{count}",equipmentKey);
+        if(count==0) return null;
+        float start=compact?0:100;
+        float size=Mathf.Min(compact?34:30,Mathf.Floor((row.width-start+3)/count)-3);
+        GameItem hover=null;
+        for(int i=0;i<count;i++)
+        {
+            var slot=new Rect(row.x+start+i*(size+3),row.center.y-size/2,size,size);
+            var rune=i<(gear.socketedRunes?.Count??0) ? gear.socketedRunes[i] : null;
+            if(rune==null)
+            {
+                var previous=GUI.color;
+                GUI.color=previous*new Color(1f,.96f,.88f,.44f);
+                ItemIconAtlas.MagicStat(slot,true);
+                GUI.color=previous;
+                continue;
+            }
+            var icon=icons?.Invoke(rune.definitionId);
+            if(icon) GUI.DrawTexture(Inset(slot,1),icon,ScaleMode.ScaleToFit);
+            if(GUI.enabled && slot.Contains(Event.current.mousePosition)) hover=rune;
+        }
+        return hover;
+    }
+
     // 用同一组行高计算布局和绘制，避免技能、共鸣或套装描述换行后被遮挡。
     internal sealed class EquipmentTip
     {
@@ -18,13 +45,14 @@ internal sealed partial class PartySkin
         readonly DecorationStyle style;
         readonly List<RuneResonanceLevel> resonances;
 
-        internal EquipmentTip(PartySkin skin, EquipmentItem gear, Func<string, Texture2D> icons, bool expanded, EquipmentItem baseline = null)
+        internal EquipmentTip(PartySkin skin, EquipmentItem gear, Func<string, Texture2D> icons, bool expanded, EquipmentItem baseline = null, string typeLabel = null)
         {
             this.skin = skin;
             this.gear = gear;
             this.icons = icons;
             this.expanded = expanded;
             basics = InventorySystem.EquipmentBasics(gear, expanded);
+            if (!string.IsNullOrEmpty(typeLabel) && !expanded) basics = "类型   " + typeLabel + "\n" + basics;
             stats = string.Join("    ", gear.HeroStats.FormatParts());
             if (baseline != null && gear != baseline)
             {
@@ -101,22 +129,7 @@ internal sealed partial class PartySkin
             if (icon) GUI.DrawTexture(new Rect(row.x, row.center.y - size/2, size, size), icon, ScaleMode.ScaleToFit);
         }
 
-        void Slots(Rect row)
-        {
-            int count = gear.runeSlotCount;
-            GUI.Label(new Rect(row.x, row.y, 100, row.height), count > 0 ? $"符文槽位   {gear.runeSlotUsed}/{count}" : "符文槽未开启", skin.equipmentKey);
-            if (count == 0) return;
-            float size = Mathf.Min(30, Mathf.Floor((row.width - 100) / count) - 3);
-            for (int i = 0; i < count; ++i)
-            {
-                Rect slot = new Rect(row.x + 100 + i * (size + 3), row.center.y - size / 2, size, size);
-                GameItem rune = i < (gear.socketedRunes?.Count ?? 0) ? gear.socketedRunes[i] : null;
-                Fill(slot, rune != null ? Teal : Rule, 5);
-                Fill(Inset(slot, 1), rune != null ? Cream : new Color32(235, 222, 194, 255), 4);
-                if (rune != null) Icon(Inset(slot, 1), rune, size - 2);
-                else GUI.Label(slot, "空", skin.small);
-            }
-        }
+        void Slots(Rect row) => skin.DrawRuneSlots(row,gear,icons);
 
         public float Summary(Rect box)
         {
@@ -154,6 +167,25 @@ internal sealed partial class PartySkin
                 if (rows.paint) skin.DrawSetCrest(new Rect(set.x, set.y, 36, 28), style);
             }
             return rows.Height;
+        }
+
+        // 交易弹窗固定在点击处，展开的详情放在同一滚动区，避免盖住成交按钮。
+        internal float TradeContents(Rect box)
+        {
+            if (!expanded) return Summary(box);
+            float y = box.y;
+            void Add(Func<Rect,float> section)
+            {
+                var part = new Rect(box.x, y, box.width, 0);
+                part.height = section(part);
+                if (box.height > 0) section(part);
+                y += part.height + 8;
+            }
+            Add(Summary);
+            Add(GemDetails);
+            Add(RuneDetails);
+            Add(SetDetails);
+            return y - box.y - 8;
         }
 
         float GemDetails(Rect box)
@@ -199,7 +231,7 @@ internal sealed partial class PartySkin
                     int magic=def.magic;
                     if(magic==4 && discounts>0){discounts--;magic--;}
                     int bonus=gear.runeTools?.RuneBoost(def,!seen.Add(def.id),origins)??0;
-                    string effect=def.BonusText+(bonus==0?"":$"  工具 {bonus:+0;-0}%");
+                    string effect=(def.HeroBonusText == def.BonusText ? def.BonusText : "英雄 "+def.HeroBonusText)+(bonus==0?"":$"  工具 {bonus:+0;-0}%");
                     Rect line = rows.Text($"{rune.displayName}    {type}    消耗 {magic} 魔力\n{effect}", skin.body, 48, 42);
                     if (rows.paint) Icon(line, rune, 39);
                 }
@@ -282,9 +314,10 @@ internal sealed partial class PartySkin
         }
     }
 
+    private readonly GameUi.HoverTimer gearHoverTimer=new();
     internal void DrawEquipmentTip(EquipmentItem gear, Rect bounds, Func<string, Texture2D> icons, EquipmentItem baseline = null)
     {
-        if (Event.current.type != EventType.Repaint) return;
+        if (ItemKinds.HoveredType!=null || !gearHoverTimer.Ready(gear?.instanceId)) return;
         new EquipmentTip(this, gear, icons, InventorySystem.EquipmentDetailsHeld, baseline).Draw(Inset(bounds, 8));
     }
 }

@@ -105,6 +105,7 @@ public sealed partial class GamePlaceholder
         foreach(var x in lot.goods)
         {
             if(BlueprintOffer.Find(x.item?.definitionId) is BlueprintOffer plan) inventory.Blueprints.Grant(plan.id);
+            else if(TreasureChest.IsChest(x.item?.definitionId)) TreasureChest.Award(inventory,x,craftBlessing);
             else inventory.Receive(x);
         }
         if(v.lines.Count==0 && v.wares.All(x=>x.sold)) visitors.Remove(v);
@@ -155,6 +156,8 @@ public sealed partial class GamePlaceholder
         if(left<=0) return true;
         foreach(var x in visitorStock ?? inventory.GetItems())
         {
+            if(Learning && line==apprentice.guests[2]?.deal?.units[0].Line &&
+                !LessonItemAllowed(apprentice.guests[2].deal.units[0].order,x)) continue;
             if(line.Matches(x,EquipmentQuality.Holy,true)) left-=x.quantity;
             if(left<=0) return true;
         }
@@ -166,11 +169,12 @@ public sealed partial class GamePlaceholder
             (u.Design?MatchingDesign(u)!=null:VisitLineReady(u.Line)));
     private List<InventoryItem> visitorStock;
     private DeliveryBatch PreviewVisit(Visitor v,EquipmentQuality cap=EquipmentQuality.Holy,bool extras=false,
-        Dictionary<InventoryItem,int> selected=null)
+        Dictionary<InventoryItem,int> selected=null,List<InventoryItem> previewStock=null)
     {
         var batch=new DeliveryBatch();
         var taken=new Dictionary<InventoryItem,int>();
-        var stock=inventory.GetItems();
+        // 同屏委托共用本次柜台绘制的库存，确认提交时仍重新读取背包。
+        var stock=previewStock??inventory.GetItems();
         // 委托报价由要求的品质和总数量确定，不随库存、分批交付或手选高品质物品变化。
         int sum=v.lines.Sum(line=>line.amount*(line.itemValue>0 ? line.itemValue :
             line.Gear is EquipmentDefinition d ? EquipmentQualityRules.Price(d.value,line.quality,0) :
@@ -179,8 +183,9 @@ public sealed partial class GamePlaceholder
         {
             int left=line.Left;
             if(left<=0) continue;
-            foreach(var x in stock.Where(x=>line.Matches(x,cap,extras))
-                .OrderBy(x=>x.equipment!=null?(int)x.equipment.quality:(int)x.item.quality).ThenBy(GuildBranch.Value))
+            foreach(var x in stock.Where(x=>line.Matches(x,cap,extras) && LessonItemAllowed(v,x))
+                .OrderByDescending(x=>PreferLessonFine(v) && x.equipment?.quality>=EquipmentQuality.Fine)
+                .ThenBy(x=>x.equipment!=null?(int)x.equipment.quality:(int)x.item.quality).ThenBy(GuildBranch.Value))
             {
                 taken.TryGetValue(x,out int used);
                 int available=x.quantity;
@@ -281,7 +286,9 @@ public sealed partial class GamePlaceholder
 
         }
         visitors.Remove(v);
+        CraftAudio.Play(Cue.CommissionReward);
         int amount=batch.quote;
+        CommissionPaid(amount,v.lines.Count>0?v.lines[0].id:null,v);
         EarnGold(amount);
         ledger.sales+=amount;
         string result=(recruit?v.hero.displayName+" 已加入驻军，":"")+$"金币 +{amount:N0}";

@@ -19,11 +19,13 @@ public sealed partial class GamePlaceholder
         u.done && !u.Active?"待追加":u.Active?(u.done?"可追加":"执行中")+" · 第 "+u.order.due+" 回合截止":
         u.Selling?"现货":$"接单后 {u.order.duration} 回合";
 
-    // 需求滚动区与操作栏各占固定宽度，连单进度留在滚动区外。
+    // 主需求固定对齐，气泡按实际附加项延长。操作栏始终避开最宽的一行。
     private readonly struct DealLayout
     {
-        public const float Width=1240, RowHeight=152, Gap=9;
-        private const float Footer=62, CardWidth=660, Tail=20;
+        public const float Width=1240, RowHeight=152, Actions=48, Gap=9;
+        public const float MainWidth=302, EndPadding=12;
+        private const float Footer=62, Tail=20;
+        private readonly VisitDeal deal;
         public readonly Rect tracker,viewport,content;
         public readonly float height;
         public float portraitX=>157;
@@ -31,21 +33,33 @@ public sealed partial class GamePlaceholder
 
         public DealLayout(VisitDeal deal,float height)
         {
+            this.deal=deal;
             this.height=height;
-            float rows=Mathf.Max(0,deal.units.Count*(RowHeight+Gap)-Gap+6);
+            float widest=CardWidth(0);
+            foreach(var unit in deal.units) widest=Mathf.Max(widest,CardWidth(unit.extras.Count));
+            float rows=Mathf.Max(0,deal.units.Sum(RowSize)-Gap+6);
             float visible=Mathf.Min(rows,height-Footer);
-            viewport=new Rect(318,Mathf.Floor((height-visible-Footer)/2),Tail+CardWidth+26,visible);
-            content=new Rect(0,0,Tail+CardWidth+4,rows);
-            tracker=new Rect(viewport.x+Tail,viewport.yMax+8,CardWidth,50);
+            viewport=new Rect(318,Mathf.Floor((height-visible-Footer)/2),Tail+widest+26,visible);
+            content=new Rect(0,0,Tail+widest+4,rows);
+            tracker=new Rect(viewport.x+Tail,viewport.yMax+8,widest,50);
         }
 
-        // 行坐标相对滚动内容，操作菜单使用窗口坐标。
-        public Rect Row(int index)=>new(Tail,index*(RowHeight+Gap),CardWidth,RowHeight);
+        private static float CardWidth(int extras)=>MainWidth+EndPadding+(extras switch {0=>0,1=>210,_=>346});
 
-        public Rect Choices(int index,int count,bool group=false,float scroll=0)
+        // 行坐标相对滚动内容，操作菜单使用窗口坐标。
+        private static float RowSize(VisitUnit u)=>RowHeight+Gap+(u.Selling?0:Actions);
+        public Rect Row(int index)
+        {
+            float top=0;
+            for(int i=0;i<index;i++) top+=RowSize(deal.units[i]);
+            var u=deal.units[index];
+            return new Rect(Tail,top,CardWidth(u.extras.Count),RowSize(u)-Gap);
+        }
+
+        public Rect Choices(int index,int count,float scroll)
         {
             float y=viewport.y+Row(index).center.y-scroll;
-            float h=count*53-7+(group?9:0);
+            float h=count*53-7;
             return new Rect(viewport.xMax+10,Mathf.Clamp(y-h/2,57,height-h-42),198,h);
         }
     }
@@ -69,14 +83,18 @@ public sealed partial class GamePlaceholder
         if(Event.current.type!=EventType.Repaint) return;
         var point=pointerX.HasValue ? new Vector2(Mathf.Clamp(pointerX.Value,box.x+31,box.xMax-31),down?box.yMax-4:box.y+4) :
             up?new Vector2(box.center.x,box.y+4):new Vector2(box.x+4,box.center.y);
-        Color rim=selected?new Color32(65,164,134,255):hover?LitBrass:PaperGold;
+        Color rim=selected?new Color32(239,163,51,255):hover?LitBrass:PaperGold;
         Color fill;
         if(unit?.Selling==true)
         {
             rim=selected?new Color32(35,101,164,255):hover?new Color32(98,170,213,255):SaleRim;
             fill=selected?new Color32(165,211,245,255):hover?new Color32(218,239,255,255):SalePaper;
         }
-        else if(accepted || unit?.Active==true) fill=hover?new Color32(214,247,195,255):new Color32(189,233,177,255);
+        else if(accepted || unit?.Active==true)
+        {
+            rim=selected?new Color32(8,106,63,255):hover?new Color32(28,231,110,255):new Color32(16,161,80,255);
+            fill=hover?new Color32(164,255,157,255):new Color32(125,246,139,255);
+        }
         else fill=selected?new Color32(255,246,199,255):hover?new Color32(255,250,229,255):BubblePaper;
         PartySkin.Fill(new Rect(box.x+1,box.y+4,box.width,box.height),new Color32(20,10,4,125),26);
         void Layer(float inset,Color tint)
@@ -86,7 +104,7 @@ public sealed partial class GamePlaceholder
         }
         Layer(0,BubbleEdge);
         Layer(2,rim);
-        Layer(selected?6:4,fill);
+        Layer(selected?7:accepted || unit?.Active==true?5:4,fill);
     }
 
     private void SelectDemand(int index)
@@ -110,6 +128,7 @@ public sealed partial class GamePlaceholder
         GUI.BeginGroup(box);
         try
         {
+            Mark(Hint.Close,LedgerCloseArea(new Rect(Vector2.zero,box.size),62));
             if(PageCloseButton(new Rect(Vector2.zero,box.size))) {BackFromVisit();return;}
             GuestPortrait(v,layout.portraitX,layout.height);
             if(visitHeroDetails)
@@ -124,6 +143,7 @@ public sealed partial class GamePlaceholder
                 var reply=AtCenter(new Vector2(layout.portraitX+496,layout.height/2),602,172);
                 SpeechPaper(reply);
                 GUI.Label(new Rect(reply.x+20,reply.y+15,562,64),v.hero.displayName+" 已收到全部货物，是否邀请加入驻军？\n报酬已结清，关闭后可以稍后决定。",partySkin.center);
+                Mark(Hint.Join,new Rect(reply.x+83,reply.y+97,206,46));
                 if(partySkin.Button(new Rect(reply.x+83,reply.y+97,206,46),"邀请加入",true)) VisitFeedback(ResolveGuest(v,true));
                 else if(partySkin.Button(new Rect(reply.x+312,reply.y+97,206,46),"告别")) VisitFeedback(ResolveGuest(v,false));
                 return;
@@ -136,10 +156,14 @@ public sealed partial class GamePlaceholder
                 for(int i=0;i<d.units.Count;i++)
                 {
                     Rect row=layout.Row(i);
+                    if(row.yMax<=visitScroll.y || row.y>=visitScroll.y+layout.viewport.height) continue;
+                    var unit=d.units[i];
                     bool hover=GUI.enabled && inside && row.Contains(ev.mousePosition);
-                    SpeechPaper(row,demandPopup && demandIndex==i,hover,unit:d.units[i]);
-                    DemandCard(row,v,d.units[i],hover);
-                    if(GUI.Button(row,GUIContent.none,GUIStyle.none))
+                    SpeechPaper(row,demandPopup && demandIndex==i,hover,unit:unit);
+                    var terms=new Rect(row.x,row.y,row.width,DealLayout.RowHeight);
+                    DemandCard(terms,v,unit,hover);
+                    if(!unit.Selling && DrawDeliveryActions(row,v,i)) return;
+                    if(GUI.Button(terms,GUIContent.none,GUIStyle.none))
                     {
                         SelectDemand(i);
                         return;
@@ -247,8 +271,8 @@ public sealed partial class GamePlaceholder
         if(hover)
             craftTip=(u.Selling?"访客出售":u.kind==DemandKind.加工?"来料加工":"采购委托")+" · "+UnitStatus(u)+"\n"+u.Caption;
         int n=u.extras.Count;
-        float split=n==0?row.xMax-12:row.x+(n==1?360:302);
-        float pitch=(row.xMax-split-12)/Math.Max(1,n);
+        float split=row.x+DealLayout.MainWidth;
+        float pitch=(row.xMax-split-DealLayout.EndPadding)/Math.Max(1,n);
         for(int j=0;j<=n;j++)
         {
             var extra=j==0?null:u.extras[j-1];
@@ -259,6 +283,7 @@ public sealed partial class GamePlaceholder
             float rewards=j==0?98:n==1?94:74;
             float start=left+(width-side-rewards)*.5f;
             var icon=new Rect(start,row.center.y-side/2,side,side);
+            Mark(extra==null?Hint.Main:Hint.Extra,icon);
             DrawTerm(icon,u,extra);
             DrawTermRewards(new Rect(icon.xMax+3,row.y+9,rewards-6,row.height-18),v.deal,u,extra,hover);
             if(hover && icon.Contains(Event.current.mousePosition))
@@ -275,7 +300,7 @@ public sealed partial class GamePlaceholder
             if(u.drawing==null) return Bundle(u.Sale)+"\n购买需 "+u.Price+" 金币";
             var sketch=u.drawing;
             return sketch.title+" · "+sketch.uses+" 次\n"+string.Join("\n",sketch.targets.Select((id,i)=>
-                DecorationRegistry.Find(id).displayName+" +"+sketch.boosts[i]+"%"));
+                DecorationRegistry.Find(id).displayName+" +"+sketch.StyleBoost(i).ToString("0.##")+"%"));
         }
         string info=u.Caption+"\n"+UnitStatus(u);
         if(u.Active) info+=$" · 已交 {u.Line.delivered}/{u.Line.amount}";
@@ -301,10 +326,11 @@ public sealed partial class GamePlaceholder
                 ItemKinds.Draw(icon,ItemKinds.Kind.装备);
                 DemandMark(icon,line.id);
             }
+            else if(u.Design) DrawResource(icon,DecorationDesign.Id((DecorationRace)line.target));
             else DrawResource(icon,line.id);
             n=x?.amount??(line.amount-(u.done?u.extras.Where(a=>a.kind==ExtraKind.追加).Sum(a=>a.amount):0));
         }
-        else if(x==null && u.drawing!=null) DrawResource(icon,$"deco_item_{(int)u.drawing.race}_4");
+        else if(x==null && u.drawing!=null) DrawResource(icon,DecorationDesign.Id(u.drawing.race));
         else if(x==null || x.offer!=null)
         {
             var goods=(x?.offer??u.Sale).goods;
@@ -348,7 +374,8 @@ public sealed partial class GamePlaceholder
         int coins=basic?(u.Selling?-u.Price:u.Price):x.offer!=null?-x.offer.price:x.kind==ExtraKind.贡献?0:x.coins;
         int credit=basic?(u.Selling||u.order.office==null?0:d.BaseCredit(u.order)):x.credit;
         int fame=basic && !u.Selling && u.order.office!=null?u.order.fame:0;
-        int charge=paid||u.closed?0:basic?u.BaseCharge+(d.Bases==0?d.firstBonus:0):u.ExtraCharge(x);
+        int charge=paid||u.closed?0:VisitorBook.ChargeReward(
+            basic?u.BaseCharge+(d.Bases==0?d.firstBonus:0):u.ExtraCharge(x),NegotiationBonus);
         int count=(coins!=0?1:0)+(credit>0?1:0)+(fame>0?1:0)+(charge>0?1:0)+(hidden?1:gifts.Count);
         if(count==0) return;
         float step=Mathf.Min(32,rect.height/count);
@@ -360,7 +387,7 @@ public sealed partial class GamePlaceholder
             if(amount==0) return;
             var cell=new Rect(rect.x,top,rect.width,step);
             top+=step;
-            string label=gift!=null?"*"+amount:(sign==Seal.MagicPower?"+":"")+amount;
+            string label=gift!=null?"*"+amount:(sign==Seal.Interaction?"+":"")+amount;
             float size=Mathf.Clamp(Mathf.Min(step-1,rect.width-label.Length*7-2),15,27);
             var mark=new Rect(cell.x,cell.center.y-size/2,size,size);
             if(gift!=null) GuildIcon(mark,gift); else HallGlyph(mark,sign);
@@ -374,7 +401,7 @@ public sealed partial class GamePlaceholder
         Reward(Seal.Standing,fame,"声望");
         if(hidden) Reward(Seal.Chest,1,"神秘谢礼");
         else foreach(var item in gifts) Reward(Seal.Loot,item.quantity,"",item);
-        Reward(Seal.MagicPower,charge,"完成后恢复互动充能");
+        Reward(Seal.Interaction,charge,"完成后恢复互动充能");
     }
 
     private GUIStyle rewardNumber;

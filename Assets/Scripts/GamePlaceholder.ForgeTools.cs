@@ -1,127 +1,313 @@
 using UnityEngine;
+using SlotGrid = InventorySystem.SlotGrid;
 
 public sealed partial class GamePlaceholder
 {
     private bool forgeToolsOpen;
-    private int forgeSlot;
-    private char forgeTab='主';
+    private int forgeSlot = -1; // -1 为主工具，其余为当前工具的模块槽序号。
+    private bool includeLockedParts;
     private Vector2 forgeCatalogScroll;
     private string forgeMessage;
 
-    private void ForgeTab(char tab)
+    private static ForgePart[] StationParts(BlacksmithFunction station) => station switch
     {
-        forgeTab=tab;
-        forgeCatalogScroll=Vector2.zero;
+        BlacksmithFunction.Processing => ForgePart.ProcessingParts,
+        BlacksmithFunction.Enchanting => ForgePart.MagicParts,
+        _ => ForgePart.All
+    };
+
+    // 各图集按存档编号顺序排列。使用原图透明轮廓的外接矩形，避免相邻部件露边。
+    private sealed class ToolSheet
+    {
+        private readonly string path;
+        private readonly RectInt[] cells;
+        private Texture2D texture;
+
+        internal ToolSheet(string path, params RectInt[] cells)
+        {
+            this.path=path;
+            this.cells=cells;
+        }
+
+        internal void Draw(Rect area,int index)
+        {
+            if(!texture) texture=Resources.Load<Texture2D>(path);
+            PartySkin.DrawCutout(area,texture,cells[index],.88f);
+        }
     }
 
+    private static readonly ToolSheet AtelierTools = new("UI/AtelierTools",
+        new RectInt(9,21,233,226), new RectInt(273,15,219,233), new RectInt(519,9,238,242), new RectInt(780,7,229,244), new RectInt(1038,13,226,238), new RectInt(1299,7,220,246),
+        new RectInt(6,263,244,238), new RectInt(269,265,231,235), new RectInt(519,269,240,236), new RectInt(771,263,248,246), new RectInt(1032,283,244,216), new RectInt(1290,262,241,246),
+        new RectInt(8,524,237,235), new RectInt(287,520,195,238), new RectInt(517,516,236,246), new RectInt(784,514,212,248), new RectInt(1032,525,240,230), new RectInt(1287,525,241,227),
+        new RectInt(9,774,230,241), new RectInt(254,778,252,239), new RectInt(526,779,225,238), new RectInt(753,780,266,236), new RectInt(1032,779,236,235), new RectInt(1293,772,231,246));
+
+    private static readonly ToolSheet AtelierForge = new("UI/AtelierForge",
+        new RectInt(24,16,188,190), new RectInt(235,27,185,165), new RectInt(429,10,195,202), new RectInt(643,12,184,190), new RectInt(843,10,173,199), new RectInt(1046,9,195,191),
+        new RectInt(11,233,199,171), new RectInt(221,219,197,189), new RectInt(427,220,199,188), new RectInt(639,226,186,182), new RectInt(843,225,189,187), new RectInt(1049,237,200,167),
+        new RectInt(13,428,191,195), new RectInt(220,443,200,157), new RectInt(431,427,191,192), new RectInt(636,422,193,189), new RectInt(840,436,191,165), new RectInt(1047,433,205,178),
+        new RectInt(11,628,201,199), new RectInt(230,627,174,199), new RectInt(424,633,201,187), new RectInt(643,633,175,187), new RectInt(841,628,197,191), new RectInt(1053,626,198,201),
+        new RectInt(20,827,177,201), new RectInt(224,835,184,191), new RectInt(448,832,154,194), new RectInt(636,832,186,194), new RectInt(839,834,195,191), new RectInt(1041,831,214,193),
+        new RectInt(11,1030,200,202), new RectInt(218,1037,204,183), new RectInt(437,1034,177,192));
+
+    private static readonly ToolSheet AtelierCut = new("UI/AtelierCut",
+        new RectInt(17,12,197,223), new RectInt(241,18,210,211), new RectInt(468,16,215,219), new RectInt(702,10,205,225), new RectInt(930,13,203,218), new RectInt(1166,12,191,220),
+        new RectInt(16,254,197,210), new RectInt(246,250,196,212), new RectInt(465,267,221,190), new RectInt(715,262,182,190), new RectInt(930,253,200,207), new RectInt(1156,251,205,200),
+        new RectInt(13,477,207,212), new RectInt(247,481,200,201), new RectInt(459,489,224,192), new RectInt(694,487,212,186), new RectInt(921,474,218,212), new RectInt(1151,489,219,192),
+        new RectInt(9,704,213,202), new RectInt(237,706,213,199), new RectInt(460,707,221,198), new RectInt(699,693,197,215), new RectInt(918,697,219,210), new RectInt(1156,699,194,215),
+        new RectInt(9,926,217,212), new RectInt(238,928,210,203), new RectInt(470,930,194,201), new RectInt(695,922,200,213), new RectInt(921,925,218,210));
+
+    private static readonly ToolSheet AtelierArcane = new("UI/AtelierArcane",
+        new RectInt(21,9,189,215), new RectInt(245,8,213,215), new RectInt(478,7,195,212), new RectInt(696,7,212,217), new RectInt(936,16,201,207), new RectInt(1162,12,206,216),
+        new RectInt(11,247,206,206), new RectInt(240,242,218,209), new RectInt(469,239,213,216), new RectInt(693,243,209,212), new RectInt(923,238,220,215), new RectInt(1168,240,198,214),
+        new RectInt(9,465,212,209), new RectInt(252,467,172,217), new RectInt(480,466,172,216), new RectInt(697,467,201,211), new RectInt(931,469,203,209), new RectInt(1154,483,214,184),
+        new RectInt(16,696,201,213), new RectInt(236,693,204,211), new RectInt(464,696,215,210), new RectInt(693,696,217,210), new RectInt(945,694,181,212), new RectInt(1164,687,196,225),
+        new RectInt(6,929,216,209), new RectInt(248,927,192,211), new RectInt(477,913,191,226), new RectInt(693,919,218,220), new RectInt(936,919,185,220), new RectInt(1151,919,219,220));
+
+    internal static void DrawToolPart(Rect area,ForgePart part)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        int id=(int)part.id;
+        if(part.Main)
+        {
+            int index=id>=200 ? id-200+16 : id>=100 ? id-100+8 : id-1;
+            AtelierTools.Draw(area,index);
+        }
+        else if(id>=208) AtelierArcane.Draw(area,id-208);
+        else if(id>=108) AtelierCut.Draw(area,id-108);
+        else AtelierForge.Draw(area,id-9);
+    }
+
+    private void ResetToolPicker(BlacksmithFunction station)
+    {
+        var rack=blacksmithWorkshop.RackFor(station);
+        int first=System.Array.IndexOf(rack.modules,ForgeId.空);
+        PickToolSlot(first>=0 ? first : rack.modules.Length>0 ? 0 : -1);
+        includeLockedParts=false;
+    }
+
+    private void PickToolSlot(int slot)
+    {
+        forgeSlot=slot;
+        forgeCatalogScroll=Vector2.zero;
+        forgeMessage=null;
+    }
+
+    private void FitToolPart(BlacksmithFunction station,ForgeId id,int slot)
+    {
+        if(blacksmithWorkshop.ChangeForge(id,slot,out var message,station) && slot<0)
+            ResetToolPicker(station);
+        forgeMessage=message;
+    }
+
+    internal static string ToolTipFor(ForgePart part)
+    {
+        string slots=part.Main ? $"\n产能 {part.capacity:+0;-0;0}   维护 {part.upkeep} 金币 / 回合\n模块槽  {string.Join(" · ",part.slots.ToCharArray())}" : "";
+        return $"{part.Name}  ·  {part.tier} 阶{ForgePart.Kind(part.kind)}  ·  工匠 {part.Level} 级{slots}\n{part.text}";
+    }
+
+    private GUIStyle toolCaption,toolTitle,toolEffect;
+    private ForgePart describedTool;
+    private float descriptionWidth;
+    private GUIContent toolDescription;
+
+    // 按效果分句换行，保证加成和百分数在同一行。
+    private GUIContent ToolBonusText(ForgePart tool, float width)
+    {
+        if (describedTool == tool && Mathf.Approximately(width, descriptionWidth)) return toolDescription;
+        describedTool = tool;
+        descriptionWidth = width;
+        string text = tool.text;
+        var result = new System.Text.StringBuilder();
+        int line = 0, clause = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (i + 1 < text.Length && text[i] is not ('，' or '。' or '、' or '；')) continue;
+            if (clause > line && toolEffect.CalcSize(new GUIContent(text.Substring(line,i+1-line))).x > width)
+            {
+                result.AppendLine(text.Substring(line,clause-line));
+                line = clause;
+            }
+            clause = i + 1;
+        }
+        result.Append(text.Substring(line));
+        return toolDescription = new GUIContent(result.ToString());
+    }
     private void DrawForgeTools(Rect area,BlacksmithFunction station)
     {
         var shop=blacksmithWorkshop;
-        bool magic=station==BlacksmithFunction.Enchanting, processing=station==BlacksmithFunction.Processing;
         var rack=shop.RackFor(station);
-        var parts=magic?ForgePart.MagicParts:processing?ForgePart.ProcessingParts:ForgePart.All;
-        bool unlocked=magic?shop.CanChangeMagic:processing?shop.CanChangeProcessing:shop.CanChangeForge;
-        var tool=rack.Main;
-        forgeSlot=Mathf.Clamp(forgeSlot,0,Mathf.Max(0,rack.modules.Length-1));
-        float left=Mathf.Clamp(area.width*.33f,340,430);
-        var current=new Rect(area.x,area.y,left,area.height);
-        partySkin.Panel(current,true);
-        float x=current.x+16, y=current.y+14, w=current.width-32;
-        DrawBenchIcon(new Rect(x,y,48,48),station);
-        GUI.Label(new Rect(x+56,y,w-56,28),tool==null ? "未装配主工具" : $"{tool.tier}阶   {tool.Name}",partySkin.heading);
-        GUI.Label(new Rect(x+56,y+29,w-56,24),$"产能 {rack.Capacity:+0;-0;0} / 回合     维护 {rack.Upkeep} 金币",partySkin.strong);
-        GUI.Label(new Rect(x,y+58,w,78),tool?.text??"可直接使用全部已学工艺。完成委托、探索或开启宝箱可获得工具。",partySkin.body);
-        if(tool!=null && unlocked && partySkin.Button(new Rect(x+w-85,y,85,28),"卸下"))
+        if(forgeSlot>=rack.modules.Length) PickToolSlot(-1);
+        bool unlocked=station switch
         {
-            shop.ChangeForge(ForgeId.空,-1,out forgeMessage,station);
+            BlacksmithFunction.Enchanting => shop.CanChangeMagic,
+            BlacksmithFunction.Processing => shop.CanChangeProcessing,
+            _ => shop.CanChangeForge
+        };
+        bool desk=WorkshopCards.Desk;
+        var ink=new Color(.22f,.115f,.058f);
+        toolCaption??=PartySkin.Label(14,ink,true,true);
+        toolTitle??=PartySkin.Label(18,ink,true,true);
+        var left=Rect.MinMaxRect(area.x+area.width*.023f,area.y+area.height*.062f,
+            area.x+area.width*.30f,area.yMax-area.height*.065f);
+        var right=Rect.MinMaxRect(area.x+area.width*.354f,area.y+area.height*.046f,
+            area.xMax-area.width*.04f,area.yMax-area.height*.068f);
+        if(!desk) partySkin.Panel(PartySkin.Inset(left,-8),true);
+        if(DrawToolRack(left,station,rack,unlocked)) return;
+
+        bool main=forgeSlot<0;
+        char kind=main ? '主' : rack.Main.slots[forgeSlot];
+        string heading=main ? "更换主工具" : ForgePart.Kind(kind)+"模块";
+        var header=new Rect(right.x,right.y,right.width,area.height*.116f);
+        GUI.Label(new Rect(header.x,header.y,140,header.height*.53f),heading,desk ? toolTitle : partySkin.center);
+        var filter=new Rect(header.x+150,header.y+header.height*.27f-15,96,31);
+        for(int i=0;i<2;i++)
+        {
+            if(WorkshopChoice(filter,i==0?"已拥有":"全部",includeLockedParts==(i==1)))
+            {
+                includeLockedParts=i==1;
+                forgeCatalogScroll=Vector2.zero;
+                forgeMessage=null;
+            }
+            filter.x+=102;
+        }
+        GoldWithAmount(new Rect(header.xMax-108,header.y+header.height*.27f-20,38,38),gold,100,"持有金币");
+        var line=new Rect(header.x,header.center.y,header.width,header.height*.48f);
+        string hint=main ? "更换主工具会收回原有模块" : $"第 {forgeSlot+1} 槽   ·   最高 {rack.Main.tier} 阶   ·   同名模块限装一件";
+        string note=unlocked ? forgeMessage??$"工匠 {shop.ForgeLevel} 级     ·     {hint}" : "本回合已消耗产能或队列未清空，暂时无法更换";
+        GUI.Label(line,note,desk ? toolCaption : partySkin.center);
+
+        var parts=StationParts(station);
+        bool Listed(ForgePart p) => p.Main==main && (kind=='万' || p.kind==kind) &&
+            (includeLockedParts || rack.owned.Contains(p.id) && (main || rack.Fits(p,forgeSlot)));
+        int count=0;
+        foreach(var p in parts) if(Listed(p)) count++;
+        var view=right;
+        view.yMin=area.y+area.height*.211f;
+        if(count==0)
+        {
+            WoodLabel(new Rect(view.x,view.center.y-20,view.width,40),main ? "尚未获得主工具，可切换到「全部」查看" :
+                "暂无适合此槽位的模块，可切换到「全部」查看",partySkin.center,false,true);
             return;
         }
-        if (rack.main==ForgeId.泰坦锻造机)
-            GUI.Label(new Rect(x,y+125,w,24),$"连续生产   {EquipmentRegistry.Find(rack.lastRecipe)?.displayName ?? "未开始"}   {rack.consecutive}/5",partySkin.strong);
-        GUI.Label(new Rect(x,y+154,w,26),tool==null?"装配主工具后开启模块槽":"模块槽    ·    点击选择安装位置",partySkin.section);
-        float step=Mathf.Clamp((current.height-314)/5,45,65);
-        bool enabled=GUI.enabled;
-        for(int i=0;i<rack.modules.Length;i++)
-        {
-            var m=ForgePart.Get(rack.modules[i]);
-            float sy=y+189+step*i;
-            Rect btn=new Rect(x,sy,w-77,37);
-            if(partySkin.Button(btn,$"{i+1}   {ForgePart.Kind(tool.slots[i])}   ·   {m?.Name ?? "空槽"}",i==forgeSlot))
-            {
-                forgeSlot=i;
-                ForgeTab(tool.slots[i]=='万' ? '专' : tool.slots[i]);
-                forgeMessage=null;
-            }
-            if(m!=null && btn.Contains(Event.current.mousePosition)) craftTip=m.Name+"\n"+m.text;
-            GUI.enabled=enabled && unlocked && m!=null;
-            if(partySkin.Button(new Rect(x+w-71,sy,71,37),"卸下"))
-                shop.ChangeForge(ForgeId.空,i,out forgeMessage,station);
-            GUI.enabled=enabled;
-        }
-        GUI.Label(new Rect(x,current.yMax-106,w,90),
-            "模块位阶不能超过主工具，同名只装一件。万用槽接受任意类型。换主工具会卸下全部模块。"+(magic||processing?"\n":"泰坦连产计数会重置。\n")+
-            (unlocked ? "当前可以更换，工具和模块永久保留。" : "暂时锁定，须本回合未使用该组产能且队列为空。"),partySkin.body);
 
-        Rect right=new Rect(current.xMax+14,area.y,area.width-left-14,area.height);
-        string tabs=magic?"主动刻符饰绘专":processing?"主动研钻晶专":"主动材精专";
-        float tabWidth=(right.width-202)/tabs.Length;
-        for(int i=0;i<tabs.Length;i++)
+        var grid=EnchantGrid(view,count,out var content);
+        forgeCatalogScroll.y=Mathf.Clamp(forgeCatalogScroll.y,0,Mathf.Max(0,content.height-view.height));
+        bool inside=GUI.enabled && view.Contains(Event.current.mousePosition);
+        ForgePart pick=null;
+        forgeCatalogScroll=GUI.BeginScrollView(view,forgeCatalogScroll,content);
+        int index=0;
+        foreach(var p in parts)
         {
-            char c=tabs[i];
-            if(partySkin.Button(new Rect(right.x+i*tabWidth,right.y,tabWidth-6,36),ForgePart.Kind(c),forgeTab==c))
-            {
-                ForgeTab(c);
-                if(tool!=null && c!='主' && tool.slots[forgeSlot]!='万' && tool.slots[forgeSlot]!=c)
-                {
-                    int target=tool.slots.IndexOf(c);
-                    if(target<0) target=tool.slots.IndexOf('万');
-                    if(target>=0) forgeSlot=target;
-                }
-                forgeMessage=null;
-            }
-        }
-        GoldBalance(new Rect(right.xMax-194,right.y,190,36));
-        string context=forgeTab=='主' ? "选择主工具" :
-            tool==null ? "需先装配主工具" : tool.slots[forgeSlot]!=forgeTab && tool.slots[forgeSlot]!='万' ? "当前主工具没有匹配槽位" : $"目标   {forgeSlot+1} 号{ForgePart.Kind(tool.slots[forgeSlot])}槽";
-        GUI.Label(new Rect(right.x+6,right.y+40,right.width-12,30),
-            forgeMessage ?? $"工匠 Lv.{shop.ForgeLevel}     {context}     ·     委托、战斗、宝箱或黑市解锁",partySkin.strong);
-
-        Rect view=right;
-        view.yMin+=75;
-        int count=0;
-        foreach(var p in parts) if(p.kind==forgeTab) count++;
-        float row=magic && forgeTab=='主' ? 148 : forgeTab=='主' ? 119 : 91;
-        float width=view.width-20;
-        forgeCatalogScroll=GUI.BeginScrollView(view,forgeCatalogScroll,new Rect(0,0,width,count*row));
-        float top=0;
-        foreach(var part in parts)
-        {
-            if(part.kind!=forgeTab) continue;
-            bool worn=part.Main ? rack.main==part.id : System.Array.IndexOf(rack.modules,part.id)>=0;
-            bool owned=rack.owned.Contains(part.id);
-            bool fits=part.Main || rack.Fits(part,forgeSlot);
-            Rect tile=new Rect(0,top,width,row-6);
-            partySkin.Tile(tile,worn,tile.Contains(Event.current.mousePosition));
-            if(tile.Contains(Event.current.mousePosition)) craftTip=part.Name+"\n"+part.text+"\n来源  "+(part.Main?"工匠成长、完美谢礼、营地、地下城、宝箱":"访客与行会委托、野外战斗、宝箱");
-            GUI.Label(new Rect(16,top+6,width-184,28),
-                $"{part.tier}阶    {part.Name}      ·      工匠 Lv.{part.Level}",partySkin.section);
-            if(part.Main)
-                GUI.Label(new Rect(16,top+34,width-184,23),$"日产能 +{part.capacity}     模块槽   {string.Join(" · ",part.slots.ToCharArray())}",partySkin.strong);
-            GUI.Label(new Rect(16,top+(part.Main?56:30),width-184,part.Main?row-62:52),part.text+(part.upkeep>0 && magic?$"  维护{part.upkeep}/回合":""),partySkin.body);
-            float middle=tile.center.y;
-            GUI.Label(new Rect(width-160,middle-32,150,24),
-                owned ? (worn?"已装配":"已拥有") : "未获得",partySkin.center);
-            GUI.enabled=enabled && owned && !worn && fits && unlocked && shop.ForgeLevel>=part.Level;
-            string action=!owned ? "未解锁" : shop.ForgeLevel<part.Level ? "等级不足" :
-                worn ? "使用中" : !fits ? tool==null?"需主工具":(part.tier>tool.tier?"主工具阶位低":"槽位不符") : !unlocked ? "已锁定" : part.Main ? "换用" : $"装入 {forgeSlot+1} 号槽";
-            if(partySkin.Button(new Rect(width-152,middle-4,134,32),action,owned,!owned))
-            {
-                if(shop.ChangeForge(part.id,forgeSlot,out forgeMessage,station) && part.Main) forgeSlot=0;
-            }
-            GUI.enabled=enabled;
-            top+=row;
+            if(!Listed(p)) continue;
+            var cell=grid.Cell(index/grid.columns,index%grid.columns);
+            index++;
+            if(cell.yMax<forgeCatalogScroll.y || cell.y>=forgeCatalogScroll.y+view.height) continue;
+            bool worn=main ? rack.main==p.id : System.Array.IndexOf(rack.modules,p.id)>=0;
+            bool hover=inside && cell.Contains(Event.current.mousePosition);
+            string blocked=!rack.owned.Contains(p.id) ? "未获得" :
+                !main && !rack.Fits(p,forgeSlot) ? "主工具位阶不足" : shop.ForgeLevel<p.Level ? $"需工匠 {p.Level} 级" : null;
+            var art=SlotGrid.Art(cell);
+            StockLedger.Slot(art,hover:hover,dark:desk);
+            var tint=GUI.color;
+            if(blocked!=null) GUI.color*=new Color(.66f,.66f,.66f,.6f);
+            DrawToolPart(art,p);
+            GUI.color=tint;
+            DrawCardRank(art,p.tier);
+            if(worn) PartySkin.SelectionMark(art);
+            else if(blocked!=null) WoodLabel(new Rect(art.x,art.yMax-26,art.width,23),blocked,partySkin.center,true,true);
+            partySkin.ItemCaption(cell,p.Name,desk);
+            if(hover) craftTip=ToolTipFor(p)+(blocked==null ? "" : "\n"+blocked);
+            if(GUI.Button(cell,GUIContent.none,GUIStyle.none) && !worn && unlocked && blocked==null) pick=p;
         }
         GUI.EndScrollView();
+        if(pick!=null) FitToolPart(station,pick.id,forgeSlot);
+    }
+
+    private bool DrawToolRack(Rect left,BlacksmithFunction station,ForgeRack rack,bool unlocked)
+    {
+        var tool=rack.Main;
+        var caption=WorkshopCards.Desk ? toolCaption : partySkin.center;
+        float x=left.center.x, y=left.y;
+        float size=Mathf.Min(left.width*.71f,left.height*.285f,178);
+        bool DrawSocket(Rect art,int slot,ForgePart part,string label)
+        {
+            bool hover=GUI.enabled && art.Contains(Event.current.mousePosition);
+            bool main=slot<0;
+            StockLedger.Slot(art,hover:hover,empty:part==null);
+            if(part==null)
+            {
+                float side=art.width*(hover?.56f:.51f);
+                DrawInlay(AtCenter(art.center,side,side),6);
+            }
+            else
+            {
+                DrawToolPart(art,part);
+                DrawCardRank(art,part.tier);
+            }
+            if(slot==forgeSlot) StockLedger.Focus(art);
+            float width=main ? left.width : left.width/3;
+            var line=new Rect(art.center.x-width/2,art.yMax+2,width,24);
+            if(main) GUI.Label(line,label,WorkshopCards.Desk ? toolTitle : partySkin.center);
+            else partySkin.ItemCaption(line,label);
+            if(hover)
+            {
+                craftTip=part==null ? (main?"选择主工具":"选择"+label+"模块") :
+                    ToolTipFor(part)+"\n左键更换   ·   右键卸下"+(main?"主工具和全部模块":"模块");
+                if(unlocked && part!=null && Event.current.type==EventType.MouseDown && Event.current.button==1)
+                {
+                    Event.current.Use();
+                    FitToolPart(station,ForgeId.空,slot);
+                    return true;
+                }
+            }
+            if(GUI.Button(art,GUIContent.none,GUIStyle.none)) PickToolSlot(slot);
+            return false;
+        }
+
+        if(DrawSocket(new Rect(x-size/2,y,size,size),-1,tool,tool?.Name??"装配主工具")) return true;
+        if(tool==null) return false;
+        y+=size+31;
+        float gap=Mathf.Min(54,left.width*.205f);
+        var capacity=new Rect(x-gap-37,y,28,28);
+        CapacityIcon(capacity);
+        var number=new Rect(capacity.xMax,y,50,capacity.height);
+        GUI.Label(number,rack.Capacity.ToString("+0;-0;0"),caption);
+        if(capacity.Contains(Event.current.mousePosition) || number.Contains(Event.current.mousePosition))
+            craftTip="每回合产能变化";
+        GoldWithAmount(new Rect(x+gap-25,y-3,30,30),rack.Upkeep,64,"每回合维护费用");
+        y+=30;
+        toolEffect ??= new GUIStyle(caption) { wordWrap=true, alignment=TextAnchor.MiddleCenter, fontSize=15 };
+        var effect = ToolBonusText(tool,left.width);
+        float effectHeight = Mathf.Ceil(toolEffect.CalcHeight(effect,left.width));
+        GUI.Label(new Rect(left.x,y,left.width,effectHeight),effect,toolEffect);
+        y+=effectHeight+8;
+        if(rack.main==ForgeId.泰坦锻造机)
+        {
+            string recipe=EquipmentRegistry.Find(rack.lastRecipe)?.displayName??"连续生产";
+            GUI.Label(new Rect(left.x,y,left.width,24),$"{recipe}    {rack.consecutive}/5",caption);
+            y+=26;
+        }
+        int n=rack.modules.Length;
+        int rows=(n+2)/3;
+        float height=left.yMax-y-42;
+        float pitch=left.width/3;
+        float side=Mathf.Min(92,pitch-6,height/Mathf.Max(1,rows)-29);
+        y+=Mathf.Max(0,(height-rows*(side+29))*.5f);
+        for(int i=0;i<n;i++)
+        {
+            int row=i/3,cols=Mathf.Min(3,n-row*3);
+            var art=new Rect(x+(i%3-(cols-1)*.5f)*pitch-side*.5f,y+row*(side+29),side,side);
+            var mod=ForgePart.Get(rack.modules[i]);
+            if(DrawSocket(art,i,mod,mod?.Name??ForgePart.Kind(tool.slots[i]))) return true;
+        }
+        if(unlocked && (forgeSlot<0 || rack.modules[forgeSlot]!=ForgeId.空) &&
+            WorkshopChoice(new Rect(x-66,left.yMax-36,132,35),forgeSlot<0 ? "卸下主工具" : "卸下模块"))
+        {
+            FitToolPart(station,ForgeId.空,forgeSlot);
+            return true;
+        }
+        return false;
     }
 
     private string ForgeDetails(BlacksmithFunction function,EquipmentDefinition gear,int mask,bool high)

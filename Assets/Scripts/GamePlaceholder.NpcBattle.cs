@@ -99,7 +99,7 @@ public sealed partial class GamePlaceholder
             }
             foreach (var hero in force.Characters)
             {
-                if(DistrictMode) { hero.RecoverTurn(hospice);continue; }
+                if(DistrictMode) { hero.RecoverTurn(hospice,npc:true);continue; }
                 hero.health = hero.maxHealth;
                 hero.isInjured = false;
             }

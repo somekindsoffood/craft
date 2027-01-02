@@ -106,7 +106,7 @@ public sealed partial class GamePlaceholder
         string time=t.Completed ? progress<t.target ? "待补货" : t.Delivery && !t.Gear ? "待交货" : "待领奖" :
             t.accepted ? $"剩 {Mathf.Max(0,t.end-guilds.day)} 天" : $"限 {GuildOffice.Deadlines[t.grade]} 天";
         GUI.Label(new Rect(w-112,22,92,39),time,partySkin.strong);
-        PartySkin.Fill(new Rect(20,87,w-40,1),PartySkin.Rule);
+        StockLedger.Seam(20,87,w-40);
         if(readingOrder!=t)
         {
             readingOrder=t;
@@ -128,7 +128,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(0,0,width,height),guildStory,guildStoryStyle);
         GUI.EndScrollView();
 
-        PartySkin.Fill(new Rect(20,y,w-40,1),PartySkin.Rule);
+        StockLedger.Seam(20,y,w-40);
         GUI.Label(new Rect(26,y+9,170,29),"委托目标",partySkin.section);
         GUI.Label(new Rect(w-192,y+9,166,29),t.accepted ? $"进度   {progress} / {t.target}" : $"目标   ×{t.target}",partySkin.strong);
         var target=new Rect(31,y+42,56,56);
@@ -137,7 +137,7 @@ public sealed partial class GamePlaceholder
         else QuestArt.Order(target,office.kind,t);
         GUI.Label(new Rect(106,y+33,w-140,74),t.Requirement,partySkin.body);
         if(t.accepted) PartySkin.Meter(new Rect(31,y+110,w-62,7),progress,t.target,PartySkin.Teal);
-        PartySkin.Fill(new Rect(20,y+131,w-40,1),PartySkin.Rule);
+        StockLedger.Seam(20,y+131,w-40);
         GUI.Label(new Rect(26,y+141,163,28),"委托奖励",partySkin.section);
         if(DistrictMode)
             CityStat(new Rect(142,y+139,152,30),Seal.Gold,$"+{t.RewardGold:N0}","委托金币，按委托难度和发布时的行业位阶计算");
@@ -148,7 +148,7 @@ public sealed partial class GamePlaceholder
             $"+{GuildOffice.Scale(GuildOffice.Rewards[t.grade],t.tier):N0}",office.Name+"的贡献兑换额度");
         DrawOrderReward(28+2*pitch,y+176,pitch,r=>DrawGuildSeal(r,office),office.SealName,
             (t.grade==4 ? "×1–2" : "×1")+"  ·  "+GuildOffice.Chance[t.grade]+"%","结算时有机会获得刷新卷，可刷新该组织的兑换货品。");
-        PartySkin.Fill(new Rect(20,h-85,w-40,1),PartySkin.Rule);
+        StockLedger.Seam(20,h-85,w-40);
         if(!t.accepted)
         {
             bool room=guilds.Active<guilds.Capacity;
@@ -203,7 +203,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(157,26,w-324,37),v.Title,partySkin.heading);
         GUI.Label(new Rect(157,66,w-324,32),"铁匠铺  ·  访客委托",partySkin.section);
         DrawSandglass(new Vector2(w-131,54),38,v.TurnsLeft(Today),v.TurnsLeft(Today)<=1);
-        PartySkin.Fill(new Rect(20,137,w-40,1),PartySkin.Rule);
+        StockLedger.Seam(20,137,w-40);
         GUI.Label(new Rect(32,146,w-64,35),"交付需求",partySkin.heading);
         for(int i=0;i<v.lines.Count;i++)
         {
@@ -229,6 +229,8 @@ public sealed partial class GamePlaceholder
         string result = guilds.Submit(issuer,order,inventory);
         if (accepted && !issuer.board.Contains(order))
         {
+            CraftAudio.Play(Cue.CommissionReward);
+            CommissionPaid(DistrictMode?order.RewardGold:0);
             if(DistrictMode)
             {
                 EarnGold(order.RewardGold);

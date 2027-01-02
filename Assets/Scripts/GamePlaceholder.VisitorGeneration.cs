@@ -63,8 +63,8 @@ public sealed partial class GamePlaceholder
 
     private bool IntroHeroDue => Today==3 ? visitors.lastHero!=Today : Today>3 && visitors.introHeroes==0;
     private bool HeroDue => IntroHeroDue || (visitors.lastHero==0 ? Today>=3 : Today-visitors.lastHero>=8);
-    private bool CanRingBell => visitors.lastBellDay!=Today && playerTeams.BaseCity!=null &&
-        (IntroHeroDue || Array.IndexOf(visitors.slots,null,0,inventory.Counter.OpenSlots)>=0);
+    private bool CanRingBell => visitors.RingsLeft(Today)>0 && playerTeams.BaseCity!=null &&
+        (Learning && ShopChapter<=8 ? LessonBell : IntroHeroDue || Array.IndexOf(visitors.slots,null,0,inventory.Counter.OpenSlots)>=0);
 
     private int RingVisitorBell()
     {
@@ -74,7 +74,8 @@ public sealed partial class GamePlaceholder
         int count=0;
         try
         {
-            var rng=new Random(unchecked(visitors.arrivalSeed ^ settings.seed ^ Today*413711));
+            var rng=new Random(unchecked(visitors.arrivalSeed ^ settings.seed ^ Today*413711 ^ visitors.RingsToday(Today)*73856093));
+            if(Learning && ShopChapter<=8) return RingLessonBell(rng);
             int open=inventory.Counter.OpenSlots;
             // 首次保底满柜时临时加座，不顶掉已接的委托，也不增加日常刷新名额。
             if(IntroHeroDue && Array.IndexOf(visitors.slots,null,0,open)<0)
@@ -99,7 +100,7 @@ public sealed partial class GamePlaceholder
             }
         }
         finally { UnityEngine.Random.state=state; }
-        if(count>0) visitors.lastBellDay=Today;
+        if(count>0) visitors.RecordRing(Today);
         return count;
     }
 
@@ -160,7 +161,6 @@ public sealed partial class GamePlaceholder
         var offer=visitors.board.Offer(Today);
         var weights=VisitorWeights(offer,out var fine,out var prestige,out var lords,out var unions,out var weight);
         int stage=Mathf.Clamp(guilds.forge,1,7);
-        bool festival=During(SeasonEvent.Festival);
         int roll=DemandRoll(rng,weights);
         var type=force ?? (HeroDue ? VisitorType.Hero : (VisitorType)roll);
         int shift=rng.Next(100);
@@ -204,7 +204,7 @@ public sealed partial class GamePlaceholder
         if(d.Has(GuestNature.吝啬)) v.rate=VisitUnit.Round(v.rate*.9);
         d.firstBonus=(offer.sign==ShopSign.老铁匠铺?7:0)+(d.Has(GuestNature.豪爽)?25:0)+10*Math.Max(0,(v.office?.Level??0)-1);
         v.rate=VisitUnit.Round(v.rate*offer.OrderRate/100d);
-        if(soldier || hero) RequestEquipment(v,rng,stage,prestige,festival,intro);
+        if(soldier || hero) RequestEquipment(v,rng,stage,prestige,intro);
         bool senior=hero ? v.hero.rank>=3 : v.style>=2;
         int stay=soldier?rng.Next(v.style==0?1:2,3+v.style):type==VisitorType.Lord?rng.Next(3,6):
             senior?(hero?rng.Next(5,8):rng.Next(4,7)):rng.Next(3,6);
@@ -262,7 +262,7 @@ public sealed partial class GamePlaceholder
         _ => "上回在隘口遇袭，亏得您铺里打的装备，几个弟兄才平安回来。\n\n这趟要护送一支满载粮草的车队，沿途连个修补的地方都没有。我替老伙计们再订一批，还是信您的手艺。"
     };
 
-    // 原来宝石协会有 65% × 1/2 的成品宝石订单，法师议会有 55% × 1/3 的符文订单。
+    // 原来宝石协会有 65% × 1/2 的成品宝石订单，法师议会有 55% × 1/3 的符文订单，现改为魔力残片。
     // 原材料订单改选装备，保留两类成品订单的原有占比。
     private bool RequestFinishedGoods(Visitor v,Random rng,InventorySystem bag,int stage)
     {
@@ -293,7 +293,7 @@ public sealed partial class GamePlaceholder
         return roll<95?PlanSource.Learned:PlanSource.Expanded;
     }
 
-    private void RequestEquipment(Visitor v,Random rng,int stage,int prestige,bool festival,bool intro=false)
+    private void RequestEquipment(Visitor v,Random rng,int stage,int prestige,bool intro=false)
     {
         var all=EquipmentRegistry.Definitions;
         bool Known(EquipmentDefinition d)=>inventory.Blueprints.HasBlueprint(d.id);
@@ -332,6 +332,7 @@ public sealed partial class GamePlaceholder
             var plan=ShopPlan(v,pool.Where(x=>Math.Abs(x.rank-v.tier)==distance).ToList(),
                 x=>v.deal.PlanWeight(v,x,KnownTraits(x.id))*(match && stock.TryGetValue(x.id,out var list)?1+Math.Min(8,list.Length):1),rng);
             var line=new VisitorLine{id=plan.id,amount=1};
+            RollOrderBase(v,line,stage,rng);
             if(soldier)
             {
                 // 同批优先不同的士兵，并保证每位来客都能穿戴自己要的装备。
@@ -341,17 +342,8 @@ public sealed partial class GamePlaceholder
                 if(troops.Count==0) { options.Remove(plan); continue; }
                 v.soldierId=troops[0].id;
                 v.name=troops[0].displayName;
-                line.amount=Visitor.Quantity(plan.rank,rng);
-                line.quality=Visitor.Minimum(v.style,rng.Next(100));
                 if(match && stock.TryGetValue(plan.id,out var goods))
                     line.quality=(EquipmentQuality)Math.Min((int)line.quality,Math.Max((int)EquipmentQuality.Poor,goods.Max(x=>(int)x.equipment.quality)));
-            }
-            else
-            {
-                line.quality=Visitor.HeroQuality(v.hero.rank,rng.Next(10000));
-                if(stage<6 && line.quality>EquipmentQuality.Legendary) line.quality=EquipmentQuality.Legendary;
-                if(Today<450 && line.quality==EquipmentQuality.Holy) line.quality=EquipmentQuality.Legendary;
-                AddFinish(line,v,stage,festival,rng,v.deal.offer);
             }
             line.itemValue=EquipmentQualityRules.Price(plan.value,line.quality,0);
             v.tier=plan.rank;
@@ -360,37 +352,41 @@ public sealed partial class GamePlaceholder
         }
     }
 
-    private void AddFinish(VisitorLine line,Visitor v,int stage,bool festival,Random rng,ShopOffer offer)
+    private void RollOrderBase(Visitor v,VisitorLine line,int stage,Random rng)
     {
-        int chance=new[]{2,5,12,20,30,42,55}[stage-1];
-        if(stage>=3) chance+=v.style*3+(festival?10:0)+Math.Min(10,visitors.samples.Where(s=>s.category=="Processing").Sum(s=>s.count));
-        bool usual=rng.Next(100)<chance;
+        line.quality=visitors.board.DemandQuality(v,rng.Next(10000),stage,Today);
+        line.amount=visitors.board.DemandCount(v,rng);
+    }
+
+    private void AddFinish(VisitorLine line,Visitor v,int stage,Random rng,ShopOffer offer)
+    {
+        int grade=visitors.board.FinishLevel(v,line,rng,During(SeasonEvent.Festival));
         var preference=visitors.board.Preference;
-        if(!usual && preference.gem+preference.rune+preference.decor==0) return;
+        if(grade==0 && preference.gem+preference.rune+preference.decor==0) return;
         var pool=new List<FinishRequest>();
         if(VisitSkill("gem",line.Gear.rank)) pool.Add(FinishRequest.Gem);
         if(VisitSkill("runes",line.Gear.rank)) pool.Add(FinishRequest.Rune);
         if(VisitSkill("art",line.Gear.rank)) pool.Add(FinishRequest.Decoration);
         if(pool.Count==0) return;
         // 额外触发只从展示过且工匠已解锁的类别中抽取。
-        if(!usual)
+        if(grade==0)
         {
             int points=pool.Sum(f=>preference.For(f));
-            if(points==0 || rng.Next(100*ShopBoard.Columns*ShopBoard.Rows)>=points) return;
+            if(points==0 || rng.Next(100*ShopBoard.Columns*ShopBoard.Rows)>=points || !ShopBoard.RareGate(line,rng)) return;
             pool.RemoveAll(f=>preference.For(f)==0);
         }
         line.finish=WeightedVisit(pool,f=>preference.For(f)+(f switch {
             FinishRequest.Gem when offer.sign==ShopSign.七曜珠宝=>170,
             FinishRequest.Rune when offer.sign==ShopSign.星环秘坊=>170,
             FinishRequest.Decoration when offer.sign==ShopSign.金丝华庭=>205,_=>100}),rng);
-        line.level=line.finish==FinishRequest.Gem?Math.Min(3,1+(stage-1)/3):1;
-        if(ShopBoard.DisplayPreference.Roll(preference.For(line.finish),rng))
+        line.level=1;
+        if(grade==2 || ShopBoard.DisplayPreference.Roll(preference.For(line.finish),rng))
         {
             // 加工要求仍受当前进度约束。符文用单枚魔力衡量，原有枚数要求不变。
             switch(line.finish)
             {
                 case FinishRequest.Gem:
-                    if(line.level<1+stage/2 && VisitSkill("gem",line.level+1)) line.level++;
+                    if(stage>=2 && VisitSkill("gem",2)) line.level=2;
                     break;
                 case FinishRequest.Rune:
                     if(stage>=2) line.target=rng.Next(2,Math.Min(4,1+stage/2)+1);

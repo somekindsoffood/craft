@@ -41,7 +41,7 @@ internal static class GuildSupply
         {Knight, Magic, Explorer, Lord}, {Explorer, Mine, Knight, Lord}
     };
     internal static readonly string[] Labels = {"矿物","木材","皮革","毛皮","骨骼","血液","魔石","灵魂","建材","装备图纸",
-        "宝石图纸","升星卷轴","加工品","装饰","原石","宝石","符文","装备","圣遗物","宝箱"};
+        "宝石图纸","升星卷轴","加工品","装饰","原石","宝石","魔力残片","装备","圣遗物","宝箱"};
     private static readonly ItemType[] Types = { ItemType.Mineral,ItemType.Wood,ItemType.Leather,ItemType.Fur,
         ItemType.Bone,ItemType.Blood,ItemType.MagicStone,ItemType.Soul };
     internal static bool Offers(Guild g,GuildProduct p) =>
@@ -60,7 +60,7 @@ internal static class GuildSupply
         if (index>=0) return (GuildProduct)index;
         return type switch {
             ItemType.ProcessingSupply=>Kit, ItemType.Decoration=>Decor, ItemType.RawGem=>Raw,
-            ItemType.Gem=>Stone, ItemType.Rune=>Rune,
+            ItemType.Gem=>Stone, ItemType.ManaShard=>Rune,
             _ when CraftRelic.Tier(id)>0 => Relic,
             _ when id==EquipmentBlueprintItemRules.ScrollId => Star,
             _=>null
@@ -240,26 +240,31 @@ internal static class GuildSupply
                 break;
             case Rune:
                 int power=Mathf.Clamp(material+grade,1,4);
-                var runes=RuneRegistry.Definitions.Where(d=>d.magic==power).ToList();
-                if (focus>=0 && g.kind==Magic)
+                bool bundle=grade==2 && !secondary;
+                int affinity=g.kind==Magic && focus>=0 && focus<ManaShard.Affinities ? focus :
+                    bundle ? ManaShard.RandomOrigin(rng) :
+                    rng.Next(ManaShard.Affinities);
+                if(bundle || !gold && g.kind==Magic && index==7)
                 {
-                    var preferred=runes.FindAll(d=>focus<7 ? (int)d.runeType==focus : (int)d.origin==focus-7);
-                    if (preferred.Count>0) runes=preferred;
+                    // 同倾向组合提供三种不同规格，定向补货仍优先选库存中没有的规格。
+                    var shards=new List<ManaShard>();
+                    for(int c=1;c<=6;c++)
+                    for(int l=1;l<=ManaShard.MaxAffinityLevel;l++)
+                        shards.Add(ManaShard.Get(power,c,affinity,l));
+                    if(!bundle)
+                    {
+                        var missing=shards.FindAll(s=>bag.GetQuantity(s.item.id)==0);
+                        if(missing.Count>0) shards=missing;
+                    }
+                    for(int i=0;i<(bundle?3:1);i++)
+                    {
+                        int j=rng.Next(shards.Count);
+                        Add(shards[j].item.CreateInstance());
+                        shards.RemoveAt(j);
+                    }
                 }
-                if (!gold && g.kind==Magic && index==7)
-                {
-                    var missing=runes.FindAll(d=>bag.GetQuantity(d.id)==0);
-                    if(missing.Count>0) runes=missing;
-                }
-                var rune=Pick(runes,rng);
-                Add(rune.CreateInstance());
-                price=new[]{40,75,130,220}[power-1];
-                if (grade==2 && !secondary)
-                {
-                    foreach(var r in RuneRegistry.Definitions.Where(r=>r.origin==rune.origin && r!=rune)
-                        .OrderBy(_=>rng.Next()).Take(2)) Add(r.CreateInstance());
-                    price=350;
-                }
+                else Add(ManaShard.Roll(power,rng,affinity));
+                price=bundle ? 350 : new[]{40,75,130,220}[power-1];
                 break;
             case Star:
                 Add(ItemRegistry.CreateInstance(EquipmentBlueprintItemRules.ScrollId),

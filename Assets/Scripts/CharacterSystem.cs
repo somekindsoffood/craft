@@ -88,12 +88,14 @@ public sealed class GameCharacter
 
     // 倒下后的首次日结只进入休养期，下一次日结后才能出战。
     internal int RestTurns => !isInjured ? 0 : health<=0 ? 2 : 1;
-    internal int RecoverTurn(int hospice=0)
+    internal static int HeroRecoveryPercent(int hospice) => 20 + 10 * hospice;
+    internal int RecoverTurn(int hospice=0, bool npc=false)
     {
         if(Role!=CharacterRole.Hero || maxHealth<=0) return 0;
         bool down=health<=0;
         int before=health;
-        health=Math.Min(maxHealth,Math.Max(0,health)+(maxHealth*(3+hospice)+9)/10);
+        int percent=npc ? 30+10*hospice : HeroRecoveryPercent(hospice);
+        health=Math.Min(maxHealth,Math.Max(0,health)+(maxHealth*percent+99)/100);
         isInjured=down;
         baseRecoverySeconds=0;
         return health-before;
@@ -299,6 +301,7 @@ public sealed class GameCharacter
             }
         }
         skills ??= new List<GameSkill>();
+        ArtisanGrowth.RestoreTalents(this);
         for (int index = skills.Count - 1; index >= 0; index--)
         {
             GameSkill skill = skills[index];
@@ -310,11 +313,6 @@ public sealed class GameCharacter
                 continue;
             }
 
-            if (skill.type == SkillType.Production && ArtisanGrowth.RetiredSpeed(skill.id))
-            {
-                skills.RemoveAt(index);
-                continue;
-            }
             skill.level = EquipmentSpecializationRules.IsSpecializationSkill(skill.id)
                 ? EquipmentSpecializationRules.ClampLevel(skill.level)
                 : Mathf.Max(1, skill.level);
@@ -630,6 +628,8 @@ public static class CharacterRegistry
 {
     private static readonly List<GameCharacter> registeredCharacters = new();
     private static readonly Dictionary<string, CharacterStatTemplate> professionTemplates = new();
+    internal static CharacterStatTemplate GrowthBase(string id) =>
+        id != null && professionTemplates.TryGetValue(id, out var template) ? template : null;
 
     static CharacterRegistry()
     {
@@ -876,7 +876,7 @@ public static class CharacterRegistry
             character.level = Mathf.Clamp(character.level, 1, HeroGrowth.MaxLevel);
             character.experience = Mathf.Clamp(character.experience, 0,
                 Mathf.Max(0, HeroGrowth.Required(character.rank, character.level) - 1));
-            HeroGrowth.ApplyGrowth(character, character.level - 1);
+            HeroGrowth.ApplyGrowth(character, character.level - 1, template);
         }
     }
 

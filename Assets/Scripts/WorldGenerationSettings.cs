@@ -20,7 +20,9 @@ public sealed class WorldGenerationSettings
 
     public bool FogOfWarEnabled => fogOfWar;
     public bool Districts => terrainVersion >= 3;
-    internal int CityCount => Mathf.Clamp(settlementCount, 6, 64);
+    internal const int ApprenticeScenario=0x545531;
+    internal bool ApprenticeMap => testScenario==ApprenticeScenario && settlementCount==3;
+    internal int CityCount => ApprenticeMap ? 3 : Mathf.Clamp(settlementCount, 6, 64);
     internal int Columns => Mathf.CeilToInt(Mathf.Sqrt(CityCount * 1.12f));
     public int Width => Districts ? Columns * 4 + 8 : mapSize switch
     {

@@ -58,7 +58,7 @@ public sealed partial class GamePlaceholder
             oathMessage = null;
         }
         if (PactButton(new Rect(w - 171, 11, 151, 38), "一键领取", pending > 0)) CollectHallBenefits(city);
-        PartySkin.Fill(new Rect(18, 59, w - 36, 1), PartySkin.Rule);
+        StockLedger.Seam(18,59,w-36);
         if (viewingBenefits && member) DrawBenefitChoices(city, w, h);
         else if (shortSelection != null) DrawShortTerms(city, shortSelection, w, h);
         else DrawCharter(city, w, h, 68);
@@ -78,7 +78,7 @@ public sealed partial class GamePlaceholder
         string description = tier switch
         {
             0 => "共享外交、禁止攻击己方。战役支援有 50% 概率强制接取，完成任一首档即可。",
-            1 => "向边境哨所增援军备。需友善 50、完整履行基础契约 1 期，并学会二阶图纸。",
+            1 => $"向边境哨所增援军备。需友善 50、完整履行{Fealty.Titles[0]} 1 期，并学会二阶图纸。",
             2 => "为常备军提供精良军械。需信赖 200、完整履行边防契约 3 期，并能制造三、四阶装备。",
             _ => "王庭将向声望达到尊敬的工坊征集军需。具体条款尚未开放。"
         };
@@ -112,7 +112,7 @@ public sealed partial class GamePlaceholder
             if (tier == 2) Right(Seal.Troops, "+25%", "训练场兵源");
             if (!DistrictMode) Right(Seal.Route, $"{5 - tier}天", "远程采购");
         }
-        PartySkin.Fill(new Rect(22, y + 162, w - 44, 1), PartySkin.Rule);
+        StockLedger.Seam(22,y+162,w-44);
         GUI.Label(new Rect(22, y + 169, w - 290, 35), $"义务    ·    每 {Fealty.Period} 天交付自制军需{(tier==0?"、响应强制支援":"")}", partySkin.section);
         if (delivery)
         {

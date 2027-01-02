@@ -1404,18 +1404,18 @@ public static class BalanceChecks
 
     private static void VictoryLoot()
     {
-        Check(BattleLoot.RollPlayerRune(0,new LootRolls(0))==null,"no kills, no rune");
+        Check(BattleLoot.RollPlayerShard(0,new LootRolls(0))==null,"no kills, no shard");
         for(int rank=1;rank<=7;rank++)
         {
             int hits=0;
             for(int i=0;i<100;i++)
             {
-                var drop=BattleLoot.RollPlayerRune(rank,new LootRolls(i));
+                var drop=BattleLoot.RollPlayerShard(rank,new LootRolls(i));
                 if(drop==null) continue;
-                Check(drop.type==ItemType.Rune && drop.runeAttributes!=null,"rune registry");
+                Check(drop.type==ItemType.ManaShard && ManaShard.Find(drop.definitionId)!=null,"shard registry");
                 hits++;
             }
-            Check(hits==6+2*rank,"one independent rune roll per victory");
+            Check(hits==6+2*rank,"one independent shard roll per victory");
         }
         for (int rank = 1; rank <= 7; rank++)
         {
@@ -1451,6 +1451,8 @@ public static class BalanceChecks
                 items.Exists(i => i.equipment?.rank == rank) && items.Exists(i => i.item?.type == ItemType.ProcessingSupply) &&
                 items.Exists(i => i.item?.type == ItemType.Decoration)
                 && !items.Exists(i => TreasureChest.IsChest(i.item?.definitionId)), "normal loot tier " + rank);
+            Check(!items.Exists(i=>i.item?.type==ItemType.Rune) &&
+                items.FindAll(i=>i.item?.type==ItemType.ManaShard).Count==1,"one shard, no loose rune");
             int relicCount = 0;
             foreach (var item in items)
                 if (CraftRelic.Find(item.item?.definitionId) != null) relicCount += item.quantity;
@@ -2243,7 +2245,7 @@ public static class BalanceChecks
         var page = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Forging);
         var precision = ProductionSkillTreeRegistry.FindNode(ArtisanGrowth.Precision);
         Check(precision.tree == ProductionSkillTreeType.Processing &&
-            ArtisanGrowth.SkillCap(precision.id) == 5, "precision belongs to processing");
+            ArtisanGrowth.SkillCap(precision.id) == 3, "precision belongs to processing");
         string[] speeds = { ArtisanGrowth.Forging, ArtisanGrowth.Crafting, ArtisanGrowth.Science, ArtisanGrowth.Magic };
         var worker = TestArtisan("skill_tiers", UnitRace.Human);
         worker.productionExperience = ArtisanGrowth.ExperienceForLevel(40);
@@ -2257,21 +2259,50 @@ public static class BalanceChecks
             !processor.AddSkill(SkillRegistry.CreateInstance(precision.id)), "precision needs processing");
         var talents = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing)
             .branches.Find(b => b.id == ArtisanGrowth.Branch);
-        Check(talents.nodes.Count == 6, "six processing talents");
+        var basedOnProcessing=talents.nodes.FindAll(t=>!ArtisanGrowth.IsCapacity(t.id) && t.prerequisiteId==processing.nodes[0].id);
+        Check(basedOnProcessing.Count == 6 && talents.nodes.Count == 15, "new workshop talents");
         for (int rank = 1; rank <= 5; ++rank)
         {
             Check(ArtisanGrowth.Train(processor, processing.nodes[rank-1].id), "base processing " + rank);
-            foreach (var node in talents.nodes)
+            int level=(rank+1)/2;
+            foreach (var node in basedOnProcessing)
             {
-                Check(ArtisanGrowth.Prerequisite(node, rank) == processing.nodes[rank-1] &&
-                    ArtisanGrowth.UnlockedCap(processor, node.id) == rank &&
-                    ArtisanGrowth.Train(processor, node.id) && !ArtisanGrowth.Train(processor, node.id),
+                Check(ArtisanGrowth.Prerequisite(node, level) == processing.nodes[(level-1)*2] &&
+                    ArtisanGrowth.UnlockedCap(processor, node.id) == level &&
+                    ArtisanGrowth.Train(processor, node.id) == (rank%2==1) && !ArtisanGrowth.Train(processor, node.id),
                     "processing talent gate " + node.id + " " + rank);
             }
-            Check(ArtisanGrowth.Points(processor) == 79 - rank * 7, "processing points");
+            Check(ArtisanGrowth.Points(processor) == 79 - rank - level * 6, "processing points");
         }
         CraftBonusChecks(processor);
-        Check(page.branches.Count==5 && page.branches.FindAll(b=>b.nodes.Count==7 && b.nodes[0].IsBase).Count==4, "four base branches");
+        Check(page.branches.FindAll(b=>b.nodes.Count==7 && b.nodes[0].IsBase).Count==4, "four base branches");
+        var smith = worker.Copy();
+        var forging = page.branches.Find(b => b.id == "forging");
+        Check(!ArtisanGrowth.Train(smith, ArtisanGrowth.ForgeCapacity), "requires forging");
+        for (int rank = 1; rank <= 5; rank++)
+        {
+            Check(ArtisanGrowth.Train(smith, forging.nodes[rank - 1].id) &&
+                ArtisanGrowth.Train(smith, ArtisanGrowth.ForgeCapacity) &&
+                !ArtisanGrowth.Train(smith, ArtisanGrowth.ForgeCapacity) &&
+                ArtisanGrowth.CapacityBonus(smith,BlacksmithFunction.Forging) == rank * 50 &&
+                ArtisanGrowth.Points(smith) == 79 - rank * 2, "forge capacity rank " + rank);
+        }
+        foreach (var (branch, skill, station) in new[]
+        {
+            ("craftsmanship", ArtisanGrowth.ProcessingCapacity, BlacksmithFunction.Processing),
+            ("runes", ArtisanGrowth.MagicCapacity, BlacksmithFunction.Enchanting)
+        })
+        {
+            var artisan = worker.Copy();
+            var basis = ProductionSkillTreeRegistry.Find(ProductionSkillTreeType.Processing).branches.Find(b => b.id == branch);
+            for (int rank = 1; rank <= 5; rank++)
+            {
+                Check(!ArtisanGrowth.Train(artisan, skill) && ArtisanGrowth.Train(artisan, basis.nodes[rank-1].id)
+                    && ArtisanGrowth.Train(artisan, skill) && ArtisanGrowth.CapacityBonus(artisan, station) == 50*rank
+                    && ArtisanGrowth.CapacityBonus(artisan, BlacksmithFunction.Forging) == 0, skill + " " + rank);
+            }
+            Check(!ArtisanGrowth.Train(artisan, skill), "capacity capped " + skill);
+        }
         var old=worker.Copy();
         foreach(var key in speeds)
         {
@@ -2288,9 +2319,10 @@ public static class BalanceChecks
     private static void CraftBonusChecks(GameCharacter worker)
     {
         foreach (string skill in CraftBonusRules.Skills)
-        for (int level = 0; level <= 5; level++)
+        for (int level = 0; level <= 3; level++)
         {
-            int limit = level > 0 && skill == ArtisanGrowth.Mana ? 2 * level + 1 : level;
+            int rank = new[] {0,2,3,5}[level];
+            int limit = level > 0 && skill == ArtisanGrowth.Mana ? 2 * rank + 1 : rank;
             int[] counts = new int[limit + 1];
             Check(CraftBonusRules.Maximum(skill, level) == limit, "bonus maximum");
             for (int roll = 0; roll < 100; roll++) counts[CraftBonusRules.Roll(skill, level, roll)]++;
@@ -2303,13 +2335,13 @@ public static class BalanceChecks
         var levels = CraftBonusRules.Snapshot(worker);
         CraftBonusRules.Apply(gear, levels, () => 0);
         Check(gear.processingPoints == 0 && gear.socketCount == 0 && gear.magicCapacity == 0 &&
-            gear.runeSlotCount == 0 && gear.decorationPoints == 0, "all missed");
+            gear.runeSlotCount == EquipmentProcessingRules.RuneSlots(gear.rank,gear.traits) && gear.decorationPoints == 0, "all missed");
         CraftBonusRules.Apply(gear, levels, () => 99);
         Check(gear.processingPoints == 5 && gear.SocketLevel == 5 && gear.magicCapacity == 11 &&
-            gear.magicValue == 0 && gear.runeSlotCount == 5 && gear.runeSlotUsed == 0 &&
+            gear.magicValue == 0 && gear.runeSlotCount == EquipmentProcessingRules.RuneSlots(gear.rank,gear.traits) && gear.runeSlotUsed == 0 &&
             gear.decorationPoints == 5 && gear.Duplicate().decorationPoints == 5, "max bonuses and copy");
         CraftBonusRules.Apply(gear, levels, () => 99);
-        Check(gear.socketCount == 5 && gear.magicCapacity == 20 && gear.runeSlotCount == 7, "hard limits");
+        Check(gear.socketCount == 5 && gear.magicCapacity == 20 && gear.runeSlotCount == EquipmentProcessingRules.RuneSlots(gear.rank,gear.traits), "hard limits");
         var saved = new PlayerTeamSystem.Snapshot { bag = new() { gear.ToInventoryItem() } };
         var outputs = new InventorySystem(2, false);
         Check(EquipmentCraftingSystem.StoreOutput(outputs, gear, true, null), "double output stored");
@@ -2317,7 +2349,7 @@ public static class BalanceChecks
         Check(copies.Count == 2 && copies[0].equipment != copies[1].equipment &&
             copies.TrueForAll(i => i.equipment.decorationPoints == gear.decorationPoints &&
                 i.equipment.processingPoints == gear.processingPoints && i.equipment.SocketLevel == 5 &&
-                i.equipment.magicCapacity == 20 && i.equipment.runeSlotCount == 7), "double output bonuses");
+                i.equipment.magicCapacity == 20 && i.equipment.runeSlotCount == gear.runeSlotCount), "double output bonuses");
         outputs.Dispose();
         Check(PlayerTeamSystem.Snapshot.Deserialize(saved.Serialize()).bag[0].equipment.decorationPoints ==
             gear.decorationPoints, "decoration point persistence");
@@ -2383,29 +2415,24 @@ public static class BalanceChecks
         restored.Normalize();
         Check(ArtisanGrowth.Points(restored) == 7 && restored.skills.Count == 2, "manual skill costs on reload");
 
-        for (int i = 0; i < ArtisanGrowth.GemSkillIds.Length; i++)
+        var lapidary = TestArtisan("gem", UnitRace.Human);
+        lapidary.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(40));
+        Check(!ArtisanGrowth.Train(lapidary, ArtisanGrowth.Cutting), "gem prerequisite");
+        for (int t = 1; t <= 7; t++)
+            Check(ArtisanGrowth.Train(lapidary, "production_processing_gem_" + t), "gem tier " + t);
+        for (int tier = 1; tier <= 3; tier++)
         {
-            var lapidary = TestArtisan("gem", UnitRace.Human);
-            lapidary.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(40));
-            string skill = ArtisanGrowth.GemSkillIds[i];
-            Check(!ArtisanGrowth.Train(lapidary, skill), "gem prerequisite");
-            for (int t = 1; t <= 7; t++)
-                Check(ArtisanGrowth.Train(lapidary, "production_processing_gem_" + t), "gem tier " + t);
-            Check(ArtisanGrowth.Train(lapidary, skill) && ArtisanGrowth.Train(lapidary, skill) &&
-                !ArtisanGrowth.Train(lapidary, skill) && ArtisanGrowth.Points(lapidary) == 70, "gem cap and points");
-            var risk = new GemCutRisk(lapidary);
-            for (int a = 0; a < 3; a++)
-                Check(risk.ChanceFor(a) == (i == a * 2 ? 4 : 6) &&
-                    risk.Roll(100, (lo, hi) => lo == 0 ? 0 : hi - 1, a) == (i == a * 2 + 1 ? 96 : 94),
-                    "independent attribute " + i + "/" + a);
+            Check(ArtisanGrowth.Train(lapidary, ArtisanGrowth.Cutting) &&
+                ArtisanGrowth.Train(lapidary, ArtisanGrowth.Finishing) &&
+                GemCraftingSystem.FinishPercent(lapidary) == 30 + tier * 20, "gem talents");
             var raw = ItemRegistry.CreateInstance("raw_gem_1");
-            raw.rawGemAttributes = new RawGemAttributes {quality=100, luster=100, pattern=100};
-            Check(GemCraftingSystem.TryCreate(GemRegistry.Find("gem_1"), new[]{raw.ToInventoryItem()},
-                lapidary, out var result, out _, (lo, hi) => lo == 0 ? 5 : hi - 1), "gem cut");
-            int[] values = { result.gemAttributes.quality, result.gemAttributes.luster, result.gemAttributes.pattern };
-            for (int a = 0; a < 3; a++)
-                Check(values[a] == (a == i / 2 ? (i % 2 == 0 ? 100 : 96) : 94), "gem output " + i + "/" + a);
+            raw.rawGemAttributes = new RawGemAttributes {quality=100,luster=100,pattern=100};
+            RawGemRules.Cut(raw,StoneCut.标准切割,(lo,hi)=>lo==0?4+tier*2:hi-1,lapidary);
+            Check(raw.rawGemAttributes.quality==120 && raw.rawGemAttributes.luster==120 &&
+                raw.rawGemAttributes.pattern==120,"cut bonus");
         }
+        Check(!ArtisanGrowth.Train(lapidary,ArtisanGrowth.Finishing) &&
+            !ArtisanGrowth.Train(lapidary,ArtisanGrowth.Cutting) && ArtisanGrowth.Points(lapidary)==66,"gem cap");
     }
 
     private static void GatheringAndLootSkills()
@@ -2421,7 +2448,7 @@ public static class BalanceChecks
         {
             var worker = TestArtisan(skill, UnitRace.Human);
             worker.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(40));
-            for (int level = 1; level <= 5; level++)
+            for (int level = 1; level <= 3; level++)
             {
                 Check(ArtisanGrowth.Train(worker, skill), "train " + skill);
                 foreach (var site in GatheringLocationSystem.Definitions)
@@ -2429,7 +2456,7 @@ public static class BalanceChecks
                     int effective = site.resourceType == first || site.resourceType == second ? level : 0;
                     Check(Mathf.Approximately(GatheringLocationSystem.CycleSeconds(site, worker),
                         EconomyRules.MiningSeconds(site.rank)) &&
-                        ArtisanGrowth.ExtraPercent(worker, site.resourceType) == 5 * effective, "gather pair " + site.id);
+                        ArtisanGrowth.ExtraPercent(worker, site.resourceType) == new[] { 0,8,16,25 }[effective], "gather pair " + site.id);
                 }
             }
             Check(!ArtisanGrowth.Train(worker, skill), "gather cap");
@@ -2438,9 +2465,15 @@ public static class BalanceChecks
         var finder = TestArtisan("salvager", UnitRace.Human);
         finder.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(40));
         team.Characters.Add(finder);
-        for (int level = 1; level <= 10; level++)
+        for (int level = 1; level <= 3; level++)
+        {
+            int bonus = new[] { 0,8,16,25 }[level];
             Check(ArtisanGrowth.Train(finder, ArtisanGrowth.Salvage) &&
-                ArtisanGrowth.LootPercent(team) == 3 * level, "salvage level");
+                ArtisanGrowth.LootPercent(team) == 10 * level, "salvage level");
+            Check(ArtisanGrowth.Train(finder, ArtisanGrowth.Steward) && ArtisanGrowth.IndustryBonus(finder)==bonus &&
+                ArtisanGrowth.Train(finder, ArtisanGrowth.Negotiation) && ArtisanGrowth.NegotiationBonus(finder)==bonus,
+                "enterprise level " + level);
+        }
         var secondFinder = TestArtisan("second", UnitRace.Elf);
         secondFinder.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(40));
         team.Characters.Add(secondFinder);
@@ -2551,7 +2584,7 @@ public static class BalanceChecks
         float socketDuration = shop.ProcessingDuration(socket, gear);
         float engraveDuration = shop.GetProcessingDurationSeconds(gear, bag, EquipmentProcessingOption.Engrave);
         foreach (var artisan in artisans.Values)
-            for (int i = 0; i < 5; i++) Check(ArtisanGrowth.Train(artisan, ArtisanGrowth.Precision), "precision");
+            for (int i = 0; i < 3; i++) Check(ArtisanGrowth.Train(artisan, ArtisanGrowth.Precision), "precision");
         Check(Mathf.Approximately(shop.GetGemBlueprintDurationSeconds(blueprint, bag), gemDuration * .75f) &&
             shop.GetProcessingDurationSeconds(gear, bag, EquipmentProcessingOption.Socket) == 7.5f &&
             Mathf.Approximately(shop.GetProcessingDurationSeconds(gear, bag, EquipmentProcessingOption.Engrave), engraveDuration * .75f) &&
@@ -2591,10 +2624,13 @@ public static class BalanceChecks
             gear.socketedGems.Count == 1 && gear.SocketLevel == 5, "only one gem even in max socket");
         Check(!shop.TryEnqueue(BlacksmithFunction.Processing, gear, bag, EquipmentProcessingOption.Socket, out reason)
             && gear.processingPoints == 3 && bag.GetItems().Exists(i => i.equipment == gear), "max socket no charge");
+        Check(shop.AssignWorker(BlacksmithFunction.Forging, TestArtisan("salvager", UnitRace.Human), out reason), reason);
         Check(shop.TryRemoveGem(gear, bag, out reason) && Stone() == null, "removal queued");
+        var recovery = shop.GetQueue(BlacksmithFunction.Forging).Single();
         shop.FinishDay(bag);
-        Check(Stone()?.item.gemAttributes.quality == 177 &&
+        Check((recovery.salvageDrops.Count == 0 ? Stone() == null : Stone()?.item.gemAttributes.quality == 177) &&
             gear.SocketLevel == 5 && gear.SocketedGem == null && !shop.TryRemoveGem(gear, bag, out _), "remove once");
+        if (Stone() == null) bag.Receive(gem.ToInventoryItem()); // 下一步单独测试重新镶嵌。
         Check(shop.TryEnqueueGemSocket(gear, Stone(), bag, out reason), reason);
         shop.Tick(1000, bag);
         Check(gear.SocketedGem?.instanceId == gem.instanceId && gear.GetUsedSocketCount() == 1, "resocket gem");
@@ -2681,8 +2717,8 @@ public static class BalanceChecks
             ArtisanGrowth.Points(worker) == 3, "level threshold");
         var team = new PlayerTeam(1, default, default);
         team.Characters.Add(worker);
-        Check(ArtisanGrowth.Train(worker, ArtisanGrowth.Treasure) && ArtisanGrowth.ChestChance(8,team) == 8.24 &&
-            ArtisanGrowth.ChestChance(10,team) == 10.3 && AdventureSite.IntermediateChestChance(team) == 15.45, "treasure level one");
+        Check(ArtisanGrowth.Train(worker, ArtisanGrowth.Treasure) && ArtisanGrowth.ChestChance(8,team) == 8.8 &&
+            ArtisanGrowth.ChestChance(10,team) == 11 && AdventureSite.IntermediateChestChance(team) == 16.5, "treasure level one");
         worker.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(40)-100);
         GrantBases(worker);
         Check(worker.level == 40 && worker.productionProfession == "工匠" && ArtisanGrowth.Points(worker) == 78 &&
@@ -2694,7 +2730,7 @@ public static class BalanceChecks
                 Check(ArtisanGrowth.Train(worker, skill), "train " + skill);
             Check(!ArtisanGrowth.Train(worker, skill), "cap " + skill);
         }
-        Check(ArtisanGrowth.Points(worker)==59, "points");
+        Check(ArtisanGrowth.Points(worker)==70, "points");
         Check(Mathf.Approximately(GatheringLocationSystem.CycleSeconds(GatheringLocationSystem.Find("gathering_07"), worker),75), "unmodified gathering interval");
         var state = new GatheringLocationState { definitionId = "gathering_07", maxReserve = 400, remainingReserve = 400 };
         var result = GatheringLocationSystem.CompleteGatheringCycle(state, new System.Random(6), worker: worker);
@@ -2715,8 +2751,8 @@ public static class BalanceChecks
         legacy.skills.Add(new GameSkill("artisan_yield", "丰收", SkillType.Production, 3));
         legacy.skills.Add(SkillRegistry.CreateInstance(ArtisanGrowth.Precision,3));
         legacy.Normalize();
-        Check(legacy.level == 19 && ArtisanGrowth.Points(legacy) == 30 &&
-            legacy.GetSkillLevel(ArtisanGrowth.Treasure, SkillType.Production) == 4 &&
+        Check(legacy.level == 19 && ArtisanGrowth.Points(legacy) == 31 &&
+            legacy.GetSkillLevel(ArtisanGrowth.Treasure, SkillType.Production) == 3 &&
             legacy.GetSkillLevel("artisan_craft", SkillType.Production) == 0 && !legacy.skills.Exists(sk => sk.id is "artisan_speed" or "artisan_yield"), "old speed points refunded");
         var itemOld = ItemRegistry.CreateInstance("iron_ore_001");
         itemOld.SetQuality(ItemQuality.Perfect);
@@ -2733,7 +2769,7 @@ public static class BalanceChecks
             stack.item.rank == 1 && stack.item.quality == ItemQuality.Perfect && stack.quantity == 23, "legacy stack");
         var person = restored.rosters[0].people[0];
         person.Normalize();
-        Check(person.productionProfession == "工匠" && person.level == 40 && ArtisanGrowth.Points(person) == 59 &&
+        Check(person.productionProfession == "工匠" && person.level == 40 && ArtisanGrowth.Points(person) == 70 &&
             ArtisanGrowth.ExtraPercent(person, GatheringResourceType.Wood) == 25, "worker save");
 
         var smith = new BlacksmithWorkshopSystem(false);
@@ -2742,7 +2778,7 @@ public static class BalanceChecks
         var crafter = TestArtisan("smith", UnitRace.Human);
         crafter.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(40));
         GrantBases(crafter);
-        for (int i = 0; i < 5; i++) Check(ArtisanGrowth.Train(crafter, ArtisanGrowth.Precision), "precision");
+        for (int i = 0; i < 3; i++) Check(ArtisanGrowth.Train(crafter, ArtisanGrowth.Precision), "precision");
         const BlacksmithFunction station = BlacksmithFunction.Forging;
         Check(smith.AssignWorker(station, crafter, out var msg), msg);
         smith.BlueprintProficiency.Unlock(d.id);
@@ -3306,11 +3342,11 @@ public static class BalanceChecks
         string spec = EquipmentSpecializationRules.SkillIdForCategory(recipe.category);
         people[0].skills.Add(SkillRegistry.CreateInstance(spec, 6));
         for (int i=1;i<=4;i++)
-            Check(tree.Research(Technology.Forging, ref cash) && smith.DailyCapacity(forge)==295+120*i,"capacity research");
+            Check(tree.Research(Technology.Forging, ref cash) && smith.DailyCapacity(forge)==100+120*i,"capacity research");
         int prior=cash;
         Check(!tree.Research(Technology.Forging, ref cash) && !tree.Research(Technology.Counter, ref cash)
-            && cash==prior && smith.DailyCapacity(BlacksmithFunction.Crafting)==775 &&
-            smith.DailyCapacity(BlacksmithFunction.Processing)==295,"cap and shared forge research");
+            && cash==prior && smith.DailyCapacity(BlacksmithFunction.Crafting)==580 &&
+            smith.DailyCapacity(BlacksmithFunction.Processing)==100,"cap and shared forge research");
         foreach (var part in recipe.materialRequirements) bag.Receive(ItemRegistry.CreateInstance(part.id).ToInventoryItem(100));
         var winners = new HashSet<GameCharacter>();
         smith.CraftExperience = (person, xp) => winners.Add(person);
@@ -3361,14 +3397,14 @@ public static class BalanceChecks
         const BlacksmithFunction cut = BlacksmithFunction.Processing;
         string info;
         var stone = GemRegistry.Find("gem_1");
-        Check(ArtisanGrowth.Train(people[0], ArtisanGrowth.GemSkillIds[0]), "gem protection");
+        Check(ArtisanGrowth.Train(people[0], ArtisanGrowth.Finishing), "gem finishing");
         smith.BlueprintProficiency.Unlock(stone.id);
         bag.Receive(ItemRegistry.CreateInstance("raw_gem_1").ToInventoryItem());
         Check(smith.TryEnqueueGemBlueprint(stone, bag, out info), info);
         var gemJob = smith.GetQueue(cut)[0];
-        Check(ArtisanGrowth.Train(people[0], ArtisanGrowth.GemSkillIds[0]) &&
-            new GemCutRisk(gemJob.gemSkillsAtStart).ChanceFor(0) == 5 &&
-            new GemCutRisk(smith.StationSkills(cut)).ChanceFor(0) == 4, "gem risk snapshot");
+        Check(ArtisanGrowth.Train(people[0], ArtisanGrowth.Finishing) &&
+            GemCraftingSystem.FinishPercent(gemJob.gemSkillsAtStart) == 60 &&
+            GemCraftingSystem.FinishPercent(smith.StationSkills(cut)) == 70, "gem finishing snapshot");
         smith.Tick(1, bag);
         Check(gemJob.worker == people[0] && gemJob.elapsedSeconds == 1 &&
             new GemCutRisk(gemJob.gemSkillsAtStart).tier == 7, "reassigned artisan starts processing");
@@ -3429,7 +3465,6 @@ public static class BalanceChecks
             else expected.Add(item.id);
         }
         foreach (var gem in GemRegistry.Definitions) expected.Add(gem.id);
-        foreach (var rune in RuneRegistry.Definitions) expected.Add(rune.id);
         for (int tier = 1; tier <= 7; tier++)
         for (int theme = 0; theme < 3; theme++)
         for (int size = 0; size < 4; size++)
@@ -3488,15 +3523,15 @@ public static class BalanceChecks
         var loadedStone = PlayerTeamSystem.Snapshot.Deserialize(oldBag.Serialize()).bag[0];
         Check(loadedStone.displayName == stone.displayName && loadedStone.equipment.displayName == stone.displayName &&
             loadedStone.equipment.instanceId == oldStone.instanceId, "legacy enhancement stone");
-        var sizes = new[] { 406, 305, 32, 12, 21, 35, 45, 84, 18, 1 };
+        var sizes = new[] { 406, 305, 32, 12, 21, 35, 0, 84, 18, 1 };
         for (int i = 0; i < sizes.Length; i++) Check(sizes[i] == counts[i], "inventory tab " + (InventoryCategory)i);
         foreach (var spec in EquipmentSpecializationRules.Definitions)
             Check(gearCategories.Remove(spec.category), "missing equipment filter " + spec.category);
         Check(gearCategories.Count == 0, "unmapped equipment categories " + string.Join(",", gearCategories));
-        Check(chests == 84 && illustrated.Count == 190 && raw == RawGemRules.Count &&
+        Check(chests == 84 && illustrated.Count == 145 && raw == RawGemRules.Count &&
             relics == CraftRelic.MaxTier * CraftRelic.VariantsPerTier, "current item families");
         Debug.Log($"PASS Items {bag.Used} gear={EquipmentRegistry.Definitions.Count} icons={illustrated.Count} " +
-            $"chests={chests} relics={relics} raw={raw} gems={GemRegistry.Definitions.Count} runes={RuneRegistry.Definitions.Count}");
+            $"chests={chests} relics={relics} raw={raw} gems={GemRegistry.Definitions.Count} looseRunes={counts[(int)InventoryCategory.Runes]}");
     }
 
     static void EquipmentEffectSamples()
@@ -3509,7 +3544,9 @@ public static class BalanceChecks
         var frames = new HashSet<string>();
         var combined = new HashSet<string>();
         var ids = new HashSet<string>();
-        Check(entries.Count == 70 && bag.Pending.Count == 0, "equipment preview capacity");
+        int styleCount = DecorationRegistry.Styles.Count;
+        int layeredStart = 28 + styleCount;
+        Check(entries.Count == layeredStart + styleCount && bag.Pending.Count == 0, "equipment preview capacity");
         for (int i = 0; i < entries.Count; i++)
         {
             var gear = entries[i].equipment;
@@ -3527,9 +3564,26 @@ public static class BalanceChecks
             if (mask == 8) frames.Add(gear.decorationStyleId);
             if (mask == 15) combined.Add(gear.decorationStyleId);
         }
-        Check(layers.Count == 16 && frames.Count == 21 && frames.SetEquals(combined), "all visual layers and frames");
+        Check(layers.Count == 16 && frames.Count == styleCount && frames.SetEquals(combined), "all visual layers and frames");
+        foreach (var type in EquipmentSpecializationRules.Definitions)
+            Check(entries.Exists(i => i.equipment.category == type.category), "equipment filter sample " + type.category);
+        foreach (var gem in GemRegistry.Definitions)
+            Check(entries.Exists(i => i.equipment.SocketedGem?.definitionId == gem.id), "mounted gem " + gem.id);
+        var badges = new HashSet<int>();
+        foreach (var item in entries)
+            if (RuneResonanceRules.Dominant(item.equipment.socketedRunes) is RuneResonanceLevel badge)
+                badges.Add(badge.IconIndex);
+        foreach (var group in RuneResonanceRules.Levels)
+            Check(badges.Contains(group.IconIndex), "visible resonance " + group.GroupLabel);
+        for (int i = 0; i < styleCount; i++)
+        {
+            var plain = entries[28 + i].equipment;
+            var layered = entries[layeredStart + i].equipment;
+            Check(plain.definitionId == layered.definitionId && plain.decorationStyleId == layered.decorationStyleId,
+                "matching equipment image and decoration for layer comparison");
+        }
         Check(entries[28].equipment.processingPoints == 0 && entries[28].equipment.decorationPoints == 0 &&
-            entries[49].equipment.processingPoints == 0 && entries[49].equipment.decorationPoints == 1,
+            entries[layeredStart].equipment.processingPoints == 0 && entries[layeredStart].equipment.decorationPoints == 1,
             "equipment preview empty and blue-only counters");
         var sample = entries[27].equipment;
         Check(sample.DecoratedName == "神选的降临·" + sample.displayName, "equipped style prefixes display name");
@@ -3542,13 +3596,13 @@ public static class BalanceChecks
         sample.SetDecorationStyle(originalStyle);
         string brief = InventorySystem.EquipmentBasics(sample, false);
         string full = InventorySystem.EquipmentBasics(sample, true);
-        Check(brief.Contains("剩余加工次数 6") && brief.Contains("剩余装饰次数 5") && brief.Contains("破损率"),
+        Check(brief.Contains("剩余加工次数 3") && brief.Contains("剩余装饰次数 4") && brief.Contains("破损率"),
             "equipment summary counts");
         Check(brief.Contains("已用魔力 20") && brief.Contains("剩余魔力 0") && !brief.Contains("属性倍率") &&
             full.Contains("属性倍率") && full.Contains("售价"), "equipment mana and extra fields");
         Check(!InventorySystem.EquipmentBasics(entries[28].equipment, false).Contains("次数") &&
             !InventorySystem.EquipmentBasics(entries[28].equipment, true).Contains("次数"), "empty counters omitted");
-        string blueOnly = InventorySystem.EquipmentBasics(entries[49].equipment, false);
+        string blueOnly = InventorySystem.EquipmentBasics(entries[layeredStart].equipment, false);
         Check(!blueOnly.Contains("剩余加工次数") && blueOnly.Contains("剩余装饰次数 1") &&
             blueOnly.Contains("已用魔力 1") && blueOnly.Contains("剩余魔力 19"), "single count and free mana");
         Check(!InventorySystem.EquipmentBasics(entries[0].equipment, false).Contains("剩余装饰次数"),

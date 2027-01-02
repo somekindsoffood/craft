@@ -36,33 +36,6 @@ public sealed partial class GamePlaceholder
         responseNotice=null;
     }
 
-    private int ResponseArtisanLimit => TradeSample && Today==1
-        ? VisitingSites.Count(AdventureSite.IsMerchantKind) : playerTeams.TechnologyTree.ArtisanLimit;
-
-    private void ResetResponsePoints()
-    {
-        districtEvents.military=playerTeams.TechnologyTree.MilitaryLimit;
-        districtEvents.artisan=ResponseArtisanLimit;
-    }
-    private static int RedPrice(DistrictIncident e)=>e.Combat?1:0;
-    private static int BluePrice(DistrictIncident e)=>!e.Combat?1:0;
-
-    private string MissingPoint(DistrictIncident e) =>
-        RedPrice(e)>districtEvents.military ? "军事点不足" :
-        BluePrice(e)>districtEvents.artisan ? "工匠点不足" : null;
-
-    private void SpendPoint(DistrictIncident e)
-    {
-        districtEvents.military-=RedPrice(e);
-        districtEvents.artisan-=BluePrice(e);
-    }
-
-    private void RefundPoint(DistrictIncident e)
-    {
-        districtEvents.military=Math.Min(playerTeams.TechnologyTree.MilitaryLimit,districtEvents.military+RedPrice(e));
-        districtEvents.artisan=Math.Min(ResponseArtisanLimit,districtEvents.artisan+BluePrice(e));
-    }
-
     private DistrictIncident DistrictBattle(BattleEncounter b) =>
         DistrictMode ? districtEvents.At(playerTeams.BaseCity)?.entries.Find(e=>e.encounter==b) : null;
 
@@ -80,7 +53,6 @@ public sealed partial class GamePlaceholder
            Today+e.PreparationTurns>=e.until && inventory.GetConsumableQuantity(ItemRegistry.EventPriorityScroll)<Today+e.PreparationTurns-e.until+1)
             return "期限不足，需更多加速卷";
         if(board.Plan(e)!=null && inventory.GetConsumableQuantity(ItemRegistry.EventPriorityScroll)<1) return "需要事件加速卷";
-        if(MissingPoint(e) is string reason) return reason;
         if(!checkRoster || !e.Combat) return null;
         int count=sortieUnits.Count+sortieHeroes.Count;
         if(count==0) return "请选择参战成员";
@@ -95,8 +67,9 @@ public sealed partial class GamePlaceholder
 
     private void OpenDistrictDungeon(DistrictIncident e)
     {
-        if(e.kind==D.Dungeon)
-            e.dungeon??=new AdventureSite(SiteKind.Dungeon,e.created,e.seed,()=>e.rank,dungeonTheme:e.theme,floorCount:e.floors);
+        if(e.kind!=D.Dungeon || e.dungeon!=null)return;
+        e.dungeon=new AdventureSite(SiteKind.Dungeon,e.created,e.seed,()=>e.rank,dungeonTheme:e.theme,floorCount:e.floors);
+        PrepareDungeonApproach(e);
     }
 
     private bool Respond(CityAgenda board,DistrictIncident e,bool authorizeScroll,bool showBattle=true)
@@ -121,9 +94,9 @@ public sealed partial class GamePlaceholder
             board.orders.Remove(order);
             board.Record(Today,"抢先响应 "+e.name+"，原计划撤销，部队留驻");
         }
-        SpendPoint(e);
         assembling=false;
         e.dispatch=job;
+        foreach(var hero in job.heroes) MarkDeployed(hero);
         if(!GuildHunt.Private(e.guards) && !ReservedCamp(e.guards))
             e.until=Math.Max(e.until,job.executeDay+1);
         if(job.Left(Today)==0) return ExecuteDispatch(board,e,showBattle);
@@ -142,7 +115,6 @@ public sealed partial class GamePlaceholder
     {
         var job=e.dispatch;
         if(job==null) return;
-        if(job.started==Today) RefundPoint(e);
         e.dispatch=null;
         board.Record(Today,e.name+" · "+reason+"，派遣解除");
     }
@@ -229,7 +201,7 @@ public sealed partial class GamePlaceholder
         else if(e.Node!=null)
         {
             ClaimDeposit(e,Claim.Player);
-            notice=e.name+"已归玩家所有，可以投入工匠点开采"+ExtraLoot(e.name,e.rank,5,0,5);
+            notice=e.name+"已归玩家所有，可以派队开采"+ExtraLoot(e.name,e.rank,5,0,5);
         }
         else
         {

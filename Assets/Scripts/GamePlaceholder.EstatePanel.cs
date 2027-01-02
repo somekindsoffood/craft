@@ -16,7 +16,7 @@ public sealed partial class GamePlaceholder
     private string ProductIcon(ItemType type,int tier)
     {
         if (industryIcons.TryGetValue((type,tier),out var icon)) return icon;
-        if (type==ItemType.Rune) icon=RuneRegistry.Definitions[0].id;
+        if (type==ItemType.ManaShard) icon=ManaShard.Get(LandIndustry.Rank(type,tier),1,(int)RuneType.Arcane).item.id;
         else if (type==ItemType.Special) icon=EquipmentBlueprintItemRules.ScrollId;
         else
         {
@@ -36,25 +36,26 @@ public sealed partial class GamePlaceholder
         int rows=Mathf.Clamp(Mathf.CeilToInt(count/(float)cols),1,4);
         float gridHeight=rows*(106+InventorySystem.SlotGrid.CaptionHeight);
         var box=AtCenter(view.center,cols*106+62,gridHeight+148);
-        partySkin.Panel(box);
+        StockLedger.Board(box,box.y+85,box.yMax-49);
         if(PageCloseButton(box)) { harvestReceipt=null; return; }
         GUI.Label(new Rect(box.x+24,box.y+12,box.width-176,34),"领地收获",partySkin.heading);
         GUI.Label(new Rect(box.x+24,box.y+51,box.width-44,30),estateMessage,partySkin.body);
-        PartySkin.Fill(new Rect(box.x+24,box.y+83,box.width-48,1),PartySkin.Rule);
-        var grid=new InventorySystem.SlotGrid(new Rect(box.x+19,box.y+87,box.width-38,gridHeight+16),106);
-        int pages=Mathf.CeilToInt(count/(float)grid.Count);
+        var grid=new InventorySystem.SlotGrid(new Rect(box.x+19,box.y+87,box.width-38,gridHeight+12),cols,rows,102);
+        int pages=Mathf.Max(1,Mathf.CeilToInt(count/(float)grid.Count));
+        harvestPage=Mathf.Clamp(harvestPage,0,pages-1);
+        GameUi.PageByWheel(box,pages,ref harvestPage);
         for(int i=0;i<grid.Count;i++)
         {
             int index=i+harvestPage*grid.Count;
             var cell=grid.Cell(i/grid.columns,i%grid.columns);
             var art=InventorySystem.SlotGrid.Art(cell);
-            partySkin.Tile(art,false,index<count && art.Contains(Event.current.mousePosition));
+            StockLedger.Slot(art,hover:art.Contains(Event.current.mousePosition),empty:index>=count);
             if(index>=count) continue;
             var item=harvestReceipt.stock[index];
             inventory.DrawStockItem(partySkin,cell,item);
             if(art.Contains(Event.current.mousePosition)) craftTip=Describe(item,item.quantity);
         }
-        if(pages>1) TradePager(new Rect(box.x+24,box.yMax-44,box.width-48,34),pages,ref harvestPage);
+        if(pages>1) DrawPageButtons(new Rect(box.x+24,box.yMax-44,box.width-48,34),pages,ref harvestPage);
         else GUI.Label(new Rect(box.x+24,box.yMax-43,box.width-48,32),$"共 {count} 组物品",partySkin.center);
     }
 
@@ -273,7 +274,8 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(x+109,44,w-117,21),$"{LandIndustry.Description(world,b.Tile)}  ({b.x},{b.y})",partySkin.body);
         if (b.Plan.Facility) { DrawFacilityCard(a,x,w); return; }
         int fair=LocalLevel(b.city,K.MerchantFair);
-        string boosts=(bonus?"主产 +60% ":"")+(fair>0?$"集会 +{10*fair}%":"");
+        int industryBonus=ArtisanGrowth.IndustryBonus(blacksmithWorkshop.Artisan);
+        string boosts=(bonus?"主产 +60% ":"")+(fair>0?$"集会 +{10*fair}% ":"")+(industryBonus>0?$"经营 +{industryBonus}%":"");
         GUI.Label(new Rect(x+109,69,w-117,22),boosts.Length>0?boosts:$"每 {LandIndustry.Period(b.kind)} 回合一批",partySkin.hint);
         int period=LandIndustry.Period(b.kind);
         PartySkin.Fill(new Rect(x+17,101,w-34,6),PartySkin.Rule,3);
@@ -286,7 +288,7 @@ public sealed partial class GamePlaceholder
             var name=LandIndustry.ProductName(type);
             float sx=x+16+slot%2*(w-22)/2, sy=148+slot/2*51;
             DrawResource(new Rect(sx,sy,41,41),ProductIcon(type,a.tier));
-            int amount=LandIndustry.YieldHundredths(b.kind,b.level,a.tier,slot,bonus,fair);
+            int amount=LandIndustry.YieldHundredths(b.kind,b.level,a.tier,slot,bonus,fair,industryBonus:industryBonus);
             string qty=amount%100==0?(amount/100).ToString():$"{amount/100}–{amount/100+1}";
             GUI.Label(new Rect(sx+44,sy,111,23),$"{name}  ×{qty}",partySkin.body);
             GUI.Label(new Rect(sx+44,sy+21,100,18),slot<2?"主产物":"副产物",partySkin.hint);

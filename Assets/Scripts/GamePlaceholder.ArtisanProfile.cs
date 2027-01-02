@@ -5,19 +5,25 @@ public sealed partial class GamePlaceholder
 {
     private static Texture2D forgeGuild;
     private Vector2 artisanProfileScroll;
+    private readonly System.Collections.Generic.HashSet<string> hiddenArtisanTiers = new();
     private GUIStyle profileName,profileText;
 
     internal static void DrawGuildSprite(Rect rect,int index)
     {
         if(Event.current.type!=EventType.Repaint) return;
         if(!forgeGuild) forgeGuild=Resources.Load<Texture2D>("UI/ForgeGuild");
+        DrawCutout(rect,forgeGuild,GuildSpriteCell(index));
+    }
+
+    private static Rect GuildSpriteCell(int index)
+    {
         // 图标行与两行半身像的留白不同，按透明分隔线取样。
         int row=index/3,col=index%3;
         float y=row==0 ? 2 : row==1 ? 410 : 829;
         float bottom=row==0 ? 405 : row==1 ? 824 : 1244;
         float x=col==0 ? 0 : col==1 ? 420 : 835;
         float right=col==0 ? 418 : col==1 ? 831 : 1254;
-        DrawCutout(rect,forgeGuild,new Rect(x,y,right-x,bottom-y));
+        return new Rect(x,y,right-x,bottom-y);
     }
 
     // 姓名池用尽会附加序号。按原名和种族选取肖像，读档时不会重新随机。
@@ -78,53 +84,58 @@ public sealed partial class GamePlaceholder
 
     private void DrawArtisanProfile(Rect view,GameCharacter person)
     {
-        var body=partySkin.Page(view,PartySkin.Scene.Blueprints,"工匠","铁匠铺    ·    工匠简介");
-        var back=new Rect(view.xMax-156,view.y+29,136,38);
+        StockLedger.Board(view,view.y+86,view.yMax-18);
+        LedgerHeading(new Rect(view.x,view.y,view.width-110,86),AtelierIcon.Artisan,"工匠","铁匠铺    ·    工匠简介");
+        var back=LedgerCloseArea(view,86);
+        Mark(Hint.Close,back);
         if(Teaching && Step!=Lesson.Hammer) Guide(back,"返回铁匠铺。",9);
-        if(partySkin.Button(back,"返回铁匠铺",true)) { CloseCityTool(); return; }
-
-        float w=Mathf.Min(body.width-48,1240),h=Mathf.Min(body.height-26,668);
-        var frame=AtCenter(body.center,w,h);
-        partySkin.Panel(frame);
-        var left=new Rect(frame.x+28,frame.y+28,Mathf.Min(418,w*.34f),h-56);
-        var photo=new Rect(left.x,left.y,left.width,Mathf.Min(left.width,left.height-162));
+        if(WorkshopCards.CloseButton(back)) { CloseCityTool(); return; }
+        var frame=Rect.MinMaxRect(view.x+12,view.y+92,view.xMax-12,view.yMax-24);
+        var left=new Rect(frame.x+18,frame.y+18,Mathf.Min(405,frame.width*.33f),frame.height-36);
+        StockLedger.Divider(left.xMax+24,frame.y-5,frame.yMax+5);
+        float side=Mathf.Min(left.width,left.height-178);
+        var photo=AtCenter(new Vector2(left.center.x,left.y+side*.5f),side,side);
         workshopInterior ??= Resources.Load<Texture2D>("UI/Town/shopBG");
-        PartySkin.Fill(ShopInset(photo,-2),PartySkin.Rule);
-        GUI.DrawTexture(photo,workshopInterior,ScaleMode.ScaleAndCrop);
-        PartySkin.Fill(photo,new Color(.13f,.08f,.06f,.31f));
-        DrawGuildSprite(photo,ArtisanPortraitIndex(person));
-        PartySkin.Fill(new Rect(left.x,photo.yMax,left.width,84),PartySkin.Dark);
-        profileName ??= PartySkin.Label(26,PartySkin.Cream,true,true);
-        profileText ??= PartySkin.Label(17,PartySkin.Ink,false,false,true);
-        profileName.normal.textColor=profileName.hover.textColor=PartySkin.Cream;
+        StockLedger.Slot(photo);
+        GUI.DrawTexture(PartySkin.Inset(photo,9),workshopInterior,ScaleMode.ScaleAndCrop);
+        PartySkin.Fill(PartySkin.Inset(photo,9),new Color(.13f,.08f,.06f,.31f));
+        DrawGuildSprite(PartySkin.Inset(photo,10),ArtisanPortraitIndex(person));
+        profileName??=PartySkin.Label(26,PartySkin.Ink,true,true);
+        profileText??=PartySkin.Label(17,PartySkin.Ink,false,false,true);
+        profileName.normal.textColor=profileName.hover.textColor=PartySkin.Ink;
         profileText.normal.textColor=profileText.hover.textColor=PartySkin.Ink;
         GUI.Label(new Rect(left.x,photo.yMax+8,left.width,36),person.displayName,profileName);
         string profession=person.master==ArtisanMaster.None ? person.RaceLabel+"工匠" : MasterRoster.Get(person.master).profession;
-        GUI.Label(new Rect(left.x,photo.yMax+44,left.width,26),$"{profession}    ·    Lv.{person.level}    ·    {ArtisanGrowth.Progress(person)}",partySkin.onJade);
+        GUI.Label(new Rect(left.x,photo.yMax+44,left.width,26),$"{profession}    ·    Lv.{person.level}    ·    {ArtisanGrowth.Progress(person)}",partySkin.strong);
 
         var open=new Rect(left.x,left.yMax-72,left.width,64);
         int points=ArtisanGrowth.Points(person);
+        Mark(Hint.Tree,open);
         if(partySkin.Button(open,$"技能树      ·      可用技能点 {points}",true))
         {
             OpenCityTool(CityTool.Skills);
             return;
         }
         AtelierGlyph(new Rect(open.x+29,open.y+8,48,48),AtelierIcon.Skills);
-        SkillMark(new Rect(open.x+65,open.y+6,20,20),person);
+        SkillMark(new Rect(open.x+62,open.y+1,27,38),person);
 
         float x=left.xMax+44,width=frame.xMax-x-34,y=left.y;
-        void Heading(float top,string caption,AtelierIcon icon)
+        void Heading(float top,string caption,AtelierIcon icon,float reserved=0)
         {
             AtelierGlyph(new Rect(x,top,42,42),icon);
             GUI.Label(new Rect(x+54,top,width-54,42),caption,partySkin.heading);
-            PartySkin.Fill(new Rect(x+156,top+21,width-156,1),PartySkin.Rule);
+            StockLedger.Seam(x+156,top+21,width-156-reserved);
         }
         Heading(y,"工匠简介",AtelierIcon.Journal);
         GUI.Label(new Rect(x+6,y+51,width-12,94),ArtisanStory(person),profileText);
         if(person.master!=ArtisanMaster.None)
         {
             var spec=MasterRoster.Get(person.master);
-            Heading(y+116,spec.talent,AtelierIcon.Artisan);
+            float skillsWidth=Mathf.Min(380,width-170);
+            Heading(y+116,spec.talent,AtelierIcon.Artisan,skillsWidth+10);
+            var hovered=DrawMasterSkills(new Rect(x+width-skillsWidth,y+118,skillsWidth,38),person.master,partySkin.section);
+            if(hovered!=ArtisanAction.None)
+                craftTip=$"{hovered}  ·  冷却 {ArtisanActions.Cooldown(hovered)} 回合\n{ArtisanActions.Description(hovered)}";
             GUI.Label(new Rect(x+6,y+161,width-12,63),spec.effect,profileText);
             y+=29;
         }
@@ -133,10 +144,13 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(x+6,y+206,width-12,30),trait ? "普通特质 · "+person.trait.Label : "暂无普通特质",partySkin.section);
         if(trait) GUI.Label(new Rect(x+6,y+236,width-12,46),person.trait.Effect,profileText);
 
-        GUI.Label(new Rect(x+6,y+282,width-12,27),$"等级加成    各工艺日产能 +{ArtisanGrowth.CapacityBonus(person)}    ·    每次升级获得 {ArtisanGrowth.PointsPerLevel} 点技能点",partySkin.body);
+        GUI.Label(new Rect(x+6,y+282,width-12,27),$"每次升级获得 {ArtisanGrowth.PointsPerLevel} 点技能点",partySkin.body);
         Heading(y+310,"已学技能",AtelierIcon.Skills);
         var skills=new Rect(x,y+365,width,left.yMax-y-365);
-        int count=person.skills.Count(s=>s!=null && s.type==SkillType.Production && s.level>0);
+        ProductionSkillTreeRegistry.CollectLowerTiers(person.skills,hiddenArtisanTiers);
+        bool Visible(GameSkill skill) => skill!=null && skill.type==SkillType.Production &&
+            skill.level>0 && !hiddenArtisanTiers.Contains(skill.id);
+        int count=person.skills.Count(Visible);
         if(count==0) {partySkin.Empty(skills,"尚未学习生产技能");return;}
         int columns=Mathf.Max(1,(int)((width-20)/218));
         float cell=(width-20)/columns;
@@ -145,15 +159,16 @@ public sealed partial class GamePlaceholder
         int index=0;
         foreach(var skill in person.skills)
         {
-            if(skill==null || skill.type!=SkillType.Production || skill.level<=0) continue;
+            if(!Visible(skill)) continue;
             var node=ProductionSkillTreeRegistry.FindNode(skill.id);
             var tile=new Rect(index%columns*cell,index/columns*76,cell-8,68);
-            partySkin.Tile(tile,false,false);
             var icon=new Rect(tile.x+7,tile.y+7,54,54);
+            StockLedger.Slot(PartySkin.Inset(icon,-5),hover:tile.Contains(Event.current.mousePosition));
             if(node!=null) DrawProductionIcon(icon,node,skill.level);
             else AtelierGlyph(icon,AtelierIcon.Artisan);
             GUI.Label(new Rect(tile.x+67,tile.y+5,tile.width-74,32),node?.displayName??skill.displayName,partySkin.listText);
-            GUI.Label(new Rect(tile.x+79,tile.y+35,tile.width-84,25),$"Lv.{skill.level}",partySkin.hint);
+            string rank=node?.IsBase==true ? $"{node.tier}/7" : $"Lv.{skill.level}";
+            GUI.Label(new Rect(tile.x+79,tile.y+35,tile.width-84,25),rank,partySkin.hint);
             index++;
         }
         GUI.EndScrollView();

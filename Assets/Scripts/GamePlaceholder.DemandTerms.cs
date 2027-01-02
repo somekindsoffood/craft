@@ -67,13 +67,14 @@ public sealed partial class GamePlaceholder
             if(u.kind==DemandKind.采购 && (equipment || l.materialQuality>=0))
             {
                 int cap=o.type==VisitorType.Soldier?(int)Q.Excellent:stage<6?(int)Q.Legendary:Today<450?(int)Q.Mythic:8;
-                if(equipment?(int)l.quality+steps<cap:ItemQualityRules.Score(l.materialQuality)+steps<2)
+                if(equipment?(int)l.quality+steps<cap && AllowQualityExtra(l,steps,rng):ItemQualityRules.Score(l.materialQuality)+steps<2)
                     Add(提质,25,10,"品质提升");
             }
-            if(u.kind==DemandKind.采购)
+            if(u.kind==DemandKind.采购 && (!equipment || l.amount<ShopBoard.LimitCount(l,20)))
             {
                 int percent=rng.Next(33)<8?100:25*rng.Next(1,4);
                 int qty=Math.Max(1,VisitUnit.Round(l.amount*percent/100d));
+                if(equipment)qty=Math.Min(qty,ShopBoard.LimitCount(l,20)-l.amount);
                 Add(追加,33,percent==100?10:5,$"另交同规格 ×{qty}",qty,cost:VisitUnit.Round(u.value*qty/(double)l.amount));
             }
             if(o.duration>1 && !Has(加急,加急))
@@ -81,13 +82,14 @@ public sealed partial class GamePlaceholder
                 int time=o.duration>=3 && rng.Next(28)<8?rng.Next(2,Math.Min(4,o.duration)):1;
                 Add(加急,28,time>1?20:10,$"提前 {time} 回合交齐",time);
             }
-            if(equipment && o.type!=VisitorType.Soldier)
+            if(equipment)
             {
-                bool finish=stage>=3 || rng.Next(100)<stage*4;
+                int levelRoll=board.FinishLevel(o,l,rng);
+                bool finish=levelRoll>0;
                 if(finish && !Has(镶宝石,宝石成色) && VisitSkill("gem",o.tier))
                 {
                     int min=l.finish==FinishRequest.Gem?l.level:1;
-                    int level=Math.Max(min,Math.Min(5,1+stage/2));
+                    int level=Math.Max(min,levelRoll==2?Math.Min(5,1+stage/2):1);
                     var gem=Featured(GemRegistry.Definitions.Where(g=>g.rank>=min && g.rank<=level),
                         (g,e)=>ShopBoard.GemSeries(e.SocketedGem?.definitionId)==ShopBoard.GemSeries(g.id)?10:0,preference.gem,g=>g.rank);
                     int b=o.office?.kind==Guild.Jewel?3:1;
@@ -101,12 +103,14 @@ public sealed partial class GamePlaceholder
                 }
                 if(finish && !Has(镶符文,特殊共鸣) && VisitSkill("runes",o.tier))
                 {
-                    int n=Math.Max(l.MinRuneMagic,Math.Min(4,1+stage/2)), b=o.office?.kind==Guild.Magic?3:1;
+                    int n=Math.Max(l.MinRuneMagic,levelRoll==2?Math.Min(4,1+stage/2):1), b=o.office?.kind==Guild.Magic?3:1;
                     var rune=Featured(RuneRegistry.Definitions.Where(r=>r.magic>=l.MinRuneMagic && r.magic<=n),
                         (r,e)=>e.socketedRunes.Any(t=>RuneRegistry.Find(t.definitionId)?.runeType==r.runeType)?10:0,preference.rune,r=>r.magic);
-                    if(l.finish!=FinishRequest.Rune || n>l.level) Add(镶符文,12*b,15,$"镶嵌符文 ≥{n} 枚",n,cost:40*n*l.amount);
+                    int slots=EquipmentProcessingRules.RuneSlots(l.Gear.rank,blacksmithWorkshop.BlueprintProficiency.GetUpgrades(l.Gear.id).traits);
+                    int count=Math.Min(n,slots);
+                    if(l.finish!=FinishRequest.Rune || count>l.level) Add(镶符文,12*b,15,$"镶嵌符文 ≥{count} 枚",count,cost:40*count*l.amount);
                     Add(指定符文,8*b,25,"符文 · "+rune.displayName,id:rune.id,cost:rune.value*l.amount);
-                    foreach(var group in RuneResonanceRules.Levels.Where(r=>r.requiredCount<=stage && (!r.Special || stage>=5))
+                    foreach(var group in RuneResonanceRules.Levels.Where(r=>levelRoll==2 && r.requiredCount<=Math.Min(stage,slots) && (!r.Special || stage>=5))
                         .GroupBy(r=>r.Special?特殊共鸣:r.Origin?起源共鸣:类型共鸣))
                     {
                         var r=Featured(group,(res,e)=>e.ActiveResonances.Any(a=>a.GroupLabel==res.GroupLabel)?18:0,preference.rune,res=>res.requiredCount);
@@ -116,7 +120,7 @@ public sealed partial class GamePlaceholder
                 if(finish && !Has(装饰,指定风格) && VisitSkill("art",o.tier))
                 {
                     int min=l.finish==FinishRequest.Decoration?l.level:1;
-                    int max=Math.Max(min,blacksmithWorkshop.Ingenuity+1);
+                    int max=levelRoll==2?Math.Max(min,blacksmithWorkshop.Ingenuity+1):min;
                     var style=Featured(DecorationRegistry.Styles.Where(s=>s.rank>=min && s.rank<=max),
                         (s,e)=>e.decorationStyleId==s.id?15:0,preference.decor,s=>s.rank);
                     if(l.finish!=FinishRequest.Decoration) Add(装饰,12,15,"任意装饰");
@@ -177,16 +181,27 @@ public sealed partial class GamePlaceholder
         return rng;
     }
     private bool CanInteract(Visitor v,VisitUnit u,int cost)=>Present(v,u) && u.Editable && visitors.charge>=cost;
+    private int NegotiationBonus => ArtisanGrowth.NegotiationBonus(blacksmithWorkshop.Artisan);
     private static int BargainRate(bool sale,int i)=>i==3 && !sale?50:10*(i+1);
     private string Bargain(Visitor v,VisitUnit u,int i)
     {
         if(u.haggled || i<0 || i>3 || !CanInteract(v,u,v.deal.BargainCost(u,i))) return "无法再讲价";
         u.haggled=true;
         var rng=InteractionRoll(v.deal,v.deal.BargainCost(u,i));
-        bool win=rng.Next(100)<v.deal.BargainChance(u.Selling,i);
+        bool win=rng.Next(100)<v.deal.BargainChance(u.Selling,i,NegotiationBonus);
         int rate=win?BargainRate(u.Selling,i):i>=2 && rng.Next(100)<(i==2?30:50)?-5*(i-1):0;
         u.adjustment=u.Selling?-rate:rate;
         return (win?"讲价成功":rate==0?"对方坚持原价":"讲价失败，对方反价")+" · 现价 "+u.Price+" 金币";
+    }
+
+    private bool AllowQualityExtra(VisitorLine line,int steps,Random rng)
+    {
+        var next=line.quality+steps+1;
+        int chance=next switch {
+            Q.Fine=>55,Q.Excellent=>12+visitors.board.precision/12,
+            Q.Epic=>3+visitors.board.precision/40,>=Q.Legendary=>1,_=>100};
+        if(line.Gear.rank>=5)chance=Math.Max(1,chance/3);
+        return rng.Next(100)<chance;
     }
 
     private string Negotiate(Visitor v,VisitUnit u,VisitExtra x)

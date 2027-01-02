@@ -288,6 +288,10 @@ public static class ProductionSkillTreeRegistry
             new[] { "简单科学", "基础科学", "进阶科学", "深奥科学", "前沿科学", "未来科学", "无尽科学" });
         AddCraft("magic", "魔法",
             new[] { "简单魔法", "基础魔法", "进阶魔法", "资深魔法", "大师魔法", "奥义魔法", "起源魔法" });
+        var talents = new ProductionSkillTreeBranch(ArtisanGrowth.Branch, "锻造专长");
+        talents.nodes.Add(new ProductionSkillTreeNode(ArtisanGrowth.ForgeCapacity, "锻造产能",
+            page.type, talents.id, 1, page.branches.Find(b => b.id == "forging").nodes[0].id));
+        page.branches.Add(talents);
         page.branches.Add(CreateEquipmentSpecializationBranch());
         return page;
     }
@@ -314,13 +318,14 @@ public static class ProductionSkillTreeRegistry
             "production_processing");
         page.branches.Add(processing);
         var extras = new ProductionSkillTreeBranch(ArtisanGrowth.Branch, "加工专长");
-        void AddTalent(string id, string name) => extras.nodes.Add(
-            new ProductionSkillTreeNode(id, name, page.type, extras.id, 1, processing.nodes[0].id));
+        void AddTalent(string id, string name, ProductionSkillTreeBranch basis = null) => extras.nodes.Add(
+            new ProductionSkillTreeNode(id, name, page.type, extras.id, 1, (basis ?? processing).nodes[0].id));
+        AddTalent(ArtisanGrowth.ProcessingCapacity, "加工产能");
         AddTalent(ArtisanGrowth.Precision, "精工");
         AddTalent(ArtisanGrowth.Reinforce, "千锤百炼");
         AddTalent(ArtisanGrowth.Socket, "精密开槽");
         AddTalent(ArtisanGrowth.Mana, "魔力灌注");
-        AddTalent(ArtisanGrowth.RuneSlot, "符文刻槽");
+        AddTalent(ArtisanGrowth.Polish, "精锻心得");
         AddTalent(ArtisanGrowth.Decoration, "巧饰留白");
         page.branches.Add(extras);
         // 宝石技能链与 docs/characters.txt 保持一致：单条 1-7 阶分支。
@@ -328,19 +333,22 @@ public static class ProductionSkillTreeRegistry
             new[] { "宝石鉴定", "宝石镶嵌", "宝石加工", "精细宝石雕刻", "大师宝石创意", "宝石能量构造", "无限宝石" },
             "production_processing_gem_1");
         page.branches.Add(gem);
-        var care = new ProductionSkillTreeBranch(ArtisanGrowth.GemCare, gem.displayName);
-        string[] names = { "辨瑕", "稳固晶体", "护光", "精细抛光", "循纹", "修补纹理" };
-        for (int i = 0; i < names.Length; i++)
-            care.nodes.Add(new ProductionSkillTreeNode(ArtisanGrowth.GemSkillIds[i], names[i],
-                page.type, care.id, i + 1, gem.nodes[i].id));
-        page.branches.Add(care);
-        page.branches.Add(CreateBranch(ProductionSkillTreeType.Processing, "runes", "附魔",
+        var runes = CreateBranch(page.type, "runes", "附魔",
             new[] { "原始宗教符号", "信徒的符文", "祭祀的符文", "维京人的力量", "远古的启迪", "英灵的刻痕", "天启幻梦" },
-            null));
+            null);
+        page.branches.Add(runes);
         var art = CreateBranch(ProductionSkillTreeType.Processing, "art", "装饰",
             new[] { "直白艺术", "野性艺术", "狂热艺术", "抽象艺术", "混沌艺术", "灵魂艺术", "终焉艺术" },
             null);
         page.branches.Add(art);
+        AddTalent(ArtisanGrowth.Cutting, "巧切原石", gem);
+        AddTalent(ArtisanGrowth.Finishing, "琢玉成辉", gem);
+        AddTalent(ArtisanGrowth.MagicCapacity, "魔法产能", runes);
+        AddTalent(ArtisanGrowth.RuneRank, "高阶引导", runes);
+        AddTalent(ArtisanGrowth.Affinity, "灵性契合", runes);
+        AddTalent(ArtisanGrowth.Engraving, "聚魔刻印", runes);
+        AddTalent(ArtisanGrowth.Drafting, "精妙绘制", art);
+        AddTalent(ArtisanGrowth.Focus, "专注构思", art);
         var design = new ProductionSkillTreeBranch(ArtisanGrowth.Ingenuity, "装饰专长");
         design.nodes.Add(new ProductionSkillTreeNode(ArtisanGrowth.Ingenuity, "独具匠心", page.type,
             design.id, 1, art.nodes[0].id));
@@ -350,9 +358,10 @@ public static class ProductionSkillTreeRegistry
 
     private static ProductionSkillTreePage CreateGatheringPage()
     {
-        var page = new ProductionSkillTreePage(ProductionSkillTreeType.Gathering, "采集");
+        var page = new ProductionSkillTreePage(ProductionSkillTreeType.Gathering, "采集与经营");
         page.branches.Add(ArtisanGrowth.GatheringTalents());
         page.branches.Add(ArtisanGrowth.TreasureLine());
+        page.branches.Add(ArtisanGrowth.BusinessLine());
         return page;
     }
 

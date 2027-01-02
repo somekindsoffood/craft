@@ -114,11 +114,9 @@ public sealed partial class GamePlaceholder
             $"驻军将在第 {order.executeDay} 回合结束时行动。",partySkin.hint);
     }
 
-    private void CostAndTime(Rect row, DistrictIncident e, int delay)
+    private void PreparationTime(Rect row, int delay)
     {
-        PointOrb(row.x + 4, row.center.y - 10, e.Combat ? MartialRed : CraftBlue);
-        GUI.Label(new Rect(row.x + 32, row.y, 172, row.height), e.Combat ? $"军事点 × {RedPrice(e)}" : "工匠点 × 1", partySkin.section);
-        CityStat(new Rect(row.x + 202, row.y, row.width - 202, row.height), Seal.Route,
+        CityStat(row, Seal.Route,
             delay > 0 ? $"准备 {delay} 回合   ·   第 {Today + delay} 回合可执行" : "本回合可执行", "准备时间");
     }
 }

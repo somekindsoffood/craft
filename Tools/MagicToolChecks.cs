@@ -32,7 +32,7 @@ public static class MagicToolChecks
     {
         var gear=EquipmentRegistry.Find("iron_sword_001").CreateInstance();
         gear.processingPoints=gear.decorationPoints=3;
-        gear.magicCapacity=gear.runeSlotCount=0;
+        gear.magicCapacity=0;
         return gear;
     }
     public static void Run()
@@ -77,13 +77,13 @@ public static class MagicToolChecks
         var trial=Gear();
         for(int i=0;i<20000;i++)
         {
-            trial.magicCapacity=trial.runeSlotCount=0;
+            trial.magicCapacity=0;
             trial.processingPoints=1;
             twin.Engrave(trial);
             mana+=trial.magicCapacity;
             slots+=trial.runeSlotCount;
         }
-        Check(Math.Abs(mana/20000f-3)<.05 && Math.Abs(slots/20000f-2.55)<.04,"双环平均值");
+        Check(Math.Abs(mana/20000f-5.55)<.05 && slots==20000*trial.runeSlotCount,"双环平均值");
         Equip(大师绘图台);
         Equip(专注墨水,0);Equip(灵感画架,1);Equip(加厚羊皮纸,2);
         Check(Math.Abs(shop.DrawingCost-114)<.001f,"设计成本");
@@ -110,7 +110,7 @@ public static class MagicToolChecks
         var sheet=new DecorationDesign{uses=2,race=Race,title="测试",targets=new[]{"deco_human_1"},boosts=new[]{41}};
         shop.Designs.Add(sheet);
         Check(shop.StyleCost(gear,null)==150 && shop.StyleCost(gear,sheet)==100 &&
-            shop.ToolUpkeep==290 && shop.DailyCapacity(F.Decoration)==485,"产能、维护与用料");
+            shop.ToolUpkeep==290 && shop.DailyCapacity(F.Decoration)==290,"产能、维护与用料");
         var odds=new DecorationOdds(Race,3,sheet,style);
         Check(Math.Abs(odds.chance.Max()-75)<1e-6 && style.KeepStyle(false,true)==50 && style.StyleBonus==25,"毕业套装");
         foreach(var main in parts.Where(p=>p.Main))
@@ -160,13 +160,15 @@ public static class MagicToolChecks
         Equip(万象魔典);Equip(深渊魔眼,0);Equip(起源罗盘,1);Equip(虚空容器,2);Equip(秘法星盘,3);Equip(回旋刻轮,4);
         var sword=Gear();
         sword.traits=new BlueprintTraits(T.魔法,T.英雄);
-        sword.magicCapacity=10;sword.runeSlotCount=7;
+        sword.magicCapacity=10;sword.RefreshRuneSlots();
         var book=shop.MagicFor(sword);
         var four=RuneRegistry.Definitions.First(r=>r.magic==4);
-        bag.Receive(sword.ToInventoryItem());
-        for(int i=0;i<3;i++) bag.Receive(four.CreateInstance().ToInventoryItem());
-        var selected=bag.GetItems().Where(x=>x.item?.type==ItemType.Rune).Select(x=>x.item).ToList();
-        Check(shop.TryEnqueue(Magic,sword,bag,O.Enchant,selected,out err),err);
+        // 旧档中三枚符文已经付款，仍按原魔力折扣结算。
+        ((List<BlacksmithJob>)shop.GetQueue(Magic)).Add(new BlacksmithJob
+        {
+            function=Magic,equipment=sword,worker=shop.Artisan,magicPlan=book,processingOption=O.Enchant,
+            runes=new(){four.CreateInstance(),four.CreateInstance(),four.CreateInstance()},durationSeconds=10
+        });
         shop=Reload(shop);
         sword=shop.GetQueue(Magic).Single().equipment;
         shop.Tick(10000,bag);
@@ -178,7 +180,7 @@ public static class MagicToolChecks
         Check(RuneSocketSystem.TryUnsocketRune(sword,sword.socketedRunes[0],out err)&&sword.magicValue==6,"重新分配折扣");
         Check(RuneSocketSystem.TrySocketRunesDirect(sword,one,out err,shop.MagicFor(sword))&&sword.magicValue==9,"整件换工具");
         var set="渡鸦 双狼 神驹 女武神 雷神 龙牙 虹桥".Split(' ').Select(n=>RuneRegistry.Definitions.Single(r=>r.displayName==n).CreateInstance()).ToArray();
-        var hero=Gear();hero.magicCapacity=20;hero.runeSlotCount=7;
+        var hero=EquipmentRegistry.Definitions.First(d=>d.rank==7).CreateInstance();hero.magicCapacity=20;
         Check(RuneSocketSystem.TrySocketRunesDirect(hero,set,out err,book),err);
         var active=hero.ActiveResonances;
         Check(active.Count==2 && active.All(r=>r.requiredCount==6 && book.ResonanceBoost(r,2,0)==(r.Origin?100:80)),"大型共鸣");

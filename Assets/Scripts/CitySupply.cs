@@ -30,13 +30,13 @@ public static class CitySupply
     // 普通货源只取当前物品表中的有效类别。卷轴与圣遗物另有供货和回购规则。
     public static bool TradableItem(ItemDefinition def) => def != null &&
         (Basic(def.type) || def.type is ItemType.RawGem or ItemType.Decoration
-            or ItemType.ProcessingSupply or ItemType.Potion or ItemType.Food);
+            or ItemType.ProcessingSupply or ItemType.Potion or ItemType.Food or ItemType.ManaShard);
 
     public static bool TradableProduct(string id, GameItem instance)
     {
         if (string.IsNullOrEmpty(id) || (instance != null && instance.definitionId != id)) return false;
         if (instance?.type == ItemType.Gem) return GemRegistry.Find(id) != null;
-        if (instance?.type == ItemType.Rune) return RuneRegistry.Find(id) != null;
+        if (instance?.type == ItemType.Rune) return false;
         var def = ItemRegistry.Find(id);
         // Find 也解析已退役材料的旧编号，不能将它们作为新商品出售。
         return def != null && def.id == id && (TradableItem(def) ||
@@ -127,6 +127,14 @@ public static class CitySupply
                 displayName=good.displayName,rank=good.rank,quality=good.quality,quantity=extra,
                 price=Math.Max(1,Mathf.RoundToInt((float)good.price*extra/good.quantity)) });
         }
+        // 沿用补货周期，独立于普通材料的数量与随机序列。
+        for(int i=0;i<2;i++)
+        {
+            var fragment=ManaShard.Roll(ItemRegistry.MaterialTier(tier),cycle);
+            var offer=CreateOffer(fragment,1,1.2f);
+            offer.materialSource="魔法工坊";
+            batch.Add(offer);
+        }
         city.marketGoods.RemoveAll(g => g.BatchMaterial);
         city.marketGoods.InsertRange(0, batch);
     }
@@ -143,11 +151,12 @@ public static class CitySupply
             definitionId = item.definitionId, displayName = item.displayName, rank = item.rank,
             quantity = quantity, quality = (int)item.quality,
             price = Mathf.Max(1, Mathf.RoundToInt(item.value * quantity * markup)),
-            soldGem = item.type is ItemType.RawGem or ItemType.Gem or ItemType.Rune ? item : null
+            soldGem = item.type is ItemType.RawGem or ItemType.Gem ? item : null
         };
 
     internal static GameItem Pick(ItemType type, int rank, Random random)
     {
+        if(type==ItemType.ManaShard) return ManaShard.Roll(rank,random);
         // 加工材料、装饰品和原石使用各自的阶位表。
         ItemDefinition chosen = null;
         int nearest = int.MaxValue, count = 0;
@@ -197,8 +206,7 @@ public static class CitySupply
                     break;
                 case CityBuildingKind.SiteMonastery:
                 case CityBuildingKind.Altar:
-                    var runes = RuneRegistry.Definitions;
-                    extra = runes[random.Next(runes.Count)].CreateInstance();
+                    extra = Pick(ItemType.ManaShard,ItemRegistry.MaterialTier(tier),random);
                     break;
                 default: continue;
             }

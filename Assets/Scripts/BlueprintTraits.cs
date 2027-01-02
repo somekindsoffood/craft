@@ -112,7 +112,7 @@ public struct BlueprintTraits
             T.潜力 => $"加工 +{(b.OnePoint+2*b.TwoPoints)/100f:0.##}（均）· 装饰 {b.DecorPoint}%",
             T.英雄 when detail => $"英雄穿戴精良至圣灵本体依次 +{b.Hero(EquipmentQuality.Excellent)}/{b.Hero(EquipmentQuality.Epic)}/{b.Hero(EquipmentQuality.Legendary)}/{b.Hero(EquipmentQuality.Mythic)}/{b.Hero(EquipmentQuality.Holy)}%，圣灵符文、宝石 +{holy}%，装饰 +{holy/2}%",
             T.英雄 => $"圣灵本体 +{b.Hero(EquipmentQuality.Holy)}%",
-            T.魔法 => $"符文与共鸣 +{b.Magic}%",
+            T.魔法 => $"符文槽 +1（最多7槽），符文与共鸣 +{b.Magic}%",
             T.闪耀 => $"宝石三维 +{b.Shine}%",
             T.时尚 => $"装饰 +{b.Style}%（同套取平均）",
             T.奢华 when detail => $"基础售价 +{b.LuxuryBase}%，装饰 +{b.LuxuryStyle}%，每阶宝石、每种符文各 +{b.LuxuryStep}%（最多 5 种符文）",

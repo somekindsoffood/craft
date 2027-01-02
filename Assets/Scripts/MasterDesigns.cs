@@ -88,7 +88,7 @@ public sealed partial class GamePlaceholder
         var picked=book.Picked(rank);
         var traits=tracker.GetUpgrades(gear.id).traits;
         GUI.Label(new Rect(278,17,556,28),$"灵感迸发    /    {rank} 阶图纸夹    /    每阶限用一份",partySkin.heading);
-        partySkin.Panel(new Rect(24,66,916,124),true);
+        StockLedger.Seam(24,190,916);
         GUI.DrawTexture(new Rect(40,76,104,104),GetEquipmentIcon(gear),ScaleMode.ScaleToFit);
         GUI.Label(new Rect(168,86,744,34),gear.displayName+"    ·    "+traits.Levels,partySkin.heading);
         GUI.Label(new Rect(168,132,744,34),"选定的升级图纸可长期保留。要改造其他装备，请返回并打开对应的同阶图纸。",partySkin.body);
@@ -105,7 +105,7 @@ public sealed partial class GamePlaceholder
             {
                 T t=book.Option(rank,i);
                 float y=240+i*88;
-                partySkin.Panel(new Rect(24,y,916,80),true);
+                if(i>0) StockLedger.Seam(24,y-3,916);
                 GUI.Label(new Rect(40,y+6,736,31),MasterDesignBook.Titles[(int)t]+"   ·   "+t+(traits.Level(t)>=0?"   （当前图纸已有）":""),partySkin.section);
                 GUI.Label(new Rect(40,y+36,736,38),BlueprintTraits.Describe(t,0),partySkin.body);
                 if(partySkin.Button(new Rect(788,y+18,132,42),"选取并保留") && book.Pick(rank,i)) SavePlayerTeams();

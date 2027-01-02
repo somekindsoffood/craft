@@ -17,7 +17,7 @@ public sealed partial class GamePlaceholder
         missionManager?.Accepted.FirstOrDefault(m=>!m.IsComplete && m.commission?.operation==order);
     private bool HasLordAssignment(CityAgenda board,DistrictIncident e) => board.city==playerTeams.BaseCity && LordAssignment(e)!=null;
     private DistrictIncident CommissionTarget(MissionInstance m) => m?.commission?.targets.FirstOrDefault(e=>!e.done);
-    private int LordPower() => playerTeams.Base.Units.Members.Where(u=>u.IsAlive).Sum(u=>(int)u.EstimateFormationPower(u.formationCount))+
+    private int LordPower() => (int)GameUnit.EstimateGroupPower(playerTeams.Base.Units.Members)+
         playerTeams.Base.Characters.Members.Where(h=>h.CanFight).Sum(h=>h.CombatPower);
 
     private void SyncLordMissions(CityAgenda board)
@@ -185,7 +185,7 @@ public sealed partial class GamePlaceholder
                     Gear((pieces+k)/kinds,stars>=4?Q.Fine:basic);
                 Supplies(new[]{40,70,100,150,200}[i]);
                 if(stars>1)Supplies(new[]{0,2,4,6,10}[i],true);
-                if(stars>=3)Need(G.符文,"任意符文",new[]{0,0,2,3,5}[i]);
+                if(stars>=3)Need(G.符文,"任意魔力残片",new[]{0,0,2,3,5}[i]);
                 if(stars>=4)Need(G.宝石,"任意成品宝石",stars-3);
                 j.credit=j.credit*13/10;
                 break;

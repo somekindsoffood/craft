@@ -65,7 +65,7 @@ public sealed partial class MainMenuController : MonoBehaviour
     private void EnsureStyles()
     {
         if (skin != null && !skin.RefreshTheme()) return;
-        skin ??= new PartySkin();
+        skin ??= new PartySkin { MenuFeedback = true };
         primary = new GUIStyle(skin.action) { fontSize = 19 };
         secondary = new GUIStyle(skin.control) { fontSize = 17 };
         header = PartySkin.Label(23, PartySkin.Teal, true);
@@ -84,6 +84,7 @@ public sealed partial class MainMenuController : MonoBehaviour
     private void DrawScreen(float width, float height)
     {
         if (width <= 0 || height <= 0) return;
+        var pointer = Event.current.mousePosition;
         if (page != Page.Home && Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape)
         {
             GoBack();
@@ -108,6 +109,8 @@ public sealed partial class MainMenuController : MonoBehaviour
         GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), Vector2.zero);
         try
         {
+            // 切换 GUI 矩阵会重新取鼠标坐标。绘制和点击都沿用本次事件在菜单内的位置。
+            Event.current.mousePosition = pointer / scale;
             float w = width / scale, h = height / scale;
             switch (page)
             {
@@ -121,7 +124,11 @@ public sealed partial class MainMenuController : MonoBehaviour
                 default: DrawMenu(w, h); break;
             }
         }
-        finally { GUI.matrix = previous; }
+        finally
+        {
+            GUI.matrix = previous;
+            Event.current.mousePosition = pointer;
+        }
     }
 
     private void DrawMenu(float width, float height)
@@ -134,24 +141,24 @@ public sealed partial class MainMenuController : MonoBehaviour
         else GUI.Label(brand, "传奇工匠", skin.title);
 
         float left = center - 112f;
-        if (GUI.Button(new Rect(left, y, 224, 50), "新游戏", primary))
+        if (skin.MenuButton(new Rect(left, y, 224, 50), "新游戏", primary))
         {
             fastMode = false;
             page = Page.Scenario;
         }
-        if (GUI.Button(new Rect(left, y + 62, 224, 46), "读取存档", secondary))
+        if (skin.MenuButton(new Rect(left, y + 62, 224, 46), "读取存档", secondary))
         {
             slots = new SaveSlotPanel(null, false);
             page = Page.Load;
         }
-        if (GUI.Button(new Rect(left, y + 120, 224, 46), "游戏设置", secondary))
+        if (skin.MenuButton(new Rect(left, y + 120, 224, 46), "游戏设置", secondary))
         {
             resolutions = DisplaySizes();
             resolutionIndex = Mathf.Max(0, resolutions.IndexOf(SavedSize));
             map3D = MapScene3D.Enabled;
             page = Page.Settings;
         }
-        if (GUI.Button(new Rect(left, y + 178, 224, 46), "退出", secondary))
+        if (skin.MenuButton(new Rect(left, y + 178, 224, 46), "退出", secondary))
             QuitGame();
 
         if (page != Page.Home) statusMessage = "";
@@ -250,40 +257,54 @@ public sealed partial class MainMenuController : MonoBehaviour
 
     private void DrawScenarios(float width, float height)
     {
-        var area = Dialog(width, height, 660, 674, "选择剧本");
+        var area = Dialog(width, height, 660, 776, "选择剧本");
         bool Choice(int index,string title,string description)
         {
-            float top=area.y+58+index*71;
-            bool clicked=skin.Button(new Rect(area.x,top,area.width,39),title,index==0);
-            GUI.Label(new Rect(area.x+5,top+39,area.width-10,30),description,skin.body);
+            float rowHeight=(area.height-58)/14;
+            float top=area.y+58+index*rowHeight;
+            bool clicked=skin.Button(new Rect(area.x,top,area.width,rowHeight-25),title,index==0);
+            GUI.Label(new Rect(area.x+5,top+rowHeight-25,area.width-10,25),description,skin.body);
             return clicked;
         }
         if (Choice(0,"自由世界","一名工匠、5,000 金币，从基地城市开启你的工坊。"))
         {
             worldSettings.tutorial=false;
+            if(worldSettings.settlementCount<6) worldSettings.settlementCount=12;
             worldSettings.fogOfWar=true;
             page=Page.Master;
         }
-        if (Choice(1,"新手教程","一阶普通材料各 100 份，自由体验锻造与柜台委托。"))
+        if (Choice(1,"新手教程","三城小地图 · 从一间铁匠铺起步，跟随八步引导招募英雄。"))
         {
             worldSettings.tutorial=true;
             worldSettings.fogOfWar=true;
-            worldSettings.mapSize=1;
-            worldSettings.settlementCount=20;
+            worldSettings.mapSize=0;
+            worldSettings.settlementCount=3;
             page=Page.Master;
         }
         if (Choice(2,"地形1  ·  测试","查看地形、资源、建筑与地点。可缩放和点选，不写入存档。"))
             GamePlaceholder.OpenTerrainGallery();
-        if (Choice(3,"领地事件1  ·  测试","查看全部事件、临时商人和驻军计划。不会覆盖自动存档。"))
+        if (Choice(3,"领地事件1  ·  测试","查看全部事件、临时商人与守军。不会覆盖自动存档。"))
             GamePlaceholder.OpenDistrictShowcase();
         if (Choice(4,"队伍1  ·  测试","测试换装、拆分合并、训练场招募和贡献点征用。不会覆盖自动存档。"))
             GamePlaceholder.OpenTeamShowcase();
         if (Choice(5,"访客UI1  ·  测试","六位访客，含五项需求、十项附加的满单。不会覆盖自动存档。"))
             GamePlaceholder.OpenVisitorShowcase();
-        if (Choice(6,"领地事件交易类1  ·  测试","七种交易事件各一处，备有金币、交易物资和工匠点。"))
+        if (Choice(6,"领地事件交易类1  ·  测试","七种交易事件各一处，备有金币和交易物资。"))
             GamePlaceholder.OpenDistrictShowcase(GamePlaceholder.DistrictSample.Trade);
         if (Choice(7,"领主委托  ·  测试","七类自选委托和一份强制战役支援，备有兵力和交付物资。"))
             GamePlaceholder.OpenDistrictShowcase(GamePlaceholder.DistrictSample.Lords);
+        if (Choice(8,"工艺1  ·  测试","加工、附魔、装饰与回收，含 0～5 点原石、复合宝石和多符文装备。不会覆盖自动存档。"))
+            GamePlaceholder.OpenWorkshopShowcase();
+        if (Choice(9,"背包1  ·  测试","直接查看全类物品及装备品质、符文、宝石、装饰效果。不会覆盖自动存档。"))
+            GamePlaceholder.OpenBagShowcase();
+        if (Choice(10,"工具1  ·  测试","三组工艺的全套工具和模块，可测试换装与生产。不会覆盖自动存档。"))
+            GamePlaceholder.OpenToolShowcase();
+        if (Choice(11,"技能1  ·  测试","满级人类工匠大师，已解锁人物技能，技能点足够学满全树。不覆盖自动存档。"))
+            GamePlaceholder.OpenSkillShowcase();
+        if (Choice(12,"制造效果1  ·  测试","装备从破损到圣灵依次循环，备齐四类工艺材料与产能。不覆盖自动存档。"))
+            GamePlaceholder.OpenEffectsShowcase();
+        if (Choice(13,"宝箱1  ·  测试","基地仓库备齐 1–7 阶、全部主题和尺寸的宝箱。双击预览，逐件开箱。"))
+            GamePlaceholder.OpenChestShowcase();
     }
 
     private void DrawWorldSetup(float width, float height)
@@ -302,7 +323,8 @@ public sealed partial class MainMenuController : MonoBehaviour
         GUI.Label(new Rect(x, y + 52, 102, 40), "商队名称", skin.section);
         companyNameText = Field(new Rect(x + 112, y + 52, 436, 40), companyNameText);
         GUI.Label(new Rect(x, y + 104, 102, 40), "地图大小", skin.section);
-        for (int i = 0; i < MapSizes.Length; i++)
+        if(worldSettings.tutorial) GUI.Label(new Rect(x+112,y+104,434,40),"小型   ·   人类主城、人类邻城与矮人城",skin.body);
+        else for (int i = 0; i < MapSizes.Length; i++)
             if (skin.Button(new Rect(x + 112 + i * 148, y + 104, 140, 40), MapSizes[i], worldSettings.mapSize == i))
             {
                 worldSettings.mapSize = i;
@@ -322,15 +344,20 @@ public sealed partial class MainMenuController : MonoBehaviour
             "水域", worldSettings.waterLevel, 0.28f, 0.50f, true);
         worldSettings.mountainLevel = 1f - Slider(new Rect(x, y + 317, area.width, 41),
             "山地", 1f - worldSettings.mountainLevel, 0.18f, 0.38f, true);
+        if(worldSettings.tutorial)
+            GUI.Label(new Rect(x,y+358,area.width,41),"3 座城镇   ·   各辖 15 / 12 / 15 格   ·   初始无个人领地",skin.section);
+        else
+        {
         worldSettings.settlementCount = Mathf.RoundToInt(Slider(new Rect(x, y + 358, area.width, 41),
             "城镇数量", worldSettings.settlementCount, 6, 64));
         GUI.Label(new Rect(x, y + 399, area.width, 41), "每城一片领地  ·  5–20 格  ·  城内「领地事件」每回合更新", skin.body);
-        if (GUI.Button(new Rect(x + 162, area.yMax - 48, 224, 48), "创建世界", primary)) StartNewGame();
+        }
+        if (skin.MenuButton(new Rect(x + 162, area.yMax - 48, 224, 48), "创建世界", primary)) StartNewGame();
     }
 
     private void DrawSettings(float width, float height)
     {
-        var area = Dialog(width, height, 548, 542, "游戏设置");
+        var area = Dialog(width, height, 608, 754, "游戏设置");
         float nextVolume = Slider(new Rect(area.x, area.y + 66, area.width, 44), "主音量", volume, 0, 1, true);
         if (volume != nextVolume)
         {
@@ -359,7 +386,8 @@ public sealed partial class MainMenuController : MonoBehaviour
         if (skin.Button(new Rect(area.x + 112, y, optionWidth, 40), "2D 地图", !map3D)) map3D = false;
         if (skin.Button(new Rect(area.xMax - optionWidth, y, optionWidth, 40), "3D 地图", map3D)) map3D = true;
         skin.ThemeChooser(new Rect(area.x,y+54,area.width,98));
-        if (GUI.Button(new Rect(area.center.x - 100, area.yMax - 44, 200, 44), "应用并返回", primary))
+        WorkshopCards.Chooser(new Rect(area.x,y+159,area.width,205),skin);
+        if (skin.MenuButton(new Rect(area.center.x - 100, area.yMax - 44, 200, 44), "应用并返回", primary))
         {
             MapScene3D.Enabled = map3D;
             PlayerPrefs.SetInt(WidthKey, size.x);

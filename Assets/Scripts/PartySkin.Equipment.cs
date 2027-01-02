@@ -10,11 +10,7 @@ internal sealed partial class PartySkin
         Rgb(0xff9b46), Rgb(0xea7174), Rgb(0xffca2b)
     };
     readonly Texture2D[] qualityFields = new Texture2D[qualityColors.Length];
-    Texture2D bloom, qualityHalo, pointOrbs;
-    readonly GUIStyle countStyle = Label(15, Ink, true, true);
-    readonly GUIStyle smallCountStyle = Label(11, Ink, true, true);
-    readonly GUIStyle countOutline = Label(15, Cream, true, true);
-    readonly GUIStyle smallCountOutline = Label(11, Cream, true, true);
+    Texture2D bloom, qualityHalo;
 
     static Rect Around(Vector2 center, float side) =>
         new Rect(center.x - side / 2, center.y - side / 2, side, side);
@@ -26,26 +22,37 @@ internal sealed partial class PartySkin
     internal static float EquipmentPadding(Rect slot) =>
         Mathf.Clamp(Mathf.Round(Mathf.Min(slot.width, slot.height) * .055f), 3, 10);
 
+    // 物品类型与共鸣围绕格子中轴对称。堆叠数复用右下的中心点，宝石占其正上方。
+    internal static Rect ItemBadge(Rect slot, bool left = false)
+    {
+        var art = Inset(slot, EquipmentPadding(slot));
+        float span = Mathf.Min(art.width, art.height);
+        float side = Mathf.Min(span * .5f, Mathf.Clamp(Mathf.Round(span * .31f), 13, 38));
+        return new Rect(left ? art.x : art.xMax - side, art.yMax - side, side, side);
+    }
+
     internal void DrawEquipmentOverlay(Rect slot, EquipmentItem gear, bool hasCaption, System.Func<string, Texture2D> icons)
     {
         if (Event.current.type != EventType.Repaint) return;
-        Rect art = Inset(slot, EquipmentPadding(slot));
-        if (hasCaption) art.yMax -= 20;
         DrawStyleFrame(slot, gear.DecorationStyle);
+        var bounds = slot;
+        if (hasCaption) bounds.yMax -= 20;
+        var badge = ItemBadge(bounds);
         if (gear.SocketedGem is GameItem gem)
-            DrawGemLight(art, gem, icons?.Invoke(gem.definitionId), gear);
-        if (gear.socketedRunes?.Count > 0) DrawRuneLight(art, gear);
+            DrawGemLight(badge, gem, icons?.Invoke(gem.definitionId), gear);
+        if (gear.socketedRunes?.Count > 0) DrawRuneLight(badge, gear);
         DrawEquipmentPoints(slot, gear);
         if (gear.isLocked)
         {
             // 右上角避开左侧的加工和装饰点。
-            var badge = new Rect(art.xMax - 20, art.y + 1, 19, 21);
+            var art = Inset(bounds, EquipmentPadding(bounds));
+            var padlock = new Rect(art.xMax - 20, art.y + 1, 19, 21);
             Color ink = Rgb(0x49321f);
-            Fill(badge, ink, 4);
-            Fill(new Rect(badge.x + 5, badge.y + 3, 9, 10), Gold, 4);
-            Fill(new Rect(badge.x + 7, badge.y + 5, 5, 7), ink, 2);
-            Fill(new Rect(badge.x + 3, badge.y + 9, 13, 9), Gold, 2);
-            Fill(new Rect(badge.x + 8, badge.y + 11, 3, 5), ink, 1);
+            Fill(padlock, ink, 4);
+            Fill(new Rect(padlock.x + 5, padlock.y + 3, 9, 10), Gold, 4);
+            Fill(new Rect(padlock.x + 7, padlock.y + 5, 5, 7), ink, 2);
+            Fill(new Rect(padlock.x + 3, padlock.y + 9, 13, 9), Gold, 2);
+            Fill(new Rect(padlock.x + 8, padlock.y + 11, 3, 5), ink, 1);
         }
     }
 
@@ -64,41 +71,45 @@ internal sealed partial class PartySkin
         Tint(Around(center, size), bloom, tint);
     }
 
-    // 坐标来自原始透明图集。导入缩放或 mipmap 不影响归一化 UV。
-    static Rect AtlasUV(float x, float y, float w, float h) =>
-        new Rect(x / 1774f, 1 - (y + h) / 887f, w / 1774f, h / 887f);
+    private static Texture2D pointOrbs;
+    internal void DrawPointOrb(Rect slot,int value,bool decoration=false)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        pointOrbs??=Resources.Load<Texture2D>("UI/Party/EquipmentOrbs");
+        // 原图左右各一颗球。使用归一化区域，在不同导入尺寸下保留相同的圆形轮廓。
+        GUI.DrawTextureWithTexCoords(slot,pointOrbs,new Rect(decoration ? .536f : .034f,.069f,.430f,.860f));
+        // 亮色珠面上的白字只绘制一遍，避免多层黑色描边形成暗斑。
+        float size=slot.width*(value>=10 ? .67f : .84f);
+        string label=value.ToString();
+        float width=NumberWidth(label,size)+6;
+        Tint(outlinedNumber,Color.white);
+        GUI.Label(new Rect(slot.center.x-width*.5f,slot.center.y-size*.5f-2,width,size+4),label,outlinedNumber);
+    }
 
-    static readonly Rect greenOrb = AtlasUV(86, 69, 749, 756);
-    static readonly Rect blueOrb = AtlasUV(926, 70, 752, 756);
+    private static Rect PointSlot(Rect slot)
+    {
+        float side=Mathf.Min(slot.width,slot.height);
+        float diameter=Mathf.Clamp(Mathf.Round(side*.21f),14,32);
+        float inset=EquipmentPadding(slot)+1;
+        return new Rect(slot.x+inset,slot.y+inset,diameter,diameter);
+    }
+
+    internal void DrawStonePoints(Rect slot, GameItem item)
+    {
+        if(item?.type!=ItemType.RawGem || item.StonePoints<=0 || Event.current.type!=EventType.Repaint) return;
+        DrawPointOrb(PointSlot(slot),item.StonePoints);
+    }
 
     void DrawEquipmentPoints(Rect slot, EquipmentItem gear)
     {
-        if (Event.current.type != EventType.Repaint || (gear.processingPoints <= 0 && gear.decorationPoints <= 0)) return;
-        pointOrbs ??= Resources.Load<Texture2D>("UI/Party/EquipmentOrbs");
-        if (!pointOrbs) return;
-        float side = Mathf.Min(slot.width, slot.height);
-        float diameter = Mathf.Clamp(Mathf.Round(side * .115f), 10, 21);
-        float inset = EquipmentPadding(slot) + 2;
-        float left = slot.x + inset, top = slot.y + inset;
-        void Counter(Rect uv, int value)
+        if(Event.current.type!=EventType.Repaint) return;
+        var orb=PointSlot(slot);
+        if(gear.processingPoints>0)
         {
-            if (value <= 0) return;
-            GUI.DrawTextureWithTexCoords(new Rect(left, top, diameter, diameter), pointOrbs, uv);
-            var style = side < 110 ? smallCountStyle : countStyle;
-            var label = new GUIContent("×" + value);
-            var bounds = new Rect(left + diameter + 1, top - 3, style.CalcSize(label).x + 2, diameter + 6);
-            // 较宽的肩甲可能延伸到数字下方，描边保持文字清晰。
-            var outline = side < 110 ? smallCountOutline : countOutline;
-            void Edge(float dx, float dy) => GUI.Label(new Rect(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height), label, outline);
-            Edge(-1, 0);
-            Edge(1, 0);
-            Edge(0, -1);
-            Edge(0, 1);
-            GUI.Label(bounds, label, style);
-            top += diameter + 3;
+            DrawPointOrb(orb,gear.processingPoints);
+            orb.y+=orb.height+1;
         }
-        Counter(greenOrb, gear.processingPoints);
-        Counter(blueOrb, gear.decorationPoints);
+        if(gear.decorationPoints>0) DrawPointOrb(orb,gear.decorationPoints,true);
     }
 
     Texture2D QualityField(int index)
@@ -129,6 +140,7 @@ internal sealed partial class PartySkin
 
     internal static EquipmentQuality ItemBackground(GameItem item)
     {
+        if(item.type==ItemType.ManaShard) return ShardBackground(item.rank);
         if (InventorySystem.IsMaterial(item.type)) return MaterialBackground(item.quality);
         return RankBackground(item.rank);
     }
@@ -143,10 +155,14 @@ internal sealed partial class PartySkin
         return (uint)i < qualityColors.Length ? qualityColors[i] : Cream;
     }
 
+    // 背包、工艺与商店均通过装备品质绘制底色与光效。
+    internal static EquipmentQuality ShardBackground(int tier) =>
+        tier==4 ? EquipmentQuality.Mythic : RankBackground(tier);
+
     internal void DrawItemQuality(Rect slot, GameItem item)
     {
-        if (item != null && Event.current.type == EventType.Repaint)
-            DrawQuality(slot, ItemBackground(item), item.instanceId);
+        if(item == null || Event.current.type != EventType.Repaint) return;
+        DrawQuality(slot, ItemBackground(item), item.instanceId);
     }
 
     internal static Color QualityHue(EquipmentQuality quality)
@@ -252,12 +268,11 @@ internal sealed partial class PartySkin
         Mathf.InverseLerp(RawGemRules.MinAttributeValue, RawGemRules.MaxAttributeValue,
             (gem.quality + gem.luster + gem.pattern) / 3f);
 
-    internal void DrawGemLight(Rect art, GameItem gem, Texture2D icon, EquipmentItem gear)
+    private void DrawGemLight(Rect badge, GameItem gem, Texture2D icon, EquipmentItem gear)
     {
         float power = gem.gemAttributes != null ? GemStrength(gem.gemAttributes) : 0;
-        float side = Mathf.Min(art.width, art.height);
-        Vector2 point = new Vector2(art.x + side * .155f, art.yMax - side * .145f);
-        float size = Mathf.Min(36, side * (.215f + .11f * power));
+        Vector2 point = badge.center - Vector2.up * (badge.height + 2);
+        float size = Mathf.Min(36, badge.width * (.70f + .35f * power));
         float pulse = .5f + .5f * Mathf.Sin(3.1f * Phase(gear));
         Glow(point, size * 1.65f, new Color(.05f, .22f, .32f, .83f));
         Glow(point, size * 1.55f, new Color(.43f, 1, 1, power * (.55f + pulse * .45f)));
@@ -271,9 +286,9 @@ internal sealed partial class PartySkin
     {
         readonly RuneDefinition[] runes = new RuneDefinition[EquipmentProcessingRules.MaxRuneSlotCount];
         int count = -1;
-        float strength;
+        RuneResonanceLevel primary;
 
-        public float Read(EquipmentItem gear)
+        public RuneResonanceLevel Read(EquipmentItem gear)
         {
             var list = gear.socketedRunes;
             bool changed = count != list.Count || list.Count > runes.Length;
@@ -284,55 +299,19 @@ internal sealed partial class PartySkin
                 runes[i] = rune;
                 changed = true;
             }
-            if (!changed) return strength;
+            if (!changed) return primary;
             count = list.Count;
-            int resonances = gear.ActiveResonances.Count;
-            float mana = Mathf.Clamp01((float)gear.RuneMagicCost / EquipmentProcessingRules.MaxMagicValue);
-            strength = .55f * mana + .45f * resonances / (resonances + 1f);
-            return strength;
+            return primary=RuneResonanceRules.Dominant(list);
         }
     }
 
     readonly ConditionalWeakTable<EquipmentItem, RuneLight> runeLights = new();
-    internal float RuneStrength(EquipmentItem gear) => runeLights.GetOrCreateValue(gear).Read(gear);
 
-    static readonly Color[] runeColors = { Rgb(0x65ffdd), Rgb(0x6ed7ff), Rgb(0xe2a0ff), Rgb(0xffdc54) };
-    readonly Texture2D[] runeMarks = new Texture2D[4];
-
-    // 小尺寸下只保留粗线符号，四级分别使用矛、分枝、菱形和王冠。
-    Texture2D RuneMark(int tier) => Texture(96, 96, (u, v) =>
+    void DrawRuneLight(Rect badge, EquipmentItem gear)
     {
-        float x = Mathf.Abs(u * 2 - 1), y = v * 2 - 1;
-        float edge = Mathf.Max(x / .88f, Mathf.Abs(y) + x * .54f);
-        if (edge > 1) return Color.clear;
-        Color ink = Rgb(0x19243d);
-        Color hue = runeColors[tier];
-        if (edge > .93f) return ink;
-        if (edge > .81f) return hue;
-
-        bool stem = x < .085f && y > -.56f && y < .55f;
-        bool glyph = tier switch
-        {
-            0 => stem || (x < .40f && Mathf.Abs(y + x - .43f) < .13f),
-            1 => stem || (x < .43f && Mathf.Abs(y - x + .08f) < .13f),
-            2 => (Mathf.Abs(x + Mathf.Abs(y - .13f) - .36f) < .12f) || (stem && y < -.22f),
-            _ => (x < .44f && y < .56f && y > -.18f && (y < .53f - 2.3f*x || y < x*1.8f - .42f))
-                || (x < .33f && y > -.42f && y < -.28f)
-        };
-        return glyph ? Color.Lerp(hue, Color.white, .42f) : ink;
-    }, mipmaps: true);
-
-    void DrawRuneLight(Rect art, EquipmentItem gear)
-    {
-        float power = RuneStrength(gear);
-        int tier = power < .2f ? 0 : power < .44f ? 1 : power < .73f ? 2 : 3;
-        float side = Mathf.Min(art.width, art.height);
-        float size = Mathf.Clamp(side * (.225f + .055f * power), 14, 35);
-        Vector2 point = new Vector2(art.xMax - size * .57f, art.yMax - size * .55f);
-        Color hue = runeColors[tier];
-        hue.a = .50f + .3f * power + .14f * Mathf.Sin(Phase(gear)*2.5f);
-        Glow(point, size * 1.8f, hue);
-        GUI.DrawTexture(Around(point, size), runeMarks[tier] ??= RuneMark(tier));
+        var level=runeLights.GetOrCreateValue(gear).Read(gear);
+        if(level==null) return;
+        ItemIconAtlas.Resonance(badge,level);
     }
 
 }

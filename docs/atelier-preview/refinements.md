@@ -1,0 +1,15 @@
+# 工艺界面美术
+
+以下两张原画使用内置 imagegen 生成，均按图集取样。
+
+## 制造和关闭
+
+[查看原图](../../Assets/Resources/UI/WorkshopActions.png)
+
+A single original game sprite strip for a blacksmith workshop UI. Very wide image, 2:1 aspect, TWO entirely separate isolated inventory sprites on a true transparent background in two equal square cells. Neither touches an edge. Left half at x25 percent, y50 percent: a three-quarter view of a stout dark blue gunmetal anvil with warm polished brass edges, a distinctive angled short forging hammer with reddish leather grip hitting the anvil and two small gold sparks at the impact. Strong compact legible silhouette recognizable at 55 pixels. Right half at x75 percent, y50 percent: a single large X-shaped close icon made of two thick crossed red enamel bars edged with beveled rich honey gold and dark brown shading. The bars are simple, diagonal and make a very clear symmetrical capital X. No accompanying objects, no circular or square button, no ring, no background. Both graphics are similar in optical size, generously spaced, not touching. Authentic high quality painted 2.5D medieval fantasy strategy game inventory art, slightly chunky carved forms with bold dark edge shading, top left highlights, crisp at small size, rich colors, simple readable shapes. No additional lettering, no numbers, no scenery, no checkboard. Full transparency around silhouettes.
+
+## 四套卡牌的下半部底纹
+
+[查看原图](../../Assets/Resources/UI/ForgeCardAprons.png)
+
+Create an original sprite sheet of FOUR empty fantasy game UI card lower parchment panels (only blank paper fields). A full bleed RECTANGULAR image, width to height aspect ratio 3 to 2, precisely a 2 by 2 grid. The four equal rectangular landscape panels TOUCH each other at the exact image center, no gaps, no external padding. Each panel is a FULL RECTANGLE, fills its quadrant. A slim ornate sculpted edge in the outermost 4 percent of each panel, lighting and deepened shading at edges. Very clean luminous ivory or honey vellum in the middle with a faint symmetrical watermark at center. Designed for a master artisan's hand-painted card game. The middle of each rectangle is one continuous unbroken writing area. Absolutely NO internal dividing line, NO central stripe, NO crossbar, NO numbers, NO text, NO lettering, NO icons, NO banners, NO progress bars, NO UI buttons. Top left panel warm honey parchment with a faint hammer and anvil watermark and dark bronze fire scroll ornaments rising along side edges. Top right panel ivory, faint botanical watermark and fancy sage laurel foliage flowing up the two sides in a slim muted gold frame. Bottom left panel lilac-white with faint star compass watermark, celestial midnight blue frame with subtle inset golden stars at corners. Bottom right panel pale cream porcelain, a faint scalloped scale watermark and teal gold wing motifs curving upward on either side. Consistent scale and edge weight. The corner decorations should feel carved with a broad brush. Crisp, bold, high quality painterly stationery. No shadows outside the four panels. The ornaments stay out of writing space. The full frame is packed edge to edge with the four light panels.

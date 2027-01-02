@@ -102,7 +102,7 @@ public sealed partial class GamePlaceholder
         }
         GUI.EndScrollView();
         x+=left+25; w-=left+25;
-        string cost=(e.Combat?"军事点 ×1  ·  ":"工匠点 ×1  ·  ")+(a.kind switch {
+        string cost=(a.kind switch {
             AidKind.Arms=>$"交付 1 件 ≥{Math.Max(1,e.rank-1)} 阶完好装备。排除锁定、任务及镶嵌或装饰装备。",
             AidKind.Funds=>$"消耗 {AidCost(o)} 金币。",
             _=>"成员锁定至行动结束，战斗会产生伤亡和装备损耗。"
@@ -130,7 +130,7 @@ public sealed partial class GamePlaceholder
         if(a.kind==AidKind.Hero && e.Combat) Reward(Seal.Experience,"50%","参战经验");
         IncidentNote(new Rect(x,y+329,w,41),Seal.Penalty,"失利时获得 1 点声望，已投入的物资不退回。");
         bool can=CanSend(a);
-        string reason=MissingPoint(e) ?? (send || a.kind==AidKind.Hero ?
+        string reason=(send || a.kind==AidKind.Hero ?
             a.hero==null && a.soldiers==null?"选择成员":"驻军战斗或英雄名额已满":
             a.kind==AidKind.Funds?"金币不足":"选择军备");
         if(PactButton(new Rect(x,r.yMax-92,w,52),can?$"确认协作 · 第 {Math.Max(Today,o.executeDay)} 回合末执行":reason,can) && can) PledgeAid(a);

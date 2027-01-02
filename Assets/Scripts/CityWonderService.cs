@@ -8,9 +8,7 @@ public static class CityWonderService
     {
         CityBuildingKind.Furnace => entry.item?.quality == ItemQuality.Normal && CitySupply.Basic(entry.item.type),
         CityBuildingKind.Anvil => entry.equipment != null && !entry.equipment.skyAnvilUsed,
-        CityBuildingKind.Mirror => entry.item?.rawGemAttributes is RawGemAttributes r && !entry.item.mirrorUsed &&
-            (r.quality < RawGemRules.MaxAttributeValue || r.luster < RawGemRules.MaxAttributeValue ||
-             r.pattern < RawGemRules.MaxAttributeValue),
+        CityBuildingKind.Mirror => entry.item?.rawGemAttributes != null && !entry.item.mirrorUsed,
         _ => false
     };
 
@@ -29,7 +27,7 @@ public static class CityWonderService
             var r = entry.item.rawGemAttributes;
             int Raise(ref int value)
             {
-                int bonus = Math.Min(RawGemRules.MaxAttributeValue - value, random.Next(1, 31));
+                int bonus = random.Next(1, 31);
                 value += bonus;
                 return bonus;
             }

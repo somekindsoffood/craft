@@ -259,10 +259,13 @@ public sealed class GameWarband : IDisposable
         int power = 0;
         foreach (WarbandEntry entry in formations)
         {
-            if (entry != null && entry.IsCombatReady)
-            {
-                power += entry.CombatPower;
-            }
+            if (entry == null || !entry.IsCombatReady) continue;
+            if (entry.IsCharacter) { power += entry.CombatPower; continue; }
+            int count = 0;
+            foreach (var other in formations)
+                if (other?.unit != null && other.IsCombatReady && other.unit.id == entry.unit.id)
+                    count += other.quantity;
+            power += entry.unit.EstimateFormationPower(entry.quantity, count);
         }
 
         return power;

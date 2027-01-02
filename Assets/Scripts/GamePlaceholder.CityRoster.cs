@@ -44,7 +44,7 @@ public sealed partial class GamePlaceholder
 
     private void RosterList(Rect r)
     {
-        RoomPanel(r);
+        StockLedger.Index(r,107);
         GUI.BeginGroup(r);
         float w = r.width;
         string name = upperTeam.IsBase ? "基地驻军" : upperTeam.Name;
@@ -52,7 +52,6 @@ public sealed partial class GamePlaceholder
         if (playerTeams.Teams.Count > 1 && partySkin.Button(new Rect(w-89,12,76,34),"切换"))
             SelectRosterTeam(playerTeams.Teams[(upperTeam.Number+1)%playerTeams.Teams.Count]);
         RosterFilters(new Rect(10,55,w-20,44));
-        PartySkin.Fill(new Rect(12,107,w-24,1),PartySkin.Rule);
         rosterMembers.Clear();
         void Include(TeamMember card)
         {
@@ -67,7 +66,7 @@ public sealed partial class GamePlaceholder
         int count = rosterMembers.Count;
         if (!rosterMembers.Contains(InspectedMember) && (count>0 || InspectedMember.Present))
             SelectRosterMember(count>0 ? rosterMembers[0] : default);
-        if (count==0) GUI.Label(new Rect(10,173,w-20,46),upperTeam.CombatCount>0?"暂无符合筛选条件的单位":"队伍尚无成员",partySkin.caption);
+        if (count==0) GUI.Label(new Rect(10,173,w-20,46),upperTeam.CombatCount>0?"暂无符合筛选条件的单位":"队伍尚无成员",WorkshopCards.Notice);
         const int step = 94;
         var list = new Rect(10,115,w-20,r.height-127);
         bool enabled = GUI.enabled;
@@ -77,13 +76,12 @@ public sealed partial class GamePlaceholder
         for(int i=0;i<count;i++)
         {
             if((i+1)*step<rosterScroll.y || i*step>rosterScroll.y+list.height) continue;
-            if ((i+1)*step<rosterScroll.y || i*step>rosterScroll.y+list.height) continue;
             var card = rosterMembers[i];
             var unit = card.Unit;
             bool selected=card.Equals(InspectedMember);
             var row=new Rect(0,i*step,width,step-6);
             partySkin.ChoiceFrame(row,selected,row.Contains(Event.current.mousePosition));
-            GUI.DrawTexture(new Rect(3,row.y+2,84,84),MemberPortrait(card),ScaleMode.ScaleToFit);
+            GUI.DrawTexture(new Rect(8,row.y+6,76,76),MemberPortrait(card),ScaleMode.ScaleToFit);
             GUI.Label(new Rect(88,row.y+6,width-128,32),card.Name,selected?partySkin.onJade:partySkin.strong);
             var race=new Rect(width-38,row.y+7,31,31);
             RosterGlyph(race,RosterIcon.Human+(int)(unit?.race ?? card.Character.race));
@@ -105,6 +103,7 @@ public sealed partial class GamePlaceholder
                 HallGlyph(badge,RosterBusy(card)?Seal.Route:Seal.Requisition);
                 if(badge.Contains(Event.current.mousePosition)) craftTip=RosterBusy(card)?"派遣中":"征用";
             }
+            if(Learning && card.Character==apprentice.hero) Mark(Hint.Hero,row);
             if(GUI.Button(row,GUIContent.none,GUIStyle.none))
                 SelectRosterMember(card);
         }
@@ -171,7 +170,6 @@ public sealed partial class GamePlaceholder
         }
         RosterList(roster);
         Rect detail = new Rect(screen.x+380,screen.y+16,screen.width-395,screen.height-32);
-        RoomPanel(detail);
         var member=InspectedMember;
         if(!member.Present)
         {
@@ -186,8 +184,7 @@ public sealed partial class GamePlaceholder
         memberTextStyle=partySkin.body;
         memberHeadingStyle=partySkin.section;
         RosterStats(new Rect(inner.x,inner.y,inner.width,302),member);
-        PartySkin.Fill(new Rect(inner.x,inner.y+309,inner.width,1),PartySkin.Rule);
-        PartySkin.Fill(new Rect(inner.x,inner.yMax-58,inner.width,1),PartySkin.Rule);
+        if(Learning && member.Character==apprentice.hero && Event.current.type==EventType.Repaint) apprentice.viewed=true;
         var body = new Rect(inner.x,inner.y+320,inner.width,inner.height-388);
         bool prior = GUI.enabled;
         GUI.enabled = prior && !RosterBusy(member) && upperTeam.encounter==null;

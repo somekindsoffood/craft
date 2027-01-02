@@ -9,14 +9,14 @@ public sealed partial class GamePlaceholder
     {
         visitorDelivery=v;
         deliveryBag=inventory;
-        deliveryBag.OpenAtFirstPage();
+        deliveryBag.OpenAtFirstPage(InventoryCategory.All);
         deliveryItems.Clear();
         deliveryError=null;
     }
 
     // 手选时允许玩家明确交出高品质或带额外加工的物品，上锁、损坏和不符合要求的物品仍不可选。
-    private static VisitorLine VisitLineFor(Visitor order,InventoryItem item) =>
-        order.lines.Find(line=>line.Left>0 && line.Matches(item,EquipmentQuality.Holy,true));
+    private VisitorLine VisitLineFor(Visitor order,InventoryItem item) =>
+        order.lines.Find(line=>line.Left>0 && LessonItemAllowed(order,item) && line.Matches(item,EquipmentQuality.Holy,true));
 
     private int VisitStillNeeded(Visitor order,InventoryItem item)
     {

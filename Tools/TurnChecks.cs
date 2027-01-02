@@ -39,9 +39,88 @@ public static class TurnChecks
         Debug.Log($"Camp loot passed: {samples} rolls");
     }
 
+    public static void CheckShardRewards()
+    {
+        void Check(bool ok,string hint)
+        {
+            if(!ok) throw new Exception("Shard rewards: "+hint);
+        }
+        ManaShard Shard(GameItem item)
+        {
+            var s=ManaShard.Find(item?.definitionId);
+            Check(s!=null && item.type==ItemType.ManaShard && s.tier==item.rank &&
+                s.capacity>=1 && s.capacity<=6 && s.affinityLevel>=1 && s.affinityLevel<=3,"invalid shard");
+            return s;
+        }
+        var rng=new System.Random(18421);
+        var bag=new InventorySystem(8,false);
+        try
+        {
+            var rewards=new List<InventoryItem>();
+            var plans=new List<string>();
+            var pool=new ChestRewards.Pool(ChestType.Runes,"残片测试",
+                new ChestRewards.Option(ChestRewards.Reward.Rune,100));
+            for(int rank=1;rank<=7;rank++)
+            {
+                for(int i=0;i<100;i++)
+                {
+                    rewards.Clear();
+                    string line=pool.Draw(rank,ChestSize.Huge,0,rng,bag.Blueprints,rewards,plans);
+                    Check(rewards.Count==1 && rewards[0].quantity==1 && line.Contains(rewards[0].displayName),"one chest drop");
+                    Shard(rewards[0].item);
+                }
+                foreach(var kind in new[]{K.SiteMonastery,K.Altar})
+                {
+                    var city=new WorldLocation();
+                    CitySupply.RestockExtras(new CityBuilding{city=city,kind=kind,level=1},rank,1,rng);
+                    var good=city.marketGoods.Single();
+                    Check(good.Tradable && ManaShard.Find(good.definitionId)?.tier==ItemRegistry.MaterialTier(rank),"city stock "+kind);
+                }
+            }
+            foreach(var poolWithTheme in ChestRewards.Themes)
+            for(int i=0;i<100;i++)
+            {
+                rewards.Clear();
+                string line=poolWithTheme.Draw(3,ChestSize.Huge,0,rng,bag.Blueprints,rewards,plans);
+                Check(rewards.All(r=>r.item?.type!=ItemType.Rune),"loose rune in "+poolWithTheme.name);
+                if(line.Contains("魔力残片"))
+                {
+                    var s=Shard(rewards.Single().item);
+                    if(poolWithTheme.name=="青藤") Check(s.affinity==ManaShard.OriginAffinity(RuneOrigin.Nature),"origin");
+                    if(poolWithTheme.name=="猎鹰") Check(s.affinity==(int)RuneType.Battle,"type");
+                }
+            }
+            for(int tier=1;tier<=4;tier++)
+            {
+                int count=0;
+                LandIndustry.Produce(new CityBuilding{kind=K.RelicWorks,level=tier},tier,false,rng,(item,n)=>{
+                    Check(item.type!=ItemType.Rune,"land rune");
+                    if(item.type!=ItemType.ManaShard) return;
+                    Check(Shard(item).tier==tier,"land tier");
+                    count+=n;
+                });
+                Check(count==1,"one land shard");
+            }
+            var g=new GuildOffice{kind=Guild.Magic,reputation=500};
+            for(int a=0;a<ManaShard.Affinities;a++)
+            {
+                g.focus=a+1;
+                foreach(int index in new[]{0,7,11})
+                {
+                    var lot=GuildSupply.Roll(g,index,bag,rng,requested:GuildProduct.Rune,fixedTier:3);
+                    Check(lot.goods.Count==(index==11?3:1) && lot.goods.All(x=>Shard(x.item).affinity==a) &&
+                        lot.goods.Select(x=>x.item.definitionId).Distinct().Count()==lot.goods.Count,"guild focus "+a);
+                }
+            }
+            Debug.Log("PASS mana shard rewards: single draws, themed chests, city and land, all guild affinities");
+        }
+        finally {bag.Dispose();}
+    }
+
     public static void Run()
     {
         CheckCampLoot();
+        CheckShardRewards();
         var root=new GameObject("Turn checks");
         root.SetActive(false);
         var keys=new[]{"Craft.TestScenario","Craft.Tutorial","Craft.World.Size","Craft.World.Seed","Craft.FastMode","Craft.World.TerrainVersion","Craft.World.Settlements"};
@@ -50,10 +129,12 @@ public static class TurnChecks
         {
             int[] values={15,1,0,12345,1,3,12}; // 旧版残留的测试编号不能再切换开局。
             for(int i=0;i<keys.Length;i++) PlayerPrefs.SetInt(keys[i],values[i]);
+            root.AddComponent<GamePlaceholder>().TestTimedWorkshop();
             root.AddComponent<GamePlaceholder>().TestShopScreens();
             root.AddComponent<GamePlaceholder>().TestBudget();
             root.AddComponent<GamePlaceholder>().TestShopEconomy();
             root.AddComponent<GamePlaceholder>().TestSalvage();
+            root.AddComponent<GamePlaceholder>().TestSocketRecovery();
             root.AddComponent<GamePlaceholder>().TestBlueprintRewardSources();
             root.AddComponent<GamePlaceholder>().TestBlueprintUniqueness();
             root.AddComponent<GamePlaceholder>().TestMasters();
@@ -92,6 +173,9 @@ public static class TurnChecks
             root.AddComponent<GamePlaceholder>().TestTurnIntegration();
             root.AddComponent<GamePlaceholder>().TestTurns();
             root.AddComponent<GamePlaceholder>().TestTeamShowcase();
+            root.AddComponent<GamePlaceholder>().TestEnchantShowcase();
+            root.AddComponent<GamePlaceholder>().TestProcessingShowcase();
+            root.AddComponent<GamePlaceholder>().TestRuneWorkshop();
             root.AddComponent<GamePlaceholder>().TestOldQualitySave();
         }
         finally
@@ -115,6 +199,67 @@ public sealed partial class GamePlaceholder
         var copy=gameObject.AddComponent<GamePlaceholder>();
         new Session(new BinaryReader(stream)).Apply(copy);
         return copy;
+    }
+
+    internal void TestTimedWorkshop()
+    {
+        void Check(bool ok,string hint){ if(!ok) throw new Exception("Timed workshop: "+hint); }
+        CreateWorld(lesson:true);
+        var smith=blacksmithWorkshop;
+        var plan=EquipmentRegistry.Find("iron_sword_001");
+        foreach(var mat in plan.materialRequirements)
+            inventory.Receive(ItemRegistry.CreateInstance(mat.id).ToInventoryItem(80));
+        const BlacksmithFunction forge=BlacksmithFunction.Forging;
+        for(int n=0;n<3;n++)
+            Check(smith.TryEnqueueBlueprint(forge,plan,inventory,out var reason),reason);
+        var jobs=smith.GetQueue(forge);
+        float price=jobs[0].durationSeconds;
+        smith.AdvanceProduction(5,inventory);
+        Check(jobs.Count==3 && jobs[0].Progress==0 && smith.forgeSpent==0,"wait for execute");
+        smith.StartQueue(forge);
+        gameSettingsOpen=true;
+        TickWorkshop(5);
+        Check(smith.forgeSpent==0 && jobs[0].Progress==0,"pause");
+        gameSettingsOpen=false;
+        TickWorkshop(1.5f);
+        smith.CollectFinished(inventory);
+        Check(Mathf.Abs(jobs[0].Progress-.5f)<.001f && jobs[1].Progress==0 &&
+            !smith.TryCancelJob(forge,jobs[0].id,inventory,out _),"halfway");
+        var copy=TurnRoundtrip();
+        smith=copy.blacksmithWorkshop;
+        jobs=smith.GetQueue(forge);
+        int stored=0;
+        smith.OutputStored+=j=>stored++;
+        smith.StartQueue(forge);
+        smith.AdvanceProduction(1.49f,copy.inventory);
+        Check(stored==0 && jobs.Count==3,"not before 3s");
+        smith.AdvanceProduction(.01f,copy.inventory);
+        Check(stored==1 && jobs.Count==2 && Mathf.Abs(smith.forgeSpent-price)<.001f,$"resume once {stored} {jobs.Count} {smith.forgeSpent} / {price}");
+        smith.AdvanceProduction(3.75f,copy.inventory);
+        Check(stored==2 && jobs.Count==1 && Mathf.Abs(jobs[0].Progress-.25f)<.001f,"frame remainder");
+        smith.AdvanceProduction(2.25f,copy.inventory);
+        Check(stored==3 && !smith.Producing && jobs.Count==0,"three crafts in nine seconds");
+        Check(smith.TryEnqueueBlueprint(forge,plan,copy.inventory,out var msg),msg);
+        float half=jobs[0].durationSeconds*.5f;
+        smith.forgeSpent=smith.DailyCapacity(forge)-half;
+        smith.StartQueue(forge);
+        smith.AdvanceProduction(5,copy.inventory);
+        Check(!smith.Producing && jobs.Count==1 && Mathf.Abs(jobs[0].Progress-.5f)<.001f,"partial day");
+        smith.BeginDay();
+        smith.StartQueue(forge);
+        smith.AdvanceProduction(1.5f,copy.inventory);
+        Check(stored==4 && jobs.Count==0 && Mathf.Abs(smith.forgeSpent-half)<.001f,"cross-day remainder");
+        smith.BeginDay();
+        Check(smith.TryEnqueueBlueprint(forge,plan,copy.inventory,out msg),msg);
+        copy.presentTurn=true;
+        int day=copy.Today;
+        Check(copy.BeginNextTurn() && copy.finishingProduction && copy.Today==day,"turn waits for production");
+        copy.TickWorkshop(3);
+        Check(!smith.Producing && stored==5 && copy.craftArrivals.Any(f=>f.deliver),"automatic execution and delivery");
+        copy.TickWorkshop(1.2f);
+        copy.SettleTurnAfterProduction();
+        Check(copy.Today==day+1 && smith.forgeSpent==0 && copy.craftArrivals.Count==0,"turn completes");
+        Debug.Log("PASS timed workshop: execute, pause, 3s, save/load, sequential queue, end of turn, carry-over capacity");
     }
 
     internal void TestShopScreens()
@@ -194,6 +339,19 @@ public sealed partial class GamePlaceholder
         Check(tradeMenuSide==0 && !blacksmithInterfaceOpen,"context");
         HandleEscape();
         Check(blacksmithInterfaceOpen && !gameSettingsOpen,"market to forge");
+        var mixed=new VisitDeal();
+        for(int n=0;n<=2;n++)
+        {
+            var request=new VisitUnit();
+            for(int j=0;j<n;j++) request.extras.Add(new VisitExtra());
+            mixed.units.Add(request);
+        }
+        var mixedLayout=new DealLayout(mixed,704);
+        Check(mixedLayout.Row(0).width<mixedLayout.Row(1).width &&
+              mixedLayout.Row(1).width<mixedLayout.Row(2).width &&
+              mixedLayout.Row(0).x==mixedLayout.Row(2).x &&
+              mixedLayout.Row(2).xMax<=mixedLayout.content.width &&
+              mixedLayout.Choices(0,4).x>mixedLayout.viewport.x+mixedLayout.Row(2).xMax,"adaptive demand widths");
         foreach(var guest in guests)
         {
             InspectVisit(guest);
@@ -206,7 +364,8 @@ public sealed partial class GamePlaceholder
                 var unit=d.units[i];
                 Check(demandPopup && demandIndex==i && rowRect==new DealLayout(d,704).Row(i),"stable demand row");
                 Check(rowRect.y>=0 && rowRect.yMax<=layout.content.height && layout.tracker.yMax<=704 &&
-                      layout.viewport.yMax<layout.tracker.y && rowRect.size==new DealLayout(guests[0].deal,840).Row(0).size &&
+                      layout.viewport.yMax<layout.tracker.y && rowRect.size==new DealLayout(d,840).Row(i).size &&
+                      rowRect.size==mixedLayout.Row(unit.extras.Count).size &&
                       (i==0 || layout.Row(i-1).yMax<rowRect.y),"bubble spacing");
                 Check(layout.Row(d.units.Count-1).yMax-layout.MaxScroll<=layout.viewport.height &&
                     (d.units.Count<=4 || layout.MaxScroll>0),"scroll reaches last row");
@@ -218,7 +377,7 @@ public sealed partial class GamePlaceholder
                     demandMode=mode;
                     var chips=GuestChoices(guest,unit);
                     var group=layout.Choices(i,chips.Count);
-                    Check(group.x>rowRect.xMax && group.xMax<=DealLayout.Width &&
+                    Check(group.x>layout.viewport.x+rowRect.xMax && group.xMax<=DealLayout.Width &&
                           group.y>=50 && group.yMax+35<=layout.height,"options fit "+mode);
                 }
                 demandMode="";
@@ -448,6 +607,103 @@ public sealed partial class GamePlaceholder
             throw new Exception("Each collection threshold must reward one blueprint once");
     }
 
+    internal void TestSocketRecovery()
+    {
+        void Check(bool ok,string hint){if(!ok) throw new Exception("Socket recovery: "+hint);}
+        const BlacksmithFunction forge=BlacksmithFunction.Forging;
+        CreateWorld(lesson:true);
+        var shop=blacksmithWorkshop;
+        var sword=EquipmentRegistry.Find("iron_sword_001");
+        var gear=sword.CreateInstance();
+        gear.socketCount=5;
+        gear.runeSlotCount=7;
+        gear.magicCapacity=20;
+        var gem=GemRegistry.CreateInstance("gem_2",new GemAttributes{quality=177,luster=92,pattern=274,sourceStoneCount=5});
+        gear.socketedGems.Add(gem);
+        gear.socketedCount=1;
+        gear.processMarks|=ProcessMark.Setting;
+        foreach(var id in new[]{"rune_battle_attack","rune_battle_fang","rune_battle_attack"})
+            Check(RuneSocketSystem.TrySocketRuneDirect(gear,RuneRegistry.Find(id).CreateInstance(),out var why),why);
+        inventory.Receive(gear.ToInventoryItem());
+        var a=gear.socketedRunes[0];
+        var b=gear.socketedRunes[1];
+        var c=gear.socketedRunes[2];
+        gear.isLocked=true;
+        Check(!shop.TryRemoveGem(gear,inventory,out _),"locked item");
+        gear.isLocked=false;
+        Check(!shop.QueueSocketRecovery(gear,new[]{a,a},inventory,out _) &&
+              !shop.QueueSocketRecovery(gear,new[]{a,gem},inventory,out _) &&
+              !shop.QueueSocketRecovery(gear,new[]{gem.Copy()},inventory,out _),"invalid targets");
+        Check(shop.QueueSocketRecovery(gear,new[]{a,b},inventory,out var error),error);
+        var job=shop.GetQueue(forge).Single();
+        shop.Tick(1,inventory);
+        Check(job.Progress==.5f && !shop.TryRemoveGem(gear,inventory,out _) &&
+            shop.TryCancelJob(forge,job.id,inventory,out _) && gear.SocketedGem==gem &&
+            gear.socketedRunes.SequenceEqual(new[]{a,b,c}) &&
+            inventory.GetItems().Count(x=>x.equipment==gear)==1,"cancel untouched");
+        Check(shop.QueueSocketRecovery(gear,new[]{a,b},inventory,out error),error);
+        var full=InventorySystem.FieldBag();
+        for(int i=0;i<full.Capacity;i++) full.Receive(sword.CreateInstance().ToInventoryItem());
+        var state=UnityEngine.Random.state;
+        try
+        {
+            // Force known outcomes without depending on a particular Unity RNG version.
+            void Roll(params (GameItem part,bool success)[] outcomes)
+            {
+                for(int seed=0;seed<1000;seed++)
+                {
+                    UnityEngine.Random.InitState(seed);
+                    var rng=new System.Random(UnityEngine.Random.Range(0,int.MaxValue));
+                    if(outcomes.All(p=>(EquipmentSalvage.RecoverSocket(p.part,rng)!=null)==p.success))
+                    {
+                        UnityEngine.Random.InitState(seed);
+                        return;
+                    }
+                }
+                throw new Exception("Seed for recovery test");
+            }
+            Roll((a,true),(b,false));
+            shop.Tick(100,full);
+            job=shop.GetQueue(forge).Single();
+            var shard=job.salvageDrops.Single().item;
+            Check(ManaShard.Find(shard.definitionId)?.tier==a.runeAttributes.rank && gear.socketedRunes.Count==3 &&
+                  !shop.TryCancelJob(forge,job.id,inventory,out _),"full bag keeps the roll");
+            var copy=TurnRoundtrip();
+            var restored=copy.blacksmithWorkshop;
+            var waiting=restored.GetQueue(forge).Single();
+            var returned=waiting.equipment;
+            Check(waiting.runes[0]==returned.socketedRunes[0] && waiting.salvageDrops.Single().item.definitionId==shard.definitionId,
+                "socket identity on reload");
+            Roll((a,false),(b,true));
+            int before=copy.inventory.GetQuantity(shard.definitionId);
+            restored.CollectFinished(copy.inventory);
+            restored.CollectFinished(copy.inventory);
+            var items=copy.inventory.GetItems();
+            Check(restored.GetQueue(forge).Count==0 && items.Count(x=>x.equipment==returned)==1 &&
+                copy.inventory.GetQuantity(shard.definitionId)==before+1 && !items.Any(x=>waiting.runes.Contains(x.item)) &&
+                returned.socketedRunes.Single().instanceId==c.instanceId && returned.runeSlotUsed==1 &&
+                returned.magicValue==returned.RuneMagicCost && returned.SocketedGem.instanceId==gem.instanceId,
+                "only chosen runes removed, one shard, no loose rune");
+            Check(restored.TryRemoveGem(returned,copy.inventory,out error),error);
+            var saved=copy.TurnRoundtrip();
+            var gemJob=saved.blacksmithWorkshop.GetQueue(forge).Single();
+            Check(gemJob.gem==gemJob.equipment.SocketedGem,"gem identity on reload");
+            Roll((gem,true));
+            saved.blacksmithWorkshop.FinishDay(saved.inventory);
+            Check(saved.inventory.GetItems().Single(x=>x.item==gemJob.gem).item.gemAttributes.quality==177 &&
+                gemJob.equipment.SocketedGem==null && gemJob.equipment.SocketLevel==5 &&
+                (gemJob.equipment.processMarks&ProcessMark.Setting)==0 && gemJob.equipment.runeSlotUsed==1,
+                "gem attributes and socket level preserved");
+            Roll((gem,false));
+            restored.FinishDay(copy.inventory);
+            Check(returned.SocketedGem==null && returned.GetUsedSocketCount()==0 && returned.runeSlotUsed==1 &&
+                copy.inventory.GetItems().Count(x=>x.equipment==returned)==1 &&
+                !copy.inventory.GetItems().Any(x=>x.item?.instanceId==gem.instanceId),"broken gem only");
+            Debug.Log("PASS socket recovery lock, cancellation, full storage, reload, independent outcomes, equipment return");
+        }
+        finally {UnityEngine.Random.state=state;}
+    }
+
     internal void TestSalvage()
     {
         void Check(bool ok,string label) { if(!ok) throw new Exception("Equipment salvage: "+label); }
@@ -521,22 +777,38 @@ public sealed partial class GamePlaceholder
         first.equipment.isLocked=false;
         Check(!shop.QueueSalvage(new[]{first,first},inventory,out _) &&
             !shop.QueueSalvage(new[]{sword.CreateInstance().ToInventoryItem()},inventory,out _),"duplicate and foreign");
-        Check(SalvageBlock(high)!=null,"default epic protection");
+        Check(!CanShowSalvage(high),"default epic protection");
         var socket=GemRegistry.CreateInstance(GemRegistry.Definitions.First(d=>d.rank==5).id,
             new GemAttributes{quality=233,luster=92,pattern=274,sourceStoneCount=5});
         var rune=RuneRegistry.Definitions.First(d=>d.magic==4).CreateInstance();
         first.equipment.socketedGems.Add(socket);
         first.equipment.socketedRunes.Add(rune);
-        Check(SalvageBlock(first)!=null && EquipmentSalvage.Intact(socket)==65 && EquipmentSalvage.Intact(rune)==55,
+        Check(!CanShowSalvage(first) && EquipmentSalvage.Intact(socket)==65 && EquipmentSalvage.Intact(rune)==90,
             "attached item rates");
-        var preserved=0; var intactRunes=0;
+        foreach(var r in RuneRegistry.Definitions)
+            Check(EquipmentSalvage.Intact(r.CreateInstance())==50+10*r.rank,"rune recovery tier "+r.rank);
+        var capacitiesFound=new int[7];
+        var affinities=new HashSet<int>();
+        var affinityLevels=new HashSet<int>();
+        var preserved=0; var recoveredShards=0;
         for(int j=0;j<2000;j++)
         {
             var drops=EquipmentSalvage.Roll(first.equipment,rng);
             if(drops.Exists(x=>x.item==socket)) preserved++;
-            if(drops.Exists(x=>x.item==rune)) intactRunes++;
+            Check(!drops.Exists(x=>x.item?.type==ItemType.Rune),"salvage never produces loose runes");
+            var recovered=drops.Select(x=>ManaShard.Find(x.item?.definitionId)).SingleOrDefault(s=>s!=null);
+            if(recovered==null) continue;
+            Check(recovered.tier==rune.runeAttributes.rank,"shard retains rune tier");
+            capacitiesFound[recovered.capacity]++;
+            affinities.Add(recovered.affinity);
+            affinityLevels.Add(recovered.affinityLevel);
+            recoveredShards++;
         }
-        Check(preserved>1200 && preserved<1400 && intactRunes>1000 && intactRunes<1200,"intact or lost");
+        Check(preserved>1200 && preserved<1400 && recoveredShards>1740 && recoveredShards<1860,"intact gems and recovered mana shards");
+        int low=capacitiesFound[1]+capacitiesFound[2];
+        Check(low>recoveredShards*.76 && low<recoveredShards*.84 && capacitiesFound.Skip(1).All(x=>x>0) &&
+            affinities.Count==ManaShard.Affinities && affinityLevels.Count==ManaShard.MaxAffinityLevel,"shard capacity and affinities");
+        Debug.Log($"PASS recovered shards capacities 1-6: {string.Join(",",capacitiesFound.Skip(1))}, all {affinities.Count} affinities");
         Check(shop.QueueSalvage(new[]{first,high},inventory,out var why),why);
         var queue=shop.GetQueue(forge);
         shop.Tick(1,inventory);
@@ -595,7 +867,7 @@ public sealed partial class GamePlaceholder
         Check(owned.forgeInputs.copies==3 && owned.forgeInputs.paid[inputId]==3,"cost persists");
         product.forgeInputs=new ForgeInputs(parts,1,true);
         Check(!EquipmentSalvage.Materials(product).Any(),"waiver");
-        Debug.Log($"PASS salvage {samples} rolls, gems {preserved}/2000 runes {intactRunes}/2000, locks, costs, queue and reload");
+        Debug.Log($"PASS salvage {samples} rolls, gems {preserved}/2000 shards {recoveredShards}/2000, locks, costs, queue and reload");
     }
 
     internal void TestShopEconomy()
@@ -607,7 +879,7 @@ public sealed partial class GamePlaceholder
         Check(inventory.Counter.OpenSlots==2 && visitors.slots.All(v=>v==null) && RingVisitorBell()==2 &&
             visitors.slots.Take(2).All(v=>v!=null),"two counters");
         Check(BlacksmithFunctionRules.Stations.All(s=>shop.RackFor(s).Main==null && shop.RackFor(s).owned.Count==0
-            && shop.RackFor(s).Upkeep==0 && shop.DailyCapacity(s)==BlacksmithWorkshopSystem.BaseCapacity+ArtisanGrowth.CapacityBonus(shop.Artisan)),"empty tools");
+            && shop.RackFor(s).Upkeep==0 && shop.DailyCapacity(s)==BlacksmithWorkshopSystem.BaseCapacity),"empty tools");
         var rng=new System.Random(411);
         int days=0,old=0,total=0;
         for(int i=0;i<100000;i++)
@@ -714,12 +986,16 @@ public sealed partial class GamePlaceholder
         ToggleRecipeWatch(watchedPlans,gear.id);
         var plans=EquipmentRegistry.Definitions.ToList();
         CraftFilters(false,plans,null);
-        Check(TaskFilterActive && Marked() && plans.Count==1 && plans[0].id==gear.id,"default only needed blueprints");
+        Check(!TaskFilterActive && recentFilter && Marked() && plans.Count>1,"recent filter with empty history");
+        recentFilter=false;
+        taskFilter=true;
+        CraftFilters(false,plans,null);
+        Check(TaskFilterActive && Marked() && plans.Count==1 && plans[0].id==gear.id,"only needed blueprints");
         taskFilter=false;
         plans=EquipmentRegistry.Definitions.ToList();
         CraftFilters(false,plans,null);
         Check(plans.Count>1 && Marked(),"toggle blueprint filter without auto-pinning materials");
-        taskFilter=null;
+        taskFilter=false;
         var demand=new Fealty.Supply{recipe=gear.id,exact=true,required=3,delivered=2};
         var pact=new Fealty.Contract{orders={demand}};
         fealty.Contracts.Add(pact);
@@ -835,6 +1111,7 @@ public sealed partial class GamePlaceholder
         Check(queueStacks.Count==7 && queueStacks[0].count==9,"blessing split");
         queue[1].blessed=false;
         var saved=TurnRoundtrip();
+        Check(saved.recentBlueprints.SequenceEqual(new[]{recipe.id}),"recent blueprint history is saved without batch duplicates");
         var loaded=saved.blacksmithWorkshop.GetQueue(forge);
         saved.GroupQueue(loaded);
         Check(saved.queueStacks.Count==6 && saved.queueStacks[0].count==10 &&
@@ -858,6 +1135,248 @@ public sealed partial class GamePlaceholder
         GroupQueue(new[]{separate,separate});
         Check(queueStacks.Count==2,"equipment operations remain individual");
         Debug.Log("PASS tutorial without forced hero, exact forging options, save, FIFO and single refund");
+    }
+
+    internal void TestRuneWorkshop()
+    {
+        void Check(bool ok,string hint){if(!ok) throw new Exception("Rune workshop: "+hint);}
+        var timer=new GameUi.HoverTimer();
+        Check(!timer.Ready("a",10,1) && !timer.Ready("a",11,1.999) && timer.Ready("a",12,2) &&
+              !timer.Ready("b",13,3) && !timer.Ready("b",15,5),"one-second hover, switch and leave");
+        foreach(var def in EquipmentRegistry.Definitions)
+        {
+            var part=def.CreateInstance();
+            Check(part.runeSlotCount==Math.Min(7,def.rank+1),"rank "+def.id);
+            var upgrades=new BlueprintUpgrades{traits=new BlueprintTraits(BlueprintTrait.魔法)};
+            upgrades.ApplyTo(part,1);
+            Check(part.runeSlotCount==Math.Min(7,def.rank+2) && part.Copy().runeSlotCount==part.runeSlotCount,"magic "+def.id);
+        }
+        Check(RuneResonanceRules.Levels.Select(l=>l.IconIndex).Distinct().Count()==20,"all resonance icons");
+        GameItem Rune(string id)=>RuneRegistry.Find("rune_"+id).CreateInstance();
+        var a=Rune("battle_attack");
+        var b=Rune("battle_fang");
+        var c=Rune("battle_eff");
+        Check(RuneResonanceRules.Dominant(new[]{a,a.Copy()})==null &&
+              RuneResonanceRules.Dominant(new[]{a,b,c}).GroupLabel=="战斗","primary resonance");
+        pendingWorkshopShowcase=EnchantShowcaseId;
+        Awake();
+        const BlacksmithFunction magic=BlacksmithFunction.Enchanting;
+        var shop=blacksmithWorkshop;
+        var stock=GetBlacksmithEquipmentItems().Select(x=>x.equipment).ToList();
+        var sword=stock.Single(g=>g.magicCapacity==1);
+        var spear=stock.Single(g=>g.magicCapacity==2);
+        var loose=a.ToInventoryItem();
+        Check(!inventory.AddItem(loose) && !inventory.AddItemToEnd(loose) && !CitySupply.TradableProduct(a.definitionId,a),"loose rune guard");
+        inventory.Receive(loose);
+        Check(inventory.GetQuantity(a.definitionId)==0 && inventory.Pending.Count==0,"no pending loose rune");
+        using(var stream=new MemoryStream())
+        {
+            var output=new BinaryWriter(stream);
+            var data=new WorldArchive(output);
+            var legacy=EquipmentRegistry.Find("iron_sword_001").CreateInstance();
+            legacy.magicCapacity=20;
+            legacy.runeSlotCount=7;
+            Check(RuneSocketSystem.TrySocketRunesDirect(legacy,new[]{a,b,c},out _),"legacy setup");
+            data.Transfer(typeof(InventoryItem),loose);
+            data.Transfer(typeof(EquipmentItem),legacy);
+            output.Flush();
+            stream.Position=0;
+            var input=new WorldArchive(new BinaryReader(stream));
+            var stockEntry=(InventoryItem)input.Transfer(typeof(InventoryItem));
+            var restored=(EquipmentItem)input.Transfer(typeof(EquipmentItem));
+            Check(ManaShard.Find(stockEntry.item.definitionId)?.tier==a.rank && stockEntry.item.instanceId==a.instanceId &&
+                  restored.socketedRunes.Count==3 && restored.runeSlotCount==3 &&
+                  RuneSocketSystem.TryUnsocketRune(restored,restored.socketedRunes[0],out _) &&
+                  restored.runeSlotCount==2,"legacy loose rune converted, embedded preserved until removal");
+        }
+        var placed=shop.GetQueue(magic);
+        float before=shop.AvailableCapacity(magic);
+        Check(shop.StageEngraving(sword,inventory,out var reason) && shop.StageEngraving(sword,inventory,out reason) &&
+              shop.StageEngraving(sword,inventory,out reason) && !shop.StageEngraving(sword,inventory,out _),reason);
+        Check(placed.Count==1 && placed[0].QueueCount==3 && placed[0].pendingEngrave &&
+            shop.TryCancelJob(magic,placed[0].id,inventory,out _) && placed[0].QueueCount==2,"draft quantity and undo");
+        Check(shop.StageEngraving(spear,inventory,out reason),reason);
+        shop.ExecuteQueue(magic,inventory);
+        shop.FinishDay(inventory);
+        Check(placed.Count==2 && placed.All(j=>j.Progress==0) && shop.AvailableCapacity(magic)==before &&
+              sword.magicCapacity==1 && sword.processingPoints==3,"draft protected");
+        var saved=TurnRoundtrip();
+        var copy=saved.blacksmithWorkshop;
+        var jobs=copy.GetQueue(magic);
+        Check(jobs.Count==2 && jobs.All(j=>j.pendingEngrave) && jobs[0].QueueCount==2,"draft reload");
+        var first=jobs[0].equipment;
+        var second=jobs[1].equipment;
+        float one=jobs[0].durationSeconds;
+        float expected=one*2+jobs[1].durationSeconds;
+        copy.ConfirmEngravings(saved.inventory,timed:true);
+        copy.ConfirmEngravings(saved.inventory,timed:true);
+        copy.AdvanceProduction(3,saved.inventory);
+        Check(jobs.Count==2 && jobs[0].QueueCount==1 && first.processingPoints==2,"one engraving per three seconds");
+        copy.AdvanceProduction(6,saved.inventory);
+        Check(jobs.Count==0 && first.magicCapacity>=3 && second.magicCapacity>=3 && first.runeSlotCount==sword.runeSlotCount &&
+              first.processingPoints==1 && second.processingPoints==2 && Math.Abs(before-copy.AvailableCapacity(magic)-expected)<.05f &&
+              saved.inventory.GetItems().Count(x=>x.equipment==first)==1,"confirmed once with correct cost");
+        float budget=shop.AvailableCapacity(magic);
+        placed[0].durationSeconds=budget*.7f;
+        shop.ConfirmEngravings(inventory);
+        Check(placed.Count==2 && placed[0].QueueCount==1 && !placed[0].pendingEngrave &&
+              placed[0].Progress>0 && shop.AvailableCapacity(magic)<.01f && sword.processingPoints==2,"partial processing");
+        var half=TurnRoundtrip();
+        half.blacksmithWorkshop.BeginDay();
+        half.blacksmithWorkshop.FinishDay(half.inventory);
+        Check(half.blacksmithWorkshop.GetQueue(magic).Count==0 && half.inventory.GetItems().Count(i=>i.equipment!=null)==6,"resume next turn");
+        var near=stock.First(g=>g.magicCapacity==7);
+        near.magicCapacity=19;
+        shop.BeginDay();
+        Check(shop.StageEngraving(near,inventory,out reason) && shop.StageEngraving(near,inventory,out reason),reason);
+        shop.ConfirmEngravings(inventory);
+        Check(near.magicCapacity==20 && near.processingPoints==2 && !shop.StageEngraving(near,inventory,out _) &&
+              placed.Count==2,"stop on cap, leave unrelated orders alone");
+        Debug.Log("PASS rune workshop slots, primary icon, no loose runes, hover, drafts, cancellation, spend, reload and cap");
+    }
+
+    internal void TestProcessingShowcase()
+    {
+        void Check(bool ok,string hint){if(!ok) throw new Exception("Processing showcase: "+hint);}
+        pendingWorkshopShowcase=ProcessingShowcaseId;
+        Awake();
+        const BlacksmithFunction station=BlacksmithFunction.Processing;
+        var shop=blacksmithWorkshop;
+        Check(ProcessingShowcase && InventoryShowcase && pendingWorkshopShowcase==0 && !EnchantShowcase &&
+              blacksmithInterfaceOpen && selectedBlacksmithFunction==(int)station &&
+              selectedBlacksmithProcessingOption==EquipmentProcessingOption.Polish,"entry and autosave exclusion");
+        var gear=GetBlacksmithEquipmentItems().Select(x=>x.equipment).ToList();
+        Check(inventory.Pending.Count==0 && gear.Count==6 &&
+              gear.Select(g=>g.SocketLevel).OrderBy(n=>n).SequenceEqual(Enumerable.Range(0,6)),"equipment samples");
+        Check(gear.All(g=>CanUseSelectedProcessingOption(g) && EquipmentRefinementRules.HasRequiredSupplies(g,inventory,out _) &&
+            shop.CanProcessEquipment(station,g,inventory,out _) &&
+            shop.CanProcessEquipment(BlacksmithFunction.Socketing,g,inventory,out _)),"all gear usable");
+        foreach(var id in new[]{"gem_1","gem_7","gem_13","gem_19","gem_25"})
+        {
+            var plan=GemRegistry.Find(id);
+            Check(shop.CanEnqueueGemBlueprint(plan,inventory,out int count,out var reason) && count>=2,id+" "+reason);
+            gemPick=GemPick.光泽;
+            OpenGemPicker(plan);
+            stoneSlot=stoneSlots.Length-1;
+            var first=chosenStones.ToArray();
+            Check(QueuePickedGem() && gemPicker==plan && stoneSlot==stoneSlots.Length-1 &&
+                gemPick==GemPick.光泽 && !chosenStones.Contains(null),"continuous gem selection "+id);
+            Check(first.All(i=>!inventory.GetItems().Contains(i) && !chosenStones.Contains(i)) &&
+                chosenStones.All(inventory.GetItems().Contains),"only unused materials are offered "+id);
+            Check(QueuePickedGem() && GemDialogOpen,"second craft "+id);
+            if(count==2) Check(chosenStones.Contains(null) && !QueuePickedGem(),"empty stock "+id);
+            Check(CloseFrontDialog() && !GemDialogOpen && chosenStones==null,"cancel selection "+id);
+        }
+        shop.StartQueue(station);
+        TickWorkshop(1.5f);
+        Check(shop.GetQueue(station).Count==10 && Mathf.Abs(shop.GetQueue(station)[0].Progress-.5f)<.001f,"gem halfway");
+        TickWorkshop(1.5f);
+        Check(shop.GetQueue(station).Count==9,"one gem per three seconds");
+        shop.Tick(10000,inventory);
+        Check(shop.GetQueue(station).Count==0 && inventory.Pending.Count==0,"two crafts per gem tier");
+        var sword=gear.First(g=>g.SocketLevel==1);
+        var blank=gear.First(g=>g.SocketLevel==0);
+        var high=gear.First(g=>g.SocketLevel==5);
+        var gem=inventory.GetItems().First(x=>x.item?.type==ItemType.Gem && x.item.rank==5);
+        Check(shop.TryEnqueue(station,sword,inventory,EquipmentProcessingOption.Polish,out var message),message);
+        Check(shop.TryEnqueue(station,blank,inventory,EquipmentProcessingOption.Socket,out message),message);
+        Check(shop.TryEnqueueGemSocket(high,gem,inventory,out message),message);
+        var stock=inventory.GetItems().Sum(x=>x.quantity);
+        var copy=TurnRoundtrip();
+        var restored=copy.blacksmithWorkshop;
+        Check(copy.ProcessingShowcase && copy.InventoryShowcase && restored.GetQueue(station).Count==3 &&
+              copy.inventory.GetItems().Sum(x=>x.quantity)==stock,"restore queues without replenishing");
+        restored.ExecuteQueue(station,copy.inventory);
+        var finished=copy.inventory.GetItems().Where(x=>x.equipment!=null).Select(x=>x.equipment).ToList();
+        Check(restored.GetQueue(station).Count==0 && finished.Count==6 && finished.Count(g=>g.processingPoints==3)==2 &&
+              finished.Single(g=>g.SocketLevel==5).SocketedGem?.instanceId==gem.item.instanceId,"processing and setting");
+        Debug.Log("PASS processing showcase: all four operations, five gem tiers, queue and save");
+    }
+
+    internal void TestEnchantShowcase()
+    {
+        void Check(bool ok,string hint){if(!ok) throw new Exception("Enchant showcase: "+hint);}
+        pendingWorkshopShowcase=EnchantShowcaseId;
+        Awake();
+        const BlacksmithFunction station=BlacksmithFunction.Enchanting;
+        Check(EnchantShowcase && pendingWorkshopShowcase==0 && blacksmithInterfaceOpen &&
+            selectedBlacksmithFunction==(int)station && IsEnchantMode(station),"entry");
+        var gear=GetBlacksmithEquipmentItems().Select(i=>i.equipment).ToList();
+        var stock=inventory.GetItems().Where(i=>i.item?.type==ItemType.ManaShard).ToList();
+        Check(inventory.Pending.Count==0 && inventory.Capacity==EnchantSampleSlots,"storage");
+        Check(stock.Select(i=>i.item.definitionId).Distinct().Count()==1008 && stock.All(i=>i.quantity==100),"shard versions");
+        for(int level=3;level>=1;level--)
+        {
+            sampleAffinityLevel=level;
+            var filtered=stock.Where(i=>SampleShardMatches(i.item)).Select(i=>ManaShard.Find(i.item.definitionId)).ToList();
+            Check(filtered.Count==14 && filtered.All(s=>s.affinityLevel==level),"shard level filter");
+        }
+        Check(!inventory.GetItems().Any(i=>i.item?.type==ItemType.Rune),"no loose runes");
+        Check(gear.Count==6 && gear.Select(g=>g.magicCapacity).Distinct().Count()==6 &&
+            gear.All(g=>g.runeSlotCount==EquipmentProcessingRules.RuneSlots(g.rank,g.traits)) &&
+            gear.All(g=>ManaShard.CanEnchant(g,blacksmithWorkshop.MagicFor(g),out _) &&
+            blacksmithWorkshop.CanProcessEquipment(station,g,inventory,out _)),"all gear usable");
+        Check(gear.Any(g=>g.runeSlotUsed==1) && gear.Any(g=>g.runeSlotUsed==3),"resonance samples");
+        foreach(float width in new[]{ 520f,568f,646f,774f,842f,1032f,1146f,1450f })
+        {
+            var view=new UnityEngine.Rect(0,0,width,310);
+            var left=EnchantGrid(view,gear.Count,out _);
+            var first=InventorySystem.SlotGrid.Art(left.Cell(0,0));
+            foreach(int n in new[]{1,14,stock.Count})
+            {
+                var right=EnchantGrid(view,n,out var content);
+                var last=InventorySystem.SlotGrid.Art(right.Cell((n-1)/right.columns,(n-1)%right.columns));
+                var start=InventorySystem.SlotGrid.Art(right.Cell(0,0));
+                var end=InventorySystem.SlotGrid.Art(right.Cell(0,right.columns-1));
+                Check(start.x==6 && end.xMax==content.width-6 && content.width==view.width-(content.height>view.height ? 18 : 0),
+                    "workshop grid aligned to both edges");
+                Check(first.size==last.size && first.width==WorkshopItemSide &&
+                    first.width==first.height && last.xMax<=content.width && last.yMax<=content.height &&
+                    right.Count>=n,"matching enchantment slots across scroll states");
+            }
+        }
+        var original=EngravingTargets().Select(i=>i.equipment).ToArray();
+        Check(original.Length>=4,"engraving sample");
+        foreach(int index in new[]{3,1,3})
+        {
+            Check(blacksmithWorkshop.StageEngraving(original[index],inventory,out var added),added);
+            Check(EngravingTargets().Select(i=>i.equipment).SequenceEqual(original),"adding engraving preserves order");
+        }
+        foreach(int index in new[]{3,3,1})
+        {
+            var draft=blacksmithWorkshop.GetQueue(station).Single(j=>j.equipment==original[index]);
+            Check(blacksmithWorkshop.TryCancelJob(station,draft.id,inventory,out var removed),removed);
+            Check(EngravingTargets().Select(i=>i.equipment).SequenceEqual(original),"removing engraving preserves order");
+        }
+        var plans=EquipmentRegistry.Definitions.Take(14).ToList();
+        var candidates=plans.ToList();
+        CraftFilters(false,candidates,null);
+        Check(recentFilter && candidates.SequenceEqual(plans),"show all when no history");
+        foreach(var def in plans) RememberUse(recentBlueprints,def.id);
+        RememberUse(recentBlueprints,plans[4].id);
+        CraftFilters(false,candidates,null);
+        Check(candidates.Count==12 && candidates[0]==plans[4] && candidates[1]==plans[13] &&
+            candidates[11]==plans[2] && !candidates.Contains(plans[1]),"recent filter, unique most recent first");
+        var input=stock.First(i=>SampleShardMatches(i.item)).item;
+        var test=gear.First(g=>g.magicCapacity==3 && g.runeSlotCount>0);
+        Check(blacksmithWorkshop.TryEnqueue(station,test,inventory,EquipmentProcessingOption.Enchant,input,out var reason),reason);
+        blacksmithWorkshop.StartQueue(station);
+        TickWorkshop(2);
+        Check(RunePrompt==null,"no rune prompt before completion");
+        TickWorkshop(1);
+        var choices=RunePrompt?.runeChoices;
+        Check(choices?.Length==6 && choices.All(id=>RuneRegistry.Find(id).magic<=3),"limited selection");
+        var saved=TurnRoundtrip();
+        Check(saved.EnchantShowcase && saved.inventory.GetQuantity(input.definitionId)==99 &&
+            saved.inventory.Pending.Count==0 && saved.inventory.Capacity==EnchantSampleSlots &&
+            saved.RunePrompt.Shard.affinityLevel==1 && saved.RunePrompt.runeChoices.SequenceEqual(choices),"session");
+        Check(saved.blacksmithWorkshop.ChooseRune(saved.RunePrompt,0,saved.inventory,out reason),reason);
+        Check(saved.RunePrompt==null && saved.inventory.GetItems().Any(i=>i.equipment?.instanceId==test.instanceId &&
+            i.equipment.runeSlotUsed==1),"collect");
+        Check(saved.EnchantTargets(saved.GetBlacksmithEquipmentItems())[0].equipment.instanceId==test.instanceId,"recently enchanted first");
+        var again=saved.TurnRoundtrip();
+        Check(again.EnchantTargets(again.GetBlacksmithEquipmentItems())[0].equipment.instanceId==test.instanceId,"recent enchant after reload");
+        Debug.Log($"PASS enchant showcase: {gear.Count} gear, {stock.Count} shard variants, recent priority, {blacksmithWorkshop.DailyCapacity(station)} capacity, restore and collect");
     }
 
     internal void TestTeamShowcase()
@@ -1534,12 +2053,15 @@ public sealed partial class GamePlaceholder
         CreateWorld();
         Check(guilds.offices.All(o=>o.board.All(t=>!t.Delivery) && o.board.Select(t=>t.goal).Distinct().Count()==o.board.Count),"procurement moved and distinct boards");
         var rng=new System.Random(5312);
-        var counts=new int[3,5];
-        for(int i=0;i<3;i++)
-        for(int k=0;k<100;k++) counts[i,(int)Visitor.Minimum(i,k)]++;
-        Check(counts[0,1]==55 && counts[1,2]==55 && counts[2,3]==55 && counts[2,4]==15,"quality");
-        var sizes=Enumerable.Range(0,300).Select(_=>Visitor.Quantity(1,rng)).Distinct().ToArray();
-        Check(sizes.Min()==3 && sizes.Max()==8 && sizes.Length==6,"quantity");
+        var baseGuest=new Visitor{type=VisitorType.Guild};
+        int FineOrders(int score)
+        {
+            var shop=new ShopBoard{precision=score};
+            return Enumerable.Range(0,10000).Count(k=>shop.DemandQuality(baseGuest,k,1,1)==EquipmentQuality.Fine);
+        }
+        Check(FineOrders(0)==480 && FineOrders(300)==5700,"quality by reputation");
+        var sizes=Enumerable.Range(0,1000).Select(_=>visitors.board.DemandCount(baseGuest,rng)).Distinct().ToArray();
+        Check(sizes.Min()==1 && sizes.Max()==6 && sizes.Length==6,"quantity");
         visitors.arrivalSeed=0;
         for(int i=0;i<2;i++)
         {
@@ -1682,12 +2204,16 @@ public sealed partial class GamePlaceholder
                     if(deal.secondNature!=GuestNature.无) pool=pool.Concat(NatureGifts(deal.secondNature));
                     var prize=deal.gift[0];
                     var product=TreasureChest.IsChest(prize.item?.definitionId)?GuildProduct.Chest:GuildSupply.Product(prize);
+                    // 本用例已学齐宝石图纸，行会的同阶候选池耗尽时应转为升星卷轴。
+                    bool gemScroll=pool.Contains(GuildProduct.GemPlan) && product==GuildProduct.Star &&
+                        ItemKinds.Identify(prize.item?.definitionId)==ItemKinds.Kind.特殊物品 &&
+                        GemRegistry.Definitions.All(gem=>g.inventory.Blueprints.HasBlueprint(gem.id));
                     Check(prize.item?.definitionId==ItemRegistry.EventPriorityScroll && t.office?.kind==Guild.Explorer ||
                         product.HasValue && (pool.Contains(product.Value) || pool.Contains(GuildProduct.Plan) && product==GuildProduct.Kit ||
-                        pool.Contains(GuildProduct.GemPlan) && product==GuildProduct.Stone),"gift affinity "+prize.displayName+" "+product);
+                        gemScroll),"gift affinity "+prize.displayName+" "+product);
                 }
                 Check(units.All(u=>!u.extras.Any(x=>x.kind is ExtraKind.抵价 or ExtraKind.贡献 or ExtraKind.图纸特性) &&
-                      (u.kind!=DemandKind.采购 || u.Line.Gear!=null || u.Line.id.StartsWith("gem_") || RuneRegistry.Find(u.Line.id)!=null)),
+                      (u.kind!=DemandKind.采购 || u.Line.Gear!=null || u.Line.id.StartsWith("gem_") || ManaShard.Find(u.Line.id)!=null)),
                       "no material requests");
                 Check(units.Count>=1 && units.Count<=5 && units.All(u=>u.extras.Count<=2 && u.extras.All(x=>x!=null)
                     && u.order.duration>=1 && u.order.duration<=5 && u.Price>0),"unit shape");
@@ -1876,25 +2402,24 @@ public sealed partial class GamePlaceholder
         Check(TradeSample && districtShowcase && activeBuildingIndex==AdventurePage && openDistrictShowcase==0,"start");
         Check(board.entries.Count==7 && board.entries.Select(e=>e.Visit.site.kind).ToHashSet().SetEquals(
             AdventureSite.Kinds.Where(AdventureSite.IsMerchantKind)) && board.orders.Count==0,"merchants");
-        Check(districtEvents.artisan==7 && board.entries.Select(IncidentTile).Distinct().Count()==7,"points and positions");
+        Check(board.entries.Select(IncidentTile).Distinct().Count()==7,"distinct positions");
         foreach(var e in board.entries)
         {
             selectedIncident=e;
             var site=e.Visit.site;
             var item=site.kind==SiteKind.Caravan ? inventory.GetItems().FirstOrDefault(i=>site.Quote(i)>0) : null;
             var offer=site.offers.FirstOrDefault(o=>!o.Owned(inventory));
-            int before=gold, points=districtEvents.artisan;
+            int before=gold;
             Check(site.BuysItems==(site.kind==SiteKind.Caravan) && (site.BuysItems ? site.offers.Count==0 : site.wanted.Count==0) &&
                 !TradeAtVisit(site,offer,inventory.GetItems().First(),!site.BuysItems) &&
-                gold==before && districtEvents.artisan==points,"one way only "+site.kind);
+                gold==before,"one way only "+site.kind);
             Check(site.Period==2 && (item!=null || offer!=null) && TradeAtVisit(site,offer,item,item!=null),
                 site.kind+" "+siteNotice);
         }
-        Check(districtEvents.artisan==0,"charge");
         var g=TurnRoundtrip();
-        Check(g.TradeSample && g.districtShowcase && g.districtEvents.artisan==0 && g.gold==gold,"save");
-        Check(g.BeginNextTurn() && g.districtEvents.artisan==g.playerTeams.TechnologyTree.ArtisanLimit,"reset");
-        Debug.Log("PASS trade sample all seven transactions, opening points, archive and reset");
+        Check(g.TradeSample && g.districtShowcase && g.gold==gold,"save");
+        Check(g.BeginNextTurn(),"next day");
+        Debug.Log("PASS trade sample all seven transactions, archive and next turn");
     }
 
     internal void TestLordSample()
@@ -1927,18 +2452,17 @@ public sealed partial class GamePlaceholder
         Check(AcceptHallMission(voluntary) && voluntary.commission.operation!=j.operation,"parallel support");
         var hero=playerTeams.Base.Characters.Members.First(h=>h.CanFight);
         var unit=playerTeams.Base.Units.Members.First(ReadyUnit);
-        int points=districtEvents.military;
         bool Send(MissionInstance job,LordGoal goal) => HandLord(job,job.commission.needs.First(n=>n.goal==goal),EquipmentQuality.Fine,true);
         var more=playerTeams.Base.Units.Members.Last(ReadyUnit);
         var force=new DistrictOrder{heroes={hero},units={more}};
         int limit=j.referencePower;
         j.PowerNeed.stageSize=(int)force.Power+1;
         j.PowerNeed.amount=j.PowerNeed.stageSize*3;
-        Check(!SendReinforcements(m,force) && !AssignedHero(hero) && !AssignedUnit(more) && districtEvents.military==points,"below threshold rejected");
+        Check(!SendReinforcements(m,force) && !AssignedHero(hero) && !AssignedUnit(more),"below threshold rejected");
         j.PowerNeed.stageSize=limit;j.PowerNeed.amount=limit*3;
         Check(!SendReinforcements(m,new DistrictOrder{units={more,more}}) && SendReinforcements(m,force) &&
             !SendReinforcements(m,force) && AssignedHero(hero) && AssignedUnit(more) && !SendReinforcements(voluntary,force) &&
-            SendReinforcements(voluntary,new DistrictOrder{units={unit}}) && Send(voluntary,LordGoal.军饷) && districtEvents.military==points-2,"separate rosters");
+            SendReinforcements(voluntary,new DistrictOrder{units={unit}}) && Send(voluntary,LordGoal.军饷),"separate rosters");
         var g=TurnRoundtrip();
         var call=g.missionManager.Accepted.Single(t=>t.IsSummons);
         var other=g.missionManager.Accepted.Single(t=>t.id==voluntary.id);
@@ -1989,12 +2513,11 @@ public sealed partial class GamePlaceholder
         var m=missionManager.Accepted.Single(t=>t.IsSummons);
         var j=m.commission;
         var n=j.needs.Single(x=>x.goal==LordGoal.军饷);
-        int points=districtEvents.military;
         gold=n.stageSize-1;
         if(HandLord(m,n,EquipmentQuality.Fine,true) || n.done!=0 || gold!=n.stageSize-1)
             throw new Exception("cash shortage took money");
         gold=5000;
-        if(!HandLord(m,n,EquipmentQuality.Fine,true) || gold!=4500 || points!=districtEvents.military || j.Finished!=1)
+        if(!HandLord(m,n,EquipmentQuality.Fine,true) || gold!=4500 || j.Finished!=1)
             throw new Exception("forced first stage");
         ResolveLordSupport(j.operation,true);
         if(!m.IsComplete || j.escort!=null || j.Credit!=18 || m.reward.gold!=0 || j.prizes.Any(j.Eligible))
@@ -2105,8 +2628,6 @@ public sealed partial class GamePlaceholder
             var to=TileCenter(IncidentTile(p.goal));
             return from.x<to.x && from.y==to.y && orderTiles[p]!=eventCityTile;
         }),"plan timers and arrows");
-        Check(board.entries.All(e=>RedPrice(e)+BluePrice(e)==1 && (RedPrice(e)==1)==e.Combat),"one point per event");
-        Check(districtEvents.military==2 && districtEvents.artisan==1,"initial points");
         foreach(var entry in visits)
         {
             var site=entry.Visit.site;
@@ -2129,13 +2650,15 @@ public sealed partial class GamePlaceholder
         int balance=gold-offer.price;
         int cash=gold;
         gold=0;
-        Check(!TradeAtVisit(market,offer,null,false) && districtEvents.artisan==1 && !offer.sold,"failed purchase is free");
+        Check(!TradeAtVisit(market,offer,null,false) && !offer.sold,"failed purchase is free");
         gold=cash;
-        Check(TradeAtVisit(market,offer,null,false) && gold==balance && districtEvents.artisan==0 &&
+        Check(TradeAtVisit(market,offer,null,false) && gold==balance &&
             !TradeAtVisit(market,offer,null,false) && gold==balance,"limited stock and first purchase");
         selectedIncident=visits.Single(e=>e.Visit.site.kind==SiteKind.Goblin);
-        var blocked=selectedIncident.Visit.site;
-        Check(!TradeAtVisit(blocked,blocked.offers[0],null,false) && !blocked.offers[0].sold && gold==balance,"no point left");
+        var second=selectedIncident.Visit.site;
+        var sale=second.offers.First(o=>o.item!=null && o.price>0);
+        int spent=sale.price;
+        Check(TradeAtVisit(second,sale,null,false) && gold==balance-spent,"another merchant on the same day");
         var copy=TurnRoundtrip();
         var restored=copy.districtEvents.At(copy.playerTeams.BaseCity);
         var visit=restored.entries.Single(e=>e.Visit?.site.kind==SiteKind.BlackMarket);
@@ -2143,8 +2666,7 @@ public sealed partial class GamePlaceholder
             "restore stock");
         copy.selectedIncident=visit;
         var again=visit.Visit.site;
-        Check(copy.districtEvents.artisan==0 && copy.TradeAtVisit(again,again.offers.First(o=>!o.sold),null,false) &&
-            copy.districtEvents.artisan==0,"same visit after reload");
+        Check(copy.TradeAtVisit(again,again.offers.First(o=>!o.sold),null,false),"same visit after reload");
         var tool=again.offers.First(o=>o.Part?.Main==true);
         var module=again.offers.First(o=>o.Part?.Main==false);
         int left=copy.gold-tool.price;
@@ -2200,6 +2722,8 @@ public sealed partial class GamePlaceholder
                 d.TypeLabel.StartsWith("基础材料 - ") && d.TypeLabel==d.CreateInstance().TypeLabel,"material "+d.id);
             if(d.type==ItemType.ProcessingSupply) Check(ItemKinds.Identify(d.id)==ItemKinds.Kind.加工品,"kit "+d.id);
             if(d.type==ItemType.Decoration) Check(ItemKinds.Identify(d.id)==ItemKinds.Kind.装饰品,"decor "+d.id);
+            if((d.type==ItemType.Special && BlueprintOffer.Find(d.id)==null) || TreasureChest.IsChest(d.id))
+                Check(ItemKinds.Identify(d.id)==ItemKinds.Kind.特殊物品,"special "+d.id);
         }
         var bag=InventorySystem.FieldBag();
         var supplies=ItemRegistry.Definitions.Where(d=>d.type==ItemType.ProcessingSupply && d.rank==1).ToList();
@@ -2472,7 +2996,7 @@ public sealed partial class GamePlaceholder
         Check(beast.dispatch.Left(saved.Today)==0 && saved.Threats(home).Count()==invaders.Length &&
             saved.Threats(home).All(o=>o.Left(saved.Today)==1),"final warning");
         saved.CancelDispatch(b,beast,"验证撤回");
-        Check(saved.districtEvents.military==2 && !saved.AssignedUnit(saved.activeTeam.Units.Members.First()),"cancel no overfill");
+        Check(!saved.AssignedUnit(saved.activeTeam.Units.Members.First()),"cancel no overfill");
         var owned=b.entries.First(x=>x.Node!=null && x.seed==mine.seed);
         if(local.executeDay==2) Check(owned.owner==Claim.City,"normal action before siege");
         else Check(b.Plan(owned)!=null,"normal plan before siege");
@@ -2614,7 +3138,7 @@ public sealed partial class GamePlaceholder
         Check(j.Total==9 && j.Required==1 && j.cash==0 && !m.IsComplete,"three tracks");
         Check(!PledgeAid(new CityAid{order=j.operation,kind=AidKind.Funds}),"no duplicate aid");
         gold=10000;
-        int cash=gold,points=districtEvents.military;
+        int cash=gold;
         var recipes=EquipmentRegistry.Definitions.Where(d=>d.rank==1 && d.materialRequirements.Count>0).Take(2).ToList();
         var n=j.needs.Single(n=>n.goal==LordGoal.装备);
         var wrong=EquipmentRegistry.Definitions.First(d=>d.rank==2).CreateInstance();
@@ -2629,7 +3153,7 @@ public sealed partial class GamePlaceholder
         }
         for(int i=1;i<=3;i++)
             Check(HandLord(m,n,EquipmentQuality.Qualified,true) && n.done==i*n.stageSize && j.Finished==i && j.Credit>j.CreditAt(i-1),"one stage "+i);
-        Check(!m.IsComplete && gold==cash && points==districtEvents.military && inventory.GetItems().Any(i=>i.equipment?.isLocked==true),"equipment only and lock");
+        Check(!m.IsComplete && gold==cash && inventory.GetItems().Any(i=>i.equipment?.isLocked==true),"equipment only and lock");
         var g=TurnRoundtrip();
         var job=g.missionManager.Accepted.Single(x=>x.id==m.id);
         j=job.commission;
@@ -2713,12 +3237,12 @@ public sealed partial class GamePlaceholder
         playerTeams.Base.Units.AddUnit(unit);
         var hero=CharacterRegistry.CreateRandomProfessionInstance(UnitRace.Human,2,new System.Random(42),"lord_ally");
         playerTeams.Base.Characters.Add(hero);
-        int points=districtEvents.military,cash=gold;
+        int cash=gold;
         j.PowerNeed.stageSize=hero.CombatPower;
         j.PowerNeed.amount=3*hero.CombatPower;
         Check(SendReinforcements(m,new DistrictOrder{heroes={hero}}) && j.Finished==1,"exact first tier");
         Check(SendReinforcements(m,new DistrictOrder{heroes={hero},units={unit}}) && j.Finished>1,"reinforce");
-        Check(AssignedHero(hero) && AssignedUnit(unit) && gold==cash && districtEvents.military==points-1,"reserve once");
+        Check(AssignedHero(hero) && AssignedUnit(unit) && gold==cash,"reserve once");
         Check(BeginNextTurn() && !m.IsComplete && BeginNextTurn() && m.IsComplete && !j.failedBattle &&
             ledger.aid.Count==0 && !AssignedUnit(unit) && !AssignedHero(hero),"resolve with actual NPC battle");
         Check(!ItemRegistry.Definitions.Any(x=>x.type==ItemType.BuildingMaterial) &&
@@ -2731,8 +3255,40 @@ public sealed partial class GamePlaceholder
         Debug.Log("PASS staged roster and one military point, NPC combat, release, gold-only construction");
     }
 
+    internal static void TestBountyFormations()
+    {
+        // 原先按顺序填满前队，剩余预算归零后仍会为每支后队生成 1 人。
+        var rng=new System.Random(915);
+        int samples=0;
+        foreach(var template in UnitRegistry.Units)
+        {
+            var unit=template.Copy();
+            int full=unit.EstimateFormationPower(unit.maxFormationCount);
+            foreach(int percent in new[]{1,40,100,105,160,330,720})
+            {
+                var band=new MapWarband("test_bounty",FactionRegistry.Wild,Vector2Int.zero,"悬赏测试");
+                for(int i=0;i<3;i++)
+                {
+                    var stack=unit.Copy();
+                    stack.formationCount=Math.Max(1,stack.maxFormationCount/2);
+                    band.TryAddUnit(stack);
+                }
+                int target=Math.Max(1,full*percent/100);
+                FitBountyFormations(band,target,rng);
+                if(band.Members.Count==0 || band.Members.Any(u=>u.formationCount>u.maxFormationCount ||
+                    u.formationCount<(band.Members.Count>1?2:1)))
+                    throw new Exception("Invalid bounty formation "+template.id+" "+target);
+                if(Math.Abs(NpcPolicy.Power(band)-target)>unit.EstimateFormationPower(1)+band.Members.Count)
+                    throw new Exception("Bounty power drift "+template.id+" "+target+" "+NpcPolicy.Power(band));
+                samples++;
+            }
+        }
+        Debug.Log("PASS bounty formation sizes and reference power "+samples);
+    }
+
     internal void TestLordHall()
     {
+        TestBountyFormations();
         void Check(bool ok, string label) { if (!ok) throw new Exception("Lord hall: " + label); }
         CreateWorld();
         var city = playerTeams.BaseCity;
@@ -2797,11 +3353,10 @@ public sealed partial class GamePlaceholder
         var rng=new System.Random(112);
         var e=board.entries.First(a=>a.kind==DistrictKind.Patrol&&!a.elite);
         board.orders.Add(new DistrictOrder{goal=e,lord=board.city.ownerFactionId});
-        int red=districtEvents.military;
         Check(!Respond(board,e,true,false)&&Tickets(this)==stock,"empty squad");
         sortieUnits.Add(unit);
         Check(!Respond(board,e,false,false)&&board.Plan(e)!=null&&Tickets(this)==stock,"skip cancellation");
-        Check(Respond(board,e,true,false)&&board.Plan(e)==null&&Tickets(this)==stock-1&&districtEvents.military==red-1,"priority");
+        Check(Respond(board,e,true,false)&&board.Plan(e)==null&&Tickets(this)==stock-1,"priority");
         Check(!Respond(board,e,true,false)&&!BeginNextTurn(),"no double battle");
         void Finish(GamePlaceholder game,DistrictIncident ev)
         {
@@ -2850,27 +3405,23 @@ public sealed partial class GamePlaceholder
             n.miningProgress=0;
             if(test.Pending==LocationEventKind.Attack) {mine.resource.events=new LocationEventState(i,n,1);break;}
         }
-        int blue=districtEvents.artisan;
-        Check(Respond(board,mine,false,false) && mine.Attack && districtEvents.artisan==blue-1,"mine attacked");
+        Check(Respond(board,mine,false,false) && mine.Attack,"mine attacked");
         int reserve=n.remainingReserve;
         Check(reserve>0&&reserve<n.maxReserve,"partial reserve");
-        int beforeClear=districtEvents.artisan;
         // 只在结束同日分支后读档，避免在切换了静态势力表之后继续操作旧世界。
         using var snapshot=new MemoryStream();
         Session.Write(new BinaryWriter(snapshot),this);
         int savedTickets=Tickets(this);
-        Check(red==2 && blue==1 && districtEvents.military==0 && districtEvents.artisan==0 &&
-            !Respond(board,mine,false,false) && Tickets(this)==savedTickets,"two fights and one shift exhaust both pools");
-        Check(BeginNextTurn() && districtEvents.military==2 && districtEvents.artisan==1,"daily refill");
+        Check(BeginNextTurn(),"next day");
         sortieUnits.Clear();
         sortieUnits.Add(unit);
         Check(Respond(board,mine,false,false) && SpeedDispatch(board,mine) && ExecuteDispatch(board,mine,false),"accelerated clear");
         Finish(this,mine);
-        Check(!mine.Attack && districtEvents.military==1 && districtEvents.artisan==1,"resumed shift costs no additional point");
+        Check(!mine.Attack,"resumed shift after battle");
         snapshot.Position=0;
         var after=gameObject.AddComponent<GamePlaceholder>();
         new Session(new BinaryReader(snapshot)).Apply(after);
-        Check(after.districtEvents.military==red-2 && Tickets(after)==savedTickets && after.districtEvents.artisan==beforeClear,"saved points");
+        Check(Tickets(after)==savedTickets,"saved priority tickets");
         Check(after.mapWarbands.All(g=>g.faction==FactionRegistry.Find(g.faction.id)),"faction references");
         var city=after.districtEvents.At(after.playerTeams.BaseCity);
         var attack=city.entries.First(a=>a.Attack);
@@ -3355,16 +3906,16 @@ public sealed partial class GamePlaceholder
         guilds.Accept(guild,intro,inventory);
         Check(intro.accepted && intro.target==6 && intro.RewardGold==350 && intro.title=="制式装备","regular forge commission");
         Supply(30);
-        // 使第二次升级恰好在第 10 件完成时触发，验证当日增加的产能可以立刻使用。
+        // 第 10 件完工时升级，当回合产能仍应耗尽，第 11 件不推进。
         smith.productionExperience=ArtisanGrowth.ExperienceForLevel(3)-10*ArtisanGrowth.CraftExperience(1);
-        for(int i=0;i<12;i++)
+        for(int i=0;i<11;i++)
             Check(blacksmithWorkshop.TryEnqueueBlueprint(forge,sword,inventory,out var why),why+" #"+i);
         var q=blacksmithWorkshop.GetQueue(forge);
         blacksmithWorkshop.CollectFinished(inventory);
-        Check(q.Count==12 && q.All(j=>j.elapsedSeconds==0) && ledger.products==0,"enqueue only");
+        Check(q.Count==11 && q.All(j=>j.elapsedSeconds==0) && ledger.products==0,"enqueue only");
         blacksmithWorkshop.ExecuteQueue(forge,inventory);
         Check(q.Count==1 && q[0].durationSeconds==10 && q[0].elapsedSeconds==0 &&
-            blacksmithWorkshop.AvailableCapacity(forge)==0 && ledger.products==11 && smith.level==3,"11 on manual execution with level-ups + 1 queued");
+            blacksmithWorkshop.AvailableCapacity(forge)==0 && ledger.products==10 && smith.level==3,"level-up adds no capacity, 10 completed + 1 queued");
         blacksmithWorkshop.SetOptions(Sword,new CraftOptions(true,0));
         Check(blacksmithWorkshop.GetBlueprintDurationSeconds(forge,sword,inventory)==20,"precise");
         blacksmithWorkshop.SetOptions(Sword,default);
@@ -3378,14 +3929,14 @@ public sealed partial class GamePlaceholder
         craftBlessing.AddCharge(BlessingKind.Luck,100);
         Check(craftBlessing.TryActivateLuck(),"luck");
         q[0].durationSeconds=275;
-        Check(BeginNextTurn() && q.Count==1 && q[0].elapsedSeconds==0 && Today==2 && blacksmithWorkshop.AvailableCapacity(forge)==110 &&
+        Check(BeginNextTurn() && q.Count==1 && q[0].elapsedSeconds==0 && Today==2 && blacksmithWorkshop.AvailableCapacity(forge)==100 &&
             craftBlessing.LuckTurns==0 && tool.slots[0]==null && RingVisitorBell()>0 && tool.slots[0]!=null && smith.productionExperience>0,"first turn");
         tool.Remove(tool.slots[0]);
         Check(tool.slots[0]==null,"no same-day customer");
-        Check(BeginNextTurn() && q.Count==1 && q[0].elapsedSeconds==110 && tool.slots[0]==null &&
+        Check(BeginNextTurn() && q.Count==1 && q[0].elapsedSeconds==100 && tool.slots[0]==null &&
             RingVisitorBell()>0 && tool.slots[0]!=null,"carry");
         var g=TurnRoundtrip();
-        Check(g.Today==3 && g.blacksmithWorkshop.GetQueue(forge).Single().elapsedSeconds==110 && g.blacksmithWorkshop.AvailableCapacity(forge)==110 &&
+        Check(g.Today==3 && g.blacksmithWorkshop.GetQueue(forge).Single().elapsedSeconds==100 && g.blacksmithWorkshop.AvailableCapacity(forge)==100 &&
             g.visitors.slots[0]!=null && g.blacksmithWorkshop.Artisan?.id==smith.id &&
             g.blacksmithWorkshop.Artisan.productionExperience==smith.productionExperience &&
             g.playerTeams.Teams.All(t=>t.Characters.CraftsmanCount==0),"roundtrip");
@@ -3400,31 +3951,22 @@ public sealed partial class GamePlaceholder
         int cash=g.gold;
         g.DeliverVisit(visit,EquipmentQuality.Holy,false,false);
         Check(g.gold>cash && g.visitors.slots[0]==null && g.BeginNextTurn() &&
-            g.blacksmithWorkshop.GetQueue(forge).Single().elapsedSeconds==220,"sale and partial carry");
+            g.blacksmithWorkshop.GetQueue(forge).Single().elapsedSeconds==200,"sale and partial carry");
         g.blacksmithWorkshop.ExecuteQueue(forge,g.inventory);
-        Check(g.blacksmithWorkshop.GetQueue(forge).Count==0 && g.blacksmithWorkshop.AvailableCapacity(forge)==55,"partial completion");
+        Check(g.blacksmithWorkshop.GetQueue(forge).Count==0 && g.blacksmithWorkshop.AvailableCapacity(forge)==25,"partial completion");
         for (int i=1;i<=4;i++)
         {
             int money=100000;
             Check(g.playerTeams.TechnologyTree.Research(Technology.Forging,ref money) &&
-                g.blacksmithWorkshop.DailyCapacity(forge)==110+120*i &&
-                g.blacksmithWorkshop.DailyCapacity(BlacksmithFunction.Crafting)==110+120*i &&
-                g.blacksmithWorkshop.DailyCapacity(BlacksmithFunction.Processing)==110,"shared forge tech "+i);
+                g.blacksmithWorkshop.DailyCapacity(forge)==100+120*i &&
+                g.blacksmithWorkshop.DailyCapacity(BlacksmithFunction.Crafting)==100+120*i &&
+                g.blacksmithWorkshop.DailyCapacity(BlacksmithFunction.Processing)==100,"shared forge tech "+i);
         }
-        g.districtEvents.military=g.districtEvents.artisan=0;
-        int funds=4999;
-        Check(!g.playerTeams.TechnologyTree.Research(Technology.MilitaryPoints,ref funds) && funds==4999,"insufficient funds");
-        funds=50000;
-        foreach(var key in new[]{Technology.MilitaryPoints,Technology.ArtisanPoints})
-            Check(g.playerTeams.TechnologyTree.Research(key,ref funds),"point level one");
-        Check(funds==40000 && g.districtEvents.military==1 && g.districtEvents.artisan==1,"spent points preserved");
+        int funds=50000;
+        Check(!g.playerTeams.TechnologyTree.Research((Technology)GlobalTechnology.Count,ref funds) &&
+            !g.playerTeams.TechnologyTree.Research((Technology)(GlobalTechnology.Count+1),ref funds) && funds==50000,
+            "retired technology ids cannot be purchased");
         g=g.TurnRoundtrip();
-        foreach(var key in new[]{Technology.MilitaryPoints,Technology.ArtisanPoints})
-            Check(g.playerTeams.TechnologyTree.Research(key,ref funds),"point level two");
-        Check(funds==0 && g.districtEvents.military==2 && g.districtEvents.artisan==2,"second cost and immediate grant");
-        funds=100000;
-        Check(!g.playerTeams.TechnologyTree.Research(Technology.ArtisanPoints,ref funds) &&
-            g.BeginNextTurn() && g.districtEvents.military==4 && g.districtEvents.artisan==3,"research cap and refresh");
         var worker=g.blacksmithWorkshop.Artisan;
         worker.trait=new CharacterTrait(TraitId.建筑师);
         worker.AddProductionExperience(ArtisanGrowth.ExperienceForLevel(40));
@@ -3435,7 +3977,7 @@ public sealed partial class GamePlaceholder
         var copy=g.TurnRoundtrip();
         Check(ArtisanGrowth.LootPercent(copy.playerTeams.Base)==30 && ArtisanGrowth.ChestChance(10,copy.playerTeams.Base)==13 &&
             copy.blacksmithWorkshop.Artisan.skills.All(s=>!ArtisanGrowth.RetiredSpeed(s.id)), "base benefits and legacy skills on reload");
-        Debug.Log("PASS turn start, stock, sale, 12-job FIFO, partial save, blessings, capacity and point research, base treasure");
+        Debug.Log("PASS turn start, stock, sale, 11-job FIFO, partial save, blessings, capacity and retired technology ids, base treasure");
         // 独立开局，在第 1 天签署两份契约，不依赖生产测试的时间和物资。
         g=gameObject.AddComponent<GamePlaceholder>();
         g.CreateWorld();
@@ -3556,7 +4098,7 @@ public sealed partial class GamePlaceholder
         for(int i=0;i<3;i++) Simple(copy.NewVisit(rng,VisitorType.Hero,arrival:true));
         Check(copy.visitors.introHeroes==4,"last retry");
         var later=copy.NewVisit(rng,VisitorType.Hero,arrival:true);
-        Check(later.deal.units[0].Line.quality>=EquipmentQuality.Fine,"regular guest");
+        Check(later.deal.units[0].Line.quality>=EquipmentQuality.Poor && later.deal.units[0].Line.amount==1,"regular guest");
         var v=visitors.slots[2];
         foreach(var u in v.deal.units)
         {
@@ -3739,7 +4281,7 @@ public sealed partial class GamePlaceholder
             int fine=0;
             for(int i=0;i<10000;i++)
             {
-                line.quality=Visitor.Minimum(soldier.style,rng.Next(100));
+                line.quality=board.DemandQuality(soldier,rng.Next(10000),1,Today);
                 line.itemValue=EquipmentQualityRules.Price(plan.value,line.quality,0);
                 var before=line.quality;
                 ShopQuote(soldier,unit,rng,1);
@@ -3750,9 +4292,7 @@ public sealed partial class GamePlaceholder
             return fine;
         }
         int empty=Sample();
-        var untouched=new System.Random(990);
-        ShopQuote(soldier,unit,untouched,1);
-        Check(untouched.Next()==new System.Random(990).Next(),"empty case consumes no roll");
+        Check(empty>400 && empty<600,"opening quality odds");
         board.level=5;
         foreach(var d in EquipmentRegistry.Definitions.Where(x=>x.category!=plan.category).Take(12))
         {
@@ -3763,7 +4303,7 @@ public sealed partial class GamePlaceholder
             Check(board.Exhibit(inventory,inventory.GetItems().First(e=>e.equipment==item)),"unrelated exhibit");
         }
         int full=Sample();
-        Check(board.Preference.gear==96 && full>empty+1500 && board.Preference.rune+board.Preference.decor+board.Preference.gem==0,
+        Check(board.Preference.gear==96 && full>empty+300 && board.Preference.rune+board.Preference.decor+board.Preference.gem==0,
             "global upgrade without matching equipment or added finishes");
         var gear=board.At(0);
         gear.socketedGems.Add(GemRegistry.CreateInstance("gem_3",new GemAttributes{quality=100,luster=100,pattern=100}));
@@ -3793,7 +4333,7 @@ public sealed partial class GamePlaceholder
         for(int i=0;i<5000;i++)
         {
             var item=new VisitorLine{id=plan.id,amount=1};
-            AddFinish(item,guest,3,false,rng,offer);
+            AddFinish(item,guest,3,rng,offer);
             if(item.level>1 || item.MinRuneMagic>1) raised.Add(item.finish);
         }
         Check(raised.SetEquals(new[]{FinishRequest.Gem,FinishRequest.Rune,FinishRequest.Decoration}),"higher finish targets");

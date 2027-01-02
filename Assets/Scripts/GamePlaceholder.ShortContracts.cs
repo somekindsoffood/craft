@@ -156,7 +156,7 @@ public sealed partial class GamePlaceholder
             case ShortKind.Levy:
             case ShortKind.Camp:
                 var chest=TreasureChest.Create(rng.Next(3),ChestSize.Small,job.kind==ShortKind.Levy?2:rng.Next(1,3),rng);
-                rewards.Add(TreasureChest.Award(inventory,chest,craftBlessing,rng));break;
+                rewards.Add(TreasureChest.Award(inventory,chest,craftBlessing));break;
         }
         int rep=fealty.Lord.GainReputation(ShortContract.Terms[(int)job.kind].standing);
         rewards.Add("声望 +"+rep);

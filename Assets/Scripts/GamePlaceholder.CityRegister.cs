@@ -70,7 +70,7 @@ public sealed partial class GamePlaceholder
             bool selected=item==registerSelection;
             bool hover=GUI.enabled && row.Contains(Event.current.mousePosition);
             partySkin.ChoiceFrame(row,selected,hover);
-            RegisterArt(new Rect(4,y+5,69,69),item);
+            RegisterArt(new Rect(8,y+8,64,64),item);
             string name,note;
             if(item is RecruitmentBuildingDefinition d)
             {
@@ -124,7 +124,6 @@ public sealed partial class GamePlaceholder
                 i==0?"招募建筑":i==1?DistrictMode?"地区建筑":"城外建筑":"建筑奇观",registerTab==i) && registerTab!=i)
                 ResetRegister(i);
         }
-        PartySkin.Fill(new Rect(16,91,w-32,2),PartySkin.Rule);
         var body=new Rect(15,97,w-30,rect.height-115);
         GUI.BeginGroup(body);
         registerPlans.Clear();
@@ -183,7 +182,7 @@ public sealed partial class GamePlaceholder
         var titleWidth = partySkin.heading.CalcSize(new GUIContent(name)).x + 8;
         GUI.Label(new Rect((w-titleWidth)/2,15,titleWidth,34),name,partySkin.heading);
         GUI.Label(new Rect(14,52,w-28,26),detail,partySkin.caption);
-        PartySkin.Fill(new Rect(28,258,w-56,1),PartySkin.Rule);
+        StockLedger.Seam(28,258,w-56);
     }
 
     private void RegisterRecruitment(float w,float h,RecruitmentBuildingDefinition d,RecruitmentBuildingSystem system)

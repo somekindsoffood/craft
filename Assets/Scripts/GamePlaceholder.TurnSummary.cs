@@ -11,6 +11,8 @@ internal sealed class TurnLedger
     internal TurnReceipt previous;
     internal List<string> summary=new();
     internal List<CityAid> aid=new();
+    // 任务可以在回合结束前完成。保留本回合出勤记录，读档后仍按同一规则结算。
+    internal List<GameCharacter> deployed=new();
 }
 
 internal enum AidKind { Attack, Defend, Arms, Funds, Hero }
@@ -72,8 +74,20 @@ public sealed partial class GamePlaceholder
         return n;
     }
 
-    private static void SaveHeroWounds(GameCharacter hero,BattleActor actor)
+    private void MarkDeployed(GameCharacter hero)
     {
+        if(hero!=null && !ledger.deployed.Contains(hero)) ledger.deployed.Add(hero);
+    }
+
+    private void MarkActiveAssignments()
+    {
+        foreach(var hero in playerTeams.Base.Characters.Members)
+            if(AssignedHero(hero)) MarkDeployed(hero);
+    }
+
+    private void SaveHeroWounds(GameCharacter hero,BattleActor actor)
+    {
+        MarkDeployed(hero);
         if(!actor.IsAlive) hero.MarkDefeated();
         else if(actor.health<actor.StartingHealth)
             hero.health=Math.Max(1,hero.health-Mathf.CeilToInt(hero.maxHealth*
@@ -84,7 +98,10 @@ public sealed partial class GamePlaceholder
     {
         int hospice=BaseLevel(CityBuildingKind.Hospice);
         foreach(var unit in playerTeams.Base.Units.Members) ledger.soldiers+=HealFormation(unit,hospice);
-        foreach(var hero in playerTeams.Base.Characters.Members) ledger.healing+=hero.RecoverTurn(hospice);
+        foreach(var hero in playerTeams.Base.Characters.Members)
+            if(!ledger.deployed.Contains(hero) && !AssignedHero(hero))
+                ledger.healing+=hero.RecoverTurn(hospice);
+        ledger.deployed.Clear();
     }
 
     private int EstateStock()=>industries.Sum(i=>i.stock.Sum(s=>s.quantity));
@@ -177,6 +194,8 @@ public sealed partial class GamePlaceholder
             GUI.Label(PartySkin.Inset(r,6),ledger.summary[i],i==0?partySkin.onJade:partySkin.body);
         }
         GUI.EndScrollView();
+        if(Learning && Event.current.type==EventType.Repaint)
+            LeafArrow(new Rect(533,516,231,49),new Rect(0,0,794,590));
         if(partySkin.Button(new Rect(533,516,231,49),$"继续第 {Today} 回合",true)) reportOpen=false;
         GUI.EndGroup();
     }

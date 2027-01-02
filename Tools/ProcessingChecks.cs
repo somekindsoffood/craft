@@ -74,8 +74,8 @@ public static class ProcessingChecks
               silver.Factor==1.4f,"银星最后1点");
         gear.processingPoints=2;
         Check(shop.ProcessingFor(gear,O.Polish).Chance(worker,gear,true)==37,"不按点数修正");
-        Check(shop.ToolUpkeep==40 && shop.DailyCapacity(F.Forging)==295 && shop.DailyCapacity(F.Socketing)==330 &&
-            shop.DailyCapacity(F.Enchanting)==295,"独立产能");
+        Check(shop.ToolUpkeep==40 && shop.DailyCapacity(F.Forging)==100 && shop.DailyCapacity(F.Socketing)==135 &&
+            shop.DailyCapacity(F.Enchanting)==100,"独立产能");
         Equip(弹性夹具,1);
         Check(shop.ProcessingFor(gear,O.Socket).keepFailure==60,"失败保护");
         gear.traits=new BlueprintTraits(T.潜力);
@@ -88,7 +88,7 @@ public static class ProcessingChecks
         Equip(王者印玺,3);
         Equip(星钻钻头,2);
         Equip(永恒转子,4);
-        Check(shop.ToolUpkeep==240 && shop.DailyCapacity(F.Processing)==475,"模块产能");
+        Check(shop.ToolUpkeep==240 && shop.DailyCapacity(F.Processing)==280,"模块产能");
         gear.traits=new BlueprintTraits(T.英雄);
         gear.socketCount=4;
         gear.processingPoints=2;
@@ -109,7 +109,9 @@ public static class ProcessingChecks
         Equip(银星精工台);
         Equip(星纹刻针,2);
         gear.traits=new BlueprintTraits(T.时尚,T.魔法);
-        gear.runeSlotCount=0;
+        gear.RefreshRuneSlots();
+        int fixedSlots=gear.runeSlotCount;
+        gear.magicCapacity=0;
         gear.decorationPoints=0;
         gear.socketCount=2;
         j.processingOption=O.Socket;
@@ -118,7 +120,7 @@ public static class ProcessingChecks
             gear.processingPoints=2;
             shop.ProcessingFor(gear,O.Socket).Process(j);
         }
-        Check(gear.runeSlotCount==1 && gear.decorationPoints==1,"星纹双特性");
+        Check(gear.runeSlotCount==fixedSlots && gear.magicCapacity==1 && gear.decorationPoints==1,"星纹双特性");
         Equip(百炼钢模,2);
         gear.traits=new BlueprintTraits(T.实用);
         gear.SetQuality(Q.Damaged);
@@ -199,12 +201,14 @@ public static class ProcessingChecks
         Check(gear.SocketedGem!=null && gear.GemBoost==boost+15,"镶座");
         Check(shop.TryRemoveGem(gear,bag,out error),error);
         shop=Reload(shop);
-        gear=shop.GetQueue(F.Processing).Single().equipment;
-        Check(gear.GemBoost==boost+15 && gear.ProcessBodyBonus==15 &&
+        var recovery=shop.GetQueue(F.Forging).Single();
+        gear=recovery.equipment;
+        Check(recovery.gem==gear.SocketedGem && gear.GemBoost==boost+15 && gear.ProcessBodyBonus==15 &&
             (gear.processMarks&ProcessMark.Recharge)!=0,"持久化加工结果");
         shop.FinishDay(bag);
-        Check(gear.SocketedGem==null && gear.GemBoost==boost &&
-            bag.GetItems().Any(x=>x.item?.instanceId==gem.instanceId && x.item.gemAttributes.luster==140),"拆卸");
+        var recovered=bag.GetItems().Where(x=>x.item?.instanceId==gem.instanceId).ToList();
+        Check(gear.SocketedGem==null && gear.GemBoost==boost && recovery.salvageDrops.Count==recovered.Count &&
+            recovered.All(x=>x.item.gemAttributes.luster==140),"锻造回收宝石");
         var set=new InventorySystem(2,false);
         var trial=EquipmentRegistry.Find("iron_sword_001").CreateInstance();
         trial.SetQuality(Q.Poor);

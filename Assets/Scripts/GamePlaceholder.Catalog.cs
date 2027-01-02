@@ -55,6 +55,7 @@ public sealed partial class GamePlaceholder
                         pair.Value.Summary, pair.Key);
                 break;
             case 5:
+                Add("魔力残片","1–4 阶 · 容量 1–6 · 类型或起源倾向\n倾向 1 / 2 / 3 级的契合率为 20% / 30% / 40%。\n用于附魔，收获时从候选符文中选择一枚。",ManaShard.Get(1,1,0).item);
                 foreach (var item in ItemRegistry.Definitions)
                 {
                     if (TreasureChest.IsLegacyChest(item.id)) continue;
@@ -134,17 +135,16 @@ public sealed partial class GamePlaceholder
         var filter = catalogEquipmentFilter;
         if (filter.open)
         {
-            partySkin.Panel(rect);
-            filter.Draw(rect, partySkin, partySkin.control, catalog:true);
+            filter.Draw(rect, partySkin, catalog:true);
             return;
         }
         string previous = catalogEquipmentType;
         float width = rect.width - 126;
-        float height = InventorySystem.EquipmentFilterRows(width)*36+8;
-        partySkin.Panel(new Rect(rect.x,rect.y,rect.width,height));
-        InventorySystem.DrawEquipmentFilters(rect.x+10,rect.y+4,width,
-            ref catalogEquipmentType,EquipmentTypeButton,partySkin);
-        if (GUI.Button(new Rect(rect.xMax-112,rect.y+6,102,32),filter.Filtering ? "筛选中 · 规则" : "筛选与规则",partySkin.control))
+        var filters=new StockFilters(new Rect(rect.x+10,rect.y+4,width,StockFilters.Side),0);
+        float height=filters.Divider-rect.y-3;
+        StockLedger.Seam(rect.x+4,rect.y+height,rect.width-8);
+        InventorySystem.DrawEquipmentFilters(filters,ref catalogEquipmentType,StockTypeButton,partySkin);
+        if (WorkshopChoice(new Rect(rect.xMax-112,rect.y+6,102,32),filter.Filtering ? "筛选中 · 规则" : "筛选与规则"))
         {
             GUI.FocusControl(null);
             filter.rosters=playerTeams;
@@ -155,7 +155,7 @@ public sealed partial class GamePlaceholder
         }
         rect.yMin+=height+6;
         var gallery=new Rect(rect.x,rect.y,BlueprintGalleryWidth(rect.width),rect.height);
-        partySkin.Panel(gallery);
+        StockLedger.Divider(gallery.xMax+6,gallery.y-5,gallery.yMax+4);
         catalogQuery=CatalogSearch(new Rect(gallery.xMax-292,gallery.y+5,216,32));
         if (previous!=catalogEquipmentType || catalogPage!=encyclopediaConcept || catalogQuery!=filteredQuery)
             FilterCatalogEquipment();
@@ -163,7 +163,6 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(gallery.x+16,gallery.y+9,gallery.width-410,24),
             $"{title}    ·    {catalogPlans.Count} 项",partySkin.section);
         var detail=Rect.MinMaxRect(gallery.xMax+12,rect.y,rect.xMax,rect.yMax);
-        partySkin.Panel(detail);
         if (catalogGear==null)
         {
             GUI.Label(gallery,"没有符合条件的装备",partySkin.center);
@@ -176,7 +175,6 @@ public sealed partial class GamePlaceholder
 
     private void DrawCatalogCards(Rect rect)
     {
-        partySkin.Panel(rect);
         string query = CatalogSearch(new Rect(rect.xMax - 292, rect.y + 12, 216, 32));
         if (catalogPage != encyclopediaConcept || query != filteredQuery)
         {
@@ -204,7 +202,7 @@ public sealed partial class GamePlaceholder
         {
             var (name, detail, entry) = catalogEntries[i];
             Rect card = new Rect(i % columns * width + 3, i / columns * height, width - 6, height - 7);
-            partySkin.Tile(card, false, entry is GameUnit && card.Contains(Event.current.mousePosition));
+            partySkin.ChoiceFrame(card, false, entry is GameUnit && card.Contains(Event.current.mousePosition));
             Rect art = new Rect(card.x + 9, card.center.y - 37, 74, 74);
             switch (entry)
             {
@@ -235,8 +233,7 @@ public sealed partial class GamePlaceholder
                     }
                     break;
                 case ItemDefinition item:
-                    if (CraftRelic.Find(item.id) is CraftRelic relic) partySkin.Relic(art, relic);
-                    else DrawResource(art,item.id);
+                    DrawResource(art,item.id);
                     break;
             }
             GUI.Label(new Rect(art.xMax + 10, card.y + 9, card.width - 105, 34), name, partySkin.section);

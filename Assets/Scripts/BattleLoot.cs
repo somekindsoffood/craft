@@ -114,16 +114,11 @@ public static class BattleLoot
         return whole + (rng.NextDouble() < value - whole ? 1 : 0);
     }
 
-    // 每场只用实际击败的最高位阶判定一次。单枚符文不受常规战利品数量加成。
-    internal static GameItem RollPlayerRune(int rank, Random rng)
+    // 只按实际击败的最高位阶判定一次，单枚残片不受常规战利品数量加成。
+    internal static GameItem RollPlayerShard(int rank, Random rng)
     {
         if (rank<1 || rng.Next(100)>=6+2*rank) return null;
-        int magic=ChestRewards.RollRuneMagic(rank,rng);
-        RuneDefinition choice=null;
-        int n=0;
-        foreach(var rune in RuneRegistry.Definitions)
-            if(rune.magic==magic && rng.Next(++n)==0) choice=rune;
-        return choice?.CreateInstance();
+        return ManaShard.Roll(ChestRewards.RollShardTier(rank,rng),rng);
     }
 
     private static List<InventoryItem> Roll(BattleSystem battle, BattleTeam defeated, bool city, Random rng)
@@ -203,7 +198,8 @@ public static class BattleLoot
             if (decorations > 0) drops.Add(CitySupply.Pick(ItemType.Decoration, tier, rng)
                 .ToInventoryItem(decorations));
         }
-        if (!city && RollPlayerRune(highestDefeated,rng) is GameItem rune) drops.Add(rune.ToInventoryItem());
+        if (!city && RollPlayerShard(highestDefeated,rng) is GameItem shard)
+            drops.Add(shard.ToInventoryItem());
         return drops;
     }
 
@@ -294,7 +290,7 @@ public static class BattleLoot
                 drop.equipment?.QualityLabel ?? drop.item.QualityLabel;
             string kind = relic != null ? "圣遗物" : drop.equipment != null ? "装备" : drop.item.type switch
             {
-                ItemType.ProcessingSupply => "加工品", ItemType.Decoration => "装饰品", ItemType.Rune => "符文",
+                ItemType.ProcessingSupply => "加工品", ItemType.Decoration => "装饰品", ItemType.Rune => "符文", ItemType.ManaShard => "魔力残片",
                 _ => "材料"
             };
             totals.TryGetValue(kind, out int old);

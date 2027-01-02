@@ -162,7 +162,7 @@ public sealed partial class GamePlaceholder
             }
             if(best>=0) orderTiles[order]=new Vector2Int(best,y);
         }
-        // 城堡下方还有一行可点击的驻军记录，不能占用肖像或箭头起点。
+        // 城堡避让驻军肖像和箭头起点。
         int bestScore=int.MaxValue;
         for(int y=1;y<EventGridSize-1;y++)
         {
@@ -256,11 +256,9 @@ public sealed partial class GamePlaceholder
         DrawEventTerrain(view,board);
         var city=view.Center(eventCityTile);
         var cityBounds=AtCenter(city,row*1.5f,row*1.12f);
-        var label=AtCenter(city+Vector2.up*row*.55f,Mathf.Max(116,row*1.84f),24);
-        cityBounds.yMax=label.yMax;
-        PartySkin.Fill(label,Hot(cityBounds)?PartySkin.Teal:PartySkin.Ink,6);
-        GUI.Label(label,"驻军 · 行动记录",partySkin.onJade);
-        if(Click(cityBounds) || Click(label)) OpenGarrison();
+        if(Hot(cityBounds))
+            craftTip=$"{board.city.name}   ·   第 {Today} 回合   ·   地下城发现率 {DungeonOdds(board.city)}%\n事件加速卷 ×{inventory.GetConsumableQuantity(ItemRegistry.EventPriorityScroll)}";
+        if(Click(cityBounds)) OpenGarrison();
 
         float face=Mathf.Min(80,row*.91f);
         float iconSize=Mathf.Clamp(row*.4f,20,32);
@@ -301,6 +299,7 @@ public sealed partial class GamePlaceholder
             var mid=view.Center(IncidentTile(e));
             bool portrait=e.kind is D.Beast or D.Patrol;
             var hit=Target(portrait?mid+lift:mid);
+            if(interactive && e==lessonSource) Mark(Hint.Source,hit);
             bool hover=Hot(hit);
             if(portrait) EventPortrait(AtCenter(mid+lift,face,face),EventPicture(e));
             if(hover || selectedIncident==e)

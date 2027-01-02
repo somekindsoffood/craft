@@ -15,7 +15,7 @@ internal enum ShopNotice
 }
 
 // 只存放玩家已从仓库取出的展品。看板不读取工艺工具或模块。
-internal sealed class ShopBoard
+internal sealed partial class ShopBoard
 {
     internal sealed class Posting
     {
@@ -192,7 +192,7 @@ internal sealed class ShopBoard
         S.英雄工坊=>"明显提高英雄来访的机会，英雄也愿意多停留一段时间。士兵来访的机会降低。",
         S.万货商行=>"访客更常带货来卖，向你采购的机会略有降低。",
         S.七曜珠宝=>"七曜宝石协会更常来访。宝石加工、镶嵌和换宝石的需求增多，普通采购略有减少。",
-        S.星环秘坊=>"星环法师议会更常来访。刻印、扩槽、附魔和符文共鸣需求增多，普通采购略有减少。",
+        S.星环秘坊=>"星环法师议会更常来访。刻印、附魔和符文共鸣需求增多，普通采购略有减少。",
         S.金丝华庭=>"更常收到装饰和风格设计委托，尤其是指定风格的要求。完成装饰附加条件可多赚金币。",
         S.精工修造=>"明显提高加工委托出现的机会，加工报酬略有提高。普通采购相应减少。",
         S.平价铁铺=>"访客偏爱低阶装备，品质要求更宽松、采购量更大，基础报价略有降低。",
@@ -209,7 +209,7 @@ internal sealed class ShopBoard
             N.承接急单=>$"附带加急要求的机会{strength}提高。提前交货达成加急条件时，还能获得更多额外金币。",
             N.承接精锻=>$"承接加工时，访客委托精锻装备的机会{strength}提高。",
             N.宝石镶嵌=>$"承接加工时，访客委托镶嵌或更换宝石的机会{strength}提高。",
-            N.符文刻印=>$"符文刻印、扩槽和附魔委托出现的机会{strength}提高，装备订单也更常附带共鸣要求。",
+            N.符文刻印=>$"符文刻印和附魔委托出现的机会{strength}提高，装备订单也更常附带共鸣要求。",
             N.私人订制=>$"访客提出装饰要求时，点名特定风格的机会{strength}提高。",
             N.收购原料=>$"访客带货出售时，带来矿石、木材和皮革等基础材料的机会{strength}提高。",
             N.收购珍品=>$"访客带来原石、宝石和宝箱的机会{strength}提高。能出售圣遗物的访客也更常带来圣遗物。",
@@ -248,7 +248,7 @@ internal sealed class ShopOffer
         ServiceKind.精锻=>50*this[N.承接精锻],
         ServiceKind.镶嵌 or ServiceKind.换宝石=>50*this[N.宝石镶嵌]+(sign==S.七曜珠宝?70:0),
         ServiceKind.宝石加工=>sign==S.七曜珠宝?70:0,
-        ServiceKind.刻印 or ServiceKind.扩槽 or ServiceKind.附魔=>40*this[N.符文刻印]+(sign==S.星环秘坊?70:0),
+        ServiceKind.刻印 or ServiceKind.附魔=>40*this[N.符文刻印]+(sign==S.星环秘坊?70:0),
         ServiceKind.装饰 or ServiceKind.风格设计=>sign==S.金丝华庭?105:0,_=>0
     });
     internal int TermRate(ExtraKind k)

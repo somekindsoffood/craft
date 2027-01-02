@@ -26,9 +26,7 @@ public sealed partial class GamePlaceholder
     private readonly List<(Rect bounds,long power,bool dungeon)> locationThreats = new();
     private static long StagePower(AdventureSite.DungeonStage stage)
     {
-        long power = stage.enemyHero?.CombatPower ?? 0;
-        foreach (var unit in stage.guards) power += unit.EstimateFormationPower(unit.formationCount);
-        return power;
+        return (stage.enemyHero?.CombatPower ?? 0) + GameUnit.EstimateGroupPower(stage.guards);
     }
 
     private void DrawThreatLabels(Rect viewport)
@@ -55,10 +53,7 @@ public sealed partial class GamePlaceholder
         if (activeTeam == null) return;
         foreach (var hero in activeTeam.Characters.Members)
             if (hero.CanFight) heroPower += hero.CombatPower;
-        fieldPower = heroPower;
-        foreach (var unit in activeTeam.Units.Members)
-            if (unit.IsAlive && !unit.IsInjured && unit.formationCount > 0)
-                fieldPower += unit.EstimateFormationPower(unit.formationCount);
+        fieldPower = heroPower + GameUnit.EstimateGroupPower(activeTeam.Units.Members);
     }
 
     private static LocationSymbol SymbolFor(WorldLocation location)
@@ -93,7 +88,7 @@ public sealed partial class GamePlaceholder
     private void DrawMapBadgeHint(Rect viewport)
     {
         if (Event.current.type != EventType.Repaint || mapBadgeHint == null || MapOverlayOpen ||
-            activeBottomTab >= 0 || PointerOverMapPopup(guiMousePosition)) return;
+            activeBottomTab >= 0 || PointerOverMapPopup(guiMousePosition) || !iconHoverTimer.Ready(mapBadgeHint)) return;
         Vector2 mouse = guiMousePosition;
         float x = mouse.x + 126 <= viewport.width ? mouse.x + 20 : mouse.x - 124;
         var tip = PixelRect(x, Mathf.Clamp(mouse.y - 12, 2, viewport.height - 26), 104, 24);

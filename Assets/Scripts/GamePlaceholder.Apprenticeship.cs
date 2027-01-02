@@ -34,7 +34,7 @@ internal sealed class PracticeProgress
             "你已经学会用贡献换取物资。挑一件满意的装备，给它添上属于工坊的纹样吧。"),
         ("匠心纹章", "解锁「装饰」工位，安排掌握相应技能的工匠，选有装饰点的装备和对应材料完成一次装饰。",
             "纹章让装备有了独特的样貌。最后，试着让符文的力量也留在作品上。"),
-        ("符文落定", "在「魔法」工位选择附魔，为一件装备镶入至少一枚符文。槽位或魔力不足时先刻印。",
+        ("符文落定", "在「魔法与装饰」给有空槽和魔力的装备添加残片。完工后点「下一回合」上方的符文选择，或入队前点骰子随机选取。",
             "从第一把铁剑到今天的符文装备，你已经能独立经营工坊、带队远征了。往后的路由你决定，愿你的炉火长明！")
     };
 
@@ -63,7 +63,7 @@ internal sealed class PracticeProgress
     internal string Reward(int index) => Skipped(index)
         ? "未领奖" : receipts?[index] ?? $"{legacyCoins[index]:N0} 金币" + ((Practice)index switch {
         Practice.Quality => scrollFallback ? "、升星卷轴 ×5、赤榴石 ×1" : "、余烬图纸、赤榴石 ×1",
-        Practice.Style => "、渡鸦符文 ×1",
+        Practice.Style => "、战斗魔力残片（3级倾向）×1",
         Practice.Rune => "、升星卷轴 ×15",
         _ => ""
     });
@@ -184,16 +184,17 @@ public sealed partial class GamePlaceholder
         internal void Chest(int tier, int theme, ChestSize size)
         {
             lines.Add(grant ? TreasureChest.Award(game.inventory,
-                TreasureChest.Create(theme, size, tier, game.playerLootRandom), game.craftBlessing, game.playerLootRandom)
+                TreasureChest.Create(theme, size, tier, game.playerLootRandom), game.craftBlessing, icons)
                 : ItemRegistry.Find(TreasureChest.ThemeId(tier, theme, size)).displayName);
-            icons.Add((TreasureChest.ThemeId(tier,theme,size),lines[^1].Contains("×2")?2:1));
+            if (!grant) icons.Add((TreasureChest.ThemeId(tier,theme,size),1));
         }
 
-        internal void Raven()
+        internal void BattleShard()
         {
-            if (grant) game.inventory.Receive(RuneRegistry.Find("rune_battle_attack").CreateInstance().ToInventoryItem());
-            icons.Add(("rune_battle_attack",1));
-            lines.Add("渡鸦符文 ×1");
+            var shard=ManaShard.Get(1,3,(int)RuneType.Battle);
+            if(grant) game.inventory.Receive(shard.item.CreateInstance().ToInventoryItem());
+            icons.Add((shard.item.id,1));
+            lines.Add(shard.Label+" ×1");
         }
     }
 
@@ -214,7 +215,7 @@ public sealed partial class GamePlaceholder
                     d.rank == 1 && d.decorationAttributes.race == DecorationRace.Human).id, 40);
                 rewards.Coins(1000);
                 break;
-            case Practice.Style: rewards.Raven(); rewards.Coins(1000); break;
+            case Practice.Style: rewards.BattleShard(); rewards.Coins(1000); break;
             case Practice.Rune: rewards.Chest(3, 2, ChestSize.Large); rewards.Scrolls(15); break;
         }
         if (grant) practiceDialogs.Enqueue((stage,rewards.ToString(),rewards.icons));
@@ -230,7 +231,7 @@ public sealed partial class GamePlaceholder
         state.receipts ??= new string[PracticeProgress.Tasks.Length];
         state.receipts[index] = PracticeReward(done, true);
 
-        CraftAudio.Play(Cue.Reward);
+        CraftAudio.Play(Cue.CommissionReward);
         if (state.stage == Practice.Allegiance && fealty.loans.Exists(l=>!l.recalled))
             PracticeAction(PracticeEvent.Borrow);
     }

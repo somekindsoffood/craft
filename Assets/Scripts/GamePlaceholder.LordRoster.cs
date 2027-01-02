@@ -101,11 +101,9 @@ public sealed partial class GamePlaceholder
             PartySkin.Fill(tier,reached?PartySkin.Teal:PartySkin.Wash,10);
             GUI.Label(tier,$"{k} 档   {threshold:N0}",reached?partySkin.onJade:partySkin.center);
         }
-        string reason=prior==null?MissingPoint(o.goal):null;
-        if(reason==null && total<power.Next) reason=$"还需 {power.Next-total:N0} 战力";
+        string reason=total<power.Next ? $"还需 {power.Next-total:N0} 战力" : null;
         if(slots==0)reason="行动编制已满";
-        if(prior==null) PointOrb(18,y+60,MartialRed);
-        GUI.Label(new Rect(47,y+45,w-276,49),prior==null?"消耗 1 军事点，成员锁定至行动结束":"追加援军不重复消耗军事点",partySkin.body);
+        GUI.Label(new Rect(18,y+45,w-247,49),"派出的成员将锁定至行动结束",partySkin.body);
         var confirm=new Rect(w-216,y+47,196,46);
         if(LordChoice(confirm,reason??"确认派遣",Seal.Army,reason==null && ValidReinforcements(j,force,true),true))
         {

@@ -65,55 +65,56 @@ public sealed partial class GamePlaceholder
         DrawCutout(rect, guildRepresentatives[page], new Rect(i%2*627+1, i/2%2*627+1, 625, 625));
     }
 
-    // 图集中每个柜台的上沿、下沿、两侧立柱宽度及三层搁板的纵坐标。
-    private static readonly (int top, int bottom, int side, int first, int second, int third)[] ShelfLayout =
+    // 各柜图只提供背景取样坐标。商品、名称和点击区域共用同一套 4×3 布局。
+    private static readonly (int top,int first,int second,int third,int bottom)[] ShelfLayout =
     {
-        (   1,  596, 101, 214,  375,  561), // 深岩
-        ( 600, 1252, 110, 849, 1010, 1207), // 苍林
-        (   1,  616,  96, 227,  398,  576), // 红炉
-        ( 625, 1252,  96, 840, 1010, 1195), // 七曜
-        (   1,  611,  79, 243,  409,  598), // 星环
-        ( 627, 1252,  90, 866, 1033, 1222), // 白银
-        (   1,  619,  96, 226,  384,  550), // 远行者
-        ( 626, 1252,  96, 850, 1009, 1183)  // 领主府
+        (  1,209, 371, 548, 596), // 深岩
+        (600,844,1005,1194,1252), // 苍林
+        (  1,222, 392, 566, 616), // 红炉
+        (625,835,1005,1179,1252), // 七曜
+        (  1,239, 405, 582, 611), // 星环
+        (627,863,1030,1212,1252), // 白银
+        (  1,221, 378, 542, 619), // 远行者
+        (626,845,1005,1168,1252)  // 领主府
     };
 
-    private Rect DrawShelves(Rect area, int kind)
+    private static float ShelfGrid(Rect cabinet,int row) =>
+        Mathf.Round(cabinet.y+cabinet.height*(.362f+row*.277f));
+
+    private Rect DrawShelves(Rect area,int kind)
     {
-        float width = Mathf.Min(area.width, area.height * 2.05f);
-        var cabinet = AtCenter(area.center, width, area.height);
-        int page = kind/2;
-        if (Event.current.type == EventType.Repaint)
+        float width=Mathf.Min(area.width,area.height*2.05f);
+        var cabinet=AtCenter(area.center,width,area.height);
+        if(Event.current.type!=EventType.Repaint) return cabinet;
+
+        int page=kind/2;
+        if(!guildShelves[page]) guildShelves[page]=Resources.Load<Texture2D>("UI/GuildShelves"+page);
+        var sheet=guildShelves[page];
+        var layout=ShelfLayout[kind];
+        float top=cabinet.y, sourceTop=layout.top;
+        // 整行对齐搁板，接缝向下延伸一个屏幕像素并同步延长取样，避免缩放时露出底色。
+        float overlap=1f/GameUi.Scale;
+        for(int row=0;row<4;row++)
         {
-            if (!guildShelves[page]) guildShelves[page] = Resources.Load<Texture2D>("UI/GuildShelves" + page);
-            var layout = ShelfLayout[kind];
-            // 纵向按搁板分段、横向按立柱分段，将八张原画的落脚线对齐到同一网格。
-            float sourceY=layout.top, y=cabinet.y;
-            float edge=cabinet.width*ShelfEdge;
-            for(int row=0;row<4;row++)
-            {
-                float nextSource=row switch {0=>layout.first,1=>layout.second,2=>layout.third,_=>layout.bottom};
-                float nextY=row==3 ? cabinet.yMax : ShelfY(cabinet,row);
-                void Slice(float x,float width,float sx,float sw) =>
-                    DrawCutout(new Rect(x,y,width,nextY-y),guildShelves[page],new Rect(sx,sourceY,sw,nextSource-sourceY));
-                Slice(cabinet.x,edge,0,layout.side);
-                Slice(cabinet.x+edge,cabinet.width-2*edge,layout.side,1254-2*layout.side);
-                Slice(cabinet.xMax-edge,edge,1254-layout.side,layout.side);
-                sourceY=nextSource;
-                y=nextY;
-            }
+            float bottom=row<3 ? ShelfGrid(cabinet,row) : cabinet.yMax;
+            float sourceBottom=row switch {0=>layout.first,1=>layout.second,2=>layout.third,_=>layout.bottom};
+            float height=bottom-top;
+            float drawHeight=height+(row<3 ? overlap : 0);
+            DrawCutout(new Rect(cabinet.x,top,cabinet.width,drawHeight),sheet,
+                new Rect(0,sourceTop,1254,(sourceBottom-sourceTop)*drawHeight/height));
+            top=bottom;
+            sourceTop=sourceBottom;
         }
         return cabinet;
     }
 
-    private const float ShelfEdge=.076f;
-    private static float ShelfY(Rect cabinet,int row)=>cabinet.y+cabinet.height*(.36f+row*.28f);
     private static Rect GuildCell(Rect cabinet,int slot)
     {
-        float inset = ShelfEdge*cabinet.width;
-        float width = (cabinet.width - inset*2)/4;
-        float height = cabinet.height*0.244f;
-        float y = ShelfY(cabinet,slot/4);
-        return new Rect(cabinet.x+inset+slot%4*width, y-height+4, width, height);
+        // 预留两侧吊灯和顶饰的空间，所有行会切换时保持相同尺寸。
+        float stride=cabinet.width*.71f/4;
+        float width=Mathf.Min(144,stride-8);
+        float height=Mathf.Min(100,Mathf.Floor(cabinet.height*.207f));
+        float center=cabinet.center.x+(slot%4-1.5f)*stride;
+        return new Rect(Mathf.Round(center-width/2),ShelfGrid(cabinet,slot/4)-height,width,height);
     }
 }

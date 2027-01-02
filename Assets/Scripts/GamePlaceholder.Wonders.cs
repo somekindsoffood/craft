@@ -28,9 +28,7 @@ public sealed partial class GamePlaceholder
         {
             var size = id == "Abyss" || id == "Arena" && i==0 ? ChestSize.Huge : ChestSize.Large;
             var chest = TreasureChest.Create(rng.Next(3),size,tier,rng);
-            string label = TreasureChest.Award(bag,chest,craftBlessing,rng);
-            labels.Add(label);
-            icons.Add((chest.item.definitionId,label.Contains("×2") ? 2 : 1));
+            labels.Add(TreasureChest.Award(bag,chest,craftBlessing,icons));
         }
         void Give(GameItem item,int count=1)
         {
@@ -111,8 +109,8 @@ public sealed partial class GamePlaceholder
             site.kind==SiteKind.Observatory ? "观测奖励 · 大型宝箱和两颗星辉原石" : "仅限英雄参战",partySkin.center);
         bool enabled=GUI.enabled;
         GUI.enabled=enabled && wait==0 && (!gate || other!=null) && activeTeam.encounter==null;
-        if (GUI.Button(new Rect(215,379,360,48),wait>0 ? $"冷却剩余 {wait} 天" :
-            gate ? "穿过永恒之门" : $"观测星象  ·  冷却 {WonderDelay(id)} 天",buttonStyle))
+        if (WorkshopChoice(new Rect(215,379,360,48),wait>0 ? $"冷却剩余 {wait} 天" :
+            gate ? "穿过永恒之门" : $"观测星象  ·  冷却 {WonderDelay(id)} 天"))
         {
             guilds?.Visit(visitedSite);
             if (gate)
@@ -163,7 +161,7 @@ public sealed partial class GamePlaceholder
             };
             DrawWonderPreview(26,h-102,id,WonderTier);
             GUI.enabled=enabled && ready;
-            if (GUI.Button(new Rect(106,h-106,w-132,42),prize+"    "+(wait>0?remaining:$"领取 · 冷却 {WonderDelay(id)} 天"),buttonStyle))
+            if (WorkshopChoice(new Rect(106,h-106,w-132,42),prize+"    "+(wait>0?remaining:$"领取 · 冷却 {WonderDelay(id)} 天")))
             {
                 CoolWonder(id);
                 serviceNotice=WonderPrize(id,TeamBag,WonderTier);
@@ -193,7 +191,7 @@ public sealed partial class GamePlaceholder
         GUI.Label(new Rect(26,245,w-52,32),$"持有 {gold:N0} 金币    ·    {(a.raises==0?"即将开拍":"对手已跟价")}    ·    第 {a.raises+1} 轮",labelStyle);
         bool enabled=GUI.enabled;
         GUI.enabled=enabled && gold>=bid;
-        bool offer=GUI.Button(new Rect(26,302,w*.55f,44),$"出价 {bid:N0} 金币",buttonStyle);
+        bool offer=WorkshopChoice(new Rect(26,302,w*.55f,44),$"出价 {bid:N0} 金币");
         GUI.enabled=enabled;
         if (offer)
         {
@@ -211,7 +209,7 @@ public sealed partial class GamePlaceholder
                 a.price=bid+Math.Max(1,bid/10);
             }
         }
-        else if (GUI.Button(new Rect(w*.6f,302,w*.4f-26,44),"放弃本期拍品",buttonStyle))
+        else if (WorkshopChoice(new Rect(w*.6f,302,w*.4f-26,44),"放弃本期拍品"))
         {
             a.lot=null;
             CoolWonder("Auction");

@@ -67,13 +67,11 @@ public sealed partial class GamePlaceholder
                 inventory.Pending.Count==0,"only rank one materials, 100 normal each");
             AcceptUnit(guest,guest.deal.units[0]);
             Check(inventory.Blueprints.HasBlueprint(guest.lines[0].id) && visitors.accepted.Contains(guest),"first unit order");
-            Check(districtEvents.military==2 && districtEvents.artisan==1,"starting points");
             var visit=city.entries.First(e=>e.Visit!=null);
             selectedIncident=visit;
-            Check(CanUseVisit(visit.Visit.site),"site available");
             CompleteVisit(visit);
             CompleteVisit(visit);
-            Check(districtEvents.artisan==0 && CanUseVisit(visit.Visit.site),"single point for repeat visit");
+            Check(visit.lastDay==Today,"repeat visit on the same day");
             workshop.Artisan.trait=new CharacterTrait(TraitId.建筑师);
             var def=EquipmentRegistry.Find(Sword);
             foreach(var part in def.materialRequirements)
@@ -83,7 +81,7 @@ public sealed partial class GamePlaceholder
                     out var reason,batch==1?1:10),reason);
             Check(workshop.GetQueue(forge).Count==11 && ledger.products==0,"reserved only");
             workshop.ExecuteQueue(forge,inventory);
-            Check(workshop.GetQueue(forge).Count==1 && ledger.products==10 && workshop.AvailableCapacity(forge)==0 && workshop.GetQueue(forge)[0].elapsedSeconds==5,
+            Check(workshop.GetQueue(forge).Count==1 && ledger.products==10 && workshop.AvailableCapacity(forge)==0 && workshop.GetQueue(forge)[0].elapsedSeconds==0,
                 "manual batch and overflow");
             inventory.GetItems().First(i=>i.equipment!=null).equipment.isLocked=true;
             gold=87654;
@@ -110,10 +108,9 @@ public sealed partial class GamePlaceholder
             Check(gold==87654 && worldTimeSeconds==0 && visitors.accepted.Single()==guest,"clock, gold and order identity");
             Check(playerTeams.Base.Bag==inventory && playerTeams.BaseCity==world.regionCities.First(c=>c.tile==playerTeams.BaseCity.tile),"home");
             Check(mapWarbands.All(w=>FactionRegistry.Find(w.faction.id)==w.faction),"factions");
-            Check(districtEvents.military==2 && districtEvents.artisan==0 &&
-                city.entries.Count(e=>e.Visit!=null && e.lastDay==Today)==1,"saved visit and points");
+            Check(city.entries.Count(e=>e.Visit!=null && e.lastDay==Today)==1,"saved visit");
             var orders=workshop.GetQueue(forge);
-            Check(orders.Count==1 && orders.All(j=>j.worker==workshop.Artisan) && workshop.AvailableCapacity(forge)==0 && workshop.GetQueue(forge)[0].elapsedSeconds==5,"queue");
+            Check(orders.Count==1 && orders.All(j=>j.worker==workshop.Artisan) && workshop.AvailableCapacity(forge)==0 && workshop.GetQueue(forge)[0].elapsedSeconds==0,"queue");
             workshop.CollectFinished(inventory);
             Check(orders.Count==1 && ledger.products==10 && inventory.GetItems().Count(i=>i.equipment?.isLocked==true)==1,
                 "no double production or unlock");
@@ -131,10 +128,9 @@ public sealed partial class GamePlaceholder
             var next=root.AddComponent<GamePlaceholder>();
             SaveSlots.Read(1).Apply(next);
             Check(next.BeginNextTurn() && next.Today==2 && next.ledger.products==0 &&
-                next.blacksmithWorkshop.AvailableCapacity(forge)==105,"fresh production budget");
+                next.blacksmithWorkshop.AvailableCapacity(forge)==100,"fresh production budget");
             next.blacksmithWorkshop.ExecuteQueue(forge,next.inventory);
-            Check(next.ledger.products==1 && next.blacksmithWorkshop.AvailableCapacity(forge)==100 &&
-                next.districtEvents.military==2 && next.districtEvents.artisan==1,"next day exactly once");
+            Check(next.ledger.products==1 && next.blacksmithWorkshop.AvailableCapacity(forge)==90,"next day exactly once");
             DestroyImmediate(root);
         }
     }

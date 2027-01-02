@@ -23,10 +23,10 @@ public sealed partial class GamePlaceholder
             bool enabled = GUI.enabled;
             int room = PlayerTeamSystem.RecruitRoom(activeTeam,unit);
             bool fits = local || slots > 0 || room >= unit.TotalUnitCount;
-            GUI.enabled = enabled && CanUseVisit(site) && !offer.hired && fits && gold >= offer.Price;
+            GUI.enabled = enabled && !offer.hired && fits && gold >= offer.Price;
             string action = offer.hired ? "已招募" : !fits ? "战斗名额已满" :
                 gold < offer.Price ? "金币不足" : room > 0 ? "招募并补员" : "招募整队";
-            if (GUI.Button(new Rect(x + 14, 393, 210, 44), action, buttonStyle))
+            if (WorkshopChoice(new Rect(x + 14, 393, 210, 44), action))
             {
                 if(local)
                 {
@@ -158,14 +158,14 @@ public sealed partial class GamePlaceholder
         var actionRect = new Rect(470, 392, 278, 42);
         if (site.DungeonBattle != null && activeTeam.encounter == site.DungeonBattle)
         {
-            if (GUI.Button(actionRect, "查看战斗", buttonStyle)) OpenBattleView(site.DungeonBattle);
+            if (WorkshopChoice(actionRect, "查看战斗")) OpenBattleView(site.DungeonBattle);
             return;
         }
         GUI.enabled = enabled && site.CanProgress && site.DungeonBattle == null && row > 0;
         string action = !site.CanProgress ? site.DungeonStatus : site.DungeonBattle != null ? "其他队伍正在挑战" :
             row == 0 ? "没有可出战的英雄" : site.AttemptActive ? $"继续第 {site.ClearedStages + 1} 层" :
             site.AttemptsUsed == 0 ? "进入地下城（消耗 1 次）" : $"再入第 {site.ClearedStages + 1} 层（最后一次）";
-        if (GUI.Button(actionRect, action, buttonStyle)) StartDungeonStage(visitedSite);
+        if (WorkshopChoice(actionRect, action)) StartDungeonStage(visitedSite);
         GUI.enabled = enabled;
     }
 }

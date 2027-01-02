@@ -60,15 +60,17 @@ public sealed class RuneDefinition
     public readonly RuneOrigin origin;
     public readonly int magic;
     public int value => magic * 40;
-    public int rank => 1;
+    public int rank => magic; // 原始魔力决定符文位阶，工具折扣不改变位阶。
     private readonly EquipmentCombatStats bonuses;
     internal EquipmentCombatStats Bonuses => bonuses;
     public string BonusText { get; }
+    internal EquipmentCombatStats HeroBonuses { get; }
+    internal string HeroBonusText { get; }
     public string TypeThresholds { get; }
     public string OriginThresholds { get; }
 
     internal RuneDefinition(string id, string name, RuneType type, RuneOrigin origin,
-        int magic, EquipmentCombatStats bonuses)
+        int magic, EquipmentCombatStats bonuses, EquipmentCombatStats heroBonuses)
     {
         this.id = id;
         displayName = name;
@@ -77,6 +79,8 @@ public sealed class RuneDefinition
         this.magic = magic;
         this.bonuses = bonuses;
         BonusText = bonuses.Format();
+        HeroBonuses = heroBonuses ?? bonuses;
+        HeroBonusText = HeroBonuses.Format();
         TypeThresholds = RuneResonanceRules.Thresholds(type);
         OriginThresholds = RuneResonanceRules.Thresholds(origin);
     }
@@ -89,6 +93,7 @@ public sealed class RuneDefinition
         lines.Add($"起源：{RuneRules.OriginLabel(origin)}    共鸣 {OriginThresholds}");
         lines.Add($"魔力消耗：{magic}");
         lines.Add($"加成：{BonusText}");
+        if (HeroBonusText != BonusText) lines.Add($"英雄穿戴：{HeroBonusText}");
     }
 
     public GameItem CreateInstance() => new(new ItemDefinition
@@ -115,16 +120,17 @@ public static class RuneRegistry
     static RuneRegistry()
     {
         // 保留旧版 28 个物品 ID。对应的新符文魔力不高于旧值，旧装备读档后仍能容纳。
+        // 第二组数值为英雄穿戴时的完整加成。普通军备沿用第一组，避免改变已配发的汇总。
         Add("rune_battle_attack", "渡鸦", RuneType.Battle, RuneOrigin.Creation, 1,
-            new() { attackPower = 1 });
+            new() { attackPower = 1 }, new() { attackPower = 2 });
         Add("rune_battle_fang", "龙牙", RuneType.Battle, RuneOrigin.Earth, 1,
-            new() { meleeCounterEfficiency = 3 });
+            new() { meleeCounterEfficiency = 3 }, new() { meleeCounterEfficiency = 5 });
         Add("rune_battle_eff", "双狼", RuneType.Battle, RuneOrigin.Creation, 2,
-            new() { attackEfficiency = 4 });
+            new() { attackEfficiency = 4 }, new() { attackEfficiency = 5 });
         Add("rune_battle_break", "神驹", RuneType.Battle, RuneOrigin.Creation, 2,
-            new() { morale = 3, attackEfficiency = 2, breakthroughEfficiency = 10 });
+            new() { morale = 3, attackEfficiency = 2, breakthroughEfficiency = 10 }, new() { morale = 4, attackEfficiency = 3, breakthroughEfficiency = 12 });
         Add("rune_battle_lionheart", "狮心", RuneType.Battle, RuneOrigin.Earth, 2,
-            new() { attackPower = 1, morale = 3 });
+            new() { attackPower = 1, morale = 3 }, new() { attackPower = 2, morale = 3 });
         Add("rune_battle_counter", "女武神", RuneType.Battle, RuneOrigin.Creation, 3,
             new() { attackPower = 2, meleeCounterEfficiency = 3 });
         Add("rune_battle_thor", "雷神", RuneType.Battle, RuneOrigin.Creation, 4,
@@ -133,7 +139,7 @@ public static class RuneRegistry
             new() { attackPower = 2, meleeCounterEfficiency = 6 });
 
         Add("rune_destruction_counter", "龙息", RuneType.Destruction, RuneOrigin.Chaos, 2,
-            new() { criticalDamage = 6 });
+            new() { criticalDamage = 6 }, new() { criticalDamage = 8 });
         Add("rune_destruction_break", "赤翼", RuneType.Destruction, RuneOrigin.Chaos, 3,
             new() { attackPower = 1, criticalChance = 2, breakthroughEfficiency = 14 });
         Add("rune_destruction_hound", "冥犬", RuneType.Destruction, RuneOrigin.Underworld, 3,
@@ -146,39 +152,39 @@ public static class RuneRegistry
             new() { attackPower = 2, criticalDamage = 6 });
 
         Add("rune_guardian_guard", "荆冠", RuneType.Guardian, RuneOrigin.Nature, 1,
-            new() { physicalDefense = 1, guardEfficiency = 6 });
+            new() { physicalDefense = 1, guardEfficiency = 6 }, new() { physicalDefense = 1, guardEfficiency = 10, shield = 3 });
         Add("rune_guardian_bridge", "虹桥", RuneType.Guardian, RuneOrigin.Creation, 2,
-            new() { physicalDefense = 1, magicDefense = 1, guardEfficiency = 12 });
+            new() { physicalDefense = 1, magicDefense = 1, guardEfficiency = 12 }, new() { physicalDefense = 1, magicDefense = 1, guardEfficiency = 16 });
         Add("rune_guardian_pdef", "逆鳞", RuneType.Guardian, RuneOrigin.Earth, 2,
-            new() { physicalDefense = 2 });
+            new() { physicalDefense = 2 }, new() { physicalDefense = 3 });
         Add("rune_guardian_shield", "日盾", RuneType.Guardian, RuneOrigin.Earth, 2,
-            new() { shield = 8 });
+            new() { shield = 8 }, new() { shield = 11 });
         Add("rune_guardian_mdef", "天幕", RuneType.Guardian, RuneOrigin.StarSea, 2,
-            new() { magicDefense = 2 });
+            new() { magicDefense = 2 }, new() { magicDefense = 3 });
         Add("rune_guardian_treant", "树灵", RuneType.Guardian, RuneOrigin.Earth, 3,
             new() { physicalDefense = 2, health = 6 });
         Add("rune_guardian_laurel", "月桂", RuneType.Guardian, RuneOrigin.StarSea, 3,
             new() { magicDefense = 2, shield = 4 });
 
         Add("rune_life_deer", "白鹿", RuneType.Life, RuneOrigin.Nature, 1,
-            new() { health = 6 });
+            new() { health = 6 }, new() { health = 10 });
         Add("rune_life_shield", "金羽", RuneType.Life, RuneOrigin.StarSea, 1,
-            new() { shield = 4 });
+            new() { shield = 4 }, new() { shield = 7 });
         Add("rune_life_morale", "玉兔", RuneType.Life, RuneOrigin.StarSea, 1,
-            new() { morale = 3 });
+            new() { morale = 3 }, new() { morale = 5 });
         Add("rune_life_injury", "甘露", RuneType.Life, RuneOrigin.Nature, 2,
-            new() { health = 6, maxRecoveryRate = 1 });
+            new() { health = 6, maxRecoveryRate = 1 }, new() { health = 10, maxRecoveryRate = 1 });
         Add("rune_life_apple", "金苹果", RuneType.Life, RuneOrigin.Creation, 3,
             new() { health = 12, morale = 3 });
         Add("rune_life_health", "神树", RuneType.Life, RuneOrigin.Nature, 4,
             new() { health = 12, maxRecoveryRate = 2 });
 
         Add("rune_curse_enemy_morale", "鬼火", RuneType.Curse, RuneOrigin.Underworld, 1,
-            new() { criticalDamage = 3 });
+            new() { criticalDamage = 3 }, new() { criticalDamage = 5 });
         Add("rune_curse_bell", "丧钟", RuneType.Curse, RuneOrigin.Underworld, 2,
-            new() { magicPower = 1, criticalDamage = 3 });
+            new() { magicPower = 1, criticalDamage = 3 }, new() { magicPower = 2, criticalDamage = 3 });
         Add("rune_curse_ranged", "梦魇", RuneType.Curse, RuneOrigin.Void, 2,
-            new() { magicPower = 1, criticalChance = 1 });
+            new() { magicPower = 1, criticalChance = 1 }, new() { magicPower = 2, criticalChance = 1 });
         Add("rune_curse_death", "死印", RuneType.Curse, RuneOrigin.Underworld, 3,
             new() { magicPower = 2, criticalDamage = 3 });
         Add("rune_curse_moon", "血月", RuneType.Curse, RuneOrigin.Void, 4,
@@ -187,7 +193,7 @@ public static class RuneRegistry
             new() { magicPower = 2, criticalChance = 2 });
 
         Add("rune_element_morale", "流星", RuneType.Element, RuneOrigin.StarSea, 1,
-            new() { magicPower = 1 });
+            new() { magicPower = 1 }, new() { magicPower = 2 });
         Add("rune_element_magic", "霜龙", RuneType.Element, RuneOrigin.Void, 3,
             new() { magicPower = 1, magicDefense = 2 });
         Add("rune_element_storm", "岚神", RuneType.Element, RuneOrigin.Nature, 3,
@@ -202,11 +208,11 @@ public static class RuneRegistry
             new() { magicPower = 3, magicDamageReduction = 1 });
 
         Add("rune_arcane_guard", "摆渡人", RuneType.Arcane, RuneOrigin.Underworld, 1,
-            new() { magicDefense = 1 });
+            new() { magicDefense = 1 }, new() { magicDefense = 2 });
         Add("rune_arcane_faceless", "无面", RuneType.Arcane, RuneOrigin.Void, 1,
-            new() { rangedCounterEfficiency = 3 });
+            new() { rangedCounterEfficiency = 3 }, new() { rangedCounterEfficiency = 5 });
         Add("rune_arcane_injury", "月镜", RuneType.Arcane, RuneOrigin.StarSea, 2,
-            new() { rangedDamageReduction = 1, shield = 4 });
+            new() { rangedDamageReduction = 1, shield = 4 }, new() { rangedDamageReduction = 1, shield = 7 });
         Add("rune_arcane_break", "织命", RuneType.Arcane, RuneOrigin.StarSea, 3,
             new() { attackEfficiency = 2, rangedDamageReduction = 2 });
         Add("rune_arcane_eff", "诡神", RuneType.Arcane, RuneOrigin.Chaos, 4,
@@ -214,9 +220,9 @@ public static class RuneRegistry
     }
 
     private static void Add(string id, string name, RuneType type, RuneOrigin origin,
-        int magic, EquipmentCombatStats bonuses)
+        int magic, EquipmentCombatStats bonuses, EquipmentCombatStats heroBonuses = null)
     {
-        var definition = new RuneDefinition(id, name, type, origin, magic, bonuses);
+        var definition = new RuneDefinition(id, name, type, origin, magic, bonuses, heroBonuses);
         byId.Add(id, definition);
         definitions.Add(definition);
     }
@@ -234,6 +240,7 @@ public sealed class RuneResonanceLevel
 
     internal bool Special { get; }
     internal bool Origin { get; set; }
+    internal int IconIndex { get; set; }
     internal RuneResonanceLevel(string group, int count, EquipmentCombatStats stats, bool special = false)
     {
         GroupLabel = group;
@@ -307,26 +314,26 @@ public static class RuneResonanceRules
             (4, new() { shield = 16, magicPower = 2, morale = 3 }),
             (5, new() { shield = 24, magicPower = 3, morale = 6 }));
 
-        creationSet = AddSpecial("创世＋自然＋大地＋星海", 4,
+        creationSet = AddSpecial(0, "创世＋自然＋大地＋星海", 4,
             new() { health = 12, physicalDefense = 1, magicDefense = 1 });
-        chaosSet = AddSpecial("混沌＋冥界＋虚空＋星海", 4,
+        chaosSet = AddSpecial(1, "混沌＋冥界＋虚空＋星海", 4,
             new() { criticalDamage = 6, attackEfficiency = 4 });
-        allOrigins = AddSpecial("七起源各1种", 7,
+        allOrigins = AddSpecial(2, "七起源各1种", 7,
             new() { health = 18, physicalDefense = 2, magicDefense = 2, criticalDamage = 9, attackEfficiency = 6 });
-        offensePair = AddSpecial("战斗×2＋毁灭×2", 4,
+        offensePair = AddSpecial(3, "战斗×2＋毁灭×2", 4,
             new() { attackPower = 2, criticalChance = 2 });
-        defensePair = AddSpecial("守护×2＋生命×2", 4,
+        defensePair = AddSpecial(4, "守护×2＋生命×2", 4,
             new() { shield = 8, physicalDamageReduction = 1, magicDamageReduction = 1 });
-        allTypes = AddSpecial("七类型各1种", 7,
+        allTypes = AddSpecial(5, "七类型各1种", 7,
             new() { attackPower = 3, magicPower = 3, criticalChance = 2, morale = 6, maxRecoveryRate = 2 });
     }
 
     private static void AddType(RuneType type, params (int count, EquipmentCombatStats stats)[] tiers) =>
-        typeGroups.Add(type, BuildGroup(RuneRules.TypeLabel(type), tiers));
+        typeGroups.Add(type, BuildGroup(RuneRules.TypeLabel(type), tiers, (int)type));
 
     private static void AddOrigin(RuneOrigin origin, params (int count, EquipmentCombatStats stats)[] tiers)
     {
-        var group=BuildGroup(RuneRules.OriginLabel(origin),tiers);
+        var group=BuildGroup(RuneRules.OriginLabel(origin),tiers,ManaShard.OriginAffinity(origin));
         foreach(var level in group) level.Origin=true;
         originGroups.Add(origin,group);
     }
@@ -336,18 +343,18 @@ public static class RuneResonanceRules
     private static string Thresholds(RuneResonanceLevel[] group) =>
         string.Join("/", Array.ConvertAll(group, level => level.requiredCount));
 
-    private static RuneResonanceLevel[] BuildGroup(string label, (int count, EquipmentCombatStats stats)[] tiers)
+    private static RuneResonanceLevel[] BuildGroup(string label, (int count, EquipmentCombatStats stats)[] tiers,int icon)
     {
         var group = new RuneResonanceLevel[tiers.Length];
         for (int i = 0; i < tiers.Length; i++)
-            group[i] = new RuneResonanceLevel(label, tiers[i].count, tiers[i].stats);
+            group[i] = new RuneResonanceLevel(label, tiers[i].count, tiers[i].stats){IconIndex=icon};
         levels.AddRange(group);
         return group;
     }
 
-    private static RuneResonanceLevel AddSpecial(string label, int count, EquipmentCombatStats bonuses)
+    private static RuneResonanceLevel AddSpecial(int icon,string label, int count, EquipmentCombatStats bonuses)
     {
-        var level = new RuneResonanceLevel(label, count, bonuses, true);
+        var level = new RuneResonanceLevel(label, count, bonuses, true){IconIndex=ManaShard.Affinities+icon};
         levels.Add(level);
         return level;
     }
@@ -406,6 +413,29 @@ public static class RuneResonanceRules
         if (types.GetValueOrDefault(RuneType.Guardian) >= 2 && types.GetValueOrDefault(RuneType.Life) >= 2)
             result.Add(defensePair);
         return result;
+    }
+
+    // 与共鸣计算一致，同名符文只计一次。数量相同优先组合共鸣，再按图集顺序稳定选择。
+    internal static RuneResonanceLevel Dominant(IReadOnlyList<GameItem> runes)
+    {
+        RuneResonanceLevel best=null;
+        int high=0;
+        var unique=new HashSet<RuneDefinition>();
+        foreach(var part in runes)
+            if(part?.runeAttributes is RuneDefinition r) unique.Add(r);
+        foreach(var level in Evaluate(runes))
+        {
+            int n=level.Special ? level.requiredCount : 0;
+            if(!level.Special)
+                foreach(var rune in unique)
+                    if((level.Origin ? ManaShard.OriginAffinity(rune.origin) : (int)rune.runeType)==level.IconIndex) n++;
+            if(best==null || n>high || n==high && (level.Special!=best.Special ? level.Special : level.IconIndex<best.IconIndex))
+            {
+                best=level;
+                high=n;
+            }
+        }
+        return best;
     }
 
     public static EquipmentCombatStats SumBonuses(IReadOnlyList<RuneResonanceLevel> active)
@@ -576,8 +606,7 @@ public static class RuneSocketSystem
         }
 
         equipment.socketedRunes.RemoveAt(index);
-        equipment.runeSlotUsed = Mathf.Clamp(equipment.socketedRunes.Count, 0,
-            equipment.runeSlotCount);
+        equipment.RefreshRuneSlots();
         if(equipment.runeSlotUsed==0) equipment.runeTools=null;
         equipment.magicValue = equipment.RuneMagicCost;
         message = $"已从{equipment.DecoratedName}拆除{rune.displayName}。";

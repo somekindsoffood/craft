@@ -424,7 +424,7 @@ public sealed partial class GamePlaceholder
             else GUI.Label(new Rect(103, 47, w - 138, 25), site.Description, siteCaption);
             CityStat(new Rect(w-248,15,150,31),Seal.Gold,gold.ToString("N0"),"持有金币");
             if (Teaching && visitedSite != Destination) Guide(new Rect(w-88,15,68,32),"领取成功，关闭地点窗口。");
-            if (GUI.Button(new Rect(w - 88, 15, 68, 32), site.AttemptActive ? "离开" : "关闭", mapInfoButtonStyle))
+            if (WorkshopChoice(new Rect(w - 88, 15, 68, 32), site.AttemptActive ? "离开" : "关闭"))
             {
                 if(visit!=null) ClearResponseSelection();
                 else CloseSite();
@@ -435,14 +435,10 @@ public sealed partial class GamePlaceholder
             else
             {
                 CityStat(new Rect(26,95,134,32),Seal.Time,$"{visit.until-Today} 回合","剩余停留时间");
-                float pointX=small?164:w-438, pointY=small?95:14;
-                PointOrb(pointX,pointY+6,CanUseVisit(site)?CraftBlue:PartySkin.Ink);
-                GUI.Label(new Rect(pointX+27,pointY,small?117:154,34),visit.lastDay>0 ? "已付工匠点" :
-                    CanUseVisit(site) ? "首次成交 ×1" : "工匠点不足",siteCaption);
             }
             if (activeTeam.encounter != null && activeTeam.encounter != site.DungeonBattle)
             {
-                if (GUI.Button(new Rect(26, 154, 180, 40), "查看战斗", buttonStyle)) OpenBattleView(activeTeam.encounter);
+                if (WorkshopChoice(new Rect(26, 154, 180, 40), "查看战斗")) OpenBattleView(activeTeam.encounter);
             }
             else if (site.IsRecruitment) DrawSiteRecruits(site);
             else if (site.kind == SiteKind.Dungeon) DrawDungeon(site);
@@ -495,7 +491,7 @@ public sealed partial class GamePlaceholder
         GUI.enabled = enabled && ready;
         string action = site.kind == SiteKind.Watermill ? "领取金币" : site.kind == SiteKind.Mine ? "取走矿物" : "领取材料";
         if (Teaching && visitedSite == Destination) Guide(new Rect(150,256,250,42),action + "。");
-        if (GUI.Button(new Rect(150, 256, 250, 42), ready ? action : "等待补充", buttonStyle))
+        if (WorkshopChoice(new Rect(150, 256, 250, 42), ready ? action : "等待补充"))
         {
             int beforeClaim = gold;
             if (site.Claim(SiteTime, TeamBag, ref gold, out siteNotice))
@@ -535,16 +531,11 @@ public sealed partial class GamePlaceholder
         $"{part.tier} 阶 · " + (detailed ? BlacksmithFunctionRules.StationTitle(part.Station) + " · " : "") +
         (part.Main ? "主工具" : ForgePart.Kind(part.kind) + "模块");
 
-    private void DrawSitePartIcon(Rect area, ForgePart part)
-    {
-        if (part.Main) DrawBenchIcon(area, part.Station);
-        else WorkshopGlyph(area, 3);
-    }
+    private static void DrawSitePartIcon(Rect area, ForgePart part) => DrawToolPart(area,part);
 
     private bool TradeAtVisit(AdventureSite site,AdventureSite.Offer offer,InventoryItem item,bool sell,int? amount=null)
     {
         if(sell!=site.BuysItems || (sell ? item==null : offer==null)) return false;
-        if(!CanUseVisit(site)) {siteNotice="工匠点不足";return false;}
         int before=gold;
         bool traded=sell ? site.Sell(item,SiteTime,TeamBag,ref gold,out siteNotice)
                          : site.Buy(offer,amount??offer.Units,SiteTime,TeamBag,ref gold,out siteNotice);
@@ -580,12 +571,7 @@ public sealed partial class GamePlaceholder
         {
             info = RawGemRules.AttributeText(item);
         }
-        else if (item.type == ItemType.Rune && item.runeAttributes != null)
-        {
-            var lines = new List<string>();
-            item.runeAttributes.AppendTooltipLines(lines);
-            info = string.Join("\n", lines);
-        }
+        else if (ManaShard.Find(item.definitionId) is ManaShard shard) info = shard.Help;
         else if (CraftRelic.Find(item.definitionId) is CraftRelic relic)
             info = $"{relic.Effect}\n{relic.lore}";
         else if (item.definitionId == EquipmentBlueprintItemRules.ScrollId) info = "升级已学习的图纸，每次消耗图纸位阶 × 5 张。";

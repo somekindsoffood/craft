@@ -395,7 +395,7 @@ public sealed class MissionManager
     {
         if (mission == null || mission.state != MissionState.Available) return false;
         if (!IsTargetValid(mission)) return false;
-        // 基础契约的征召独立于普通委托栏位和休整期，待领奖时也不挤占名额。
+        // 平民契约的征召独立于普通委托栏位和休整期，待领奖时也不挤占名额。
         if (!mission.IsSummons)
         {
             if (mission.commission!=null && (lastProcessedDay<nextLordAccept || HasVoluntaryOrder)) return false;

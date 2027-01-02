@@ -123,11 +123,9 @@ public sealed partial class GamePlaceholder
         bool enabled=GUI.enabled;
         guildTip=null;
         GUI.enabled=enabled && guildConfirm==null && !showGuildPrivileges;
-        partySkin.Panel(screen,true);
         GUI.BeginGroup(screen);
         var page=new Rect(0,0,w,h);
         RoomPainting(page,Room.Guild);
-        PartySkin.Fill(new Rect(16,91,w-32,2),PartySkin.Rule);
         guildHallIcon ??= Resources.Load<Texture2D>("UI/Town/GuildHall");
         GUI.DrawTexture(new Rect(18,12,70,70),guildHallIcon,ScaleMode.ScaleToFit);
         GUI.Label(new Rect(98,15,300,32),"行会大厅",partySkin.heading);
@@ -149,9 +147,6 @@ public sealed partial class GamePlaceholder
         else DrawContribution(sheet.width,sheet.height);
         GUI.EndGroup();
 
-        var backing=PartySkin.Paper;
-        backing.a=.88f;
-        PartySkin.Fill(new Rect(w-290,13,270,69),backing,8);
         if(guildTab==0)
         {
             HallGlyph(new Rect(w-279,24,45,45),Seal.Time);
@@ -216,7 +211,7 @@ public sealed partial class GamePlaceholder
         string detail=x.equipment is EquipmentItem e ? $"{e.rank}阶 {e.QualityLabel} · 强化点 {e.processingPoints}" :
             TreasureChest.IsChest(x.item?.definitionId) ? "基地仓库可直接开启" :
             x.item.rawGemAttributes is RawGemAttributes raw ? $"{x.item.rank}阶  质量 {raw.quality} 光泽 {raw.luster} 花纹 {raw.pattern}" :
-            x.item.gemAttributes?.Format() ?? x.item.runeAttributes?.BonusText ?? $"{x.item.rank}阶 {x.item.QualityLabel}";
+            ManaShard.Find(x.item.definitionId)?.Help ?? x.item.gemAttributes?.Format() ?? x.item.runeAttributes?.BonusText ?? $"{x.item.rank}阶 {x.item.QualityLabel}";
         return $"{ItemKinds.Hover(x.item?.definitionId,x.displayName)} ×{n}    {detail}";
     }
     private static string Bundle(GuildLot lot) => string.Join("\n",lot.goods.Select(x=>Describe(x,x.quantity)));

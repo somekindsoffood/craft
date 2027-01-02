@@ -186,30 +186,39 @@ public sealed class EquipmentCombatStats
     public List<string> FormatParts()
     {
         var parts = new List<string>();
-        AddPart(parts, "生命上限", healthPercent, "%");
-        AddPart(parts, "生命力", health);
-        AddPart(parts, "士气", morale);
-        AddPart(parts, "攻击力", attackPower);
-        AddPart(parts, "魔攻力", magicPower);
-        AddPart(parts, "物防", physicalDefense);
-        AddPart(parts, "魔防", magicDefense);
-        AddPart(parts, "护盾", shield);
-        AddPart(parts, "初始护盾按生命上限", shieldPercent, "%");
-        AddPart(parts, "速度", speed);
-        AddPart(parts, "攻击效率", attackEfficiency, "%");
-        AddPart(parts, "近战反击效率", meleeCounterEfficiency, "%");
-        AddPart(parts, "远程反击效率", rangedCounterEfficiency, "%");
-        AddPart(parts, "突破效率", breakthroughEfficiency);
-        AddPart(parts, "守护效率", guardEfficiency);
-        AddPart(parts, "最大回复率", maxRecoveryRate, "%");
-        AddPart(parts, "物理减伤", physicalDamageReduction, "%");
-        AddPart(parts, "魔法减伤", magicDamageReduction, "%");
-        AddPart(parts, "近战减伤", meleeDamageReduction, "%");
-        AddPart(parts, "远程减伤", rangedDamageReduction, "%");
-        AddPart(parts, "暴击率", criticalChance, "%");
-        AddPart(parts, "暴击伤害", criticalDamage, "%");
-        AddPart(parts, "敌方士气", enemyMorale);
+        VisitParts((label,value)=>parts.Add(label+value));
         return parts;
+    }
+
+    internal void VisitParts(Action<string,string> visit)
+    {
+        void Part(string label,int value,string suffix="")
+        {
+            if(value!=0) visit(label,$"{value:+0;-0}{suffix}");
+        }
+        Part("生命上限", healthPercent, "%");
+        Part("生命力", health);
+        Part("士气", morale);
+        Part("攻击力", attackPower);
+        Part("魔攻力", magicPower);
+        Part("物防", physicalDefense);
+        Part("魔防", magicDefense);
+        Part("护盾", shield);
+        Part("初始护盾按生命上限", shieldPercent, "%");
+        Part("速度", speed);
+        Part("攻击效率", attackEfficiency, "%");
+        Part("近战反击效率", meleeCounterEfficiency, "%");
+        Part("远程反击效率", rangedCounterEfficiency, "%");
+        Part("突破效率", breakthroughEfficiency);
+        Part("守护效率", guardEfficiency);
+        Part("最大回复率", maxRecoveryRate, "%");
+        Part("物理减伤", physicalDamageReduction, "%");
+        Part("魔法减伤", magicDamageReduction, "%");
+        Part("近战减伤", meleeDamageReduction, "%");
+        Part("远程减伤", rangedDamageReduction, "%");
+        Part("暴击率", criticalChance, "%");
+        Part("暴击伤害", criticalDamage, "%");
+        Part("敌方士气", enemyMorale);
     }
 
     public string Format()
@@ -224,11 +233,6 @@ public sealed class EquipmentCombatStats
         return Mathf.FloorToInt(value * multiplier + 0.5f);
     }
 
-    private static void AddPart(List<string> parts, string label, int value, string suffix = "")
-    {
-        if (value == 0) return;
-        parts.Add($"{label}{value:+0;-0}{suffix}");
-    }
 }
 
 public static class EquipmentCombatStatsCatalog

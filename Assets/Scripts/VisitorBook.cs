@@ -13,15 +13,25 @@ internal sealed class VisitorBook
     internal int DisplaySlots(int open)=>Math.Max(open,Array.FindLastIndex(slots,v=>v!=null)+1);
     // 同地图的不同新局也有不同客源。读取存档后，同日摇铃沿用原有序列。
     internal int arrivalSeed=Guid.NewGuid().GetHashCode(), lastBellDay;
+    internal int bellLimit=1, bellsUsed;
+    internal int RingsToday(int day) => day==lastBellDay ? bellsUsed : 0;
+    internal int RingsLeft(int day) => Math.Max(0,bellLimit-RingsToday(day));
+
+    internal void RecordRing(int day)
+    {
+        bellsUsed=RingsToday(day)+1;
+        lastBellDay=day;
+    }
     internal ShopBoard board=new();
     internal int Capacity=>100+25*(board.level-1);
     internal int charge=60;
-    internal int Gain(VisitDeal deal,VisitUnit u,bool includeBase,IEnumerable<VisitExtra> earned)
+    // 逐项计算后再求和，与基础需求及每项附加需求的奖励预览一致。
+    internal static int ChargeReward(int baseAmount,int bonus) => VisitUnit.Round(baseAmount*(100+bonus)/100d);
+    internal int Gain(VisitDeal deal,VisitUnit u,bool includeBase,IEnumerable<VisitExtra> earned,int bonus=0)
     {
         int before=charge;
-        int gain=(includeBase?u.BaseCharge:0)+earned.Sum(u.ExtraCharge);
-        if(includeBase && deal.Bases==1)
-            gain+=deal.firstBonus;
+        int gain=includeBase ? ChargeReward(u.BaseCharge+(deal.Bases==1?deal.firstBonus:0),bonus) : 0;
+        gain+=earned.Sum(x=>ChargeReward(u.ExtraCharge(x),bonus));
         charge=Math.Min(Capacity,charge+gain);
         return charge-before;
     }
@@ -105,7 +115,10 @@ internal sealed class VisitorLine
             FinishRequest.Decoration=>decor && e.decorationStyleRank>=level, _=>true
         };
     }
-    internal bool Matches(InventoryItem x,EquipmentQuality cap,bool extras) => x.equipment!=null
+    internal bool Matches(InventoryItem x,EquipmentQuality cap,bool extras) =>
+        service==ServiceKind.风格设计 ? x.item?.design is DecorationDesign sheet && (int)sheet.race==target &&
+            sheet.uses==sheet.initialUses && sheet.uses>0 :
+        x.equipment!=null
         ? Matches(x.equipment,cap,extras)
         : x.item!=null && x.item.definitionId==id && x.item.quality>=materialQuality && !TreasureChest.IsChest(x.item.definitionId);
 }
@@ -133,28 +146,6 @@ internal sealed class Visitor
         _=>office.Name+" · "+name
     };
 
-    // 索引为装备位阶减一。优质、精良等品质均为验收下限。
-    private static readonly int[] min={3,2,2,2,1,1,1}, max={8,7,6,5,4,3,2};
-    internal static int Quantity(int rank,Random rng) => rng.Next(min[rank-1],max[rank-1]+1);
-    private static readonly int[,] soldier={
-        {55,95,100,100},{15,70,97,100},{ 3,30,85,100}
-    };
-    internal static EquipmentQuality Minimum(int style,int roll)
-    {
-        int i=0;
-        while (i<3 && roll>=soldier[style,i]) i++;
-        return EquipmentQuality.Poor+i;
-    }
-    private static readonly int[,] heroGrades={
-        {5500,9500,10000,10000,10000},{2000,7500,9900,10000,10000},
-        {500,4000,9000,9900,10000},{0,1500,7000,9700,9990}
-    };
-    internal static EquipmentQuality HeroQuality(int rank,int roll)
-    {
-        int i=0;
-        while(i<5 && roll>=heroGrades[rank-1,i]) i++;
-        return EquipmentQuality.Fine+i;
-    }
     internal static int Officer(int level,int roll) => level switch {
         0=>0,1=>roll<45?0:1,2=>roll<25?0:roll<70?1:2,
         _=>roll<15?0:roll<50?1:roll<85?2:3

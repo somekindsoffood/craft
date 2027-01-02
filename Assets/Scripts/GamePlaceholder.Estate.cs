@@ -109,7 +109,8 @@ public sealed partial class GamePlaceholder
             if (industries.Exists(a=>a.building==b)) estate.Add(marker);
             else RegisterPlot(b,false);
         }
-        if (estate.Count>0 || world.locations.Exists(PlayerHolding)) return;
+        // 教程仅取消开局赠地。读档仍恢复原有和后来购入的地块，零持有时不补发。
+        if (StarterScenario || estate.Count>0 || world.locations.Exists(PlayerHolding)) return;
         foreach (var b in OpeningPlots(world,home))
         {
             var plot=RegisterPlot(b,false);
@@ -279,7 +280,8 @@ public sealed partial class GamePlaceholder
     {
         var b=a.building;
         var rng=new System.Random(unchecked(settings.seed ^ BuildingDay*48611 ^ b.x*7919 ^ b.y*104729));
-        LandIndustry.Produce(b,a.tier,LandIndustry.Feature(world,b.Tile)==b.kind,rng,a.Deposit,LocalLevel(b.city,K.MerchantFair));
+        LandIndustry.Produce(b,a.tier,LandIndustry.Feature(world,b.Tile)==b.kind,rng,a.Deposit,
+            LocalLevel(b.city,K.MerchantFair),industryBonus:ArtisanGrowth.IndustryBonus(blacksmithWorkshop.Artisan));
         a.cooldown=LandIndustry.Period(b.kind);
     }
 

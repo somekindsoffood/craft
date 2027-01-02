@@ -8,7 +8,7 @@ using UnityEngine;
 internal sealed class Fealty
 {
     internal const int Period = 10, RecallAt = -50, ForfeitAt = -100, JoinReputation = 25, LeaveReputation = 150;
-    internal static readonly string[] Titles = { "基础效忠契约", "边防供给契约", "常备军契约", "王庭军需契约" };
+    internal static readonly string[] Titles = { "平民契约", "边防供给契约", "常备军契约", "王庭军需契约" };
     internal static readonly string[] Ranks = { "效忠即可", "友善 · 50", "信赖 · 200", "尊敬 · 500" };
     internal const int PerCategory = 30;
     internal const int InitialInfluence = 3000, DailyIncome = 120, RentDivisor = 40;
@@ -25,7 +25,7 @@ internal sealed class Fealty
             else influence=checked((int)value);
         }
     }
-    // 保留旧版单契约的存档字段，读档后将其迁入独立的基础契约。
+    // 保留旧版单契约的存档字段，读档后将其迁入独立的平民契约。
     internal int deadline;
     internal int daily = DailyIncome;
     internal string statement;

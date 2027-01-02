@@ -22,10 +22,15 @@ internal sealed partial class PartySkin
     readonly Texture2D artisan = Resources.Load<Texture2D>("UI/Party/Artisan");
     readonly Dictionary<Texture2D, RenderTexture> greyIcons = new();
     readonly Dictionary<Texture2D, RenderTexture> navigationIcons = new();
+    readonly Texture2D talentSheet = Resources.Load<Texture2D>("UI/ArtisanTalents");
     readonly Texture2D mastery = Resources.Load<Texture2D>("UI/Party/ArtisanMastery");
     readonly Texture2D processingIcons = Resources.Load<Texture2D>("UI/Party/ArtisanProcessing");
     readonly Texture2D bonusIcons = Resources.Load<Texture2D>("UI/Party/ArtisanBonus");
-    readonly Texture2D gemCare = Resources.Load<Texture2D>("UI/Party/ArtisanGemCare");
+    readonly Texture2D workshopTalents = Resources.Load<Texture2D>("UI/WorkshopTalents");
+    readonly Texture2D capacityRanks = Resources.Load<Texture2D>("UI/AtelierCapacity");
+    readonly Texture2D enterpriseRanks = Resources.Load<Texture2D>("UI/AtelierEnterprise");
+    readonly Texture2D expertiseRanks = Resources.Load<Texture2D>("UI/AtelierExpertise");
+    readonly Texture2D ingenuityRanks = Resources.Load<Texture2D>("UI/AtelierIngenuity");
     readonly Material greyMaterial = new(Resources.Load<Shader>("UI/Party/Unlearned"));
     readonly Material navigationMaterial = new(Resources.Load<Shader>("UI/Party/NavigationLight"));
     readonly Texture2D shade, field, medallion;
@@ -106,12 +111,19 @@ internal sealed partial class PartySkin
     }
 
     private static Texture2D requirementBadge;
-    internal static void CheckMark(Rect icon)
+    private const float SelectionSide=50;
+
+    // 物品选择只传入图像区域，不包含名称、价格或外层卡片。
+    internal static void SelectionMark(Rect art) => DrawCheck(art.center,SelectionSide);
+
+    internal static void CheckMark(Rect icon) =>
+        DrawCheck(icon.center,Mathf.Clamp(Mathf.Min(icon.width,icon.height)*.56f,18,SelectionSide));
+
+    private static void DrawCheck(Vector2 center,float side)
     {
         if(Event.current.type!=EventType.Repaint) return;
-        float side=Mathf.Clamp(Mathf.Min(icon.width,icon.height)*.56f,18,50);
         if(!requirementBadge) requirementBadge=MakeRequirementBadge();
-        GUI.DrawTexture(Around(icon.center,side),requirementBadge);
+        GUI.DrawTexture(Around(center,side),requirementBadge);
     }
 
     // 交易勾选和委托达标共用透明勾，浅色纸张和深色物品上都保留清晰轮廓。
@@ -202,7 +214,11 @@ internal sealed partial class PartySkin
             size=Mathf.Max(14,size*(rect.width-8)/width);
             width=NumberWidth(text,size);
         }
-        OutlinedValue(new Vector2(rect.xMax-width/2-4,rect.yMax-size*.45f-4),size,text,new Color32(255,247,203,255));
+        var badge = ItemBadge(rect);
+        var center = badge.center;
+        // 超过角标宽度的数量向左延展，右端仍保留边距。
+        center.x = Mathf.Max(rect.center.x, Mathf.Min(center.x, badge.xMax - width * .5f));
+        OutlinedValue(center,size,text,new Color32(255,247,203,255));
     }
 
     Texture2D diamondMask;
@@ -303,6 +319,58 @@ internal sealed partial class PartySkin
         Paint(rect, inset ? well : plate);
     }
 
+    private Texture2D merchantStore;
+    // 同一张全景横跨交易双方。保留纸张底色，避免画面抢过物品与价格。
+    internal void StockPainting(Rect bounds,float opacity=.47f,float header=0,float footer=0,int side=0)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        merchantStore ??= Resources.Load<Texture2D>("UI/MerchantStore");
+        if(!merchantStore) return;
+        var area=Inset(bounds,5);
+        var old=GUI.color;
+        GUI.color*=new Color(1,1,1,opacity);
+        if(side==0) GUI.DrawTexture(area,merchantStore,ScaleMode.StretchToFill);
+        else
+        {
+            float span=Mathf.Min(1,area.width/area.height/2f);
+            float w=.68f*span,h=Mathf.Min(1,w*2*area.height/area.width);
+            GUI.DrawTextureWithTexCoords(area,merchantStore,new Rect(side<0 ? 0 : 1-w,0,w,h));
+        }
+        GUI.color=old;
+        Color veil=Paper;
+        veil.a=.59f;
+        if(header>0) Fill(new Rect(area.x,area.y,area.width,header),veil);
+        if(footer>0) Fill(new Rect(area.x,area.yMax-footer,area.width,footer),veil);
+    }
+
+    internal static void StockFilterStrip(Rect rect)
+    {
+        var paper=Paper;
+        paper.a=.81f;
+        Fill(rect,paper,4);
+        var line=Rule;
+        line.a=.49f;
+        Fill(new Rect(rect.x+3,rect.yMax-1,rect.width-6,1),line);
+    }
+
+    internal void StockFrame(Rect rect,bool inset=false)
+    {
+        var old=GUI.color;
+        GUI.color*=new Color(1,1,1,inset ? .29f : .39f);
+        Paint(rect,inset ? well : plate);
+        GUI.color=old;
+    }
+
+    internal void EmptyStockSlot(Rect rect,bool hovered=false)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        if(hovered) { Tile(rect,false,true); return; }
+        var old=GUI.color;
+        GUI.color*=new Color(1,1,1,.36f);
+        Paint(rect,pale);
+        GUI.color=old;
+    }
+
     internal void Tile(Rect rect, bool selected, bool hovered, bool enabled = true) =>
         Paint(rect, selected ? focus : !enabled ? muted : hovered ? hover : pale);
 
@@ -310,25 +378,64 @@ internal sealed partial class PartySkin
 
     internal bool Button(Rect rect, string label, bool primary = false, bool gold = false)
     {
-        bool enabled = GUI.enabled;
-        bool over = enabled && rect.Contains(Event.current.mousePosition);
-        bool clicked = GUI.Button(rect, GUIContent.none, GUIStyle.none);
-        if (Event.current.type != EventType.Repaint) return clicked;
+        if (MenuFeedback) return MenuButton(rect,label,primary ? action : control,gold);
+        return GamePlaceholder.WorkshopChoice(rect,label,primary || gold);
+    }
 
-        GUI.enabled = true;
-        bool illustrated=!gold && rect.width>=rect.height*1.85f && rect.width>=58 &&
-            (label.Length<=3 || rect.width>=label.Length*14+25);
-        if(illustrated)
+    private Texture2D masteryFrame,masteryJade,masteryGold;
+
+    // 铜托与两端的菱形铆钉保持比例。玻璃只裁切可见长度，刻度和高光不随进度伸缩。
+    internal void MasteryBar(Rect bounds,float fraction)
+    {
+        if(Event.current.type!=EventType.Repaint) return;
+        masteryFrame??=Texture(640,64,(u,v)=>
         {
-            var old=GUI.color;
-            if(!enabled) GUI.color*=new Color(.86f,.86f,.86f,.55f);
-            DrawPlaque(rect,primary,over);
-            GUI.color=old;
-        }
-        else Paint(rect,!enabled ? muted : over ? hover : gold ? focus : primary ? jade : pale);
-        GUI.Label(rect,label,!enabled ? dim : over && !illustrated ? center : gold ? onGold : primary ? onJade : center);
-        GUI.enabled = enabled;
-        return clicked;
+            float x=Mathf.Min(u,1-u)*160,y=(v-.5f)*16;
+            float edge=Mathf.Abs(y),diamond=Mathf.Abs(x-6)+edge*.84f;
+            if(diamond<6)
+            {
+                if(diamond>5.1f) return Rgb(0x4f2415);
+                if(diamond>3.2f) return y>0 ? Rgb(0xffdd85) : Rgb(0xb46526);
+                if(diamond>2.3f) return Rgb(0x663414);
+                return Color.Lerp(Rgb(0x8e481c),Rgb(0xffedac),v);
+            }
+            if(x<6 || edge>6.6f) return Color.clear;
+            if(edge>5.7f) return Rgb(0x502919);
+            if(edge>4.1f)
+            {
+                // 仅在铜边上刻出四等分的浅槽，不切断玻璃色带。
+                float mark=Mathf.Abs(x-46);
+                if(Mathf.Min(mark,80-x)<.7f) return Rgb(0x87502b);
+                float shine=.5f+.5f*Mathf.Cos(u*31);
+                return Color.Lerp(Rgb(0xab6229),Rgb(0xffe7a0),y>0?.63f+.37f*shine:.12f+.48f*shine);
+            }
+            return Color.Lerp(Rgb(0x563628),Rgb(0x22141b),v);
+        },true);
+        float cap=Mathf.Min(bounds.height*.75f,bounds.width*.25f);
+        void Section(float x,float w,float u,float span) =>
+            GUI.DrawTextureWithTexCoords(PixelBounds(new Rect(x,bounds.y,w,bounds.height)),
+                masteryFrame,new Rect(u,0,span,1));
+        Section(bounds.x,cap,0,.075f);
+        Section(bounds.x+cap,bounds.width-2*cap,.075f,.85f);
+        Section(bounds.xMax-cap,cap,.925f,.075f);
+        if(fraction<=0) return;
+        var glass=fraction>=1 ? (masteryGold??=MasteryGlass(true)) : (masteryJade??=MasteryGlass(false));
+        float length=bounds.width-2*cap;
+        var fill=new Rect(bounds.x+cap,bounds.y+bounds.height*.285f,length*fraction,bounds.height*.43f);
+        GUI.DrawTextureWithTexCoords(fill,glass,new Rect(0,0,fraction,1));
+    }
+
+    private Texture2D MasteryGlass(bool full)
+    {
+        Color shadow=Rgb(full?0xab4b0e:0x075443),light=Rgb(full?0xffcf39:0x42deaa);
+        Color glint=Rgb(full?0xfff7be:0xc5ffe2);
+        return Texture(544,32,(u,v)=>
+        {
+            float bevel=1-Mathf.Abs(2*v-1);
+            float gloss=Mathf.Clamp01(1-Mathf.Abs(v-.77f)*6);
+            var color=Color.Lerp(shadow,light,.23f+.76f*bevel);
+            return Color.Lerp(color,glint,gloss*.84f+.07f*Mathf.Cos(29*u+2*v));
+        },true);
     }
 
     internal static void Meter(Rect rect, float current, float max, Color color)
@@ -351,9 +458,12 @@ internal sealed partial class PartySkin
     // 未学技能按源图缓存灰度缩略图，透明边缘保留，不改动装备与物品原图。
     RenderTexture Unlearned(Texture2D source)
     {
-        int height = source == gemCare ? 256 : source == processingIcons || source == bonusIcons ? 640 :
+        if (source == ingenuityRanks) return FilterIcon(source, greyIcons, greyMaterial, 384, 128);
+        if (source == enterpriseRanks || source == capacityRanks || source == expertiseRanks)
+            return FilterIcon(source, greyIcons, greyMaterial, 512, source == enterpriseRanks ? 768 : 512);
+        int height = source == workshopTalents || source == talentSheet ? 256 : source == processingIcons || source == bonusIcons ? 640 :
             source == artisan || source == mastery ? 512 : 112;
-        int width = source == gemCare ? 384 : source == processingIcons ? 896 : height;
+        int width = source == workshopTalents ? 512 : source == talentSheet ? 384 : source == processingIcons ? 896 : height;
         return FilterIcon(source, greyIcons, greyMaterial, width, height);
     }
 
@@ -376,6 +486,15 @@ internal sealed partial class PartySkin
             finally { RenderTexture.active = previous; }
         }
         return rt;
+    }
+
+    internal void SkillAlert(Rect rect) =>
+        DrawCutout(rect, talentSheet, new RectInt(1186, 538, 186, 449));
+
+    internal void TalentIcon(Rect rect, int index, bool learned)
+    {
+        var uv = new Rect(index % 3 / 3f, .5f - index / 3 * .5f, 1f / 3, .5f);
+        DrawSkillTexture(rect, talentSheet, uv, learned);
     }
 
     internal void ProductionIcon(Rect rect, Texture2D image, int atlasIndex, bool learned)
@@ -407,10 +526,58 @@ internal sealed partial class PartySkin
     // 图集各行的透明间隔不完全等宽。
     static readonly int[] bonusX = { 9, 255, 495, 740, 981, 1252 };
     static readonly int[] bonusY = { 5, 257, 491, 737, 969, 1250 };
+    // 每格留少量透明边距，避免缩小后采到相邻技能的光效。
+    private static Rect TalentCell(int col, int row, int rows = 4) =>
+        new((col+.012f)/4, 1-(row+.988f)/rows, .976f/4, .976f/rows);
+
+    internal void IngenuityIcon(Rect rect, int level)
+    {
+        // 三张面具之间的透明间距不等，按原图实际边界取样。
+        var uv = level switch
+        {
+            >= 3 => new Rect(1430f/2172,0,742f/2172,1),
+            2 => new Rect(692f/2172,0,738f/2172,1),
+            _ => new Rect(0,0,692f/2172,1)
+        };
+        DrawSkillTexture(rect, ingenuityRanks, uv, level>0);
+    }
+
+    internal void InteractionIcon(Rect rect)
+    {
+        if (Event.current.type == EventType.Repaint)
+            GUI.DrawTextureWithTexCoords(rect, capacityRanks, TalentCell(3,3));
+    }
+
+    internal void CapacitySkillIcon(Rect rect, string id, int level)
+    {
+        int station = id == ArtisanGrowth.ForgeCapacity ? 0 : id == ArtisanGrowth.ProcessingCapacity ? 1 : 2;
+        var uv = level >= 5 ? TalentCell(station, 3) : TalentCell(Mathf.Max(0, level-1), station);
+        DrawSkillTexture(rect, capacityRanks, uv, level>0);
+    }
+
+    internal void EnterpriseIcon(Rect rect, int index, int level)
+    {
+        int row = index/4*3 + Mathf.Clamp(level-1,0,2);
+        DrawSkillTexture(rect, enterpriseRanks, TalentCell(index%4, row, 6), level>0);
+    }
+
+    internal void WorkshopTalentIcon(Rect rect, int index, int level)
+    {
+        // 原版作为中级，初级和大师级各自使用新绘制的图标。
+        if (level == 2)
+        {
+            DrawSkillTexture(rect, workshopTalents, TalentCell(index%4, index/4, 2), true);
+            return;
+        }
+        int row = index/4*2 + (level>=3 ? 1 : 0);
+        DrawSkillTexture(rect, expertiseRanks, TalentCell(index%4, row), level>0);
+    }
+
     internal void BonusIcon(Rect rect, string id, int level, bool learned)
     {
-        int row = System.Array.IndexOf(CraftBonusRules.Skills, id);
-        int column = Mathf.Clamp(level, 1, 5) - 1;
+        // 原图集的第四行是已移除的符文蓄能，装饰沿用第五行。
+        int row = id == ArtisanGrowth.Decoration ? 4 : System.Array.IndexOf(CraftBonusRules.Skills, id);
+        int column = Mathf.Max(0, CraftBonusRules.EffectRank(level) - 1);
         var uv = Rect.MinMaxRect((bonusX[column] + 1f) / 1254, 1f - (bonusY[row + 1] - 1f) / 1254,
             (bonusX[column + 1] - 1f) / 1254, 1f - (bonusY[row] + 1f) / 1254);
         DrawSkillTexture(rect, bonusIcons, uv, learned);
@@ -418,15 +585,6 @@ internal sealed partial class PartySkin
 
     internal void ProcessingIcon(Rect rect, string branch, int tier, bool learned)
     {
-        if (branch == ArtisanGrowth.GemCare)
-        {
-            int index = tier - 1;
-            float x = 283 + index / 2 * 484;
-            float y = index % 2 == 0 ? 245 : 760;
-            DrawSkillTexture(rect, gemCare, new Rect((x - 244) / 1536, 1f - (y + 244) / 1024,
-                488f / 1536, 488f / 1024), learned);
-            return;
-        }
         int row = branch switch
         {
             "craftsmanship" => 0, ArtisanGrowth.Branch => 1, "gem" => 2, "runes" => 3, "art" => 4,
@@ -524,13 +682,14 @@ internal sealed partial class PartySkin
         new(894,600,278,253), new(1186,651,291,196), new(1501,612,236,261)
     };
 
-    internal static void DrawCutout(Rect rect, Texture2D sheet, RectInt cell, float fraction = 1f)
+    internal static void DrawCutout(Rect rect, Texture2D sheet, RectInt cell, float fraction = 1f, bool mirrorX = false)
     {
         if (!sheet || Event.current.type != EventType.Repaint) return;
         float scale = Mathf.Min(rect.width / cell.width, rect.height / cell.height) * fraction;
         var size = new Vector2(cell.width, cell.height) * scale;
         var uv = new Rect((float)cell.x / sheet.width, 1f - (float)cell.yMax / sheet.height,
             (float)cell.width / sheet.width, (float)cell.height / sheet.height);
+        if (mirrorX) { uv.x = uv.xMax; uv.width = -uv.width; }
         GUI.DrawTextureWithTexCoords(new Rect(rect.center - size * .5f, size), sheet, uv);
     }
 

@@ -5,20 +5,21 @@ using Offer=AdventureSite.Offer;
 
 public sealed partial class GamePlaceholder
 {
-    // 事件复用城市交易区的画布、格子和筛选，但货单、报价和工匠点只走本次到访。
+    // 事件复用城市交易区的画布、格子和筛选，但货单和报价只走本次到访。
     private readonly TradeFilter visitBagFilter=new(),visitGoodsFilter=new();
     private readonly TradeSelection<InventoryItem> visitSales=new();
     private readonly TradeSelection<Offer> visitBuys=new();
     private InventoryItem visitSale=>visitSales.current;
     private Offer visitPurchase=>visitBuys.current;
     private int visitBagPage;
+    private string visitRequest;
     private void ResetVisitMarket()
     {
         openTradeFilter=null;
         visitBagFilter.Reset();
         visitGoodsFilter.Reset();
         visitBagPage=visitShelfPage=0;
-        tradeMenuSide=0;
+        tradeInfoSide=tradeMenuSide=0;
         visitSales.Clear();
         visitBuys.Clear();
         visitBuyCount=1;
@@ -35,15 +36,9 @@ public sealed partial class GamePlaceholder
         string time=visit==null ? SiteStatus(site) : $"剩余 {visit.until-Today} 回合";
         GUI.Label(new Rect(icon.xMax+6,y,282,36),$"{visit?.name??site.Name}  ·  {site.marketStage} 阶  ·  {time}",siteText);
         float x=icon.xMax+288;
-        if(visit!=null)
-        {
-            PointOrb(x,y+7,CanUseVisit(site)?CraftBlue:PartySkin.Ink);
-            GUI.Label(new Rect(x+28,y,115,36),visit.lastDay>0 ? "已付工匠点" :
-                CanUseVisit(site) ? "首次成交 ×1" : "工匠点不足",siteCaption);
-            x+=142;
-        }
         GUI.Label(new Rect(x,y,rect.xMax-x-285,36),siteNotice??site.Description,siteCaption);
         GoldBalance(new Rect(rect.xMax-191,y,178,36));
+        if(visit!=null) Mark(Hint.Close,new Rect(rect.xMax-278,y,74,35));
         if(partySkin.Button(new Rect(rect.xMax-278,y,74,35),"返回"))
         {
             if(visit==null) CloseSite(); else ClearResponseSelection();
@@ -59,9 +54,18 @@ public sealed partial class GamePlaceholder
         EquipmentItem preview=null;
         bool? menu=TradeMenuInput();
         if(menu==false) {visitSales.Clear();visitBuys.Clear();}
-        var stock=DrawVisitBag(left,site,ref preview,out int bagSize,menu==true && site.BuysItems);
+        bool enabled=BeginTradeGrid();
+        bool sell=menu==true && site.BuysItems,buy=menu==true && !site.BuysItems;
+        var stock=DrawVisitBag(left,site,ref preview,out int bagSize,ref sell);
+        List<Offer> offers=null;
+        int offerSlots=1;
         if(site.BuysItems) DrawBuyerRequests(right,site,stock,bagSize);
-        else DrawVisitOffers(right,site,ref preview,menu==true);
+        else offers=DrawVisitOffers(right,site,ref preview,ref buy,out offerSlots);
+        GUI.enabled=enabled;
+        if(tradeInfoSide==1 || sell) VisitSaleInfo(rect,site,stock,sell);
+        else if(tradeInfoSide==2 || buy) VisitPurchaseInfo(rect,site,offers,offerSlots,buy);
+        else if(tradeInfoSide==3)
+            TradeWindow(rect,visitRequest,BuyerTerms(site)+"\n暂无可出售的此类装备。",action:false);
         if(openTradeFilter!=null)
         {
             if(Event.current.type==EventType.Repaint) TradeFilterPopup();
@@ -74,10 +78,10 @@ public sealed partial class GamePlaceholder
             else if(site.kind==SiteKind.Exchange) TradePopup(rect,"兑换",count,null);
             else TradePopup(rect,"购买",count,VisitTotal());
         }
-        else if(preview!=null) partySkin.DrawEquipmentTip(preview,rect,GetItemIcon);
+        else if(preview!=null && tradeInfoSide==0) partySkin.DrawEquipmentTip(preview,rect,GetItemIcon);
     }
 
-    private List<InventoryItem> DrawVisitBag(Rect panel,AdventureSite site,ref EquipmentItem preview,out int pageSize,bool execute)
+    private List<InventoryItem> DrawVisitBag(Rect panel,AdventureSite site,ref EquipmentItem preview,out int pageSize,ref bool execute)
     {
         var f=visitBagFilter;
         var r=TradePane(panel,f,site.BuysItems?"可售装备":TeamBag==inventory?"基地仓库":"我的背包");
@@ -92,7 +96,7 @@ public sealed partial class GamePlaceholder
         var stock=f.Order(TeamBag.GetItems().Where(Visible),StockName,StockGrade,StockRank,
             i=>site.BuysItems?site.Quote(i):CalculateSellPrice(i));
         visitSales.Trim(stock);
-        var grid=TradeGrid(r,out float bottom);
+        var grid=TradeGrid(r);
         pageSize=grid.Count;
         TradePager(r,Mathf.Max(1,(stock.Count+grid.Count-1)/grid.Count),ref visitBagPage);
         for(int i=0;i<grid.Count;i++)
@@ -101,9 +105,9 @@ public sealed partial class GamePlaceholder
             int index=i+visitBagPage*grid.Count;
             var item=index<stock.Count ? stock[index] : null;
             var art=InventorySystem.SlotGrid.Art(cell);
-            bool hover=art.Contains(Event.current.mousePosition);
+            bool hover=TradeHover(art);
             bool selected=item!=null && visitSales.chosen.Contains(item);
-            partySkin.Tile(art,selected,hover);
+            StockLedger.Slot(art,selected,hover,item==null);
             if(hover && GUI.enabled && Event.current.type==EventType.MouseDown && Event.current.button<=1)
             {
                 if(site.BuysItems)
@@ -117,6 +121,7 @@ public sealed partial class GamePlaceholder
                 else
                 {
                     visitSales.Pick(stock,item,false,false);
+                    if(item!=null) OpenTradeInfo(true);
                     Event.current.Use();
                 }
                 siteNotice=null;
@@ -126,44 +131,43 @@ public sealed partial class GamePlaceholder
             if(hover)
             {
                 preview=item.equipment;
-                if(item.item!=null) craftTip=Describe(item,item.quantity);
-            }
-        }
-        float top=TradeDivider(r,bottom);
-        if(visitSale==null)
-            GUI.Label(new Rect(r.x+12,top,r.width-24,40),stock.Count==0?"没有符合条件的物品。":
-                site.BuysItems?"选择一件背包物品出售。":"选择物品查看详情。",smallStyle);
-        else if(!site.BuysItems)
-            GUI.Label(new Rect(r.x+12,top,r.width-24,168),Describe(visitSale,visitSale.quantity),partySkin.body);
-        else
-        {
-            int count=visitSales.chosen.Count;
-            if(count>1)
-            {
-                GUI.Label(new Rect(r.x+12,top,r.width-24,30),$"已选 {count} 件 · 最多出售 {site.RemainingOrders} 件",labelStyle);
-                execute|=TradeButton(new Rect(r.x+12,top+36,220,36),"批量出售",SaleTotal(site));
-            }
-            else
-            {
-                DrawVisitDetails(r,top,null,visitSale);
-                execute|=TradeButton(new Rect(r.x+12,top+132,190,34),"出售",site.Quote(visitSale));
-            }
-            if(execute)
-            {
-                int before=gold,sold=0;
-                foreach(var i in stock.Where(visitSales.chosen.Contains))
-                {
-                    if(site.RemainingOrders<=0 || !TradeAtVisit(site,null,i,true)) break;
-                    sold++;
-                    visitSales.chosen.Remove(i);
-                }
-                if(count>1 && sold>0) siteNotice=$"卖出 {sold}/{count} 件，获得 {gold-before:N0} 金币";
-                var left=TeamBag.GetItems();
-                stock.RemoveAll(i=>site.Quote(i)<=0 || !left.Contains(i));
-                visitSales.Trim(stock);
+                if(item.item!=null && tradeInfoSide==0) craftTip=Describe(item,item.quantity);
             }
         }
         return stock;
+    }
+
+    private static string BuyerTerms(AdventureSite site) =>
+        $"收购价 {site.CaravanRate}%   ·   剩余 {site.RemainingOrders} 件";
+
+    private void VisitSaleInfo(Rect panel,AdventureSite site,List<InventoryItem> stock,bool execute)
+    {
+        var item=visitSale;
+        if(item==null) { tradeInfoSide=0; return; }
+        if(!site.BuysItems)
+        {
+            TradeWindow(panel,item.equipment==null?item.displayName:"背包装备",TradeItemInfo(item),item.equipment,false);
+            return;
+        }
+        int count=visitSales.chosen.Count;
+        if(!execute)
+        {
+            var action=TradeWindow(panel,count>1?$"已选 {count} 件":"出售装备",BuyerTerms(site),
+                count==1?item.equipment:null);
+            if(!TradeButton(action,count>1?"批量出售":"出售",SaleTotal(site))) return;
+        }
+        int before=gold,sold=0;
+        foreach(var entry in stock.Where(visitSales.chosen.Contains))
+        {
+            if(site.RemainingOrders<=0 || !TradeAtVisit(site,null,entry,true)) break;
+            sold++;
+            visitSales.chosen.Remove(entry);
+        }
+        if(count>1 && sold>0) siteNotice=$"卖出 {sold}/{count} 件，获得 {gold-before:N0} 金币";
+        if(sold>0) tradeInfoSide=0;
+        var left=TeamBag.GetItems();
+        stock.RemoveAll(i=>site.Quote(i)<=0 || !left.Contains(i));
+        visitSales.Trim(stock);
     }
 
     private int SaleTotal(AdventureSite site) => visitSales.chosen.Sum(site.Quote);
@@ -172,7 +176,7 @@ public sealed partial class GamePlaceholder
     {
         var f=visitGoodsFilter;
         var r=TradePane(panel,f,"收购清单");
-        var grid=TradeGrid(r,out float bottom);
+        var grid=TradeGrid(r);
         var best=stock.Where(i=>site.Quote(i)>0 && f.Accepts(InventoryCategory.Equipment,StockRank(i),StockGrade(i),StockName(i),i.equipment.category))
             .GroupBy(i=>i.equipment.category).ToDictionary(g=>g.Key,g=>g.OrderByDescending(site.Quote).First());
         var requests=f.Order(site.wanted.Where(c=>best.ContainsKey(c) ||
@@ -185,18 +189,20 @@ public sealed partial class GamePlaceholder
             var cell=grid.Cell(i/grid.columns,i%grid.columns);
             int index=visitShelfPage*grid.Count+i;
             var art=InventorySystem.SlotGrid.Art(cell);
-            bool hover=art.Contains(Event.current.mousePosition);
-            if(index>=requests.Count) { partySkin.Tile(art,false,false);continue; }
+            bool hover=TradeHover(art);
+            if(index>=requests.Count) { StockLedger.Slot(art,empty:true);continue; }
             var category=requests[index];
             bool selected=visitSales.chosen.Any(i=>i.equipment.category==category);
-            partySkin.Tile(art,selected,hover);
+            StockLedger.Slot(art,selected,hover);
             if(best.TryGetValue(category,out var gear))
             {
                 DrawStockArt(TeamBag,cell,gear,selected,site.Quote(gear));
-                if(GUI.Button(art,GUIContent.none,GUIStyle.none))
+                if(hover && Event.current.type==EventType.MouseDown && Event.current.button==0)
                 {
                     visitSales.Pick(stock,gear,false,false);
                     visitBagPage=stock.IndexOf(gear)/pageSize;
+                    OpenTradeInfo(true);
+                    Event.current.Use();
                     siteNotice=null;
                 }
             }
@@ -204,13 +210,16 @@ public sealed partial class GamePlaceholder
             {
                 DrawResource(PartySkin.Inset(art,5),EquipmentRegistry.Definitions.First(d=>d.category==category).id);
                 partySkin.ItemCaption(cell,category);
+                if(hover && Event.current.type==EventType.MouseDown && Event.current.button==0)
+                {
+                    OpenTradeInfo(true);
+                    tradeInfoSide=3;
+                    visitRequest=category;
+                    Event.current.Use();
+                }
             }
-            if(hover) craftTip=category+(gear==null?" · 暂无可售装备":" · 点击选中该类报价最高的装备");
+            if(hover && tradeInfoSide==0) craftTip=category+(gear==null?" · 暂无可售装备":" · 点击选中该类报价最高的装备");
         }
-        float top=TradeDivider(r,bottom);
-        GUI.Label(new Rect(r.x+12,top,r.width-24,30),$"收购价 {site.CaravanRate}%   ·   剩余 {site.RemainingOrders} 件",labelStyle);
-        GUI.Label(new Rect(r.x+12,top+35,r.width-24,42),site.RemainingOrders>0?
-            "选择收购类别，可定位到背包内该类报价最高的装备。":"本次收购已结束。",smallStyle);
     }
 
     private bool VisitAffordable(Offer o) => !o.sold && !o.Owned(TeamBag) && o.Cost(1)<=gold &&
@@ -236,25 +245,29 @@ public sealed partial class GamePlaceholder
 
     private int VisitTotal() => visitBuys.chosen.Count==1 ? visitPurchase.Cost(visitBuyCount) : visitBuys.chosen.Sum(o=>o.price);
 
-    private void DrawVisitOffers(Rect panel,AdventureSite site,ref EquipmentItem preview,bool execute)
+    private List<Offer> DrawVisitOffers(Rect panel,AdventureSite site,ref EquipmentItem preview,ref bool execute,out int pageSize)
     {
         var r=TradePane(panel,visitGoodsFilter);
         var offers=VisitOffers(site);
         visitBuys.Trim(offers);
         if(visitPurchase!=null) visitBuyCount=Mathf.Clamp(visitBuyCount,1,visitPurchase.Units);
-        var grid=TradeGrid(r,out float bottom);
+        var grid=TradeGrid(r);
+        pageSize=grid.Count;
         TradePager(r,Mathf.Max(1,(offers.Count+grid.Count-1)/grid.Count),ref visitShelfPage);
+        if(offers.Count>grid.Count && ShopChapter==11 && offers.Exists(LessonOffer))
+            Mark(Hint.NextShelf,new Rect(r.xMax-62,r.y+2,56,30));
         for(int i=0;i<grid.Count;i++)
         {
             var cell=grid.Cell(i/grid.columns,i%grid.columns);
             int index=visitShelfPage*grid.Count+i;
             var art=InventorySystem.SlotGrid.Art(cell);
-            bool hover=art.Contains(Event.current.mousePosition);
-            if(index>=offers.Count) {partySkin.Tile(art,false,false);continue;}
+            bool hover=TradeHover(art);
+            if(index>=offers.Count) {StockLedger.Slot(art,empty:true);continue;}
             var o=offers[index];
             bool selected=visitBuys.chosen.Contains(o);
             bool dim=o.sold || o.Owned(TeamBag);
-            partySkin.Tile(art,selected,hover);
+            if(!dim && LessonOffer(o)) Mark(Hint.Offer,art);
+            StockLedger.Slot(art,selected,hover);
             var old=GUI.color;
             if(dim) GUI.color*=new Color(1,1,1,.45f);
             double? price=dim || o.payment!=null ? null : o.Cost(1);
@@ -274,7 +287,7 @@ public sealed partial class GamePlaceholder
             if(hover)
             {
                 preview=o.item?.equipment;
-                if(preview==null) craftTip=VisitTitle(o,o.item)+"\n"+VisitInfo(o,o.item);
+                if(preview==null && tradeInfoSide==0) craftTip=VisitTitle(o,o.item)+"\n"+VisitInfo(o,o.item);
             }
             if(GUI.enabled && hover && Event.current.type==EventType.MouseDown && Event.current.button<=1)
             {
@@ -284,22 +297,25 @@ public sealed partial class GamePlaceholder
                 siteNotice=null;
             }
         }
-        float top=TradeDivider(r,bottom);
+        return offers;
+    }
+
+    private void VisitPurchaseInfo(Rect panel,AdventureSite site,List<Offer> offers,int pageSize,bool execute)
+    {
         var offer=visitPurchase;
-        if(offer==null)
-        {
-            GUI.Label(new Rect(r.x+12,top,r.width-24,40),offers.Count==0?"没有符合条件的商品。":"Shift 多选 · Ctrl 快捷交易 · 右键批量操作",smallStyle);
-            return;
-        }
+        if(offer==null || offers==null) { tradeInfoSide=0;return; }
         if(visitBuys.chosen.Count>1)
         {
             int count=visitBuys.chosen.Count;
-            GUI.Label(new Rect(r.x+12,top,r.width-24,30),$"已选 {count} 组 · 按顺序交易可容纳的商品",labelStyle);
-            var action=new Rect(r.x+12,top+38,236,36);
-            execute|=site.kind==SiteKind.Exchange ? partySkin.Button(action,"批量兑换",true) :
-                TradeButton(action,"批量购买",VisitTotal());
+            if(!execute)
+            {
+                var action=TradeWindow(panel,$"已选 {count} 组","按顺序交易可容纳的商品。");
+                execute=site.kind==SiteKind.Exchange ? partySkin.Button(action,"批量兑换",true) :
+                    TradeButton(action,"批量购买",VisitTotal());
+            }
             if(execute)
             {
+                tradeInfoSide=0;
                 int before=gold,bought=0;
                 foreach(var o in offers.Where(visitBuys.chosen.Contains))
                 {
@@ -313,40 +329,38 @@ public sealed partial class GamePlaceholder
             }
             return;
         }
-        DrawVisitDetails(r,top,offer,offer.item);
-        if(offer.sold || offer.Owned(TeamBag))
-        {
-            GUI.Label(new Rect(r.x+12,top+108,r.width-24,36),offer.sold?"已成交":"已获得",smallStyle);
-            return;
-        }
+        if(offer.sold || offer.Owned(TeamBag)) { tradeInfoSide=0;return; }
         bool swap=offer.payment!=null;
-        float y=TradeBuyLine(r,top,swap?0:offer.Cost(visitBuyCount));
-        if(AmountButtons(new Rect(r.x+143,y,r.width-155,34),offer.Units,ref visitBuyCount))
+        if(!execute)
         {
-            int max=TradeLimit(TeamBag,offer.item,offer.Units,offer.Cost);
-            visitBuyCount=Mathf.Clamp(visitBuyCount,1,Mathf.Max(1,max));
-            siteNotice=max==0?"金币或储物空间不足。":null;
+            var gear=offer.item?.equipment;
+            string info=gear==null ? VisitInfo(offer,offer.item) : "";
+            if(offer.Units>1) info+=$"\n库存 {offer.Units:N0}";
+            if(swap) info+=$"\n交付普通{offer.payment.displayName} ×3    已持有 {TeamBag.GetQuantity(offer.payment.id,ItemQuality.Normal)}";
+            var row=TradeWindow(panel,gear==null?VisitTitle(offer,offer.item):"购买装备",info.Trim(),gear,amounts:offer.Units>1);
+            bool suggest=LessonOffer(offer) && offer.Units<=lessonShortages[offer.item.item.definitionId] && offer.Cost(offer.Units)<=gold;
+            if(offer.Units>1 && AmountButtons(TradeQuantity(row),offer.Units,ref visitBuyCount,suggest))
+            {
+                int max=TradeLimit(TeamBag,offer.item,offer.Units,offer.Cost);
+                visitBuyCount=Mathf.Clamp(visitBuyCount,1,Mathf.Max(1,max));
+                siteNotice=max==0?"金币或储物空间不足。":null;
+            }
+            bool enabled=GUI.enabled;
+            GUI.enabled=enabled && VisitAffordable(offer) && offer.Cost(visitBuyCount)<=gold;
+            var button=TradeAction(row,offer.Units>1);
+            if(LessonOffer(offer)) Mark(Hint.Buy,button);
+            execute=swap ? partySkin.Button(button,"确认兑换",true) : TradeButton(button,"购买",offer.Cost(visitBuyCount));
+            GUI.enabled=enabled;
         }
-        if(swap) GUI.Label(new Rect(r.x+12,y-28,r.width-24,24),
-            $"交付普通{offer.payment.displayName} ×3    已持有 {TeamBag.GetQuantity(offer.payment.id,ItemQuality.Normal)}",smallStyle);
-        bool enabled=GUI.enabled;
-        GUI.enabled=enabled && CanUseVisit(site) && VisitAffordable(offer) && offer.Cost(visitBuyCount)<=gold;
-        bool clicked=GUI.Button(new Rect(r.x+12,y,122,34),swap?"确认兑换":"购买",buttonStyle);
-        GUI.enabled=enabled;
-        if(!(clicked || execute) || !TradeAtVisit(site,offer,offer.item,false,visitBuyCount)) return;
+        if(!execute || !TradeAtVisit(site,offer,offer.item,false,visitBuyCount)) return;
+        tradeInfoSide=0;
         visitBuyCount=1;
         if(!offer.sold) return;
         int start=offers.IndexOf(offer)+1;
         var left=VisitOffers(site);
         var next=offers.Skip(start).Concat(offers.Take(start)).FirstOrDefault(o=>left.Contains(o) && !o.sold && !o.Owned(TeamBag));
         visitBuys.Pick(left,next,false,false);
-        if(visitPurchase!=null) visitShelfPage=left.IndexOf(visitPurchase)/grid.Count;
-    }
-
-    private void DrawVisitDetails(Rect rect,float top,Offer offer,InventoryItem item)
-    {
-        GUI.Label(new Rect(rect.x+12,top+2,rect.width-24,22),VisitTitle(offer,item),labelStyle);
-        GUI.Label(new Rect(rect.x+12,top+28,rect.width-24,70),VisitInfo(offer,item),partySkin.body);
+        if(visitPurchase!=null) visitShelfPage=left.IndexOf(visitPurchase)/pageSize;
     }
 
     private static string VisitTitle(Offer offer,InventoryItem item)
